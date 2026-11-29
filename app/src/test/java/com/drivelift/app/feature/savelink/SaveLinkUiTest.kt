@@ -238,4 +238,45 @@ class SaveLinkUiTest {
         assertEquals("Saving 1 link.", SaveLinkViewModel.describe(EnqueueResult(1, 0, 0)))
         assertEquals("Nothing to save.", SaveLinkViewModel.describe(EnqueueResult(0, 0, 0)))
     }
+
+    private val xPost = "https://x.com/someone/status/1234567890123"
+
+    @Test
+    fun xRowsShowSavingAndSaved() {
+        val items = listOf(
+            item(11, "X post 1234567890123", xPost, DownloadStatus.DOWNLOADING, 9_800_000, 31_000_000, "video/mp4"),
+            item(12, "high.mp4", "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1920x1080/high.mp4", DownloadStatus.SAVED, 31_000_000, 31_000_000, "video/mp4"),
+            item(13, "AAA.jpg", "https://pbs.twimg.com/media/AAA.jpg?name=orig", DownloadStatus.SAVED, 2_400_000, 2_400_000),
+        )
+        capture(
+            "save-link-x-saved", items,
+            progress = SaveProgress.State(id = 11, name = "high.mp4", bytes = 9_800_000, total = 31_000_000),
+            rowsCheck = { compose.onNodeWithTag("save-link-row-11").assertExists() },
+        ) {
+            compose.onNodeWithText("Paste a link").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun xRowsShowEachFailureReasonInPlainWords() {
+        fun failed(id: Long, error: XError) = item(id, "X post 1234567890$id", xPost + id, DownloadStatus.FAILED, error = error.text)
+        capture(
+            "save-link-x-failed-a",
+            listOf(failed(21, XError.POST_NOT_AVAILABLE), failed(22, XError.NEEDS_SIGN_IN)),
+            rowsCheck = {
+                compose.onNodeWithText(XError.POST_NOT_AVAILABLE.text).assertExists()
+            },
+        ) {
+            compose.onNodeWithText("Paste a link").assertIsDisplayed()
+        }
+        capture(
+            "save-link-x-failed-b",
+            listOf(failed(31, XError.SITE_CHANGED), failed(32, XError.NO_MEDIA), failed(33, XError.ONLY_STREAMING)),
+            rowsCheck = {
+                compose.onNodeWithText(XError.SITE_CHANGED.text).assertExists()
+            },
+        ) {
+            compose.onNodeWithText("Paste a link").assertIsDisplayed()
+        }
+    }
 }
