@@ -641,8 +641,9 @@ class CockpitGlanceWidget {
             variant: WidgetSizeVariant,
             signal: WidgetSignalState = CockpitSignalModel.previewSignal,
             fontScale: Float = context.resources.configuration.fontScale,
+            /** The preview alarm is 6 h 40 min after this. Tests pin it so the alarm label does not depend on the hour the test runs. */
+            nowMs: Long = System.currentTimeMillis(),
         ): RemoteViews {
-            val nowMs = System.currentTimeMillis()
             val previewAlarm = NextAlarmFormatter.formatNextAlarm(
                 triggerAtMillis = nowMs + 24_045_000L,
                 nowMillis = nowMs,
