@@ -94,7 +94,7 @@ class CockpitPhase13WidgetAlignmentTest {
         val widthPx = (widthDp * density).roundToInt()
         val heightPx = (heightDp * density).roundToInt()
         val container = FrameLayout(app)
-        val remoteViews = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant)
+        val remoteViews = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant, widgetPreviewNowMs())
         val inflated = remoteViews.apply(app, container)
         inflated.findViewById<TextView>(R.id.cockpit_widget_time)?.text = "12:14"
         inflated.findViewById<TextView>(R.id.cockpit_widget_ampm)?.text = "AM"
