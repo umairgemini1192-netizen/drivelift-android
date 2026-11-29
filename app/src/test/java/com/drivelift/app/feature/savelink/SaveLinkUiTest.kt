@@ -165,7 +165,7 @@ class SaveLinkUiTest {
         capture(
             "save-link-queue", queue,
             progress = SaveProgress.State(id = 1, name = "clip_2026.mp4", bytes = 18_400_000, total = 52_000_000),
-            message = "Saving 2 links. X posts need the X add-on, which is not set up yet.",
+            message = "Saving 2 links. 1 already saved or queued.",
             rowsCheck = {
                 compose.onNodeWithTag("save-link-row-1").assertExists()
                 compose.onNodeWithText(
@@ -232,10 +232,10 @@ class SaveLinkUiTest {
     @Test
     fun enqueueSummaryNamesWhatWasQueuedAndSkipped() {
         assertEquals(
-            "Saving 2 links. 1 already saved or queued. X posts need the X add-on, which is not set up yet. 1 not a web link.",
-            SaveLinkViewModel.describe(EnqueueResult(added = 2, alreadyQueued = 1, needsXAddOn = 1, unsupported = 1)),
+            "Saving 2 links. 1 already saved or queued. 1 not a web link.",
+            SaveLinkViewModel.describe(EnqueueResult(added = 2, alreadyQueued = 1, unsupported = 1)),
         )
-        assertEquals("Saving 1 link.", SaveLinkViewModel.describe(EnqueueResult(1, 0, 0, 0)))
-        assertEquals("Nothing to save.", SaveLinkViewModel.describe(EnqueueResult(0, 0, 0, 0)))
+        assertEquals("Saving 1 link.", SaveLinkViewModel.describe(EnqueueResult(1, 0, 0)))
+        assertEquals("Nothing to save.", SaveLinkViewModel.describe(EnqueueResult(0, 0, 0)))
     }
 }

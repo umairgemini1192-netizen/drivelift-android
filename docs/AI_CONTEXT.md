@@ -139,8 +139,11 @@ pictures it asks for `name=orig`). Files are written to the phone's media store,
 ordinary phone media, never a Drive copy and never `VERIFIED`, and no transfer or removal step
 treats it differently from other phone files. Recoverable errors retry with a growing wait and no
 limit; a link that is not a picture or video, or that the site refuses, fails once with a reason
-and can be retried by hand. Code lives in `feature/savelink/`. Saving X videos and GIFs with a
-sign-in is a separate add-on.
+and can be retried by hand. Code lives in `feature/savelink/`. A link to an X post is read through
+X's public embed address (`cdn.syndication.twimg.com`): pictures are asked for at the original size
+and a video or GIF uses its highest-bitrate mp4 variant. A post that is deleted, protected or
+needs an X sign-in fails with a plain reason; reading those posts needs a sign-in, which is not
+built (no session is stored), and is a separate owner decision.
 
 ## Native design system
 

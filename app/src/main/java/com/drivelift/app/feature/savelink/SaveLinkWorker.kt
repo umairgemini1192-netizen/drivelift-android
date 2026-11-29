@@ -83,7 +83,39 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun saveLink(item: DownloadEntity) {
-        val candidates = SaveLinkModel.candidates(item.source)
+        if (SaveLinkModel.classify(item.source) == LinkKind.X_POST) saveXPost(item)
+        else fetch(item, SaveLinkModel.candidates(item.source))
+    }
+
+    /**
+     * An X post link: asks X's public embed address for the post, saves the first picture or video
+     * in this row, and queues any others as rows of their own. Videos use the highest-bitrate mp4.
+     */
+    private suspend fun saveXPost(item: DownloadEntity) {
+        val id = XModel.postId(item.source) ?: throw PermanentSaveException(XError.SITE_CHANGED.text)
+        val request = Request.Builder()
+            .url("${graph.xEmbedBase}/tweet-result?id=$id&token=a")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        val body = client.newCall(request).execute().use { response ->
+            when {
+                response.code == 404 -> throw PermanentSaveException(XError.POST_NOT_AVAILABLE.text)
+                response.code == 429 || response.code >= 500 -> throw IOException("X answered ${response.code}.")
+                !response.isSuccessful -> throw PermanentSaveException(XError.SITE_CHANGED.text)
+                else -> response.body?.string() ?: throw IOException("X sent nothing.")
+            }
+        }
+        when (val result = XModel.parse(body)) {
+            is XResolution.Failed -> throw PermanentSaveException(result.error.text)
+            is XResolution.Found -> {
+                val rest = result.media.drop(1).map { DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null)) }
+                if (rest.isNotEmpty()) dao.insertAll(rest)
+                fetch(item, SaveLinkModel.candidates(result.media.first().url))
+            }
+        }
+    }
+
+    private suspend fun fetch(item: DownloadEntity, candidates: List<String>) {
         var lastCode = 0
         for ((index, address) in candidates.withIndex()) {
             val request = Request.Builder().url(address).header("User-Agent", USER_AGENT).build()

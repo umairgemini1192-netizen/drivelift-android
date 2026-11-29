@@ -61,11 +61,13 @@ class SaveLinkWorkerTest {
         server = MockWebServer().apply { start() }
         sink = MemorySink()
         graph.saveSink = { sink }
+        graph.xEmbedBase = server.url("/").toString().trimEnd('/')
         runBlocking { graph.db.downloads().clearFinished() }
     }
 
     @After
     fun tearDown() {
+        graph.xEmbedBase = "https://cdn.syndication.twimg.com"
         server.shutdown()
         runBlocking {
             dao.cancelAllPending()
@@ -250,5 +252,93 @@ class SaveLinkWorkerTest {
         assertEquals(0, server.requestCount)
         assertNull(sink.created.firstOrNull())
         assertNotNull(row(id))
+    }
+
+    private val postLink = "https://x.com/someone/status/1234567890123"
+
+    @Test
+    fun anXVideoPostSavesTheHighestBitrateMp4() {
+        val high = ByteArray(6_000) { 4 }
+        val json = """
+            {"id_str":"1234567890123","mediaDetails":[{"type":"video","video_info":{"variants":[
+              {"content_type":"application/x-mpegURL","url":"${server.url("/v/master.m3u8")}"},
+              {"bitrate":256000,"content_type":"video/mp4","url":"${server.url("/v/low.mp4")}"},
+              {"bitrate":10368000,"content_type":"video/mp4","url":"${server.url("/v/high.mp4")}"},
+              {"bitrate":2176000,"content_type":"video/mp4","url":"${server.url("/v/mid.mp4")}"}]}}]}
+        """.trimIndent()
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(json))
+        server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody(body(high)))
+        val id = add(postLink)
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(id).status)
+        val embed = server.takeRequest()
+        assertTrue(embed.path!!.startsWith("/tweet-result?id=1234567890123"))
+        assertEquals("/v/high.mp4", server.takeRequest().path)
+        assertEquals(2, server.requestCount)
+        val target = sink.created.single()
+        assertEquals(MediaKind.VIDEO, target.kind)
+        assertEquals("high.mp4", target.name)
+        assertArrayEquals(high, target.bytes.toByteArray())
+    }
+
+    @Test
+    fun anXPostWithTwoPicturesSavesBothInTheirOwnRows() {
+        val a = ByteArray(1_500) { 1 }
+        val b = ByteArray(1_700) { 2 }
+        val json = """
+            {"id_str":"1234567890123","mediaDetails":[
+              {"type":"photo","media_url_https":"${server.url("/p/a.jpg")}"},
+              {"type":"photo","media_url_https":"${server.url("/p/b.jpg")}"}]}
+        """.trimIndent()
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(json))
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(a)))
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(b)))
+        val id = add(postLink)
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(id).status)
+        assertEquals(2, sink.created.size)
+        assertArrayEquals(a, sink.created[0].bytes.toByteArray())
+        assertArrayEquals(b, sink.created[1].bytes.toByteArray())
+        val second = runBlocking { dao.bySource(server.url("/p/b.jpg").toString()) }
+        assertEquals(DownloadStatus.SAVED.name, second!!.status)
+    }
+
+    @Test
+    fun anUnavailableXPostFailsOnceWithTheReason() {
+        server.enqueue(MockResponse().setResponseCode(404))
+        val id = add(postLink)
+
+        run()
+
+        val failed = row(id)
+        assertEquals(DownloadStatus.FAILED.name, failed.status)
+        assertEquals(XError.POST_NOT_AVAILABLE.text, failed.lastError)
+        assertEquals(1, server.requestCount)
+        assertTrue(sink.created.isEmpty())
+    }
+
+    @Test
+    fun anXReplyThatChangedShapeFailsWithASiteChangedMessage() {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"unexpected":true}"""))
+        val id = add(postLink)
+
+        run()
+
+        assertEquals(XError.SITE_CHANGED.text, row(id).lastError)
+        assertEquals(DownloadStatus.FAILED.name, row(id).status)
+    }
+
+    @Test
+    fun anXPostWithoutMediaFailsWithNoMedia() {
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"id_str":"1234567890123","text":"words only"}"""))
+        val id = add(postLink)
+
+        run()
+
+        assertEquals(XError.NO_MEDIA.text, row(id).lastError)
     }
 }
