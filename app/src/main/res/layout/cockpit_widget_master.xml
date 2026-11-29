@@ -20,6 +20,13 @@
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp">
 
+        <!-- Edge spacers share spare height with the three row gaps, so taller 4x3 widgets keep even, tighter gaps -->
+        <LinearLayout
+            android:id="@+id/cockpit_widget_edge_spacer_top"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <!-- Row 1: Clock + Date + Status pill under date (Left) | Battery & RAM rings centered (Right) -->
         <LinearLayout
             android:id="@+id/cockpit_widget_top_row"
@@ -54,7 +61,7 @@
                         android:includeFontPadding="false"
                         android:singleLine="true"
                         android:textColor="@color/cockpit_on_surface"
-                        android:textSize="26sp"
+                        android:textSize="34sp"
                         android:textStyle="bold" />
 
                     <TextClock
@@ -733,5 +740,12 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
         </FrameLayout>
+
+        <!-- Bottom edge spacer, equal weight to the top one -->
+        <LinearLayout
+            android:id="@+id/cockpit_widget_edge_spacer_bottom"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
     </LinearLayout>
 </FrameLayout>
