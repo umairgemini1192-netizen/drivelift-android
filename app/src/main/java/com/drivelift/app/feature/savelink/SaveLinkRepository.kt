@@ -17,8 +17,8 @@ import java.io.File
 data class SharedFile(val file: File, val name: String, val mime: String)
 
 /** What happened to the links handed to [SaveLinkRepository.enqueueLinks]. */
-data class EnqueueResult(val added: Int, val alreadyQueued: Int, val needsXAddOn: Int, val unsupported: Int) {
-    val skipped: Int get() = alreadyQueued + needsXAddOn + unsupported
+data class EnqueueResult(val added: Int, val alreadyQueued: Int, val unsupported: Int) {
+    val skipped: Int get() = alreadyQueued + unsupported
 }
 
 /** Live byte progress of the file being saved, in memory only; the database holds the real state. */
@@ -38,13 +38,15 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
     fun observe(limit: Int = 200): Flow<List<DownloadEntity>> = dao.observeRecent(limit)
 
     suspend fun enqueueLinks(urls: List<String>): EnqueueResult {
-        var xPosts = 0
         var unsupported = 0
         val rows = ArrayList<DownloadEntity>()
         for (url in urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()) {
             when (SaveLinkModel.classify(url)) {
-                LinkKind.X_POST -> xPosts++
                 LinkKind.UNSUPPORTED -> unsupported++
+                LinkKind.X_POST -> rows += DownloadEntity(
+                    source = url,
+                    name = "X post " + (XModel.postId(url) ?: ""),
+                )
                 LinkKind.IMAGE, LinkKind.VIDEO, LinkKind.UNKNOWN_MEDIA -> rows += DownloadEntity(
                     source = url,
                     name = SaveLinkModel.fileNameFor(SaveLinkModel.bestQualityUrl(url), null),
@@ -67,7 +69,6 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
         return EnqueueResult(
             added = inserted + requeued,
             alreadyQueued = rows.size - inserted - requeued,
-            needsXAddOn = xPosts,
             unsupported = unsupported,
         )
     }

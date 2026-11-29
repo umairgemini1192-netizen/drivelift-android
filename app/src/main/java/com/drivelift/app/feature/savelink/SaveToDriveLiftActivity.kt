@@ -53,7 +53,6 @@ class SaveToDriveLiftActivity : ComponentActivity() {
             if (skippedFiles > 0) parts += "$skippedFiles shared file${if (skippedFiles == 1) " was" else "s were"} not a picture or video."
             if (links != null) {
                 if (links.alreadyQueued > 0) parts += "${links.alreadyQueued} already saved or queued."
-                if (links.needsXAddOn > 0) parts += "X posts need the X add-on, which is not set up yet."
                 if (links.unsupported > 0) parts += "${links.unsupported} not a web link."
             }
             return parts.joinToString(" ").ifEmpty { "Nothing to save in what you shared." }

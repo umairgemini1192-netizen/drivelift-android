@@ -44,6 +44,8 @@ class Graph(app: Application) {
     val transfers = TransferRepository(app, db, prefs, media, driveCopyFence, phoneFileFence)
     /** Pictures and videos saved from links and the share sheet; separate from Drive transfers. */
     val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)
+    /** X's public embed address for reading a post. Replaced in tests by a local server. */
+    var xEmbedBase: String = "https://cdn.syndication.twimg.com"
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }

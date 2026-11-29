@@ -87,7 +87,6 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
             val parts = ArrayList<String>()
             if (result.added > 0) parts += if (result.added == 1) "Saving 1 link." else "Saving ${result.added} links."
             if (result.alreadyQueued > 0) parts += "${result.alreadyQueued} already saved or queued."
-            if (result.needsXAddOn > 0) parts += "X posts need the X add-on, which is not set up yet."
             if (result.unsupported > 0) parts += "${result.unsupported} not a web link."
             return parts.joinToString(" ").ifEmpty { "Nothing to save." }
         }
