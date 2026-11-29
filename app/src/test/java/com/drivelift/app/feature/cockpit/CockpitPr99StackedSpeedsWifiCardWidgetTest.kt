@@ -29,8 +29,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.drivelift.app.DriveLiftApp
 import com.drivelift.app.R
+import com.drivelift.app.feature.cockpit.activities.CallState
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
+import com.drivelift.app.feature.cockpit.ui.IdlePillLayoutMath
+import com.drivelift.app.feature.cockpit.ui.IdleSpeedDisplayMode
+import com.drivelift.app.feature.cockpit.widget.TodayMobileDataCache
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.cockpit.hardware.BluetoothTileState
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
@@ -670,10 +674,19 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             assertNotNull("controlsRow missing in ${spec.name}", controlsRow)
             assertNotNull("dockContainer missing in ${spec.name}", dockContainer)
 
-            // DROP LIVE status pill must live inside the clock row (aligned with clock, not floating).
+            // DROP LIVE status pill must sit under date inside the clock column (not floating top-right).
+            var parentView = statusPill.parent
+            var insideClockCol = false
+            while (parentView is View) {
+                if (parentView === clockRow) {
+                    insideClockCol = true
+                    break
+                }
+                parentView = parentView.parent
+            }
             assertTrue(
-                "Status pill must be inside clock row in ${spec.name}",
-                statusPill.parent === clockRow,
+                "Status pill must sit inside clock column in ${spec.name}",
+                insideClockCol,
             )
             assertEquals(
                 "DROP LIVE",
@@ -694,7 +707,7 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
                 dockContainer.height > 0,
             )
 
-            // Every primary control button and dock target retains a >= 48 dp touch target height in all sizes.
+            // Every primary control button and dock target retains >= 48 dp touch target dimensions in all sizes.
             val minTouchPx = (48f * density).toInt()
             for (btnId in intArrayOf(
                 R.id.cockpit_widget_btn_drop,
@@ -711,6 +724,14 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
                     btn.height >= minTouchPx,
                 )
             }
+            val dockPrev = inflated.findViewById<View>(R.id.cockpit_widget_btn_prev)
+            val dockNext = inflated.findViewById<View>(R.id.cockpit_widget_btn_next)
+            val dockApp0 = inflated.findViewById<View>(R.id.cockpit_widget_app_0)
+            val dockApp3 = inflated.findViewById<View>(R.id.cockpit_widget_app_3)
+            assertTrue("Prev chevron width < 48dp in ${spec.name}", dockPrev.width >= minTouchPx)
+            assertTrue("Next chevron width < 48dp in ${spec.name}", dockNext.width >= minTouchPx)
+            assertTrue("Prev chevron overlaps app_0 in ${spec.name}", dockPrev.right <= dockApp0.left)
+            assertTrue("Next chevron overlaps app_3 in ${spec.name}", dockApp3.right <= dockNext.left)
 
             // Compact 4x2 hides app labels so short height never clips them.
             val appLabel0 = inflated.findViewById<View>(R.id.cockpit_widget_app_label_0)
@@ -727,9 +748,9 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
                 assertNotNull("Tall widget must have network/data row", netRow)
                 assertEquals(View.VISIBLE, netRow.visibility)
                 val netSpeedText = inflated.findViewById<TextView>(R.id.cockpit_widget_net_speed).text.toString()
-                val todayDataText = inflated.findViewById<TextView>(R.id.cockpit_widget_today_data).text.toString()
-                assertTrue("Expected live speed in tall row, got '$netSpeedText'", netSpeedText.contains("1.4M"))
-                assertEquals("Today 420 MB", todayDataText)
+                val todayDataView = inflated.findViewById<View>(R.id.cockpit_widget_today_data)
+                assertTrue("Expected live speed in network chip, got '$netSpeedText'", netSpeedText.contains("1.4M"))
+                assertEquals(View.GONE, todayDataView.visibility)
 
                 val topGapFraction = clockRow.top.toFloat() / heightPx.toFloat()
                 val bottomGapFraction = (heightPx - dockContainer.bottom).toFloat() / heightPx.toFloat()
@@ -827,14 +848,191 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
         )
         partial.reapply(app, inflated)
         val netText = inflated.findViewById<TextView>(R.id.cockpit_widget_net_speed).text.toString()
-        val dataText = inflated.findViewById<TextView>(R.id.cockpit_widget_today_data).text.toString()
+        val dataView = inflated.findViewById<View>(R.id.cockpit_widget_today_data)
         assertTrue("Expected live download speed in patched Tall row, got '$netText'", netText.contains("2.4M"))
-        assertEquals("Today 512 MB", dataText)
+        assertEquals(View.GONE, dataView.visibility)
 
         // Unbinding cleanly stops both telemetry and speed tickers.
         monitor.setWidgetBound(false)
         scope.runCurrent()
         assertFalse(monitor.isTelemetryTickerActive)
         assertFalse(monitor.isSpeedTickerActive)
+    }
+
+    // ------------------------------------------------------------------ 7. PR #99 carry-over fixes
+
+    @Test
+    fun collapsedRingingCallAndActiveNavigationKeepActivityRightClusterDuringLiveTraffic() {
+        val traffic = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 64L * 1024L,
+            downloadBytesPerSec = (1.8 * 1024 * 1024).toLong(),
+        )
+        val incomingCall = CockpitLiveActivity.CallActivity(
+            id = "call:incoming",
+            callerName = "Alex",
+            sourceLabel = "Phone",
+            isVideo = false,
+            state = CallState.INCOMING,
+            startedAtMs = 1_000L,
+            packageName = "com.google.android.dialer",
+        )
+        val activeNav = CockpitLiveActivity.MapsNavActivity(
+            id = "nav:active",
+            maneuverText = "Turn right onto Main St",
+            distanceText = "450 m",
+            etaText = "12 min",
+        )
+        val screenRec = CockpitLiveActivity.ScreenRecordingActivity(
+            id = "rec:active",
+            startedAtMs = 1_000L,
+        )
+
+        // Ringing call + traffic > 1K with Pixel cutout must still display "Incoming".
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            CompositionLocalProvider(LocalIdleNetworkOverride provides traffic) {
+                                CollapsedSplitIslandRow(
+                                    slotState = CockpitSlotState(primary = incomingCall),
+                                    widthDeltaDp = 0,
+                                    cutoutWidthDp = 34,
+                                    onTapPrimary = {},
+                                    onTapSecondary = {},
+                                    onLongPressExpand = {},
+                                    onCycleNext = {},
+                                    onCyclePrevious = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Incoming").assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithTag("cockpit-idle-speed").fetchSemanticsNodes().size)
+        }
+
+        // Active navigation + traffic > 1K with Pixel cutout must still display ETA ("12 min").
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            CompositionLocalProvider(LocalIdleNetworkOverride provides traffic) {
+                                CollapsedSplitIslandRow(
+                                    slotState = CockpitSlotState(primary = activeNav),
+                                    widthDeltaDp = 0,
+                                    cutoutWidthDp = 34,
+                                    onTapPrimary = {},
+                                    onTapSecondary = {},
+                                    onLongPressExpand = {},
+                                    onCycleNext = {},
+                                    onCyclePrevious = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("12 min").assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithTag("cockpit-idle-speed").fetchSemanticsNodes().size)
+        }
+
+        // Screen recording + traffic > 1K must keep the screen-recording stop box.
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            CompositionLocalProvider(LocalIdleNetworkOverride provides traffic) {
+                                CollapsedSplitIslandRow(
+                                    slotState = CockpitSlotState(primary = screenRec),
+                                    widthDeltaDp = 0,
+                                    cutoutWidthDp = 34,
+                                    onTapPrimary = {},
+                                    onTapSecondary = {},
+                                    onLongPressExpand = {},
+                                    onCycleNext = {},
+                                    onCyclePrevious = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Screen recording in progress").assertIsDisplayed()
+            assertEquals(0, compose.onAllNodesWithTag("cockpit-idle-speed").fetchSemanticsNodes().size)
+        }
+    }
+
+    @Test
+    fun todayMobileDataCacheAvoidsRepeatedSystemQueriesWithin60SecondsAndRefreshesOnInvalidate() {
+        var nowMs = 10_000L
+        var queries = 0
+        val cache = TodayMobileDataCache(
+            ttlMs = 60_000L,
+            elapsedClock = { nowMs },
+            reader = {
+                queries++
+                "Today ${queries * 100} MB"
+            },
+        )
+
+        assertEquals("Today 100 MB", cache.get(app))
+        assertEquals(1, queries)
+
+        // Repeated 1-2 s network patches within 60 s reuse cached value with zero extra system calls.
+        nowMs += 2_000L
+        assertEquals("Today 100 MB", cache.get(app))
+        nowMs += 57_000L
+        assertEquals("Today 100 MB", cache.get(app))
+        assertEquals(1, queries)
+
+        // Past 60 s TTL refreshes once.
+        nowMs += 2_000L
+        assertEquals("Today 200 MB", cache.get(app))
+        assertEquals(2, queries)
+
+        // Screen-on invalidation forces fresh read immediately.
+        cache.invalidate()
+        assertEquals("Today 300 MB", cache.get(app))
+        assertEquals(3, queries)
+    }
+
+    @Test
+    fun cutoutWidthBudgetPreservesSpeedWidthAndAccountsForCalibrationDelta() {
+        // Positive widthDeltaDp widens the cutout gap; satellite must stay suppressed when it would starve speeds.
+        assertFalse(canShowSatelliteBubble(screenWidthDp = 412, widthDeltaDp = 12, cutoutWidthDp = 0, fontScale = 1f))
+        assertFalse(canShowSatelliteBubble(screenWidthDp = 412, widthDeltaDp = 8, cutoutWidthDp = 32, fontScale = 1f))
+
+        // Tight cutout symmetrically reclaims excess safety padding (still >= cutout + 8dp) to avoid
+        // starving compact speed figures while keeping left and right zones centered.
+        val layout = IdlePillLayoutMath.compute(
+            maxContentWidthDp = 120f,
+            minContentWidthDp = 100f,
+            measuredCutoutWidthDp = 32f,
+            cutoutWidthDeltaDp = 0f,
+            hasUploadTraffic = true,
+            hasDownloadTraffic = true,
+            uploadBytesPerSec = 48L * 1024L,
+            downloadBytesPerSec = 1_500_000L,
+            fontScale = 1f,
+        )
+        assertTrue(layout.speedDisplayMode != IdleSpeedDisplayMode.NONE)
+        assertTrue(
+            "Tight cutout must preserve >= 4dp safety margin per side (gap=${layout.centerGapDp})",
+            layout.centerGapDp >= 32f + (Tokens.Tiny.value * 2f) - 0.01f,
+        )
+        assertTrue(
+            "Right zone ${layout.rightZoneWidthDp}dp must fit compact speed figure (${IdlePillLayoutMath.stackedSpeedFigureWidthDp(1f)}dp)",
+            layout.rightZoneWidthDp >= IdlePillLayoutMath.stackedSpeedFigureWidthDp(1f) - 0.01f,
+        )
+        assertEquals(layout.leftZoneWidthDp, layout.rightZoneWidthDp, 0.01f)
     }
 }

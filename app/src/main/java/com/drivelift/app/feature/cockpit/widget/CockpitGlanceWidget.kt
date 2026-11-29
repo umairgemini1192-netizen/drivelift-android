@@ -57,23 +57,31 @@ enum class WidgetSizeVariant(
     COMPACT(
         layoutResId = R.layout.cockpit_widget_compact,
         gaugeSizeDp = 30f,
-        tileHeightDp = 32f,
+        tileHeightDp = 36f,
         showAppLabels = false,
         showExtendedTelemetry = false,
-        showTallNetworkRow = false,
+        showTallNetworkRow = true,
     ),
     NORMAL(
         layoutResId = R.layout.cockpit_widget_master,
-        gaugeSizeDp = 44f,
-        tileHeightDp = 42f,
+        gaugeSizeDp = 56f,
+        tileHeightDp = 44f,
         showAppLabels = true,
         showExtendedTelemetry = true,
-        showTallNetworkRow = false,
+        showTallNetworkRow = true,
     ),
     TALL(
         layoutResId = R.layout.cockpit_widget_tall,
-        gaugeSizeDp = 56f,
-        tileHeightDp = 48f,
+        gaugeSizeDp = 60f,
+        tileHeightDp = 44f,
+        showAppLabels = true,
+        showExtendedTelemetry = true,
+        showTallNetworkRow = true,
+    ),
+    EXPANDED(
+        layoutResId = R.layout.cockpit_widget_expanded,
+        gaugeSizeDp = 64f,
+        tileHeightDp = 46f,
         showAppLabels = true,
         showExtendedTelemetry = true,
         showTallNetworkRow = true,
@@ -131,6 +139,7 @@ object CockpitWidgetActions {
     const val SLOT_ISLAND = 6
     const val SLOT_PAGER_PREV = 7
     const val SLOT_PAGER_NEXT = 8
+    const val SLOT_DOCK_EMPTY = 9
     const val SLOT_PINNED_APP_BASE = 10
 
     private const val REQUEST_CODE_STRIDE = 32
@@ -164,6 +173,47 @@ object CockpitWidgetActions {
 }
 
 /**
+ * 60-second cache for today's mobile data total so 1-2 s network widget partial patches do not
+ * repeatedly query `NetworkStatsManager.querySummaryForDevice` in `system_server`.
+ * Invalidated on screen-on and refreshed on full widget rebuilds or after [ttlMs].
+ */
+internal class TodayMobileDataCache(
+    private val ttlMs: Long = DEFAULT_TTL_MS,
+    private val elapsedClock: () -> Long = SystemClock::elapsedRealtime,
+    private val reader: (Context) -> String = { ctx ->
+        CockpitQuickControlsController.readTodayMobileDataLabel(ctx)
+    },
+) {
+    private val lock = Any()
+    private var cachedLabel: String? = null
+    private var lastReadElapsedMs: Long = Long.MIN_VALUE
+
+    fun get(context: Context, forceRefresh: Boolean = false): String = synchronized(lock) {
+        val now = elapsedClock()
+        val fresh = !forceRefresh &&
+            cachedLabel != null &&
+            lastReadElapsedMs != Long.MIN_VALUE &&
+            (now - lastReadElapsedMs) in 0L until ttlMs
+        if (fresh) {
+            return cachedLabel!!
+        }
+        val value = reader(context)
+        cachedLabel = value
+        lastReadElapsedMs = now
+        value
+    }
+
+    fun invalidate() = synchronized(lock) {
+        cachedLabel = null
+        lastReadElapsedMs = Long.MIN_VALUE
+    }
+
+    companion object {
+        const val DEFAULT_TTL_MS = 60_000L
+    }
+}
+
+/**
  * Home Screen Cyber-Glass Bento HUD Master Widget builder & state synchronizer.
  *
  * Uses direct `RemoteViews` + `AppWidgetManager.updateAppWidget()` with unique `PendingIntent`
@@ -183,31 +233,100 @@ class CockpitGlanceWidget {
         internal const val COMPACT_MIN_HEIGHT_DP = 110f
         internal const val NORMAL_MIN_HEIGHT_DP = 200f
         internal const val TALL_MIN_HEIGHT_DP = 280f
+        internal const val EXPANDED_MIN_WIDTH_DP = 336f
+        internal const val EXPANDED_MIN_HEIGHT_DP = 368f
 
         /** Maps launcher widget bounds in dp to its responsive [WidgetSizeVariant]. */
         fun selectWidgetSizeVariant(widthDp: Float, heightDp: Float): WidgetSizeVariant = when {
             heightDp < NORMAL_MIN_HEIGHT_DP -> WidgetSizeVariant.COMPACT
-            heightDp >= TALL_MIN_HEIGHT_DP -> WidgetSizeVariant.TALL
-            else -> WidgetSizeVariant.NORMAL
+            heightDp < TALL_MIN_HEIGHT_DP -> WidgetSizeVariant.NORMAL
+            widthDp >= EXPANDED_MIN_WIDTH_DP && heightDp >= EXPANDED_MIN_HEIGHT_DP -> WidgetSizeVariant.EXPANDED
+            else -> WidgetSizeVariant.TALL
         }
 
-        /** Formats live network connection + throughput for the Tall home screen widget row. */
-        fun formatWidgetNetworkSpeed(snapshot: IdleNetworkSnapshot): String = when {
-            snapshot.kind == IdleNetworkKind.OFFLINE -> "Offline"
-            !snapshot.hasActiveTraffic -> "${snapshot.label} \u00B7 Idle"
-            else -> "${snapshot.label} \u00B7 Up ${snapshot.uploadText} \u00B7 Down ${snapshot.downloadText}"
+        /** Formats live network connection + throughput for the widget network chip, hiding idle text. */
+        fun formatWidgetNetworkSpeed(
+            snapshot: IdleNetworkSnapshot,
+            wifiSsid: String? = null,
+            compact: Boolean = false,
+        ): String {
+            if (snapshot.kind == IdleNetworkKind.OFFLINE) return "Offline"
+            val baseLabel = if (snapshot.kind == IdleNetworkKind.WIFI && !wifiSsid.isNullOrBlank()) {
+                wifiSsid
+            } else {
+                snapshot.label
+            }
+            if (!snapshot.hasActiveTraffic) return baseLabel
+            if (compact) {
+                return if (snapshot.downloadBytesPerSec >= snapshot.uploadBytesPerSec && snapshot.hasDownloadTraffic) {
+                    "$baseLabel \u2193 ${snapshot.downloadText}"
+                } else {
+                    "$baseLabel \u2191 ${snapshot.uploadText}"
+                }
+            }
+            return buildString {
+                append(baseLabel)
+                if (snapshot.hasDownloadTraffic) {
+                    append(" \u2193 ")
+                    append(snapshot.downloadText)
+                }
+                if (snapshot.hasUploadTraffic) {
+                    append(" \u2191 ")
+                    append(snapshot.uploadText)
+                }
+            }
+        }
+
+        /**
+         * Resolves launchable pinned apps for the widget dock, falling back to up to 4 resolved
+         * launchable apps on the device. Returns an empty list when no launchable apps resolve so
+         * the dock shows a labeled setup action instead of dead shortcuts.
+         */
+        fun resolveDockApps(context: Context): List<PinnedAppInfo> {
+            val cockpit = Graph.get(context).cockpit
+            val repo = cockpit.pinnedAppsRepo
+            val pinned = repo.resolvePinnedApps(cockpit.prefsRepo.state.value.pinnedPackages)
+                .filter { repo.isLaunchable(it.packageName) }
+            if (pinned.isNotEmpty()) return pinned
+
+            val launchable = repo.listLaunchableApps(excludeSelf = true)
+                .filter { repo.isLaunchable(it.packageName) }
+            if (launchable.isEmpty()) return emptyList()
+
+            val byPkg = launchable.associateBy { it.packageName }
+            val preferred = DEFAULT_DOCK_PACKAGES.mapNotNull { byPkg[it] }
+            val combined = (preferred + launchable).distinctBy { it.packageName }
+            return combined.take(CockpitWidgetModel.PINNED_PER_PAGE)
+        }
+
+        private val DEFAULT_DOCK_PACKAGES = listOf(
+            "com.google.android.dialer",
+            "com.google.android.apps.messaging",
+            "com.android.chrome",
+            "com.google.android.apps.maps",
+            "com.google.android.GoogleCamera",
+            "com.google.android.deskclock",
+            "com.google.android.apps.photos",
+            "com.android.settings",
+        )
+
+        /** Data-usage labels are hidden on the widget network chip per HUD spec. */
+        fun shouldShowTodayData(todayDataLabel: String?): Boolean {
+            return false
         }
 
         private fun wrapResponsiveRemoteViews(
             compact: RemoteViews,
             normal: RemoteViews,
             tall: RemoteViews,
+            expanded: RemoteViews,
         ): RemoteViews = if (Build.VERSION.SDK_INT >= 31) {
             RemoteViews(
                 mapOf(
                     SizeF(COMPACT_MIN_WIDTH_DP, COMPACT_MIN_HEIGHT_DP) to compact,
                     SizeF(COMPACT_MIN_WIDTH_DP, NORMAL_MIN_HEIGHT_DP) to normal,
                     SizeF(COMPACT_MIN_WIDTH_DP, TALL_MIN_HEIGHT_DP) to tall,
+                    SizeF(EXPANDED_MIN_WIDTH_DP, EXPANDED_MIN_HEIGHT_DP) to expanded,
                 ),
             )
         } else {
@@ -243,10 +362,20 @@ class CockpitGlanceWidget {
         private val batteryCurrentAverager = BatteryCurrentRollingAverage(
             windowSize = CockpitWidgetModel.CURRENT_AVERAGE_WINDOW,
         )
+        private val todayMobileDataCache = TodayMobileDataCache()
 
         internal fun resetBatteryCurrentAveragerForTest() {
             batteryCurrentAverager.reset()
         }
+
+        internal fun invalidateTodayMobileDataCache() {
+            todayMobileDataCache.invalidate()
+        }
+
+        internal fun readCachedTodayMobileDataLabel(
+            context: Context,
+            forceRefresh: Boolean = false,
+        ): String = todayMobileDataCache.get(context, forceRefresh = forceRefresh)
 
         fun readSavedPage(context: Context, appWidgetId: Int): Int {
             val prefs = context.applicationContext.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
@@ -321,8 +450,18 @@ class CockpitGlanceWidget {
                 isLoadingInitial = false,
             )
             val network = runCatching { Graph.get(appContext).cockpit.telemetryMonitor.network.value }.getOrNull()
-            pushTelemetryUpdate(appContext, snapshot, batteryCurrentOnly = false, network = network)
+            pushTelemetryUpdate(
+                context = appContext,
+                snapshot = snapshot,
+                batteryCurrentOnly = false,
+                network = network,
+                wifiSsid = readCurrentWifiSsid(appContext),
+            )
         }
+
+        private fun readCurrentWifiSsid(context: Context): String? = runCatching {
+            Graph.get(context).cockpit.quickControlsController.state.value.wifi.ssid.takeIf { it.isNotBlank() }
+        }.getOrNull()
 
         /**
          * Pushes an already-sampled [TelemetryHudSnapshot] without re-sampling the rolling current
@@ -336,6 +475,7 @@ class CockpitGlanceWidget {
             batteryCurrentOnly: Boolean = false,
             network: IdleNetworkSnapshot? = null,
             networkOnly: Boolean = false,
+            wifiSsid: String? = null,
         ) {
             val appContext = context.applicationContext ?: context
             if (networkOnly && (network == null || Build.VERSION.SDK_INT < 31)) return
@@ -345,21 +485,26 @@ class CockpitGlanceWidget {
             }.getOrDefault(IntArray(0))
             if (ids.isEmpty()) return
 
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(appContext)
+
             val partial = when {
                 networkOnly && network != null -> buildNetworkPartialRemoteViews(
                     context = appContext,
                     network = network,
+                    wifiSsid = resolvedSsid,
                 )
                 batteryCurrentOnly -> buildBatteryCurrentPartialRemoteViews(
                     context = appContext,
                     battery = snapshot.battery,
                     network = network,
+                    wifiSsid = resolvedSsid,
                 )
                 else -> buildTelemetryPartialRemoteViews(
                     context = appContext,
                     battery = snapshot.battery,
                     ram = snapshot.ram,
                     network = network,
+                    wifiSsid = resolvedSsid,
                 )
             }
             runCatching { manager.partiallyUpdateAppWidget(ids, partial) }
@@ -428,9 +573,10 @@ class CockpitGlanceWidget {
             val battery = readBatteryMetric(context)
             val ram = readRamMetric(context)
             val network = cockpit.telemetryMonitor.network.value
-            val todayDataLabel = CockpitQuickControlsController.readTodayMobileDataLabel(context)
+            val wifiSsid = readCurrentWifiSsid(context)
+            val todayDataLabel = readCachedTodayMobileDataLabel(context, forceRefresh = true)
 
-            val allPinned = cockpit.pinnedAppsRepo.resolvePinnedApps(prefs.pinnedPackages)
+            val allPinned = resolveDockApps(context)
             val pageCount = CockpitWidgetModel.pageCount(allPinned.size)
             val rawPage = overridePageIndex ?: readSavedPage(context, appWidgetId)
             val pinnedPage = CockpitWidgetModel.wrapPage(rawPage, pageCount)
@@ -452,7 +598,11 @@ class CockpitGlanceWidget {
                 pinnedPageCount = pageCount,
                 attachPendingIntents = true,
                 variant = variant,
-                networkSpeedLabel = formatWidgetNetworkSpeed(network),
+                networkSpeedLabel = formatWidgetNetworkSpeed(
+                    snapshot = network,
+                    wifiSsid = wifiSsid,
+                    compact = variant == WidgetSizeVariant.COMPACT,
+                ),
                 todayDataLabel = todayDataLabel,
             )
 
@@ -461,6 +611,7 @@ class CockpitGlanceWidget {
                     compact = render(WidgetSizeVariant.COMPACT),
                     normal = render(WidgetSizeVariant.NORMAL),
                     tall = render(WidgetSizeVariant.TALL),
+                    expanded = render(WidgetSizeVariant.EXPANDED),
                 )
             } else {
                 render(WidgetSizeVariant.NORMAL)
@@ -472,6 +623,7 @@ class CockpitGlanceWidget {
                 compact = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.COMPACT),
                 normal = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.NORMAL),
                 tall = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.TALL),
+                expanded = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.EXPANDED),
             )
         } else {
             buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.NORMAL)
@@ -531,7 +683,10 @@ class CockpitGlanceWidget {
                 pinnedPageCount = CockpitWidgetModel.pageCount(previewPinnedAll.size),
                 attachPendingIntents = false,
                 variant = variant,
-                networkSpeedLabel = formatWidgetNetworkSpeed(previewNet),
+                networkSpeedLabel = formatWidgetNetworkSpeed(
+                    snapshot = previewNet,
+                    compact = variant == WidgetSizeVariant.COMPACT,
+                ),
                 todayDataLabel = "Today 420 MB",
             )
         }
@@ -542,17 +697,19 @@ class CockpitGlanceWidget {
             ram: RamHudMetric,
             network: IdleNetworkSnapshot? = null,
             todayDataLabel: String? = null,
+            wifiSsid: String? = null,
         ): RemoteViews {
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val resolvedToday = if (network != null) {
-                todayDataLabel ?: CockpitQuickControlsController.readTodayMobileDataLabel(context)
+                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
             } else {
                 todayDataLabel
             }
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
-                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant)
+                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -560,6 +717,7 @@ class CockpitGlanceWidget {
                     compact = partialFor(WidgetSizeVariant.COMPACT),
                     normal = partialFor(WidgetSizeVariant.NORMAL),
                     tall = partialFor(WidgetSizeVariant.TALL),
+                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
                 )
             } else {
                 partialFor(WidgetSizeVariant.NORMAL)
@@ -576,16 +734,18 @@ class CockpitGlanceWidget {
             battery: BatteryHudMetric,
             network: IdleNetworkSnapshot? = null,
             todayDataLabel: String? = null,
+            wifiSsid: String? = null,
         ): RemoteViews {
             val resolvedToday = if (network != null) {
-                todayDataLabel ?: CockpitQuickControlsController.readTodayMobileDataLabel(context)
+                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
             } else {
                 todayDataLabel
             }
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyBatteryCurrentToRemoteViews(views, context, battery, variant)
-                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant)
+                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -593,6 +753,7 @@ class CockpitGlanceWidget {
                     compact = partialFor(WidgetSizeVariant.COMPACT),
                     normal = partialFor(WidgetSizeVariant.NORMAL),
                     tall = partialFor(WidgetSizeVariant.TALL),
+                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
                 )
             } else {
                 partialFor(WidgetSizeVariant.NORMAL)
@@ -607,11 +768,13 @@ class CockpitGlanceWidget {
         fun buildNetworkPartialRemoteViews(
             context: Context,
             network: IdleNetworkSnapshot,
-            todayDataLabel: String = CockpitQuickControlsController.readTodayMobileDataLabel(context),
+            todayDataLabel: String = readCachedTodayMobileDataLabel(context),
+            wifiSsid: String? = null,
         ): RemoteViews {
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
-                applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, variant)
+                applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, variant, resolvedSsid)
                 return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -619,6 +782,7 @@ class CockpitGlanceWidget {
                     compact = partialFor(WidgetSizeVariant.COMPACT),
                     normal = partialFor(WidgetSizeVariant.NORMAL),
                     tall = partialFor(WidgetSizeVariant.TALL),
+                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
                 )
             } else {
                 partialFor(WidgetSizeVariant.NORMAL)
@@ -628,7 +792,7 @@ class CockpitGlanceWidget {
         internal fun buildTallNetworkPartialRemoteViewsForTest(
             context: Context,
             network: IdleNetworkSnapshot,
-            todayDataLabel: String = CockpitQuickControlsController.readTodayMobileDataLabel(context),
+            todayDataLabel: String = readCachedTodayMobileDataLabel(context),
         ): RemoteViews {
             val views = RemoteViews(context.packageName, WidgetSizeVariant.TALL.layoutResId)
             applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, WidgetSizeVariant.TALL)
@@ -640,14 +804,20 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot?,
             todayDataLabel: String?,
             variant: WidgetSizeVariant,
+            wifiSsid: String? = null,
         ) {
             if (!variant.showTallNetworkRow) return
             if (network != null) {
-                views.setTextViewText(R.id.cockpit_widget_net_speed, formatWidgetNetworkSpeed(network))
+                views.setTextViewText(
+                    R.id.cockpit_widget_net_speed,
+                    formatWidgetNetworkSpeed(
+                        snapshot = network,
+                        wifiSsid = wifiSsid,
+                        compact = variant == WidgetSizeVariant.COMPACT,
+                    ),
+                )
             }
-            if (todayDataLabel != null) {
-                views.setTextViewText(R.id.cockpit_widget_today_data, todayDataLabel)
-            }
+            views.setViewVisibility(R.id.cockpit_widget_today_data, View.GONE)
         }
 
         private fun applyBatteryCurrentToRemoteViews(
@@ -682,14 +852,15 @@ class CockpitGlanceWidget {
             density: Float,
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
         ) {
-            val gaugePx = (variant.gaugeSizeDp * density).toInt()
+            val bitmapDensity = density.coerceIn(1.5f, 2f)
+            val gaugePx = (variant.gaugeSizeDp * bitmapDensity).toInt()
             val batteryBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
                 sizePx = gaugePx,
                 fraction = battery.fraction,
                 valueText = battery.valueText,
                 subLabel = battery.label,
                 accentColor = CockpitHudBitmapRenderer.batteryArcColor(battery.percent, battery.isCharging),
-                density = density,
+                density = bitmapDensity,
                 isCharging = battery.isCharging,
             )
             val ramBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
@@ -698,7 +869,7 @@ class CockpitGlanceWidget {
                 valueText = ram.usedPercentText,
                 subLabel = ram.label,
                 accentColor = GlassPalette.HudElectricCyan,
-                density = density,
+                density = bitmapDensity,
             )
 
             views.setImageViewBitmap(R.id.cockpit_widget_battery_gauge, batteryBmp)
@@ -732,30 +903,23 @@ class CockpitGlanceWidget {
             pinnedPageCount: Int,
             attachPendingIntents: Boolean,
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
-            networkSpeedLabel: String = "Wi-Fi \u00B7 Idle",
-            todayDataLabel: String = "Today --",
+            networkSpeedLabel: String = "Wi-Fi",
+            todayDataLabel: String = "",
         ): RemoteViews {
             val views = RemoteViews(context.packageName, variant.layoutResId)
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
+            val iconBitmapDensity = density.coerceIn(1.5f, 2f)
 
-            val shellHeightDp = when (variant) {
-                WidgetSizeVariant.COMPACT -> 144f
-                WidgetSizeVariant.NORMAL -> 228f
-                WidgetSizeVariant.TALL -> 320f
+            views.setImageViewResource(R.id.cockpit_widget_shell_bg, R.drawable.cockpit_widget_card_bg)
+
+            // Alarm pill (Row 2, or compact chip in Row 1 for 4x2)
+            val alarmLabel = when {
+                !alarm.hasAlarm && variant == WidgetSizeVariant.COMPACT -> "No alarm"
+                !alarm.hasAlarm -> "No alarm set"
+                variant == WidgetSizeVariant.COMPACT -> alarm.formattedTime
+                else -> "Alarm ${alarm.formattedTime}"
             }
-            val shellBmp = CockpitHudBitmapRenderer.renderShellBitmap(
-                widthPx = (340f * density).toInt(),
-                heightPx = (shellHeightDp * density).toInt(),
-                cornerRadiusDp = 26f,
-                density = density,
-            )
-            views.setImageViewBitmap(R.id.cockpit_widget_shell_bg, shellBmp)
-
-            // Alarm pill (Zone 1)
-            views.setTextViewText(
-                R.id.cockpit_alarm_time_text,
-                if (alarm.hasAlarm) "Alarm ${alarm.formattedTime}" else "No alarm set",
-            )
+            views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
             if (variant.showExtendedTelemetry) {
                 when {
                     alarm.hasAlarm &&
@@ -798,33 +962,30 @@ class CockpitGlanceWidget {
             // Dual telemetry gauges + readouts (Zone 2)
             applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
 
-            // Tall-only extra row: live network speed + today's mobile data
+            // Row 2 network chip: Wi-Fi SSID or 5G + live speeds; mobile-data usage label hidden
             if (variant.showTallNetworkRow) {
                 views.setTextViewText(R.id.cockpit_widget_net_speed, networkSpeedLabel)
-                views.setTextViewText(R.id.cockpit_widget_today_data, todayDataLabel)
+                views.setViewVisibility(R.id.cockpit_widget_today_data, View.GONE)
             }
 
-            // Sculptural control deck (Zone 3)
+            // Sculptural control deck (Zone 3) using lightweight XML drawables so Binder stays small
             val primaryColor = ContextCompat.getColor(context, R.color.cockpit_on_surface)
             val disabledColor = ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
-            val tileW = (104f * density).toInt()
-            val tileH = (variant.tileHeightDp * density).toInt()
 
             val dropTile = CockpitWidgetModel.dropTile(dropLive = dropLive, available = dropAvailable)
-            val dropBmp = CockpitHudBitmapRenderer.renderControlTileBitmap(
-                widthPx = tileW,
-                heightPx = tileH,
-                active = dropTile.active,
-                accentColor = GlassPalette.DestructiveRed,
-                density = density,
-                enabled = dropTile.enabled,
-            )
             val dropFg = when {
                 !dropTile.enabled -> disabledColor
                 dropTile.active -> GlassPalette.DestructiveRed.toArgb()
                 else -> primaryColor
             }
-            views.setImageViewBitmap(R.id.cockpit_widget_drop_bg, dropBmp)
+            views.setImageViewResource(
+                R.id.cockpit_widget_drop_bg,
+                if (dropTile.active) {
+                    R.drawable.cockpit_widget_pill_active_coral_bg
+                } else {
+                    R.drawable.cockpit_widget_pill_inactive_bg
+                },
+            )
             views.setImageViewResource(
                 R.id.cockpit_widget_drop_icon,
                 if (dropLive) R.drawable.ic_cockpit_stop else R.drawable.ic_cockpit_devices,
@@ -833,14 +994,6 @@ class CockpitGlanceWidget {
             views.setTextViewText(R.id.cockpit_widget_drop_label, dropTile.label)
             views.setTextColor(R.id.cockpit_widget_drop_label, dropFg)
 
-            val torchBmp = CockpitHudBitmapRenderer.renderControlTileBitmap(
-                widthPx = tileW,
-                heightPx = tileH,
-                active = torchOn,
-                accentColor = GlassPalette.PrimaryCyan,
-                density = density,
-                enabled = torchAvailable,
-            )
             val torchFg = when {
                 !torchAvailable -> disabledColor
                 torchOn -> GlassPalette.PrimaryCyan.toArgb()
@@ -851,7 +1004,14 @@ class CockpitGlanceWidget {
                 torchOn -> "Torch On"
                 else -> "Torch"
             }
-            views.setImageViewBitmap(R.id.cockpit_widget_torch_bg, torchBmp)
+            views.setImageViewResource(
+                R.id.cockpit_widget_torch_bg,
+                if (torchOn && torchAvailable) {
+                    R.drawable.cockpit_widget_pill_active_cyan_bg
+                } else {
+                    R.drawable.cockpit_widget_pill_inactive_bg
+                },
+            )
             views.setImageViewResource(
                 R.id.cockpit_widget_torch_icon,
                 if (torchOn) R.drawable.ic_cockpit_torch_on else R.drawable.ic_cockpit_torch_off,
@@ -860,31 +1020,40 @@ class CockpitGlanceWidget {
             views.setTextViewText(R.id.cockpit_widget_torch_label, torchLabel)
             views.setTextColor(R.id.cockpit_widget_torch_label, torchFg)
 
-            val islandBmp = CockpitHudBitmapRenderer.renderControlTileBitmap(
-                widthPx = tileW,
-                heightPx = tileH,
-                active = islandOn,
-                accentColor = GlassPalette.SecondaryViolet,
-                density = density,
-                enabled = true,
-            )
             val islandFg = if (islandOn) GlassPalette.SecondaryViolet.toArgb() else primaryColor
-            views.setImageViewBitmap(R.id.cockpit_widget_island_bg, islandBmp)
+            views.setImageViewResource(
+                R.id.cockpit_widget_island_bg,
+                if (islandOn) {
+                    R.drawable.cockpit_widget_pill_active_violet_bg
+                } else {
+                    R.drawable.cockpit_widget_pill_inactive_bg
+                },
+            )
             views.setInt(R.id.cockpit_widget_island_icon, "setColorFilter", islandFg)
             views.setTextViewText(R.id.cockpit_widget_island_label, if (islandOn) "Island On" else "Island")
             views.setTextColor(R.id.cockpit_widget_island_label, islandFg)
 
             // Recessed App Dock (Zone 4)
+            views.setViewVisibility(R.id.cockpit_widget_dock_container, View.VISIBLE)
+            views.setImageViewResource(R.id.cockpit_widget_dock_bg, R.drawable.cockpit_widget_well_bg)
             if (pinnedApps.isEmpty()) {
-                views.setViewVisibility(R.id.cockpit_widget_dock_container, View.GONE)
+                views.setViewVisibility(R.id.cockpit_widget_dock_apps_group, View.GONE)
+                views.setViewVisibility(R.id.cockpit_widget_dock_empty_action, View.VISIBLE)
+                views.setTextViewText(R.id.cockpit_widget_dock_empty_action, "Pin apps in Cockpit Hub")
+                if (attachPendingIntents) {
+                    views.setOnClickPendingIntent(
+                        R.id.cockpit_widget_dock_empty_action,
+                        CockpitWidgetActions.createBroadcastPendingIntent(
+                            context = context,
+                            appWidgetId = appWidgetId,
+                            slot = CockpitWidgetActions.SLOT_DOCK_EMPTY,
+                            action = CockpitWidgetActions.ACTION_OPEN_DRIVELIFT,
+                        ),
+                    )
+                }
             } else {
-                views.setViewVisibility(R.id.cockpit_widget_dock_container, View.VISIBLE)
-                val trayBmp = CockpitHudBitmapRenderer.renderDockTrayBitmap(
-                    widthPx = (312f * density).toInt(),
-                    heightPx = (56f * density).toInt(),
-                    density = density,
-                )
-                views.setImageViewBitmap(R.id.cockpit_widget_dock_bg, trayBmp)
+                views.setViewVisibility(R.id.cockpit_widget_dock_apps_group, View.VISIBLE)
+                views.setViewVisibility(R.id.cockpit_widget_dock_empty_action, View.GONE)
 
                 val paged = pinnedPageCount > 1
                 views.setViewVisibility(R.id.cockpit_widget_btn_prev, if (paged) View.VISIBLE else View.GONE)
@@ -910,7 +1079,7 @@ class CockpitGlanceWidget {
                     }
                 }
 
-                val haloPx = ((if (variant.showAppLabels) 28f else 24f) * density).toInt()
+                val haloPx = ((if (variant.showAppLabels) 28f else 24f) * iconBitmapDensity).toInt()
                 for (slotIndex in APP_CONTAINER_IDS.indices) {
                     val app = pinnedApps.getOrNull(slotIndex)
                     if (app == null) {
@@ -921,7 +1090,8 @@ class CockpitGlanceWidget {
                             sizePx = haloPx,
                             appIcon = app.iconBitmap,
                             accentColor = GlassPalette.HudElectricCyan,
-                            density = density,
+                            density = iconBitmapDensity,
+                            fallbackLabel = app.label,
                         )
                         views.setImageViewBitmap(APP_ICON_IDS[slotIndex], haloBmp)
                         views.setTextViewText(APP_LABEL_IDS[slotIndex], app.label)

@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -961,6 +963,7 @@ fun CockpitMasterWidgetCard(
     onToggleTorch: () -> Unit = {},
     onToggleIsland: () -> Unit = {},
     modifier: Modifier = Modifier,
+    networkSpeedLabel: String = "Wi-Fi",
     batteryMetric: BatteryHudMetric = BatteryHudMetric(84, 0.84f, "84%"),
     ramMetric: RamHudMetric = CockpitHudBitmapRenderer.formatRamHudMetric(
         availBytes = (1.5 * 1024 * 1024 * 1024).toLong(),
@@ -1030,7 +1033,7 @@ fun CockpitMasterWidgetCard(
     val pagedApps = CockpitWidgetModel.pageSlice(pinnedApps, currentPinnedPage)
     val batteryGaugeBitmap = remember(batteryMetric, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
-            sizePx = (58f * density).toInt(),
+            sizePx = (Tokens.Cockpit.HudGaugeSize.value * density).toInt(),
             fraction = batteryMetric.fraction,
             valueText = batteryMetric.valueText,
             subLabel = batteryMetric.label,
@@ -1041,7 +1044,7 @@ fun CockpitMasterWidgetCard(
     }
     val ramGaugeBitmap = remember(ramMetric, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
-            sizePx = (58f * density).toInt(),
+            sizePx = (Tokens.Cockpit.HudGaugeSize.value * density).toInt(),
             fraction = ramMetric.fraction,
             valueText = ramMetric.usedPercentText,
             subLabel = ramMetric.label,
@@ -1052,7 +1055,7 @@ fun CockpitMasterWidgetCard(
     val dropTileBitmap = remember(telemetry.isDesktopDropRunning, dropAvailable, density) {
         CockpitHudBitmapRenderer.renderControlTileBitmap(
             widthPx = (104f * density).toInt(),
-            heightPx = (50f * density).toInt(),
+            heightPx = (Tokens.Cockpit.HudControlHeight.value * density).toInt(),
             active = telemetry.isDesktopDropRunning,
             accentColor = GlassPalette.DestructiveRed,
             density = density,
@@ -1062,7 +1065,7 @@ fun CockpitMasterWidgetCard(
     val torchTileBitmap = remember(torchOn, torchAvailable, density) {
         CockpitHudBitmapRenderer.renderControlTileBitmap(
             widthPx = (104f * density).toInt(),
-            heightPx = (50f * density).toInt(),
+            heightPx = (Tokens.Cockpit.HudControlHeight.value * density).toInt(),
             active = torchOn && torchAvailable,
             accentColor = GlassPalette.PrimaryCyan,
             density = density,
@@ -1072,7 +1075,7 @@ fun CockpitMasterWidgetCard(
     val islandTileBitmap = remember(islandOn, density) {
         CockpitHudBitmapRenderer.renderControlTileBitmap(
             widthPx = (104f * density).toInt(),
-            heightPx = (50f * density).toInt(),
+            heightPx = (Tokens.Cockpit.HudControlHeight.value * density).toInt(),
             active = islandOn,
             accentColor = GlassPalette.SecondaryViolet,
             density = density,
@@ -1082,7 +1085,7 @@ fun CockpitMasterWidgetCard(
     val dockTrayBitmap = remember(density) {
         CockpitHudBitmapRenderer.renderDockTrayBitmap(
             widthPx = (312f * density).toInt(),
-            heightPx = (44f * density).toInt(),
+            heightPx = (68f * density).toInt(),
             density = density,
         ).asImageBitmap()
     }
@@ -1109,19 +1112,66 @@ fun CockpitMasterWidgetCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Row),
+                    .padding(Tokens.Row),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Small),
             ) {
-                // Top Header Row: Clock + Date (Left) | Status Pill aligned directly with the Clock Row (Right)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        ClockHeroBlock(clockTimeLabel, clockDateLabel)
+                val telemetryGaugesContent: @Composable () -> Unit = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPillSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isInitialTelemetryLoading) {
+                            GaugeShimmerPlaceholder(reducedMotion = reducedMotion)
+                            GaugeShimmerPlaceholder(reducedMotion = reducedMotion)
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(Tokens.Cockpit.HudGaugeSize)
+                                        .then(
+                                            if (batteryMetric.isCharging) {
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        width = Tokens.Stroke,
+                                                        color = GlassPalette.HudEmerald.copy(alpha = 0.55f * chargingPulseAlpha),
+                                                        shape = CircleShape,
+                                                    )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .testTag("cockpit-widget-battery-gauge"),
+                                ) {
+                                    Image(
+                                        bitmap = batteryGaugeBitmap,
+                                        contentDescription = "Battery ${batteryMetric.valueText}",
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Spacer(Modifier.height(Tokens.Tiny))
+                                BatteryCurrentLabel(
+                                    reading = batteryMetric.current,
+                                    charge = batteryMetric.charge,
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Image(
+                                    bitmap = ramGaugeBitmap,
+                                    contentDescription = "RAM ${ramMetric.valueText}",
+                                    modifier = Modifier
+                                        .size(Tokens.Cockpit.HudGaugeSize)
+                                        .testTag("cockpit-widget-ram-gauge"),
+                                )
+                                Spacer(Modifier.height(Tokens.Tiny))
+                                RamTelemetryLabel(ram = ramMetric)
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(Tokens.Small))
+                }
+
+                // Row 1: Clock + Date + Status Pill under date (Left) | Battery & RAM rings centered (Right)
+                val statusBadgeContent: @Composable () -> Unit = {
                     Box(
                         modifier = Modifier
                             .wrapContentWidth()
@@ -1157,63 +1207,13 @@ fun CockpitMasterWidgetCard(
                     }
                 }
 
-                // Telemetry Split: Alarm Pill (Left) | Dual Neon Arc Gauges (Right)
-                val telemetryGaugesContent: @Composable () -> Unit = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPillSpacing),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        if (isInitialTelemetryLoading) {
-                            GaugeShimmerPlaceholder(reducedMotion = reducedMotion)
-                            GaugeShimmerPlaceholder(reducedMotion = reducedMotion)
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(Tokens.Cockpit.HudGaugeSize)
-                                        .then(
-                                            if (batteryMetric.isCharging) {
-                                                Modifier
-                                                    .clip(CircleShape)
-                                                    .border(
-                                                        width = Tokens.Stroke,
-                                                        color = GlassPalette.HudEmerald.copy(alpha = 0.55f * chargingPulseAlpha),
-                                                        shape = CircleShape,
-                                                    )
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .testTag("cockpit-widget-battery-gauge"),
-                                ) {
-                                    Image(
-                                        bitmap = batteryGaugeBitmap,
-                                        contentDescription = "Battery ${batteryMetric.valueText}",
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                BatteryCurrentLabel(
-                                    reading = batteryMetric.current,
-                                    charge = batteryMetric.charge,
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Image(
-                                    bitmap = ramGaugeBitmap,
-                                    contentDescription = "RAM ${ramMetric.valueText}",
-                                    modifier = Modifier
-                                        .size(Tokens.Cockpit.HudGaugeSize)
-                                        .testTag("cockpit-widget-ram-gauge"),
-                                )
-                                RamTelemetryLabel(ram = ramMetric)
-                            }
-                        }
-                    }
-                }
-
                 if (stackTopRow) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                        AlarmBadgeBlock(alarm = alarm, onTapAlarm = onTapAlarm)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    ) {
+                        ClockHeroBlock(clockTimeLabel, clockDateLabel)
+                        statusBadgeContent()
                         telemetryGaugesContent()
                     }
                 } else {
@@ -1222,11 +1222,45 @@ fun CockpitMasterWidgetCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(Modifier.weight(1f)) {
-                            AlarmBadgeBlock(alarm = alarm, onTapAlarm = onTapAlarm)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                        ) {
+                            ClockHeroBlock(clockTimeLabel, clockDateLabel)
+                            statusBadgeContent()
                         }
                         Spacer(Modifier.width(Tokens.Small))
                         telemetryGaugesContent()
+                    }
+                }
+
+                // Row 2: Compact content-width Alarm chip + Network chip side by side
+                val chipsRowContent: @Composable () -> Unit = {
+                    AlarmBadgeBlock(
+                        alarm = alarm,
+                        onTapAlarm = onTapAlarm,
+                        modifier = Modifier.wrapContentWidth(),
+                    )
+                    NetworkChipBlock(
+                        label = networkSpeedLabel,
+                        modifier = Modifier.wrapContentWidth(),
+                    )
+                }
+                if (stackTopRow) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    ) {
+                        chipsRowContent()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    ) {
+                        chipsRowContent()
                     }
                 }
 
@@ -1286,8 +1320,8 @@ fun CockpitMasterWidgetCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cockpit-widget-controls-row"),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPillSpacing),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPillSpacing),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Row),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Row),
                     ) {
                         controlsContent(Modifier.widthIn(min = Tokens.Cockpit.PillMinWidth / 2))
                     }
@@ -1296,7 +1330,7 @@ fun CockpitMasterWidgetCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cockpit-widget-controls-row"),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPillSpacing),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Row),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         controlsContent(Modifier.weight(1f))
@@ -1327,7 +1361,7 @@ fun CockpitMasterWidgetCard(
                                     .fillMaxWidth()
                                     .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
                                 horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                             ) {
                                 if (paged) {
                                     HudPagerArrow(
@@ -1351,7 +1385,7 @@ fun CockpitMasterWidgetCard(
                                     Row(
                                         modifier = Modifier.weight(1f),
                                         horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                        verticalAlignment = Alignment.Top,
                                     ) {
                                         pagedApps.forEach { app ->
                                             HudPinnedAppDockItem(
@@ -1443,15 +1477,15 @@ private fun HudControlTileButton(
             modifier = Modifier.matchParentSize(),
         )
         Column(
-            modifier = Modifier.padding(horizontal = Tokens.Tiny, vertical = Tokens.Tiny),
+            modifier = Modifier.padding(horizontal = Tokens.Tiny, vertical = Tokens.Snug),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny, Alignment.CenterVertically),
         ) {
             Icon(
                 painter = painter,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(Tokens.IconSmall),
+                modifier = Modifier.size(Tokens.Cockpit.HudControlIconSize),
             )
             Text(
                 text = label,
@@ -1506,15 +1540,16 @@ private fun ClockHeroBlock(timeLabel: String, dateLabel: String) {
 private fun AlarmBadgeBlock(
     alarm: NextAlarmUiModel,
     onTapAlarm: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minHeight = Tokens.TouchTarget)
             .clip(Tokens.ThumbShape)
             .background(GlassPalette.HudTileRecessed)
             .border(Tokens.Hairline, GlassPalette.HudTrackRing, Tokens.ThumbShape)
             .clickable(role = Role.Button, onClickLabel = "Open Google Clock alarms", onClick = onTapAlarm)
-            .padding(horizontal = Tokens.Small, vertical = Tokens.Snug)
+            .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny)
             .testTag("cockpit-widget-alarm-pill"),
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.Center,
@@ -1531,7 +1566,10 @@ private fun AlarmBadgeBlock(
             )
             Text(
                 text = if (alarm.hasAlarm) "Alarm ${alarm.formattedTime}" else "No alarm set",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = TABULAR_DIGITS,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
@@ -1539,11 +1577,42 @@ private fun AlarmBadgeBlock(
         if (alarm.hasAlarm) {
             Text(
                 text = alarm.countdownText,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = TABULAR_DIGITS,
+                ),
                 color = GlassPalette.HudElectricCyan,
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun NetworkChipBlock(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = Tokens.TouchTarget)
+            .clip(Tokens.ThumbShape)
+            .background(GlassPalette.HudTileRecessed)
+            .border(Tokens.Hairline, GlassPalette.HudTrackRing, Tokens.ThumbShape)
+            .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny)
+            .testTag("cockpit-widget-network-chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = TABULAR_DIGITS,
+            ),
+            color = GlassPalette.HudElectricCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1621,13 +1690,20 @@ private fun HudPagerArrow(glyph: String, label: String, tag: String, onClick: ()
             .clip(CircleShape)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .testTag(tag),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Text(
-            text = glyph,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = GlassPalette.HudElectricCyan,
-        )
+        Box(
+            modifier = Modifier
+                .padding(top = Tokens.Tiny)
+                .height(Tokens.Cockpit.HudDockIconHaloSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = glyph,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = GlassPalette.HudElectricCyan,
+            )
+        }
     }
 }
 
@@ -1635,7 +1711,7 @@ private fun HudPagerArrow(glyph: String, label: String, tag: String, onClick: ()
 private fun HudPagerDots(count: Int, current: Int) {
     Row(
         modifier = Modifier
-            .padding(bottom = Tokens.Tiny)
+            .padding(top = Tokens.Tiny, bottom = Tokens.Small)
             .testTag("cockpit-widget-pinned-dots"),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Cockpit.HudPagerDotGap),
         verticalAlignment = Alignment.CenterVertically,
