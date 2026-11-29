@@ -87,25 +87,16 @@ jobs:
       - run:
           name: Check entry points and current-head UI evidence
           command: |
-            if [ -n "${CIRCLE_PULL_REQUEST:-}" ]; then
-              python3 - \<< 'PY'
-            import json, os, re, subprocess, urllib.request
-            pr_url = os.environ["CIRCLE_PULL_REQUEST"]
-            m = re.search(r"/pull/(\d+)", pr_url)
-            if not m:
-                raise SystemExit(f"Could not parse PR number from {pr_url}")
-            pr_num = m.group(1)
-            api_url = f"https://api.github.com/repos/umairgemini1192-netizen/drivelift-android/pulls/{pr_num}"
-            req = urllib.request.Request(api_url, headers={"Accept": "application/vnd.github+json", "User-Agent": "circleci-ui-contract"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                pr = json.loads(resp.read().decode("utf-8"))
-            base_sha = pr["base"]["sha"]
-            head_sha = pr["head"]["sha"]
-            subprocess.run(["git", "fetch", "origin", base_sha, head_sha], check=False)
-            with open("/tmp/pr_event.json", "w", encoding="utf-8") as f:
-                json.dump({"pull_request": pr}, f)
-            PY
+            # Finds the pull request even when this branch was pushed before it was opened;
+            # a branch with no pull request yet fails here if it changes UI.
+            set +e
+            python3 .github/gate/circleci_pr_event.py /tmp/pr_event.json
+            status=$?
+            set -e
+            if [ "$status" -eq 0 ]; then
               GITHUB_EVENT_PATH=/tmp/pr_event.json python3 .github/gate/ui_contract.py
-            else
+            elif [ "$status" -eq 3 ]; then
               python3 .github/gate/ui_contract.py
+            else
+              exit "$status"
             fi
