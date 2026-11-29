@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -230,13 +231,15 @@ interface LocalFileExplorerSource {
 class FileSystemLocalExplorerSource(
     private val rootProvider: () -> File = { Environment.getExternalStorageDirectory() },
     private val permissionCheck: () -> Boolean = { Environment.isExternalStorageManager() },
+    /** Where directory scans run. Tests pass an unconfined dispatcher so a scan finishes in order, not on a racing thread. */
+    private val scanDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : LocalFileExplorerSource {
 
     override fun hasAllFilesAccess(): Boolean = runCatching { permissionCheck() }.getOrDefault(false)
 
     override fun rootPath(): String = normalizeExplorerPath(rootProvider().absolutePath)
 
-    override suspend fun listDirectory(path: String): List<LocalFsEntry> = withContext(Dispatchers.IO) {
+    override suspend fun listDirectory(path: String): List<LocalFsEntry> = withContext(scanDispatcher) {
         val root = rootProvider()
         val rootNorm = normalizeExplorerPath(root.absolutePath)
         val safePath = if (isPathWithinRoot(rootNorm, path)) normalizeExplorerPath(path) else rootNorm
@@ -253,7 +256,7 @@ class FileSystemLocalExplorerSource(
             files.sortedWith(compareBy(NaturalOrder) { it.name })
     }
 
-    override suspend fun listCategory(category: LocalFileCategory): List<LocalFsEntry> = withContext(Dispatchers.IO) {
+    override suspend fun listCategory(category: LocalFileCategory): List<LocalFsEntry> = withContext(scanDispatcher) {
         if (category == LocalFileCategory.ALL) return@withContext listDirectory(rootPath())
         val root = rootProvider()
         val rootNorm = normalizeExplorerPath(root.absolutePath)
