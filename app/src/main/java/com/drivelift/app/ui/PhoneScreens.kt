@@ -236,17 +236,10 @@ fun PhoneScreen(
             }
         }
         item(key = "heading") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Tiny),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Folders",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
+            // At large text the title and the two buttons no longer fit on one line ("Folders" broke
+            // into "Fold" and "ers"), so they stack, as every row with text beside a button does.
+            val stackHeading = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+            val saveLinkButton: @Composable () -> Unit = {
                 TextButton(
                     onClick = onOpenSaveLink,
                     modifier = Modifier
@@ -261,6 +254,8 @@ fun PhoneScreen(
                     Spacer(Modifier.width(Tokens.Tiny))
                     Text("Save link")
                 }
+            }
+            val whatsAppButton: @Composable () -> Unit = {
                 TextButton(
                     onClick = onOpenWhatsAppQuickSender,
                     modifier = Modifier
@@ -274,6 +269,34 @@ fun PhoneScreen(
                     )
                     Spacer(Modifier.width(Tokens.Tiny))
                     Text("WhatsApp")
+                }
+            }
+            if (stackHeading) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Tiny),
+                ) {
+                    Text("Folders", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        saveLinkButton()
+                        whatsAppButton()
+                    }
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Tiny),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Folders",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    saveLinkButton()
+                    whatsAppButton()
                 }
             }
         }
