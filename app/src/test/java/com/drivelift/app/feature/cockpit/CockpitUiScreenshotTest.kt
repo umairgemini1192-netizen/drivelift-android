@@ -104,6 +104,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
+import kotlin.math.ceil
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1514,14 +1515,18 @@ class CockpitUiScreenshotTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
         val layout = layouts.single()
-        assertFalse("$title is cut short with an ellipsis", layout.isLineEllipsized(0))
-        assertFalse(
-            "$title overflows its space: size ${layout.size}, text ${layout.multiParagraph.width} x " +
-                "${layout.multiParagraph.height}, constraints ${layout.layoutInput.constraints}, " +
-                "lines ${layout.lineCount}, overflow width ${layout.didOverflowWidth} " +
-                "height ${layout.didOverflowHeight}",
-            layout.hasVisualOverflow,
+        val detailText = "size ${layout.size}, natural width ${layout.multiParagraph.intrinsics.maxIntrinsicWidth}, " +
+            "constraints ${layout.layoutInput.constraints}, lines ${layout.lineCount}"
+        assertFalse("$title is cut short with an ellipsis: $detailText", layout.isLineEllipsized(0))
+        assertEquals("$title must sit on one line: $detailText", 1, layout.lineCount)
+        // hasVisualOverflow is not used: Compose reports width overflow whenever the laid-out text is
+        // narrower than its maximum width (CircleCI job 43: "Battery low" 134 px wide in a 136 px
+        // space). The text's natural width fitting its laid-out width is the real test.
+        assertTrue(
+            "$title is wider than the space it was given: $detailText",
+            ceil(layout.multiParagraph.intrinsics.maxIntrinsicWidth) <= layout.size.width,
         )
+        assertFalse("$title is cut off vertically: $detailText", layout.didOverflowHeight)
     }
 
     private fun assertAlertDetail(index: Int, detail: String) {
