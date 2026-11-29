@@ -54,6 +54,7 @@ import com.drivelift.app.drive.driveDownloadMimeType
 import com.drivelift.app.drive.drivePreviewTypeLabel
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -299,7 +300,12 @@ class PhoneExplorerAndDriveTilesTest {
     @Test
     fun phoneCommandCenterRoutesAllBentoTilesAndSettingsStaysClean() {
         val root = seedSyntheticStorageTree()
-        Graph.get(app).localExplorer = FileSystemLocalExplorerSource(rootProvider = { root }, permissionCheck = { true })
+        Graph.get(app).localExplorer = FileSystemLocalExplorerSource(
+            rootProvider = { root },
+            permissionCheck = { true },
+            // The scan runs in order on the calling thread, so the list is there when the test looks, not racing a worker thread.
+            scanDispatcher = Dispatchers.Unconfined,
+        )
 
         val vm = AppViewModel(app)
         compose.mainClock.autoAdvance = false
@@ -413,7 +419,12 @@ class PhoneExplorerAndDriveTilesTest {
     @Test
     fun localExplorerBrowseBreadcrumbsAndCategoriesAllVariants() {
         val root = seedSyntheticStorageTree()
-        Graph.get(app).localExplorer = FileSystemLocalExplorerSource(rootProvider = { root }, permissionCheck = { true })
+        Graph.get(app).localExplorer = FileSystemLocalExplorerSource(
+            rootProvider = { root },
+            permissionCheck = { true },
+            // The scan runs in order on the calling thread, so the list is there when the test looks, not racing a worker thread.
+            scanDispatcher = Dispatchers.Unconfined,
+        )
 
         for (variant in Variant.entries) {
             RuntimeEnvironment.setQualifiers(variant.qualifiers)
