@@ -169,8 +169,10 @@ class SaveLinkWorkerTest {
         // The server promises 10 000 bytes but sends 4 000 and closes: the file must be discarded.
         val short = ByteArray(4_000) { 1 }
         server.enqueue(
-            MockResponse().setHeader("Content-Type", "image/png").setHeader("Content-Length", "10000")
-                .setBody(body(short)).setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END),
+            // setBody sets Content-Length to the body size, so the promised length is set after it.
+            MockResponse().setHeader("Content-Type", "image/png")
+                .setBody(body(short)).setHeader("Content-Length", "10000")
+                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END),
         )
         val good = ByteArray(10_000) { 2 }
         server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(body(good)))
