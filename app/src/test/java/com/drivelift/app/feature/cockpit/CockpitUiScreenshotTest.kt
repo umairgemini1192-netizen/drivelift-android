@@ -1649,13 +1649,16 @@ class CockpitUiScreenshotTest {
                         .fetchSemanticsNodes().size,
                 )
                 // Over the call the satellite shows the call; afterwards it shows navigation; idle has none.
+                // At large text "Battery low" cannot fit beside a satellite, so the call bubble steps
+                // aside while the alert shows (owner decision on PR #85, option 1) and the title is in full.
                 val bubbles = compose.onAllNodesWithTag("cockpit-secondary-bubble")
-                assertEquals(2, bubbles.fetchSemanticsNodes().size)
                 val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
-                for (index in 0..1) {
-                    val pill = pills[index].getBoundsInRoot()
-                    val bubble = bubbles[index].assertIsDisplayed().getBoundsInRoot()
-                    assertTrue("satellite $index sits beside its pill", pill.right <= bubble.left)
+                val islandsWithSatellite = if (it == Variant.LARGE_FONT) listOf(1) else listOf(0, 1)
+                assertEquals(islandsWithSatellite.size, bubbles.fetchSemanticsNodes().size)
+                islandsWithSatellite.forEachIndexed { bubbleIndex, island ->
+                    val pill = pills[island].getBoundsInRoot()
+                    val bubble = bubbles[bubbleIndex].assertIsDisplayed().getBoundsInRoot()
+                    assertTrue("satellite of island $island sits beside its pill", pill.right <= bubble.left)
                 }
             },
         )

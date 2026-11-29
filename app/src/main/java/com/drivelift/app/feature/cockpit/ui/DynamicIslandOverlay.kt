@@ -856,7 +856,17 @@ fun CollapsedSplitIslandRow(
     }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val fontScale = LocalDensity.current.fontScale
-    val showSatellite = bubbleActivity != null && canShowSatelliteBubble(
+    // While an alert shows, the satellite bubble steps aside if the alert would otherwise be cut
+    // short beside it (large text); the activity returns to the bubble when the alert ends.
+    val alertFitsBesideSatellite = alert == null || collapsedAlertFitsIn(
+        alert = alert,
+        maxContentWidth = computeSafePillMaxWidthDp(
+            screenWidthDp = screenWidthDp,
+            widthDeltaDp = widthDeltaDp,
+            hasSatelliteBubble = true,
+        ).dp - Tokens.Row * 2,
+    )
+    val showSatellite = bubbleActivity != null && alertFitsBesideSatellite && canShowSatelliteBubble(
         screenWidthDp = screenWidthDp,
         widthDeltaDp = widthDeltaDp,
         cutoutWidthDp = cutoutWidthDp,

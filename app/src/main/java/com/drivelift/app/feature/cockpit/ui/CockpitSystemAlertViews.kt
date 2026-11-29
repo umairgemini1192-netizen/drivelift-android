@@ -221,6 +221,65 @@ internal fun collapsedAlertArrangement(
 }
 
 /**
+ * True when the alert shows in full in [maxWidthPx]: on one line, or stacked (title over detail,
+ * icon left out if needed) within the pill height. When false, the title would end in an ellipsis.
+ */
+internal fun collapsedAlertFits(
+    maxWidthPx: Int,
+    iconPx: Int,
+    iconGapPx: Int,
+    detailGapPx: Int,
+    titlePx: Int,
+    detailPx: Int,
+    stackedHeightPx: Int,
+    maxHeightPx: Int,
+): Boolean {
+    val detailPart = if (detailPx > 0) detailGapPx + detailPx else 0
+    if (iconPx + iconGapPx + titlePx + detailPart <= maxWidthPx) return true
+    return stackedHeightPx <= maxHeightPx && maxOf(titlePx, detailPx) <= maxWidthPx
+}
+
+/** Text sizes of an alert's title and detail in the current theme, density and font scale. */
+private data class AlertTextSizes(val titlePx: Int, val detailPx: Int, val stackedHeightPx: Int)
+
+@Composable
+private fun rememberAlertTextSizes(alert: CockpitSystemAlert): AlertTextSizes {
+    val presentation = alert.presentation()
+    val titleStyle = MaterialTheme.typography.labelMedium
+    val detailStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = rememberTextMeasurer()
+    val title = measurer.measure(presentation.title, titleStyle, maxLines = 1).size
+    val detail = if (presentation.detail.isEmpty()) {
+        null
+    } else {
+        measurer.measure(presentation.detail, detailStyle, maxLines = 1).size
+    }
+    return AlertTextSizes(title.width, detail?.width ?: 0, title.height + (detail?.height ?: 0))
+}
+
+/**
+ * Whether [alert] shows in full in a collapsed pill whose content is at most [maxContentWidth] wide.
+ * The island uses it to step the satellite bubble aside while an alert would otherwise be cut short
+ * (owner decision on PR #85, option 1); the bubble returns when the alert ends.
+ */
+@Composable
+internal fun collapsedAlertFitsIn(alert: CockpitSystemAlert, maxContentWidth: Dp): Boolean {
+    val sizes = rememberAlertTextSizes(alert)
+    return with(LocalDensity.current) {
+        collapsedAlertFits(
+            maxWidthPx = maxContentWidth.roundToPx(),
+            iconPx = Tokens.IconSmall.roundToPx(),
+            iconGapPx = Tokens.Snug.roundToPx(),
+            detailGapPx = Tokens.Small.roundToPx(),
+            titlePx = sizes.titlePx,
+            detailPx = sizes.detailPx,
+            stackedHeightPx = sizes.stackedHeightPx,
+            maxHeightPx = Tokens.Cockpit.PillHeight.roundToPx(),
+        )
+    }
+}
+
+/**
  * Body of the collapsed pill while a transient alert shows: icon and title on the left, one detail
  * (a percentage or a state) on the right. When that does not fit, for example beside a call in the
  * satellite bubble, the detail moves under the title so neither is cut short. If a title is longer

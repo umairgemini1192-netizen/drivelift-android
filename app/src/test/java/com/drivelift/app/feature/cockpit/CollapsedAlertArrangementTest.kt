@@ -2,7 +2,10 @@ package com.drivelift.app.feature.cockpit
 
 import com.drivelift.app.feature.cockpit.ui.CollapsedAlertArrangement
 import com.drivelift.app.feature.cockpit.ui.collapsedAlertArrangement
+import com.drivelift.app.feature.cockpit.ui.collapsedAlertFits
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The collapsed alert keeps one line when it fits and stacks the detail under the title when not. */
@@ -55,5 +58,30 @@ class CollapsedAlertArrangementTest {
     fun noDetailNeedsNoDetailGap() {
         // 18 + 6 + 68 = 92, no detail, so no gap is reserved for it.
         assertEquals(CollapsedAlertArrangement.ONE_LINE, pick(max = 92, title = 68, detail = 0))
+    }
+
+    private fun fits(max: Int, title: Int, detail: Int, stackedHeight: Int, maxHeight: Int = 72) = collapsedAlertFits(
+        maxWidthPx = max,
+        iconPx = 36,
+        iconGapPx = 12,
+        detailGapPx = 16,
+        titlePx = title,
+        detailPx = detail,
+        stackedHeightPx = stackedHeight,
+        maxHeightPx = maxHeight,
+    )
+
+    @Test
+    fun fitsWhenOneLineOrStackedFits() {
+        // Standard text beside a satellite (CircleCI job 43): "Battery low" 134 px, 15% about 44 px.
+        assertTrue(fits(max = 184, title = 134, detail = 44, stackedHeight = 64))
+        // Full width at large text: one line fits.
+        assertTrue(fits(max = 408, title = 201, detail = 66, stackedHeight = 96))
+    }
+
+    @Test
+    fun doesNotFitAtLargeTextBesideASatellite() {
+        // Large text beside a satellite (CircleCI job 44): too wide for one line, too tall to stack.
+        assertFalse(fits(max = 184, title = 201, detail = 66, stackedHeight = 96))
     }
 }
