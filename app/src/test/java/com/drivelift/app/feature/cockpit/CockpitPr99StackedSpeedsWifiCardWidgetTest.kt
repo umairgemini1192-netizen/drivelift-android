@@ -651,7 +651,7 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             val widthPx = (spec.widthDp * density).toInt()
             val heightPx = (spec.heightDp * density).toInt()
             val container = FrameLayout(app)
-            val remoteViews = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant, widgetPreviewNowMs())
+            val remoteViews = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant, nowMs = widgetPreviewNowMs())
             val inflated = remoteViews.apply(app, container)
             // TextClock only formats automatically once attached to a real window; seed fixed
             // display time on the detached Robolectric view so layout bounds and screenshots reflect real text.
@@ -839,7 +839,7 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
 
         // Verify the lightweight Tall partial RemoteViews patches network speed & today's data.
         val container = FrameLayout(app)
-        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, WidgetSizeVariant.TALL, widgetPreviewNowMs())
+        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, WidgetSizeVariant.TALL, nowMs = widgetPreviewNowMs())
             .apply(app, container)
         val partial = CockpitGlanceWidget.buildTallNetworkPartialRemoteViewsForTest(
             context = app,
