@@ -1515,7 +1515,13 @@ class CockpitUiScreenshotTest {
         node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
         val layout = layouts.single()
         assertFalse("$title is cut short with an ellipsis", layout.isLineEllipsized(0))
-        assertFalse("$title overflows its space", layout.hasVisualOverflow)
+        assertFalse(
+            "$title overflows its space: size ${layout.size}, text ${layout.multiParagraph.width} x " +
+                "${layout.multiParagraph.height}, constraints ${layout.layoutInput.constraints}, " +
+                "lines ${layout.lineCount}, overflow width ${layout.didOverflowWidth} " +
+                "height ${layout.didOverflowHeight}",
+            layout.hasVisualOverflow,
+        )
     }
 
     private fun assertAlertDetail(index: Int, detail: String) {

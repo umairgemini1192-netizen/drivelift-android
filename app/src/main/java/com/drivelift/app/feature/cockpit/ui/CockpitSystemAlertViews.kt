@@ -198,6 +198,8 @@ internal enum class CollapsedAlertArrangement { ONE_LINE, STACKED, STACKED_NO_IC
  * Picks the arrangement for a collapsed alert. One line (icon, title, detail) when it fits; when a
  * satellite bubble narrows the pill, the detail moves under the title, like the stacked speeds in the
  * idle pill; the icon is left out only when the stacked title still would not fit beside it.
+ * Stacking needs both lines to fit the pill height; when they do not (very large text), the one-line
+ * layout stays and the title ends in an ellipsis as before.
  */
 internal fun collapsedAlertArrangement(
     maxWidthPx: Int,
@@ -206,10 +208,13 @@ internal fun collapsedAlertArrangement(
     detailGapPx: Int,
     titlePx: Int,
     detailPx: Int,
+    stackedHeightPx: Int = 0,
+    maxHeightPx: Int = Int.MAX_VALUE,
 ): CollapsedAlertArrangement {
     val detailPart = if (detailPx > 0) detailGapPx + detailPx else 0
     return when {
         iconPx + iconGapPx + titlePx + detailPart <= maxWidthPx -> CollapsedAlertArrangement.ONE_LINE
+        stackedHeightPx > maxHeightPx -> CollapsedAlertArrangement.ONE_LINE
         iconPx + iconGapPx + maxOf(titlePx, detailPx) <= maxWidthPx -> CollapsedAlertArrangement.STACKED
         else -> CollapsedAlertArrangement.STACKED_NO_ICON
     }
@@ -236,27 +241,28 @@ internal fun RowScope.CollapsedSystemAlertContent(
         CollapsedAlertArrangement.ONE_LINE
     } else {
         with(density) {
+            val titleSize = measurer.measure(presentation.title, titleStyle, maxLines = 1).size
+            val detailSize = if (presentation.detail.isEmpty()) {
+                null
+            } else {
+                measurer.measure(presentation.detail, detailStyle, maxLines = 1).size
+            }
             collapsedAlertArrangement(
                 maxWidthPx = maxContentWidth.roundToPx(),
                 iconPx = Tokens.IconSmall.roundToPx(),
                 iconGapPx = Tokens.Snug.roundToPx(),
                 detailGapPx = Tokens.Small.roundToPx(),
-                titlePx = measurer.measure(presentation.title, titleStyle, maxLines = 1).size.width,
-                detailPx = if (presentation.detail.isEmpty()) {
-                    0
-                } else {
-                    measurer.measure(presentation.detail, detailStyle, maxLines = 1).size.width
-                },
+                titlePx = titleSize.width,
+                detailPx = detailSize?.width ?: 0,
+                stackedHeightPx = titleSize.height + (detailSize?.height ?: 0),
+                maxHeightPx = Tokens.Cockpit.PillHeight.roundToPx(),
             )
         }
     }
-    // Stacked lines use their font size as line height, so two lines stay inside the pill height
-    // at large text sizes too.
-    val stacked = arrangement != CollapsedAlertArrangement.ONE_LINE
     val title: @Composable (Modifier) -> Unit = { modifier ->
         Text(
             text = presentation.title,
-            style = if (stacked) titleStyle.copy(lineHeight = titleStyle.fontSize) else titleStyle,
+            style = titleStyle,
             color = CockpitLivePalette.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -266,7 +272,7 @@ internal fun RowScope.CollapsedSystemAlertContent(
     val detail: @Composable () -> Unit = {
         Text(
             text = presentation.detail,
-            style = if (stacked) detailStyle.copy(lineHeight = detailStyle.fontSize) else detailStyle,
+            style = detailStyle,
             color = accent,
             maxLines = 1,
             modifier = Modifier.testTag("cockpit-system-alert-detail"),

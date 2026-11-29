@@ -37,6 +37,21 @@ class CollapsedAlertArrangementTest {
     }
 
     @Test
+    fun keepsOneLineWhenTwoLinesWouldNotFitThePillHeight() {
+        val pick = collapsedAlertArrangement(
+            maxWidthPx = 92,
+            iconPx = 18,
+            iconGapPx = 6,
+            detailGapPx = 8,
+            titlePx = 60,
+            detailPx = 22,
+            stackedHeightPx = 80,
+            maxHeightPx = 72,
+        )
+        assertEquals(CollapsedAlertArrangement.ONE_LINE, pick)
+    }
+
+    @Test
     fun noDetailNeedsNoDetailGap() {
         // 18 + 6 + 68 = 92, no detail, so no gap is reserved for it.
         assertEquals(CollapsedAlertArrangement.ONE_LINE, pick(max = 92, title = 68, detail = 0))
