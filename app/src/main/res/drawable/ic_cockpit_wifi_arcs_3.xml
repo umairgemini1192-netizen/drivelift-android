@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wi-Fi signal, 3 of 3 arcs lit. Tinted by quality at runtime; white is replaced by the tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillAlpha="1"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,17.4 a1.6,1.6 0 1,0 0.01,0 z" />
+    <path
+        android:pathData="M8.5,15.5 A5,5 0 0,1 15.5,15.5"
+        android:strokeAlpha="1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:pathData="M5,12 A9.9,9.9 0 0,1 19,12"
+        android:strokeAlpha="1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:pathData="M1.5,8.5 A14.8,14.8 0 0,1 22.5,8.5"
+        android:strokeAlpha="1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+</vector>

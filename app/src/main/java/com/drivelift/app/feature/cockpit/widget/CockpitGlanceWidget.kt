@@ -31,6 +31,7 @@ import com.drivelift.app.R
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
+import com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmFormatter
@@ -53,6 +54,8 @@ enum class WidgetSizeVariant(
     val showAppLabels: Boolean,
     val showExtendedTelemetry: Boolean,
     val showTallNetworkRow: Boolean,
+    /** Signal chip shows network type and dBm beside its icons (otherwise icons only). */
+    val showSignalNumbers: Boolean = false,
 ) {
     COMPACT(
         layoutResId = R.layout.cockpit_widget_compact,
@@ -77,6 +80,7 @@ enum class WidgetSizeVariant(
         showAppLabels = true,
         showExtendedTelemetry = true,
         showTallNetworkRow = true,
+        showSignalNumbers = true,
     ),
     EXPANDED(
         layoutResId = R.layout.cockpit_widget_expanded,
@@ -85,6 +89,7 @@ enum class WidgetSizeVariant(
         showAppLabels = true,
         showExtendedTelemetry = true,
         showTallNetworkRow = true,
+        showSignalNumbers = true,
     ),
 }
 
@@ -575,6 +580,7 @@ class CockpitGlanceWidget {
             val network = cockpit.telemetryMonitor.network.value
             val wifiSsid = readCurrentWifiSsid(context)
             val todayDataLabel = readCachedTodayMobileDataLabel(context, forceRefresh = true)
+            val signal = CockpitSignalReader.read(context)
 
             val allPinned = resolveDockApps(context)
             val pageCount = CockpitWidgetModel.pageCount(allPinned.size)
@@ -604,6 +610,7 @@ class CockpitGlanceWidget {
                     compact = variant == WidgetSizeVariant.COMPACT,
                 ),
                 todayDataLabel = todayDataLabel,
+                signal = signal,
             )
 
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -632,6 +639,8 @@ class CockpitGlanceWidget {
         internal fun buildPreviewRemoteViewsForVariant(
             context: Context,
             variant: WidgetSizeVariant,
+            signal: WidgetSignalState = CockpitSignalModel.previewSignal,
+            fontScale: Float = context.resources.configuration.fontScale,
             /** The preview alarm is 6 h 40 min after this. Tests pin it so the alarm label does not depend on the hour the test runs. */
             nowMs: Long = System.currentTimeMillis(),
         ): RemoteViews {
@@ -689,6 +698,8 @@ class CockpitGlanceWidget {
                     compact = variant == WidgetSizeVariant.COMPACT,
                 ),
                 todayDataLabel = "Today 420 MB",
+                signal = signal,
+                fontScale = fontScale,
             )
         }
 
@@ -707,9 +718,11 @@ class CockpitGlanceWidget {
                 todayDataLabel
             }
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
+            val signal = CockpitSignalReader.read(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
+                applySignalToRemoteViews(views, context, signal, variant)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 return views
             }
@@ -821,6 +834,65 @@ class CockpitGlanceWidget {
             views.setViewVisibility(R.id.cockpit_widget_today_data, View.GONE)
         }
 
+        /**
+         * Signal dual chip: mobile bars and Wi-Fi arcs coloured by quality with the battery ring's
+         * palette (good emerald, fair amber, weak rose; muted when there is no reading). Larger
+         * sizes add the network type and dBm. A half that cannot be read is hidden; with neither,
+         * the whole chip is hidden.
+         */
+        internal fun applySignalToRemoteViews(
+            views: RemoteViews,
+            context: Context,
+            signal: WidgetSignalState?,
+            variant: WidgetSizeVariant,
+            fontScale: Float = context.resources.configuration.fontScale,
+        ) {
+            if (signal == null || !CockpitSignalModel.chipShown(variant, fontScale)) {
+                views.setViewVisibility(R.id.cockpit_widget_signal_chip, View.GONE)
+                return
+            }
+            val showMobile = CockpitSignalModel.showMobile(signal.mobile)
+            val showWifi = CockpitSignalModel.showWifi(signal.wifi)
+            views.setViewVisibility(
+                R.id.cockpit_widget_signal_chip,
+                if (showMobile || showWifi) View.VISIBLE else View.GONE,
+            )
+            val textVisibility = if (CockpitSignalModel.numbersShown(variant, fontScale)) View.VISIBLE else View.GONE
+
+            views.setViewVisibility(R.id.cockpit_widget_signal_mobile_group, if (showMobile) View.VISIBLE else View.GONE)
+            if (showMobile) {
+                val color = signalQualityColor(context, CockpitSignalModel.mobileQuality(signal.mobile))
+                views.setInt(R.id.cockpit_widget_signal_mobile_icon, "setImageLevel", CockpitSignalModel.mobileBars(signal.mobile))
+                views.setInt(R.id.cockpit_widget_signal_mobile_icon, "setColorFilter", color)
+                views.setTextViewText(R.id.cockpit_widget_signal_mobile_text, CockpitSignalModel.mobileText(signal.mobile))
+                views.setViewVisibility(R.id.cockpit_widget_signal_mobile_text, textVisibility)
+                views.setContentDescription(
+                    R.id.cockpit_widget_signal_mobile_group,
+                    CockpitSignalModel.mobileDescription(signal.mobile),
+                )
+            }
+
+            views.setViewVisibility(R.id.cockpit_widget_signal_wifi_group, if (showWifi) View.VISIBLE else View.GONE)
+            if (showWifi) {
+                val color = signalQualityColor(context, CockpitSignalModel.wifiQuality(signal.wifi))
+                views.setInt(R.id.cockpit_widget_signal_wifi_icon, "setImageLevel", CockpitSignalModel.wifiArcs(signal.wifi))
+                views.setInt(R.id.cockpit_widget_signal_wifi_icon, "setColorFilter", color)
+                views.setTextViewText(R.id.cockpit_widget_signal_wifi_text, CockpitSignalModel.wifiText(signal.wifi))
+                views.setViewVisibility(R.id.cockpit_widget_signal_wifi_text, textVisibility)
+                views.setContentDescription(
+                    R.id.cockpit_widget_signal_wifi_group,
+                    CockpitSignalModel.wifiDescription(signal.wifi),
+                )
+            }
+        }
+
+        internal fun signalQualityColor(context: Context, quality: SignalQuality): Int = when (quality) {
+            SignalQuality.GOOD -> GlassPalette.HudEmerald.toArgb()
+            SignalQuality.FAIR -> GlassPalette.HudAmber.toArgb()
+            SignalQuality.WEAK -> GlassPalette.HudRoseLow.toArgb()
+            SignalQuality.NONE -> ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
+        }
+
         private fun applyBatteryCurrentToRemoteViews(
             views: RemoteViews,
             context: Context,
@@ -906,8 +978,11 @@ class CockpitGlanceWidget {
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
             networkSpeedLabel: String = "Wi-Fi",
             todayDataLabel: String = "",
+            signal: WidgetSignalState? = null,
+            fontScale: Float = context.resources.configuration.fontScale,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, variant.layoutResId)
+            applySignalToRemoteViews(views, context, signal, variant, fontScale)
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val iconBitmapDensity = density.coerceIn(1.5f, 2f)
 
