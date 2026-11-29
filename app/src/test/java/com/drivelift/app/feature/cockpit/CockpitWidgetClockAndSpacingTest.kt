@@ -53,7 +53,7 @@ class CockpitWidgetClockAndSpacingTest {
         val widthPx = (widthDp * density).roundToInt()
         val heightPx = (heightDp * density).roundToInt()
         val container = FrameLayout(app)
-        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant).apply(app, container)
+        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, variant, nowMs = widgetPreviewNowMs()).apply(app, container)
         inflated.findViewById<TextView>(R.id.cockpit_widget_time)?.text = "12:14"
         inflated.findViewById<TextView>(R.id.cockpit_widget_ampm)?.text = "AM"
         inflated.findViewById<TextView>(R.id.cockpit_widget_date)?.text = "Thu · Nov 26"
