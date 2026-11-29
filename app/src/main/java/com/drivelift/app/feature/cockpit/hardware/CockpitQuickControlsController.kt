@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -578,7 +579,7 @@ class CockpitQuickControlsController(
             !hasFineLocation -> "Tap to allow location for name"
             else -> "Tap to turn on location for name"
         }
-        _state.value = _state.value.copy(
+        _state.update { it.copy(
             wifi = WifiTileState(
                 isEnabled = connected,
                 isConnected = connected,
@@ -588,7 +589,7 @@ class CockpitQuickControlsController(
                 needsLocationHint = needsHint,
                 locationHint = hintText,
             ),
-        )
+        ) }
     }
 
     private fun refreshMonthlyMobileData() {
@@ -597,7 +598,7 @@ class CockpitQuickControlsController(
         }.getOrDefault(true)
         val granted = hasUsageStatsPermission(appContext)
         if (!granted) {
-            _state.value = _state.value.copy(
+            _state.update { it.copy(
                 mobileData = MobileDataTileState(
                     isEnabled = mobileEnabled,
                     hasUsageAccess = false,
@@ -605,18 +606,18 @@ class CockpitQuickControlsController(
                     monthlyBytes = 0L,
                     label = "Grant access",
                 ),
-            )
+            ) }
             return
         }
         if (!hasLoadedUsageOnce) {
-            _state.value = _state.value.copy(
-                mobileData = _state.value.mobileData.copy(
+            _state.update { it.copy(
+                mobileData = it.mobileData.copy(
                     isEnabled = mobileEnabled,
                     hasUsageAccess = true,
                     isLoadingInitial = true,
                     label = formatMonthlyDataUsage(cachedUsageBytes),
                 ),
-            )
+            ) }
         }
         scope.launch(Dispatchers.IO) {
             val nowMs = clock()
@@ -624,7 +625,7 @@ class CockpitQuickControlsController(
             val totalBytes = queryMonthlyCellularBytes(monthStartMs, nowMs)
             hasLoadedUsageOnce = true
             cachedUsageBytes = totalBytes
-            _state.value = _state.value.copy(
+            _state.update { it.copy(
                 mobileData = MobileDataTileState(
                     isEnabled = mobileEnabled,
                     hasUsageAccess = true,
@@ -632,7 +633,7 @@ class CockpitQuickControlsController(
                     monthlyBytes = totalBytes,
                     label = formatMonthlyDataUsage(totalBytes),
                 ),
-            )
+            ) }
         }
     }
 
@@ -710,14 +711,14 @@ class CockpitQuickControlsController(
         val adapter = bluetoothManager?.adapter
         val enabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
         if (!hasPermission || !enabled) {
-            _state.value = _state.value.copy(
+            _state.update { it.copy(
                 bluetooth = BluetoothTileState(
                     isEnabled = enabled,
                     hasPermission = hasPermission,
                     connectedCount = 0,
                     label = formatBluetoothStatus(enabled = enabled, hasPermission = hasPermission, connectedCount = 0),
                 ),
-            )
+            ) }
             return
         }
 
@@ -730,14 +731,14 @@ class CockpitQuickControlsController(
         addresses.addAll(aclConnectedAddresses)
         val count = addresses.size
 
-        _state.value = _state.value.copy(
+        _state.update { it.copy(
             bluetooth = BluetoothTileState(
                 isEnabled = true,
                 hasPermission = true,
                 connectedCount = count,
                 label = formatBluetoothStatus(enabled = true, hasPermission = true, connectedCount = count),
             ),
-        )
+        ) }
     }
 
     private fun readRingerMode(): CockpitRingerMode {
@@ -749,21 +750,21 @@ class CockpitQuickControlsController(
     private fun refreshRingerState() {
         val mode = readRingerMode()
         val hasDnd = hasDndPolicyAccess(appContext)
-        _state.value = _state.value.copy(
+        _state.update { it.copy(
             ringer = RingerTileState(
                 mode = mode,
                 hasDndAccess = hasDnd,
                 label = ringerLabel(mode),
             ),
-        )
+        ) }
     }
 
     private fun postStatusConfirmation(message: String) {
         statusClearJob?.cancel()
-        _state.value = _state.value.copy(statusConfirmation = message)
+        _state.update { it.copy(statusConfirmation = message) }
         statusClearJob = scope.launch {
             delay(STATUS_CONFIRMATION_MS)
-            _state.value = _state.value.copy(statusConfirmation = null)
+            _state.update { it.copy(statusConfirmation = null) }
         }
     }
 
