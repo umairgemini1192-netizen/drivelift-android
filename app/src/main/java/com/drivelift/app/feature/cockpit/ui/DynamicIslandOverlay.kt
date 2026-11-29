@@ -971,7 +971,11 @@ fun CollapsedSplitIslandRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         if (alert != null) {
-                            CollapsedSystemAlertContent(alert = alert, accent = primaryAccent)
+                            CollapsedSystemAlertContent(
+                                alert = alert,
+                                accent = primaryAccent,
+                                maxContentWidth = maxContentWidth,
+                            )
                         } else {
                             CollapsedPillBody(
                                 primary = primary,

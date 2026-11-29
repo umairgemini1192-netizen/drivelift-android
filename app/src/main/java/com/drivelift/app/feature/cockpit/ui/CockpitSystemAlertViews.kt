@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.cockpit.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -27,11 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.isUnspecified
 import com.drivelift.app.feature.cockpit.alerts.CockpitAlertAccent
 import com.drivelift.app.feature.cockpit.alerts.CockpitBiometricStage
 import com.drivelift.app.feature.cockpit.alerts.CockpitRingerMode
@@ -186,13 +191,87 @@ internal fun systemAlertAccentPair(accent: CockpitAlertAccent): Pair<Color, Colo
     }
 }
 
+/** How the collapsed alert body is arranged, chosen so the title is shown in full whenever it can be. */
+internal enum class CollapsedAlertArrangement { ONE_LINE, STACKED, STACKED_NO_ICON }
+
+/**
+ * Picks the arrangement for a collapsed alert. One line (icon, title, detail) when it fits; when a
+ * satellite bubble narrows the pill, the detail moves under the title, like the stacked speeds in the
+ * idle pill; the icon is left out only when the stacked title still would not fit beside it.
+ */
+internal fun collapsedAlertArrangement(
+    maxWidthPx: Int,
+    iconPx: Int,
+    iconGapPx: Int,
+    detailGapPx: Int,
+    titlePx: Int,
+    detailPx: Int,
+): CollapsedAlertArrangement {
+    val detailPart = if (detailPx > 0) detailGapPx + detailPx else 0
+    return when {
+        iconPx + iconGapPx + titlePx + detailPart <= maxWidthPx -> CollapsedAlertArrangement.ONE_LINE
+        iconPx + iconGapPx + maxOf(titlePx, detailPx) <= maxWidthPx -> CollapsedAlertArrangement.STACKED
+        else -> CollapsedAlertArrangement.STACKED_NO_ICON
+    }
+}
+
 /**
  * Body of the collapsed pill while a transient alert shows: icon and title on the left, one detail
- * (a percentage or a state) on the right. The title shrinks first, so the detail is never cut off.
+ * (a percentage or a state) on the right. When that does not fit, for example beside a call in the
+ * satellite bubble, the detail moves under the title so neither is cut short. If a title is longer
+ * than the whole pill, it still ends in an ellipsis and the detail is kept.
  */
 @Composable
-internal fun RowScope.CollapsedSystemAlertContent(alert: CockpitSystemAlert, accent: Color) {
+internal fun RowScope.CollapsedSystemAlertContent(
+    alert: CockpitSystemAlert,
+    accent: Color,
+    maxContentWidth: Dp = Dp.Unspecified,
+) {
     val presentation = alert.presentation()
+    val titleStyle = MaterialTheme.typography.labelMedium
+    val detailStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val arrangement = if (maxContentWidth.isUnspecified) {
+        CollapsedAlertArrangement.ONE_LINE
+    } else {
+        with(density) {
+            collapsedAlertArrangement(
+                maxWidthPx = maxContentWidth.roundToPx(),
+                iconPx = Tokens.IconSmall.roundToPx(),
+                iconGapPx = Tokens.Snug.roundToPx(),
+                detailGapPx = Tokens.Small.roundToPx(),
+                titlePx = measurer.measure(presentation.title, titleStyle, maxLines = 1).size.width,
+                detailPx = if (presentation.detail.isEmpty()) {
+                    0
+                } else {
+                    measurer.measure(presentation.detail, detailStyle, maxLines = 1).size.width
+                },
+            )
+        }
+    }
+    // Stacked lines use their font size as line height, so two lines stay inside the pill height
+    // at large text sizes too.
+    val stacked = arrangement != CollapsedAlertArrangement.ONE_LINE
+    val title: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            text = presentation.title,
+            style = if (stacked) titleStyle.copy(lineHeight = titleStyle.fontSize) else titleStyle,
+            color = CockpitLivePalette.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier.testTag("cockpit-system-alert-title"),
+        )
+    }
+    val detail: @Composable () -> Unit = {
+        Text(
+            text = presentation.detail,
+            style = if (stacked) detailStyle.copy(lineHeight = detailStyle.fontSize) else detailStyle,
+            color = accent,
+            maxLines = 1,
+            modifier = Modifier.testTag("cockpit-system-alert-detail"),
+        )
+    }
     Row(
         modifier = Modifier
             .weight(1f, fill = false)
@@ -201,31 +280,25 @@ internal fun RowScope.CollapsedSystemAlertContent(alert: CockpitSystemAlert, acc
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
     ) {
-        Icon(
-            imageVector = presentation.icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(Tokens.IconSmall),
-        )
-        Text(
-            text = presentation.title,
-            style = MaterialTheme.typography.labelMedium,
-            color = CockpitLivePalette.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .testTag("cockpit-system-alert-title"),
-        )
+        if (arrangement != CollapsedAlertArrangement.STACKED_NO_ICON) {
+            Icon(
+                imageVector = presentation.icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(Tokens.IconSmall),
+            )
+        }
+        if (arrangement == CollapsedAlertArrangement.ONE_LINE) {
+            title(Modifier.weight(1f, fill = false))
+        } else {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                title(Modifier)
+                if (presentation.detail.isNotEmpty()) detail()
+            }
+        }
     }
-    if (presentation.detail.isNotEmpty()) {
+    if (arrangement == CollapsedAlertArrangement.ONE_LINE && presentation.detail.isNotEmpty()) {
         Spacer(Modifier.width(Tokens.Small))
-        Text(
-            text = presentation.detail,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = accent,
-            maxLines = 1,
-            modifier = Modifier.testTag("cockpit-system-alert-detail"),
-        )
+        detail()
     }
 }

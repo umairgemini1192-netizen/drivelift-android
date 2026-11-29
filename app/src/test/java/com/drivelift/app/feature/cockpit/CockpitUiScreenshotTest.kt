@@ -100,6 +100,9 @@ import com.drivelift.app.ui.appVersionLabel
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -829,11 +832,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.41 (build 40)",
+            "DriveLift 1.0.0-preview.50 (build 41)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.41 (build 40 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.50 (build 41 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -1505,6 +1508,16 @@ class CockpitUiScreenshotTest {
             .assertIsDisplayed()
     }
 
+    /** The alert title is shown in full: no ellipsis and no overflow. */
+    private fun assertAlertTitleInFull(node: SemanticsNodeInteraction, title: String) {
+        node.assert(hasText(title)).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        assertFalse("$title is cut short with an ellipsis", layout.isLineEllipsized(0))
+        assertFalse("$title overflows its space", layout.hasVisualOverflow)
+    }
+
     private fun assertAlertDetail(index: Int, detail: String) {
         compose.onAllNodesWithTag("cockpit-system-alert-detail", useUnmergedTree = true)[index]
             .assert(hasText(detail))
@@ -1612,6 +1625,12 @@ class CockpitUiScreenshotTest {
             verify = {
                 assertAlertTitle(0, "Battery low")
                 assertAlertTitle(1, "Fast charging")
+                // Beside the call bubble the pill is narrow; both titles still show in full.
+                val titles = compose.onAllNodesWithTag("cockpit-system-alert-title", useUnmergedTree = true)
+                assertAlertTitleInFull(titles[0], "Battery low")
+                assertAlertTitleInFull(titles[1], "Fast charging")
+                assertAlertDetail(0, "15%")
+                assertAlertDetail(1, "82%")
                 // The call timer shows only in the second island: the alert took the first one's pill.
                 assertEquals(
                     1,
@@ -1796,6 +1815,10 @@ class CockpitUiScreenshotTest {
             pump(18)
             compose.onNodeWithTag("cockpit-system-alert-title", useUnmergedTree = true).assert(hasText("Fast charging"))
             compose.onNodeWithTag("cockpit-system-alert-detail", useUnmergedTree = true).assert(hasText("82%"))
+            assertAlertTitleInFull(
+                compose.onNodeWithTag("cockpit-system-alert-title", useUnmergedTree = true),
+                "Fast charging",
+            )
             if (record) {
                 java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
                 compose.onRoot().captureRoboImage(
