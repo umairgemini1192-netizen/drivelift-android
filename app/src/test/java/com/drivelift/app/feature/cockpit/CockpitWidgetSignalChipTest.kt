@@ -101,7 +101,7 @@ class CockpitWidgetSignalChipTest {
         val density = app.resources.displayMetrics.density.coerceAtLeast(2f)
         val widthPx = (size.w * density).roundToInt()
         val heightPx = (size.h * density).roundToInt()
-        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, size.variant, signal, fontScale)
+        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, size.variant, signal, fontScale, widgetPreviewNowMs())
             .apply(app, FrameLayout(app))
         inflated.findViewById<TextView>(R.id.cockpit_widget_time)?.text = "11:15"
         inflated.findViewById<TextView>(R.id.cockpit_widget_ampm)?.text = "PM"
