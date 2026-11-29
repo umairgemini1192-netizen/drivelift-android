@@ -260,4 +260,26 @@ class CockpitWidgetSignalChipTest {
             assertEquals("${size.name} weak arcs", 1, root.findViewById<ImageView>(R.id.cockpit_widget_signal_wifi_icon).drawable.level)
         }
     }
+
+    @Test
+    fun largeSystemTextKeepsTheChipInsideTheWidgetOnEverySize() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        for (size in sizes) {
+            val (root, _) = render(size, good)
+            val label = "${size.name} at font scale 1.5"
+            val chip = root.findViewById<View>(R.id.cockpit_widget_signal_chip)
+            val gauges = root.findViewById<View>(R.id.cockpit_widget_telemetry_gauges)
+            val dock = root.findViewById<View>(R.id.cockpit_widget_dock_container)
+            assertEquals("$label chip visible", View.VISIBLE, chip.visibility)
+            assertTrue("$label chip has size", chip.width > 0 && chip.height > 0)
+            assertTrue("$label chip clips right", leftIn(chip, root) + chip.width <= root.width)
+            assertTrue("$label chip clips bottom", topIn(chip, root) + chip.height <= root.height)
+            assertTrue(
+                "$label chip runs into the rings",
+                leftIn(chip, root) + chip.width <= leftIn(gauges, root),
+            )
+            assertTrue("$label dock clips bottom", topIn(dock, root) + dock.height <= root.height)
+            save(root, size, "good-large_font")
+        }
+    }
 }
