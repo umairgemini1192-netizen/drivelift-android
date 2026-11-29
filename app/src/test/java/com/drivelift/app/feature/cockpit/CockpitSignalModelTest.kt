@@ -5,6 +5,7 @@ import com.drivelift.app.feature.cockpit.widget.CockpitSignalModel
 import com.drivelift.app.feature.cockpit.widget.MobileSignal
 import com.drivelift.app.feature.cockpit.widget.MobileSignalState
 import com.drivelift.app.feature.cockpit.widget.SignalQuality
+import com.drivelift.app.feature.cockpit.widget.WidgetSizeVariant
 import com.drivelift.app.feature.cockpit.widget.WifiSignal
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
 import org.junit.Assert.assertEquals
@@ -111,5 +112,29 @@ class CockpitSignalModelTest {
         assertNull(CockpitSignalModel.validWifiRssi(0))
         assertEquals(-95, CockpitSignalModel.validCellDbm(-95))
         assertNull(CockpitSignalModel.validCellDbm(Int.MAX_VALUE))
+    }
+
+    @Test
+    fun smallWidgetsLeaveTheChipOutAboveNormalTextAndBigOnesKeepIt() {
+        for (variant in listOf(WidgetSizeVariant.COMPACT, WidgetSizeVariant.NORMAL)) {
+            assertTrue(CockpitSignalModel.chipShown(variant, 1.0f))
+            assertFalse(CockpitSignalModel.chipShown(variant, 1.15f))
+            assertFalse(CockpitSignalModel.chipShown(variant, 1.5f))
+        }
+        for (variant in listOf(WidgetSizeVariant.TALL, WidgetSizeVariant.EXPANDED)) {
+            for (scale in listOf(1.0f, 1.15f, 1.3f, 1.5f, 2.0f)) {
+                assertTrue(CockpitSignalModel.chipShown(variant, scale))
+            }
+        }
+    }
+
+    @Test
+    fun numbersShowOnlyOnBigSizesAtUpToTwentyPercentLargerText() {
+        assertTrue(CockpitSignalModel.numbersShown(WidgetSizeVariant.TALL, 1.0f))
+        assertTrue(CockpitSignalModel.numbersShown(WidgetSizeVariant.EXPANDED, 1.15f))
+        assertFalse(CockpitSignalModel.numbersShown(WidgetSizeVariant.TALL, 1.3f))
+        assertFalse(CockpitSignalModel.numbersShown(WidgetSizeVariant.EXPANDED, 1.5f))
+        assertFalse(CockpitSignalModel.numbersShown(WidgetSizeVariant.COMPACT, 1.0f))
+        assertFalse(CockpitSignalModel.numbersShown(WidgetSizeVariant.NORMAL, 1.0f))
     }
 }

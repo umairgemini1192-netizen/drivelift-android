@@ -96,11 +96,12 @@ class CockpitWidgetSignalChipTest {
         wifi = WifiSignal(WifiSignalState.UNAVAILABLE),
     )
 
-    private fun render(size: Size, signal: WidgetSignalState): Pair<View, Int> {
+    private fun render(size: Size, signal: WidgetSignalState, fontScale: Float = 1f): Pair<View, Int> {
+        RuntimeEnvironment.setFontScale(fontScale)
         val density = app.resources.displayMetrics.density.coerceAtLeast(2f)
         val widthPx = (size.w * density).roundToInt()
         val heightPx = (size.h * density).roundToInt()
-        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, size.variant, signal)
+        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, size.variant, signal, fontScale)
             .apply(app, FrameLayout(app))
         inflated.findViewById<TextView>(R.id.cockpit_widget_time)?.text = "11:15"
         inflated.findViewById<TextView>(R.id.cockpit_widget_ampm)?.text = "PM"
@@ -262,28 +263,44 @@ class CockpitWidgetSignalChipTest {
     }
 
     @Test
-    fun largeSystemTextKeepsTheChipInsideTheWidgetOnEverySize() {
-        RuntimeEnvironment.setFontScale(1.5f)
-        // Every size is checked and every problem reported together, with the measured numbers.
+    fun everySizeAtEveryTextSizeHidesTheChipOrShowsItWholeAndClear() {
+        // Owner decision (PR #111): 4x2 and 4x3 leave the chip out above normal text so they look as
+        // before; 5x3, 4x4 and expanded keep it, dropping the numbers (icons only) when text is large.
         val problems = mutableListOf<String>()
-        for (size in sizes) {
-            val (root, density) = render(size, good)
-            val label = "${size.name} at font scale 1.5"
-            val chip = root.findViewById<View>(R.id.cockpit_widget_signal_chip)
-            val gauges = root.findViewById<View>(R.id.cockpit_widget_telemetry_gauges)
-            val dock = root.findViewById<View>(R.id.cockpit_widget_dock_container)
-            val chipRight = leftIn(chip, root) + chip.width
-            val gaugesLeft = leftIn(gauges, root)
-            fun dp(px: Int) = px / density.toFloat()
-            if (chip.visibility != View.VISIBLE) problems += "$label chip not visible"
-            if (chip.width <= 0 || chip.height <= 0) problems += "$label chip has no size"
-            if (chipRight > root.width) problems += "$label chip clips right: ${dp(chipRight)} dp > ${dp(root.width)} dp"
-            if (topIn(chip, root) + chip.height > root.height) problems += "$label chip clips bottom"
-            if (chipRight > gaugesLeft) {
-                problems += "$label chip runs into the rings: chip right ${dp(chipRight)} dp > rings left ${dp(gaugesLeft)} dp"
+        for (scale in listOf(1.0f, 1.15f, 1.3f, 1.5f)) {
+            for (size in sizes) {
+                val (root, density) = render(size, good, scale)
+                val label = "${size.name} at font scale $scale"
+                fun dp(px: Int) = px / density.toFloat()
+                val chip = root.findViewById<View>(R.id.cockpit_widget_signal_chip)
+                val expectedShown = CockpitSignalModel.chipShown(size.variant, scale)
+                val expectedNumbers = CockpitSignalModel.numbersShown(size.variant, scale)
+                if ((chip.visibility == View.VISIBLE) != expectedShown) {
+                    problems += "$label chip visibility ${chip.visibility}, expected shown=$expectedShown"
+                }
+                if (chip.visibility == View.VISIBLE) {
+                    val gauges = root.findViewById<View>(R.id.cockpit_widget_telemetry_gauges)
+                    val chipRight = leftIn(chip, root) + chip.width
+                    if (chip.width <= 0 || chip.height <= 0) problems += "$label chip has no size"
+                    if (chipRight > root.width) problems += "$label chip clips right"
+                    if (topIn(chip, root) + chip.height > root.height) problems += "$label chip clips bottom"
+                    if (chipRight > leftIn(gauges, root)) {
+                        problems += "$label chip runs into the rings: ${dp(chipRight)} dp > ${dp(leftIn(gauges, root))} dp"
+                    }
+                    for (id in intArrayOf(R.id.cockpit_widget_signal_mobile_text, R.id.cockpit_widget_signal_wifi_text)) {
+                        val text = root.findViewById<TextView>(id)
+                        val numbersVisible = text.visibility == View.VISIBLE
+                        if (numbersVisible != expectedNumbers) problems += "$label numbers visible=$numbersVisible, expected $expectedNumbers"
+                        if (numbersVisible) {
+                            val layout = text.layout
+                            if (layout == null || (0 until layout.lineCount).any { layout.getEllipsisCount(it) > 0 }) {
+                                problems += "$label text '${text.text}' is cut short"
+                            }
+                        }
+                    }
+                }
+                if (scale == 1.5f) save(root, size, "good-large_font")
             }
-            if (topIn(dock, root) + dock.height > root.height) problems += "$label dock clips bottom"
-            save(root, size, "good-large_font")
         }
         assertTrue(problems.joinToString("; "), problems.isEmpty())
     }

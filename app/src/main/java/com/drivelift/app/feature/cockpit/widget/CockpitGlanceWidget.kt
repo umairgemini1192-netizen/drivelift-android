@@ -640,6 +640,7 @@ class CockpitGlanceWidget {
             context: Context,
             variant: WidgetSizeVariant,
             signal: WidgetSignalState = CockpitSignalModel.previewSignal,
+            fontScale: Float = context.resources.configuration.fontScale,
         ): RemoteViews {
             val nowMs = System.currentTimeMillis()
             val previewAlarm = NextAlarmFormatter.formatNextAlarm(
@@ -697,6 +698,7 @@ class CockpitGlanceWidget {
                 ),
                 todayDataLabel = "Today 420 MB",
                 signal = signal,
+                fontScale = fontScale,
             )
         }
 
@@ -842,8 +844,9 @@ class CockpitGlanceWidget {
             context: Context,
             signal: WidgetSignalState?,
             variant: WidgetSizeVariant,
+            fontScale: Float = context.resources.configuration.fontScale,
         ) {
-            if (signal == null) {
+            if (signal == null || !CockpitSignalModel.chipShown(variant, fontScale)) {
                 views.setViewVisibility(R.id.cockpit_widget_signal_chip, View.GONE)
                 return
             }
@@ -853,7 +856,7 @@ class CockpitGlanceWidget {
                 R.id.cockpit_widget_signal_chip,
                 if (showMobile || showWifi) View.VISIBLE else View.GONE,
             )
-            val textVisibility = if (variant.showSignalNumbers) View.VISIBLE else View.GONE
+            val textVisibility = if (CockpitSignalModel.numbersShown(variant, fontScale)) View.VISIBLE else View.GONE
 
             views.setViewVisibility(R.id.cockpit_widget_signal_mobile_group, if (showMobile) View.VISIBLE else View.GONE)
             if (showMobile) {
@@ -975,9 +978,10 @@ class CockpitGlanceWidget {
             networkSpeedLabel: String = "Wi-Fi",
             todayDataLabel: String = "",
             signal: WidgetSignalState? = null,
+            fontScale: Float = context.resources.configuration.fontScale,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, variant.layoutResId)
-            applySignalToRemoteViews(views, context, signal, variant)
+            applySignalToRemoteViews(views, context, signal, variant, fontScale)
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val iconBitmapDensity = density.coerceIn(1.5f, 2f)
 

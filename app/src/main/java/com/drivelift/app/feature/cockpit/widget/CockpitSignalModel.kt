@@ -123,6 +123,26 @@ object CockpitSignalModel {
         WifiSignalState.UNAVAILABLE -> ""
     }
 
+    /**
+     * At any system text size above this, the 4x2 and 4x3 widgets leave the signal chip out so they
+     * look exactly as they did before it existed. Their rows are already full: measured on CircleCI,
+     * the chip overlaps the rings on 4x2 and is squeezed to nothing on 4x3 from 1.15 up.
+     */
+    const val SMALL_WIDGET_CHIP_MAX_FONT_SCALE = 1.05f
+
+    /** Network type and dBm are shown beside the icons on 4x4 and expanded up to this text size, icons only above. */
+    const val NUMBERS_MAX_FONT_SCALE = 1.2f
+
+    /** Whether the signal chip is drawn at all for this widget size and system text size. */
+    fun chipShown(variant: WidgetSizeVariant, fontScale: Float): Boolean = when (variant) {
+        WidgetSizeVariant.COMPACT, WidgetSizeVariant.NORMAL -> fontScale <= SMALL_WIDGET_CHIP_MAX_FONT_SCALE
+        WidgetSizeVariant.TALL, WidgetSizeVariant.EXPANDED -> true
+    }
+
+    /** Whether the numbers and network type are drawn beside the icons (icons only otherwise). */
+    fun numbersShown(variant: WidgetSizeVariant, fontScale: Float): Boolean =
+        variant.showSignalNumbers && fontScale <= NUMBERS_MAX_FONT_SCALE
+
     /** A half is hidden only when its reading could not be taken at all. */
     fun showMobile(signal: MobileSignal): Boolean = signal.state != MobileSignalState.UNAVAILABLE
 

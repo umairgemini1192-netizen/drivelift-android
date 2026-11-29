@@ -183,10 +183,10 @@
 
                     <LinearLayout
                         android:id="@+id/cockpit_widget_net_row"
-                        android:layout_width="0dp"
-                        android:layout_weight="1"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
+                        android:visibility="gone"
                         android:background="@drawable/cockpit_widget_well_bg"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
