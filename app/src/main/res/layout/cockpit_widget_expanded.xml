@@ -54,7 +54,7 @@
                         android:includeFontPadding="false"
                         android:singleLine="true"
                         android:textColor="@color/cockpit_on_surface"
-                        android:textSize="32sp"
+                        android:textSize="42sp"
                         android:textStyle="bold" />
 
                     <TextClock
