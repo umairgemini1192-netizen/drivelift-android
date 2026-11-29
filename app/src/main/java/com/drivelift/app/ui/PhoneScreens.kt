@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -139,6 +140,7 @@ fun PhoneScreen(
     onOpenExplorer: (LocalFileCategory) -> Unit = {},
     onOpenDrive: () -> Unit = {},
     onOpenWhatsAppQuickSender: () -> Unit = {},
+    onOpenSaveLink: () -> Unit = {},
     onSendFolderToWhatsApp: (Long) -> Unit = {},
     /** Offline OCR search and Smart rules; the row is hidden when null. */
     onOpenIntelligence: (() -> Unit)? = null,
@@ -245,6 +247,20 @@ fun PhoneScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = onOpenSaveLink,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = Tokens.TouchTarget)
+                        .testTag("save-link-entry"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(Tokens.IconSmall),
+                    )
+                    Spacer(Modifier.width(Tokens.Tiny))
+                    Text("Save link")
+                }
                 TextButton(
                     onClick = onOpenWhatsAppQuickSender,
                     modifier = Modifier

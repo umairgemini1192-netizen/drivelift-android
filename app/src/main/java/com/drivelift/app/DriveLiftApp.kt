@@ -42,6 +42,11 @@ class Graph(app: Application) {
     /** Keeps phone trash requests apart from queuing, removal and kept duplicate copies (#36, #42). */
     val phoneFileFence = com.drivelift.app.transfer.PhoneFileFence()
     val transfers = TransferRepository(app, db, prefs, media, driveCopyFence, phoneFileFence)
+    /** Pictures and videos saved from links and the share sheet; separate from Drive transfers. */
+    val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)
+    /** Where saved files are written. Replaced in tests, which have no media store. */
+    var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
+        { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */
@@ -158,6 +163,7 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         )
         // Pick up anything a reboot, crash or force-stop left unfinished.
         graph.transfers.recover()
+        graph.saveLinks.recover()
         // Turning the screen off ends the unlocked session (owner decision on issue 19) and
         // immediately pauses background widget, network speed, battery telemetry, and fallback
         // polling loops; waking resumes them cleanly without standby battery drain.

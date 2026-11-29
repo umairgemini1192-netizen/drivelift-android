@@ -210,6 +210,7 @@ fun AppRoot(vm: AppViewModel) {
     var showSleepMode by rememberSaveable { mutableStateOf(false) }
     var showAutoMode by rememberSaveable { mutableStateOf(false) }
     var showWhatsAppQuickSender by rememberSaveable { mutableStateOf(false) }
+    var showSaveLink by rememberSaveable { mutableStateOf(false) }
     var whatsAppPayload by remember { mutableStateOf<com.drivelift.app.feature.whatsappsender.model.WhatsAppSendPayload?>(null) }
     // On-Device Intelligence & Automation opens over the Phone tab; Back returns to the folder list.
     var showIntelligence by rememberSaveable { mutableStateOf(false) }
@@ -241,6 +242,7 @@ fun AppRoot(vm: AppViewModel) {
     val inSleepMode = tab == AppViewModel.TAB_PHONE && showSleepMode && openBucket == NO_BUCKET && hasPermission
     val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET && hasPermission
     val inWhatsAppQuickSender = tab == AppViewModel.TAB_PHONE && showWhatsAppQuickSender && openBucket == NO_BUCKET && hasPermission
+    val inSaveLink = tab == AppViewModel.TAB_PHONE && showSaveLink && openBucket == NO_BUCKET && hasPermission
     val inIntelligence = tab == AppViewModel.TAB_PHONE && showIntelligence && openBucket == NO_BUCKET && hasPermission
     val inExplorer = tab == AppViewModel.TAB_PHONE && explorerCategoryName != null && openBucket == NO_BUCKET && hasPermission
     val dropRunning by remember(context) { Graph.get(context).desktopDrop.controller.isServerRunning }.collectAsStateWithLifecycle()
@@ -269,7 +271,7 @@ fun AppRoot(vm: AppViewModel) {
     // A step up one level: Settings back to Transfers, Storage or a folder back to the folder
     // list. The predictive back gesture previews it (BackPreview.kt).
     val upBack = rememberUpBack(
-        enabled = !pickingDestination && (inCockpit || inAppLock || inSettings || inExplorer || inStorage || inStorageIntelligence || inAutoMode || inCleaner || inSleepMode || inIntelligence || inWhatsAppQuickSender || (inFolder && selection.isEmpty())),
+        enabled = !pickingDestination && (inCockpit || inAppLock || inSettings || inExplorer || inStorage || inStorageIntelligence || inAutoMode || inCleaner || inSleepMode || inIntelligence || inWhatsAppQuickSender || inSaveLink || (inFolder && selection.isEmpty())),
     ) {
         when {
             inCockpit -> showCockpit = false
@@ -282,6 +284,7 @@ fun AppRoot(vm: AppViewModel) {
             inStorageIntelligence -> showStorageIntelligence = false
             inIntelligence -> showIntelligence = false
             inWhatsAppQuickSender -> showWhatsAppQuickSender = false
+            inSaveLink -> showSaveLink = false
             inStorage -> showStorage = false
             inFolder -> openBucket = NO_BUCKET
         }
@@ -291,8 +294,8 @@ fun AppRoot(vm: AppViewModel) {
 
     // The level shown now and how it arrived: a step down into a folder or a screen opened over
     // a tab, a step back up, or a move across to another tab (Motion.kt).
-    val level = listOf(tab, openBucket, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inFavorites, pickingDestination, hasPermission)
-    val depth = listOf(inFolder, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inFavorites, pickingDestination).count { it }
+    val level = listOf(tab, openBucket, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination, hasPermission)
+    val depth = listOf(inFolder, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination).count { it }
     var lastLevel by remember { mutableStateOf(Pair(tab, depth)) }
     val levelStep = when {
         tab != lastLevel.first -> NavStep.ACROSS
@@ -317,7 +320,7 @@ fun AppRoot(vm: AppViewModel) {
                 // While a viewer fills the screen, messages show above it instead (below).
                 snackbarHost = { if (overlay.content == null) SnackbarHost(snackbar) },
                 bottomBar = {
-                    if (!inFolder && !inCockpit && !inAppLock && !inSettings && !inExplorer && !inFavorites && !inStorage && !inStorageIntelligence && !inAutoMode && !inCleaner && !inSleepMode && !inIntelligence && !inWhatsAppQuickSender && !pickingDestination && !viewingDriveFile) {
+                    if (!inFolder && !inCockpit && !inAppLock && !inSettings && !inExplorer && !inFavorites && !inStorage && !inStorageIntelligence && !inAutoMode && !inCleaner && !inSleepMode && !inIntelligence && !inWhatsAppQuickSender && !inSaveLink && !pickingDestination && !viewingDriveFile) {
                         NavigationBar(modifier = Modifier.glassBar(), containerColor = Color.Transparent) {
                             NavigationBarItem(
                                 selected = tab == AppViewModel.TAB_PHONE,
@@ -425,6 +428,9 @@ fun AppRoot(vm: AppViewModel) {
                                     ?: com.drivelift.app.data.LocalFileCategory.ALL,
                                 onBack = { explorerCategoryName = null },
                             )
+                            inSaveLink -> com.drivelift.app.feature.savelink.SaveLinkScreen(
+                                onBack = { showSaveLink = false },
+                            )
                             inWhatsAppQuickSender -> com.drivelift.app.feature.whatsappsender.ui.WhatsAppQuickSenderScreen(
                                 vm = vm,
                                 onBack = { showWhatsAppQuickSender = false },
@@ -485,6 +491,7 @@ fun AppRoot(vm: AppViewModel) {
                                     showDestination = true
                                 },
                                 onOpenWhatsAppQuickSender = { showWhatsAppQuickSender = true },
+                                onOpenSaveLink = { showSaveLink = true },
                                 onSendFolderToWhatsApp = { bucketId ->
                                     val folder = vm.folders.value.firstOrNull { it.bucketId == bucketId }
                                     if (folder != null) {
