@@ -66,7 +66,7 @@ class FavoritesDbTest {
         assertEquals(1, rows.size)
         assertEquals("drive-1", rows.single().driveFileId)
         assertEquals("folder-1", db.presets().observe().first().single().folderId)
-        assertEquals(2, db.openHelper.readableDatabase.version)
+        assertEquals(3, db.openHelper.readableDatabase.version)
 
         // The new table works on the updated database.
         val fav = FavoriteEntity(

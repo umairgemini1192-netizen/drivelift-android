@@ -17,6 +17,8 @@ object Notifications {
     const val ID_PROGRESS = 1001
     private const val ID_VERIFIED = 1002
     private const val ID_AUTH = 1003
+    /** Saving links and shared pictures; separate from Drive upload progress so the two never overwrite each other. */
+    const val ID_SAVE = 1004
     const val EXTRA_OPEN_TRANSFERS = "open_transfers"
 
     fun ensureChannels(context: Context) {
@@ -47,6 +49,28 @@ object Notifications {
             .setProgress(100, percent.coerceIn(0, 100), percent < 0)
             .setContentIntent(openApp(context))
             .build()
+
+    private fun saving(context: Context, title: String, text: String, percent: Int): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, percent.coerceIn(0, 100), percent < 0)
+            .setContentIntent(openApp(context))
+            .build()
+
+    fun savingForeground(context: Context, title: String, text: String, percent: Int): ForegroundInfo =
+        ForegroundInfo(
+            ID_SAVE, saving(context, title, text, percent),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+
+    fun updateSaving(context: Context, title: String, text: String, percent: Int) {
+        context.getSystemService(NotificationManager::class.java)
+            .notify(ID_SAVE, saving(context, title, text, percent))
+    }
 
     fun foreground(context: Context, title: String, text: String, percent: Int): ForegroundInfo =
         ForegroundInfo(

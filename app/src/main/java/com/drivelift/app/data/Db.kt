@@ -182,16 +182,20 @@ interface PresetDao {
 }
 
 /**
- * Version 2 added [FavoriteEntity]. Schema changes go through a real migration ([ALL_MIGRATIONS]),
+ * Version 2 added [FavoriteEntity] and version 3 added the saved-link downloads. Schema changes go through a real migration ([ALL_MIGRATIONS]),
  * never a destructive fallback, so an update never wipes the transfer ledger.
  */
 @Database(
-    entities = [TransferEntity::class, PresetEntity::class, FavoriteEntity::class],
-    version = 2,
+    entities = [
+        TransferEntity::class, PresetEntity::class, FavoriteEntity::class,
+        com.drivelift.app.feature.savelink.DownloadEntity::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transfers(): TransferDao
     abstract fun presets(): PresetDao
     abstract fun favorites(): FavoriteDao
+    abstract fun downloads(): com.drivelift.app.feature.savelink.DownloadDao
 }

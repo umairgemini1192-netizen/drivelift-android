@@ -145,7 +145,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
 }
 
 /** Every schema step, in order. A missing step fails loudly instead of wiping the ledger. */
-val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2)
+val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, com.drivelift.app.feature.savelink.MIGRATION_2_3)
 
 // ---------------------------------------------------------------------------------------------
 // Where a favorite is now

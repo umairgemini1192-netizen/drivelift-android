@@ -1,0 +1,203 @@
+package com.drivelift.app.feature.savelink
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.drivelift.app.data.ALL_MIGRATIONS
+import com.drivelift.app.data.AppDatabase
+import com.drivelift.app.data.TransferEntity
+import com.drivelift.app.data.TransferStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** Queue states for saved links, and the update that adds the table without touching transfers. */
+@RunWith(RobolectricTestRunner::class)
+class SaveLinkQueueTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var db: AppDatabase
+    private val dao get() = db.downloads()
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun row(source: String, name: String = "a.jpg") = DownloadEntity(source = source, name = name)
+
+    private fun status(id: Long) = runBlocking { dao.get(id)!!.status }
+
+    private fun add(source: String): Long = runBlocking {
+        dao.insertAll(listOf(row(source)))
+        dao.bySource(source)!!.id
+    }
+
+    @Test
+    fun aLinkIsQueuedOnceAndTheQueueRunsOldestFirst(): Unit = runBlocking {
+        val first = add("https://example.com/1.jpg")
+        val second = add("https://example.com/2.jpg")
+        // The same link again is ignored: one row per source.
+        assertEquals(listOf(-1L), dao.insertAll(listOf(row("https://example.com/1.jpg"))))
+        assertEquals(first, dao.nextPending()!!.id)
+        dao.markDownloading(first)
+        assertEquals(DownloadStatus.DOWNLOADING.name, status(first))
+        assertEquals(first, dao.nextPending()!!.id)
+        dao.markSaved(first, "content://media/1", 1234)
+        assertEquals(second, dao.nextPending()!!.id)
+        assertEquals(1, dao.pendingCount())
+        val saved = dao.get(first)!!
+        assertEquals(DownloadStatus.SAVED.name, saved.status)
+        assertEquals("content://media/1", saved.savedUri)
+        assertEquals(1234, saved.bytes)
+    }
+
+    @Test
+    fun aRecoverableErrorGoesBackToTheQueueAndKeepsTheReason(): Unit = runBlocking {
+        val id = add("https://example.com/1.jpg")
+        dao.markDownloading(id)
+        dao.setBytes(id, 500)
+        dao.requeue(id, "No connection to the site.")
+        val row = dao.get(id)!!
+        assertEquals(DownloadStatus.QUEUED.name, row.status)
+        assertEquals(1, row.attempts)
+        assertEquals(0, row.bytes)
+        assertEquals("No connection to the site.", row.lastError)
+        // Starting again clears the reason shown in the list.
+        dao.markDownloading(id)
+        assertNull(dao.get(id)!!.lastError)
+    }
+
+    @Test
+    fun failedAndCancelledRowsCanBeRetriedAndFinishedOnesCleared(): Unit = runBlocking {
+        val failed = add("https://example.com/f.jpg")
+        val cancelled = add("https://example.com/c.jpg")
+        val saved = add("https://example.com/s.jpg")
+        dao.setStatus(failed, DownloadStatus.FAILED.name, "The file is not there any more (404).")
+        dao.cancel(cancelled)
+        dao.markSaved(saved, "content://media/9", 10)
+
+        assertEquals(DownloadStatus.CANCELLED.name, status(cancelled))
+        dao.retry(failed)
+        dao.retry(cancelled)
+        assertEquals(DownloadStatus.QUEUED.name, status(failed))
+        assertEquals(DownloadStatus.QUEUED.name, status(cancelled))
+        assertNull(dao.get(failed)!!.lastError)
+        // A saved row is not retried.
+        dao.retry(saved)
+        assertEquals(DownloadStatus.SAVED.name, status(saved))
+
+        dao.setStatus(failed, DownloadStatus.FAILED.name, "x")
+        dao.clearFinished()
+        assertNull(dao.get(failed))
+        assertNull(dao.get(saved))
+        assertEquals(DownloadStatus.QUEUED.name, status(cancelled))
+    }
+
+    @Test
+    fun cancelledRowsStayCancelledEvenIfAWorkerReportsLate(): Unit = runBlocking {
+        val id = add("https://example.com/1.jpg")
+        dao.markDownloading(id)
+        dao.cancel(id)
+        dao.markSaved(id, "content://media/1", 10)
+        dao.requeue(id, "late error")
+        dao.setStatus(id, DownloadStatus.FAILED.name, "late")
+        assertEquals(DownloadStatus.CANCELLED.name, status(id))
+    }
+
+    @Test
+    fun cancelAllStopsEverythingPendingButNotSavedOrFailed(): Unit = runBlocking {
+        val a = add("https://example.com/a.jpg")
+        val b = add("https://example.com/b.jpg")
+        val c = add("https://example.com/c.jpg")
+        dao.markSaved(a, "content://media/1", 1)
+        dao.setStatus(b, DownloadStatus.FAILED.name, "x")
+        dao.cancelAllPending()
+        assertEquals(DownloadStatus.SAVED.name, status(a))
+        assertEquals(DownloadStatus.FAILED.name, status(b))
+        assertEquals(DownloadStatus.CANCELLED.name, status(c))
+        assertNull(dao.nextPending())
+    }
+
+    @Test
+    fun anInterruptedDownloadGoesBackToTheQueueAfterARestart(): Unit = runBlocking {
+        val id = add("https://example.com/1.jpg")
+        dao.markDownloading(id)
+        dao.setBytes(id, 900)
+        dao.requeueInterrupted()
+        val row = dao.get(id)!!
+        assertEquals(DownloadStatus.QUEUED.name, row.status)
+        assertEquals(0, row.bytes)
+    }
+
+    @Test
+    fun theListShowsActiveFirstThenWaitingFailedSavedAndCancelled(): Unit = runBlocking {
+        val cancelled = add("https://example.com/1.jpg")
+        val saved = add("https://example.com/2.jpg")
+        val failed = add("https://example.com/3.jpg")
+        val waiting = add("https://example.com/4.jpg")
+        val active = add("https://example.com/5.jpg")
+        dao.cancel(cancelled)
+        dao.markSaved(saved, "content://media/2", 1)
+        dao.setStatus(failed, DownloadStatus.FAILED.name, "x")
+        dao.markDownloading(active)
+        assertEquals(
+            listOf(active, waiting, failed, saved, cancelled),
+            dao.observeRecent(20).first().map { it.id },
+        )
+    }
+
+    @Test
+    fun savedLinksAreNeverTransfers(): Unit = runBlocking {
+        add("https://example.com/1.jpg")
+        assertEquals(0, db.transfers().count(TransferStatus.values().map { it.name }))
+        assertTrue(dao.observeRecent(10).first().size == 1)
+    }
+
+    /** Updating from version 2 adds the downloads table and keeps every transfer row. */
+    @Test
+    fun updatingFromVersionTwoAddsDownloadsAndKeepsTheLedger() {
+        val name = "save-link-migration-test.db"
+        context.deleteDatabase(name)
+        fun open(): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*ALL_MIGRATIONS)
+                .allowMainThreadQueries()
+                .build()
+        val transfer = TransferEntity(
+            mediaUri = "content://media/external/images/media/1", name = "IMG_0001.jpg", mime = "image/jpeg",
+            size = 3_400_000, dateModifiedMs = 1, dateTakenMs = 1, bucketName = "Camera", destFolderId = "folder-1",
+            destLabel = "DriveLift Backup / Camera", status = TransferStatus.VERIFIED.name, driveFileId = "drive-1",
+        )
+        runBlocking {
+            open().apply {
+                transfers().insertAll(listOf(transfer))
+                close()
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+                raw.execSQL("DROP TABLE downloads")
+                raw.version = 2
+            }
+            // Room runs MIGRATION_2_3 and then checks the new table against the entity.
+            val upgraded = open()
+            assertEquals("drive-1", upgraded.transfers().byStatus(TransferStatus.VERIFIED.name, 10).single().driveFileId)
+            upgraded.downloads().insertAll(listOf(DownloadEntity(source = "https://example.com/x.jpg", name = "x.jpg")))
+            assertEquals("x.jpg", upgraded.downloads().nextPending()!!.name)
+            assertEquals(3, upgraded.openHelper.readableDatabase.version)
+            upgraded.close()
+        }
+        context.deleteDatabase(name)
+    }
+}

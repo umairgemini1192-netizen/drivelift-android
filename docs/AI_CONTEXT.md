@@ -113,12 +113,34 @@ Enforce these in code and tests, not only in this document.
   names them (file manager, issue #36). Permanent deletion and emptying the trash are never
   requested. Folders, and files a transfer still depends on (`UPLOADING`, `UPLOADED`,
   `VERIFIED`), are left out of (b).
-- Analytics, crash reporting, ads, or any network call to a host other than Google's APIs.
+- Analytics, crash reporting, ads, trackers, or any network call to a host other than Google's APIs,
+  with one exception. **Owner decision, 29 November 2026 (Save to DriveLift):** a download the user
+  starts (a pasted link, or a link or picture shared to DriveLift) may be fetched from any http or
+  https host. Nothing else changes: no analytics, no ads, no trackers, no unprompted background
+  calls, and DriveLift never contacts a host the user did not choose by saving a link.
 - Storing tokens, passwords, or account identifiers anywhere except the account email kept in
   app-private preferences to pin background token requests. **Scope (issue #42):** a Drive
   favorite records a one-way SHA-256 of that email in the app-private database, so it opens and
   is looked up only for the account it was starred with; the email itself is not stored there.
+  **Owner decision, 29 November 2026 (social sign-ins for Save to DriveLift):** the one other thing
+  that may be stored is a social-media sign-in session (X first, other platforms later). It is kept
+  encrypted with Keystore-backed storage, scoped to that platform's own domain, never logged and
+  never sent anywhere else, and each one has a sign-out that wipes it. Passwords are never stored:
+  the user signs in on the platform's own page in a web view and only the session is kept.
 - Emoji anywhere (UI, code, comments, docs, commit messages). Em-dashes in UI copy.
+
+## Save to DriveLift (owner request, 29 November 2026)
+
+A picture or video can be saved from a pasted link, or shared to DriveLift from another app. It
+always saves the largest original quality the link offers; there is no quality picker (for X
+pictures it asks for `name=orig`). Files are written to the phone's media store, in
+`Pictures/DriveLift` or `Movies/DriveLift`, with no storage permission. The queue is its own
+`downloads` table and worker (`drivelift-save`), apart from Drive transfers: a saved file is
+ordinary phone media, never a Drive copy and never `VERIFIED`, and no transfer or removal step
+treats it differently from other phone files. Recoverable errors retry with a growing wait and no
+limit; a link that is not a picture or video, or that the site refuses, fails once with a reason
+and can be retried by hand. Code lives in `feature/savelink/`. Saving X videos and GIFs with a
+sign-in is a separate add-on.
 
 ## Native design system
 
