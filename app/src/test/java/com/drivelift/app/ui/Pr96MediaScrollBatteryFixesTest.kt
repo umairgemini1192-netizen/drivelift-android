@@ -37,6 +37,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -260,7 +261,7 @@ class Pr96MediaScrollBatteryFixesTest {
                 compose.onAllNodesWithText("IMG_0101.jpg").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("local-image-pager").assertExists()
-            compose.onNodeWithText("1 of 3", substring = true).assertExists()
+            compose.onNodeWithText("1 of 4", substring = true).assertExists()
 
             // Swipe left to advance to IMG_0102.jpg.
             compose.onNodeWithTag("local-image-pager").performTouchInput { swipeLeft() }
@@ -269,7 +270,7 @@ class Pr96MediaScrollBatteryFixesTest {
                 compose.onAllNodesWithText("IMG_0102.jpg").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(photo2.id, activeId)
-            compose.onNodeWithText("2 of 3", substring = true).assertExists()
+            compose.onNodeWithText("2 of 4", substring = true).assertExists()
 
             // Swipe down from the center of the photo to dismiss the viewer cleanly below the top bar.
             compose.onNodeWithTag("viewer-image").performTouchInput {
@@ -277,6 +278,50 @@ class Pr96MediaScrollBatteryFixesTest {
             }
             pump(10)
             assertTrue("Swipe-down gesture must dismiss the full-screen image viewer", closed)
+        }
+    }
+
+    /**
+     * Owner's phone test of preview.56: a horizontal swipe must go to the next or previous item,
+     * whether the item is a picture or a video, and also when the swipe starts on a video.
+     */
+    @Test
+    fun localViewerSwipesAcrossPicturesAndVideosBothWays() {
+        val pngBytes = syntheticPngBytes()
+        val photo1 = syntheticMediaItem(id = 111L, name = "IMG_0111.jpg", color = Color.RED, pngBytes = pngBytes)
+        val video2 = syntheticMediaItem(id = 112L, name = "VID_0112.mp4", isVideo = true, pngBytes = pngBytes)
+        val photo3 = syntheticMediaItem(id = 113L, name = "IMG_0113.jpg", color = Color.BLUE, pngBytes = pngBytes)
+        val folderItems = listOf(photo1, video2, photo3)
+        val vm = AppViewModel(app)
+        var activeId = photo1.id
+
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        LocalMediaViewer(
+                            vm = vm,
+                            item = photo1,
+                            onClose = {},
+                            folderItems = folderItems,
+                            onItemChanged = { activeId = it.id },
+                        )
+                    }
+                }
+            }
+            fun awaitActive(id: Long) = compose.waitUntil(5_000) { pump(1); activeId == id }
+            compose.waitUntil(5_000) { pump(1); compose.onAllNodesWithText("1 of 3", substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+            // Picture to video, video to picture, and back again: all four swipes.
+            compose.onNodeWithTag("local-image-pager").performTouchInput { swipeLeft() }
+            awaitActive(video2.id)
+            compose.onNodeWithTag("local-image-pager").performTouchInput { swipeLeft() }
+            awaitActive(photo3.id)
+            compose.onNodeWithTag("local-image-pager").performTouchInput { swipeRight() }
+            awaitActive(video2.id)
+            compose.onNodeWithTag("local-image-pager").performTouchInput { swipeRight() }
+            awaitActive(photo1.id)
         }
     }
 
