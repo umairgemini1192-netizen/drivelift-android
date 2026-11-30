@@ -2382,10 +2382,10 @@ class ScreenshotTest {
                     infoLine = "Trip to the coast.mp4  ·  12 MB",
                     onToggleFitFill = {},
                     menuItems = listOf(
-                        VideoMenuItem("Share", "video-menu-share") {},
-                        VideoMenuItem("Add to favorites", "video-menu-favorite") {},
-                        VideoMenuItem("Move to this phone's trash", "video-menu-delete") {},
-                        VideoMenuItem("Open in another app", "video-menu-open") {},
+                        VideoMenuItem("Share", "video-menu-share", androidx.compose.material.icons.Icons.Outlined.Share) {},
+                        VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete", androidx.compose.material.icons.Icons.Outlined.DeleteOutline) {},
+                        VideoMenuItem("Open in another app", "video-menu-open", androidx.compose.material.icons.Icons.AutoMirrored.Outlined.OpenInNew) {},
                     ),
                     modifier = androidx.compose.ui.Modifier
                         .align(androidx.compose.ui.Alignment.BottomCenter)
@@ -2459,6 +2459,23 @@ class ScreenshotTest {
                 openPhoneVideoFromCamera()
                 compose.onNodeWithTag("video-fullscreen-toggle").performClick()
                 settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer with the More menu open: every row has its icon, Fit / Fill first. */
+    @Test
+    fun viewerVideoMoreMenu() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-more-menu", expect = null,
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("video-more").performClick()
+                settle { compose.onAllNodesWithTag("video-menu-share").fetchSemanticsNodes().isNotEmpty() }
             },
         ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
@@ -2781,7 +2798,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.55 (build 47)",
+            "build-id", expect = "DriveLift 1.0.0-preview.57 (build 49)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")

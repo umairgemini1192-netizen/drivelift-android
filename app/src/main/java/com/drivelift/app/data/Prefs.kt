@@ -32,6 +32,16 @@ class Prefs(context: Context) : AccountPinStore {
     private val _driveSort = MutableStateFlow(FileSort.fromStored(sp.getString(KEY_DRIVE_SORT, null), FileSort.DRIVE_DEFAULT))
     val driveSort: StateFlow<FileSort> = _driveSort
 
+    // Fit or Fill for the video player, kept across videos and restarts. A fresh install opens
+    // videos in Fill (the picture fills the screen); More > Fit / Fill changes it for every video.
+    private val _videoFill = MutableStateFlow(sp.getBoolean(KEY_VIDEO_FILL, DEFAULT_VIDEO_FILL))
+    val videoFill: StateFlow<Boolean> = _videoFill
+
+    fun setVideoFill(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_FILL, value).apply()
+        _videoFill.value = value
+    }
+
     fun setPhoneSort(value: FileSort) {
         sp.edit().putString(KEY_PHONE_SORT, value.name).apply()
         _phoneSort.value = value
@@ -70,13 +80,16 @@ class Prefs(context: Context) : AccountPinStore {
         _gridDensity.value = value
     }
 
-    private companion object {
-        const val KEY_WIFI = "wifi_only"
-        const val KEY_AUTO_REMOVE = "auto_remove"
-        const val KEY_PAUSED = "paused"
-        const val KEY_ACCOUNT = "account_email"
-        const val KEY_GRID_DENSITY = "grid_density"
-        const val KEY_PHONE_SORT = "phone_sort"
-        const val KEY_DRIVE_SORT = "drive_sort"
+    companion object {
+        /** Fill is the owner's default (PR for preview.57): the video fills the screen. */
+        const val DEFAULT_VIDEO_FILL = true
+        private const val KEY_VIDEO_FILL = "video_fill"
+        private const val KEY_WIFI = "wifi_only"
+        private const val KEY_AUTO_REMOVE = "auto_remove"
+        private const val KEY_PAUSED = "paused"
+        private const val KEY_ACCOUNT = "account_email"
+        private const val KEY_GRID_DENSITY = "grid_density"
+        private const val KEY_PHONE_SORT = "phone_sort"
+        private const val KEY_DRIVE_SORT = "drive_sort"
     }
 }

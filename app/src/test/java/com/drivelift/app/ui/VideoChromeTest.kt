@@ -83,8 +83,8 @@ class VideoChromeTest {
                             ),
                             onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                             menuItems = listOf(
-                                VideoMenuItem("Share", "video-menu-share") { shared++ },
-                                VideoMenuItem("Add to favorites", "video-menu-favorite") { favorited++ },
+                                VideoMenuItem("Share", "video-menu-share", androidx.compose.material.icons.Icons.Outlined.Share) { shared++ },
+                                VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) { favorited++ },
                             ),
                         )
                     }

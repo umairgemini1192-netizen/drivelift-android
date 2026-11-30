@@ -24,7 +24,13 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.foundation.layout.WindowInsets
@@ -57,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -445,7 +452,7 @@ internal fun VideoControls(
                     enabled = !state.capturing,
                 )
                 val fitFill = onToggleFitFill
-                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", fitFill)) else emptyList()) + menuItems
+                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", Icons.Outlined.AspectRatio, fitFill)) else emptyList()) + menuItems
                 if (allMenuItems.isNotEmpty()) {
                     VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
                 }
@@ -573,7 +580,17 @@ internal fun VideoFloatingClose(onClose: () -> Unit, modifier: Modifier = Modifi
 }
 
 /** One action in the video's More menu. [tag] is the test tag of its row. */
-internal class VideoMenuItem(val label: String, val tag: String, val onClick: () -> Unit)
+internal class VideoMenuItem(
+    val label: String,
+    val tag: String,
+    /** Leading icon of the row. Its test tag is "[tag]-icon". */
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+/** The icon of the Favorites row: filled when the video is a favorite, outlined when it is not. */
+internal fun favoriteMenuIcon(favorite: Boolean): ImageVector =
+    if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder
 
 /**
  * The More (three dots) button and its menu: Share, Favourite, Delete and Open in another app,
@@ -597,6 +614,10 @@ private fun VideoMoreMenu(items: List<VideoMenuItem>, onOpenChange: (Boolean) ->
             items.forEach { item ->
                 DropdownMenuItem(
                     text = { Text(item.label) },
+                    leadingIcon = {
+                        // Decorative: the row's own text names the action.
+                        Icon(item.icon, contentDescription = null, modifier = Modifier.testTag(item.tag + "-icon"))
+                    },
                     onClick = {
                         setOpen(false)
                         item.onClick()

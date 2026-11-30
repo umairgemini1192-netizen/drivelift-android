@@ -14,8 +14,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 import android.graphics.Bitmap
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -61,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -325,7 +324,7 @@ internal fun VideoPlayer(
     var menuOpen by remember(player) { mutableStateOf(false) }
     // Full screen (system bars hidden) for this video. Opens on; the corners button turns it off
     // for this video only. The next video opens full screen again.
-    var fullScreen by rememberSaveable(source.key) { mutableStateOf(true) }
+    var fullScreen by rememberVideoFullScreen(source.key)
     // While a finger is dragging/tapping the scrubber the poller never overwrites position and
     // controls stay open so the seek is never fought or lost.
     var isSeeking by remember(player) { mutableStateOf(false) }
@@ -337,8 +336,8 @@ internal fun VideoPlayer(
     // frame on screen is the one at or after it; after playback it is the one at or before.
     // Restoring after rotation or recreation is itself a seek to the saved position.
     var lastSeekTarget by remember(player) { mutableStateOf<Long?>(savedPosition) }
-    // Fit (contain) vs Fill (edge-to-edge center crop) aspect-ratio toggle.
-    var fillMode by rememberSaveable(source.key) { mutableStateOf(false) }
+    // Fit (contain) vs Fill (edge-to-edge center crop), remembered across videos and restarts.
+    val fillMode by vm.videoFill.collectAsStateWithLifecycle()
     // Step seeks run one at a time; see StepController. [stepGeneration] starts the give-up
     // timer for the step seek that is running now, and only that one.
     var stepGeneration by remember(player) { mutableIntStateOf(0) }
@@ -529,20 +528,8 @@ internal fun VideoPlayer(
     LaunchedEffect(controlsVisible) { currentOnChrome(controlsVisible) }
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
-    // They are restored when leaving the video player.
-    DisposableEffect(fullScreen) {
-        val window = activity?.window
-        val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (fullScreen) {
-            insets?.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            insets?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            insets?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
+    // The corners button turns it off for this video, which also puts the picture in a frame.
+    VideoSystemBars(activity, fullScreen)
     // The top-bar chrome is shown again when the player is left.
     DisposableEffect(Unit) {
         onDispose { currentOnChrome(true) }
@@ -574,10 +561,21 @@ internal fun VideoPlayer(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (fullScreen) GlassPalette.OledBlack else MaterialTheme.colorScheme.background)
+            .testTag("video-stage-root"),
+    ) {
         val basePictureSize = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
         Box(
-            Modifier.fillMaxSize().clipToBounds().onSizeChanged { viewport = it },
+            Modifier
+                .fillMaxSize()
+                .videoStageFrame(fullScreen)
+                .background(GlassPalette.OledBlack)
+                .clipToBounds()
+                .onSizeChanged { viewport = it }
+                .testTag("video-stage"),
             contentAlignment = Alignment.Center,
         ) {
             // Full screen, fitted or filled to the video's shape; the top bar overlays it while the
@@ -728,7 +726,7 @@ internal fun VideoPlayer(
                 // Fit / Fill is the first item of the More menu (owner request, PR A). It also
                 // resets a zoomed picture.
                 onToggleFitFill = {
-                    fillMode = !fillMode
+                    vm.setVideoFill(!fillMode)
                     zoom.reset()
                     rememberZoom()
                     touched()
