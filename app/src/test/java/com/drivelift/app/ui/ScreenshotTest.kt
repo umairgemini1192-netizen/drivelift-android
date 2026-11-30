@@ -2530,13 +2530,13 @@ class ScreenshotTest {
 
     /**
      * PR C: the seek bar with the buffered amount drawn ahead of the played part (video at 3:00 of
-     * 12:34, loaded to about 6:20). Portrait, large font and landscape.
+     * 12:34, loaded to about 6:20). Portrait, large font, compact 320 dp and landscape.
      */
     @Test
     fun videoControlsBuffered() {
         eachVariant(
             "video-controls-buffered", expect = qualityLabel(1920, 1080, 30f),
-            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.LANDSCAPE),
+            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.COMPACT, Variant.LANDSCAPE),
         ) { _ ->
             androidx.compose.foundation.layout.Box(
                 androidx.compose.ui.Modifier.fillMaxSize().background(GlassPalette.OledBlack),
