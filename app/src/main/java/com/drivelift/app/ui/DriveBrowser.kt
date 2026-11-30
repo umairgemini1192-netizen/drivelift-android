@@ -910,7 +910,7 @@ private fun rememberDriveThumb(
     cache: LruCache<String, ImageBitmap>,
     onAuthExpired: () -> Unit,
 ): ThumbState {
-    val kind = remember(file.mimeType) { classifyDriveFile(file.mimeType) }
+    val kind = remember(file.mimeType, file.name) { classifyDriveFile(file) }
     val shouldLoad = kind == DrivePreviewKind.IMAGE || kind == DrivePreviewKind.VIDEO || file.thumbnailLink != null
     val key = driveMemoryCacheKey(accountKey, file)
     var state by remember(key, reload) {
@@ -1042,7 +1042,7 @@ private fun DriveMediaGridCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val kind = classifyDriveFile(file.mimeType)
+    val kind = classifyDriveFile(file)
     val visualKind = classifyDriveVisualKind(file)
     val icon = driveVisualIcon(visualKind)
     val iconTint = driveVisualIconTint(visualKind)

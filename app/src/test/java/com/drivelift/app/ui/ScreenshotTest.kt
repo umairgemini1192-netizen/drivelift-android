@@ -178,6 +178,9 @@ class ScreenshotTest {
         STANDARD("w360dp-h780dp-xhdpi", 1f),
         LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
         COMPACT("w320dp-h640dp-xhdpi", 1f),
+
+        /** Not part of the default set: only scenarios that ask for it are captured in landscape. */
+        LANDSCAPE("w780dp-h360dp-xhdpi-land", 1f),
     }
 
     private val imagesStarted = AtomicInteger()
@@ -2470,6 +2473,25 @@ class ScreenshotTest {
         ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
+    /**
+     * The X in the corner of the windowed (corners button) viewer: inside the rounded frame, clear of
+     * its corner. Portrait, large font and landscape (PR cleanup).
+     */
+    @Test
+    fun viewerVideoWindowedCloseCorner() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-windowed-x-corner", expect = null,
+            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.LANDSCAPE),
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-fullscreen-toggle").performClick()
+                settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+                settle { compose.onAllNodesWithTag("video-close").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
     /** The whole viewer with the More menu open: every row has its icon, Fit / Fill first. */
     @Test
     fun viewerVideoMoreMenu() {
@@ -2902,7 +2924,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.56 (build 48)",
+            "build-id", expect = "DriveLift 1.0.0-preview.57 (build 49)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")
@@ -4314,12 +4336,14 @@ class ScreenshotTest {
         drive: DriveFolders = FakeDrive(),
         /** False for a scenario that only checks behaviour and writes no image. */
         capture: Boolean = true,
+        /** The conditions to capture. The default is the usual three, never landscape. */
+        variants: List<Variant> = Variant.entries.filter { it != Variant.LANDSCAPE },
         /** Runs before the view model is made, as before an app launch: for state saved on the phone. */
         beforeLaunch: (() -> Unit)? = null,
         act: (() -> Unit)? = null,
         content: @Composable (AppViewModel) -> Unit,
     ) {
-        for (variant in Variant.entries) {
+        for (variant in variants) {
             // Each variant starts without a Drive folder count saved by the one before.
             Graph.get(app).driveFolderStore.clear()
             beforeLaunch?.invoke()

@@ -247,12 +247,14 @@ fun DriveFileViewer(
     val conn by vm.driveConn.collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val favoriteAccount by vm.connectedAccountHash.collectAsStateWithLifecycle()
-    val kind = remember(file.mimeType) { classifyDriveFile(file.mimeType) }
+    val kind = remember(file.mimeType, file.name) { classifyDriveFile(file) }
 
     BackHandler(onBack = onClose)
 
     // For videos the top bar hides together with the player controls, for a clear picture.
     var chromeVisible by remember(kind) { mutableStateOf(true) }
+    // False while the video is out of full screen (framed); the close button then sits inside the frame.
+    var videoFullScreen by remember(file.id) { mutableStateOf(true) }
 
     when (kind) {
         DrivePreviewKind.VIDEO -> {
@@ -272,6 +274,7 @@ fun DriveFileViewer(
                     cachedThumb = cachedThumb,
                     onOpenExternally = onOpenExternally,
                     onChromeVisibleChange = { chromeVisible = it },
+                    onFullScreenChange = { videoFullScreen = it },
                     // Name, size and resolution go on the controls' info line (PR A: no top banner).
                     infoLine = buildString {
                         append(file.name)
@@ -302,6 +305,7 @@ fun DriveFileViewer(
                 if (chromeVisible) {
                     VideoFloatingClose(
                         onClose = onClose,
+                        framed = !videoFullScreen,
                         modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
                     )
                 }
@@ -310,7 +314,7 @@ fun DriveFileViewer(
 
         DrivePreviewKind.IMAGE -> {
             val folderImages = remember(folderFiles) {
-                folderFiles.filter { classifyDriveFile(it.mimeType) == DrivePreviewKind.IMAGE }
+                folderFiles.filter { classifyDriveFile(it) == DrivePreviewKind.IMAGE }
             }
             val imageFiles = remember(folderImages, file.id) {
                 if (folderImages.any { it.id == file.id }) folderImages else listOf(file)
@@ -821,8 +825,6 @@ private fun FileDetailsPreview(
     val summary = when (kind) {
         DrivePreviewKind.WORKSPACE_PDF_EXPORT ->
             "Download a PDF copy to open on this phone, or open directly in Google Drive."
-        DrivePreviewKind.VIDEO ->
-            "Download this video to open on this phone, or open in Google Drive."
         DrivePreviewKind.PDF ->
             "Download this PDF to open in your phone's PDF viewer, or open in Google Drive."
         else ->

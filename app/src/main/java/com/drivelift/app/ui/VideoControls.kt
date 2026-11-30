@@ -790,12 +790,23 @@ private fun StepWell(
 /**
  * The one control left over the video picture: a small close (X) button in the top corner, under
  * the status bar. The caller hides it together with the controls.
+ *
+ * [framed] is true while the video is out of full screen: the picture then sits in a rounded
+ * frame ([videoStageFrame]), and the button is moved inside that frame, one [Tokens.Small] in from
+ * its corner. Its whole 48 dp target is then past the frame's corner arc ([Tokens.PanelRadius]), so
+ * it never overlaps the rounded corner, in portrait, landscape and at large font.
  */
 @Composable
-internal fun VideoFloatingClose(onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun VideoFloatingClose(onClose: () -> Unit, modifier: Modifier = Modifier, framed: Boolean = false) {
+    val insets = if (framed) {
+        // Exactly the inset the frame uses, so the button follows the frame in every orientation.
+        Modifier.windowInsetsPadding(WindowInsets.systemBars).padding(Tokens.Edge)
+    } else {
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+    }
     Box(
         modifier
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .then(insets)
             .padding(Tokens.Small)
             .testTag("video-close"),
     ) {

@@ -176,6 +176,7 @@ internal fun VideoPreviewContent(
     cachedThumb: ImageBitmap?,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit = {},
+    onFullScreenChange: (Boolean) -> Unit = {},
     infoLine: String = "",
     menuItems: List<VideoMenuItem> = emptyList(),
 ) {
@@ -213,6 +214,7 @@ internal fun VideoPreviewContent(
                 // A stream the player could not use is not kept: Try again asks Drive afresh.
                 onProblem = { vm.forgetVideoStream(file); problem = it },
                 onChromeVisibleChange = onChromeVisibleChange,
+                onFullScreenChange = onFullScreenChange,
                 infoLine = infoLine,
                 menuItems = menuItems,
             )
@@ -270,6 +272,8 @@ internal fun VideoPlayer(
     source: VideoSource,
     onProblem: (VideoProblem) -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    /** Tells the screen whether the video is full screen, so its close button can follow the frame. */
+    onFullScreenChange: (Boolean) -> Unit = {},
     /** File name and size for the controls' info line. */
     infoLine: String = "",
     /** Actions behind the More button in the controls. */
@@ -538,9 +542,14 @@ internal fun VideoPlayer(
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
     // The corners button turns it off for this video, which also puts the picture in a frame.
     VideoSystemBars(activity, fullScreen)
+    val currentOnFullScreen by rememberUpdatedState(onFullScreenChange)
+    LaunchedEffect(fullScreen) { currentOnFullScreen(fullScreen) }
     // The top-bar chrome is shown again when the player is left.
     DisposableEffect(Unit) {
-        onDispose { currentOnChrome(true) }
+        onDispose {
+            currentOnChrome(true)
+            currentOnFullScreen(true)
+        }
     }
 
     fun touched() {

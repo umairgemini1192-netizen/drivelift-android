@@ -103,6 +103,41 @@ class VideoViewerFixesTest {
         }
     }
 
+    /** The X in the windowed state: inside the rounded frame, clear of its corner, a 48 dp target. */
+    @Test
+    fun windowedCloseButtonSitsInsideTheFrameCorner() {
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        Box(Modifier.fillMaxSize()) {
+                            Box(Modifier.fillMaxSize().videoStageFrame(false).testTag("stage"))
+                            VideoFloatingClose(onClose = {}, framed = true, modifier = Modifier.align(Alignment.TopStart))
+                        }
+                    }
+                }
+            }
+            pump()
+            val density = ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
+            val stage = compose.onNodeWithTag("stage").fetchSemanticsNodes().single().boundsInRoot
+            val close = compose.onNodeWithTag("video-close").fetchSemanticsNodes().single().boundsInRoot
+            val inset = close.left - stage.left
+            val cornerRadius = 20f * density
+            assertTrue("48 dp wide target", close.width >= 48f * density - 1f)
+            assertTrue("48 dp tall target", close.height >= 48f * density - 1f)
+            // Past the corner arc on both axes, so the whole button is in the straight part of the frame.
+            assertTrue("Left of the button is inside the frame", inset > 0f)
+            assertTrue("Top of the button is inside the frame", close.top - stage.top > 0f)
+            // The circle's centre is past the corner arc's centre and a full circle radius (22 dp) from
+            // both edges, so the whole circle is in the straight part of the frame and the rounded
+            // corner never cuts it.
+            val centre = inset + 24f * density
+            assertTrue("Circle is clear of the corner arc", centre >= cornerRadius && centre >= 22f * density)
+            assertTrue("Same inset on both axes", kotlin.math.abs(inset - (close.top - stage.top)) < 1f)
+        }
+    }
+
     @Test
     fun aSecondVideoOpensFullScreenEvenAfterTheFirstWasWindowed() {
         compose.mainClock.autoAdvance = false

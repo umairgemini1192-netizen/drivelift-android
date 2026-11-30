@@ -76,6 +76,8 @@ fun LocalMediaViewer(
     BackHandler(onBack = onClose)
     // For videos the top bar hides together with the player controls, for a clear picture.
     var chromeVisible by remember(item.isVideo) { mutableStateOf(true) }
+    // False while the video is out of full screen (framed); the close button then sits inside the frame.
+    var videoFullScreen by remember(item.id) { mutableStateOf(true) }
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
 
     if (item.isVideo) {
@@ -99,6 +101,7 @@ fun LocalMediaViewer(
                 item,
                 openElsewhere,
                 onChromeVisibleChange = { chromeVisible = it },
+                onFullScreenChange = { videoFullScreen = it },
                 // Name, size and resolution go on the controls' info line (PR A: no top banner).
                 infoLine = buildString {
                     append(item.name)
@@ -123,6 +126,7 @@ fun LocalMediaViewer(
             if (chromeVisible) {
                 VideoFloatingClose(
                     onClose = onClose,
+                    framed = !videoFullScreen,
                     modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
                 )
             }
@@ -213,6 +217,7 @@ private fun LocalVideoContent(
     item: MediaItem,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    onFullScreenChange: (Boolean) -> Unit,
     infoLine: String,
     menuItems: List<VideoMenuItem>,
 ) {
@@ -259,6 +264,7 @@ private fun LocalVideoContent(
                     source,
                     onProblem = { problem = it },
                     onChromeVisibleChange = onChromeVisibleChange,
+                    onFullScreenChange = onFullScreenChange,
                     infoLine = infoLine,
                     menuItems = menuItems,
                 )
