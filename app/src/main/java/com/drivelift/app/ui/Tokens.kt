@@ -152,6 +152,14 @@ object Tokens {
          * little reuses what was already streamed instead of fetching it from Drive again.
          */
         const val VIDEO_BACK_BUFFER = 15_000
+
+        /**
+         * Holding the back frame-step button steps back repeatedly. The pause between steps is the
+         * length of one frame at 0.2x, kept between these two so a fast clip does not flood the
+         * player and a slow one still moves.
+         */
+        const val VIDEO_HOLD_STEP_MIN = 80
+        const val VIDEO_HOLD_STEP_MAX = 400
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */

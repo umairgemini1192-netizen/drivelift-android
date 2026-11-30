@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.ScreenRotation
@@ -61,7 +62,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -96,7 +100,40 @@ internal fun nextSteppedSpeed(current: Float): Float {
 internal fun steppedSpeedDescription(current: Float): String =
     "Speed ${speedLabel(steppedSpeedShown(current))}, tap for ${speedLabel(nextSteppedSpeed(current))}"
 
-internal const val SKIP_MS = 10_000L
+/** The Skip time setting runs from 1 to 60 seconds and starts at 10. */
+internal const val MIN_SKIP_SECONDS = 1
+internal const val MAX_SKIP_SECONDS = 60
+internal const val DEFAULT_SKIP_SECONDS = 10
+
+internal fun clampSkipSeconds(seconds: Int): Int = seconds.coerceIn(MIN_SKIP_SECONDS, MAX_SKIP_SECONDS)
+
+/** The default skip, in milliseconds. */
+internal const val SKIP_MS = DEFAULT_SKIP_SECONDS * 1000L
+
+/** How far a skip button jumps, in milliseconds, for the chosen Skip time. */
+internal fun skipMs(seconds: Int): Long = clampSkipSeconds(seconds) * 1000L
+
+/** Spoken description of a skip button: "Back 10 seconds", "Forward 1 second". */
+internal fun skipDescription(forward: Boolean, seconds: Int): String {
+    val s = clampSkipSeconds(seconds)
+    return (if (forward) "Forward " else "Back ") + s + if (s == 1) " second" else " seconds"
+}
+
+/** Speed while the forward frame-step button is held, and the feel of holding the back one. */
+internal const val HOLD_SPEED = 0.2f
+
+/**
+ * The pause between steps while the back frame-step button is held: one frame's length at
+ * [HOLD_SPEED], kept inside the Motion limits. True reverse playback is not possible on most
+ * phones, so holding back repeats single-frame steps.
+ */
+internal fun holdStepIntervalMs(frameRate: Float): Long {
+    val fps = if (frameRate > 0f) frameRate else DEFAULT_FRAME_RATE
+    return Math.round(1000.0 / (fps * HOLD_SPEED)).coerceIn(
+        Tokens.Motion.VIDEO_HOLD_STEP_MIN.toLong(),
+        Tokens.Motion.VIDEO_HOLD_STEP_MAX.toLong(),
+    )
+}
 
 /**
  * The orientation Rotate asks for: landscape from portrait, portrait from landscape. The sensor
@@ -354,8 +391,23 @@ internal fun VideoControls(
     onMenuOpenChange: (Boolean) -> Unit = {},
     /** Fit / Fill, first in the More menu. Null leaves it out of the menu. */
     onToggleFitFill: (() -> Unit)? = null,
+    /**
+     * A frame-step button was pressed and held (true) or let go (false). Forward plays at
+     * [HOLD_SPEED] while held; back repeats single-frame steps. A single tap still calls
+     * [onStepFrame] only.
+     */
+    onStepHold: (forward: Boolean, holding: Boolean) -> Unit = { _, _ -> },
+    /** Seconds the skip back and forward buttons jump. */
+    skipSeconds: Int = DEFAULT_SKIP_SECONDS,
+    /** Changes the Skip time setting. Null leaves Skip time out of the More menu. */
+    onSkipSecondsChange: ((Int) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    // Which frame-step button is held right now: true forward, false back, null none.
+    var holding by remember { mutableStateOf<Boolean?>(null) }
+    var skipDialogOpen by remember { mutableStateOf(false) }
+    val skipChanged = onSkipSecondsChange
+    val skipBy = skipMs(skipSeconds)
     // Explicit isSeeking lock prevents incoming position ticks from fighting finger drag/tap.
     var isSeeking by remember { mutableStateOf(false) }
     var seekPositionMs by remember { mutableLongStateOf(0L) }
@@ -410,15 +462,27 @@ internal fun VideoControls(
                         onSpeed(nextSteppedSpeed(state.speed))
                     },
                 )
-                PlayerWell(
-                    onClick = { onStepFrame(false) },
+                StepWell(
+                    forward = false,
                     icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                     description = "Step back about one frame",
+                    tag = "video-step-back",
+                    onStep = { onStepFrame(false) },
+                    onHoldChange = { held ->
+                        holding = if (held) false else null
+                        onStepHold(false, held)
+                    },
                 )
-                PlayerWell(
-                    onClick = { onStepFrame(true) },
+                StepWell(
+                    forward = true,
                     icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     description = "Step forward about one frame",
+                    tag = "video-step-forward",
+                    onStep = { onStepFrame(true) },
+                    onHoldChange = { held ->
+                        holding = if (held) true else null
+                        onStepHold(true, held)
+                    },
                 )
                 // The corners button: full screen on or off. Its icon shows what a tap does.
                 PlayerWell(
@@ -445,7 +509,17 @@ internal fun VideoControls(
                     enabled = !state.capturing,
                 )
                 val fitFill = onToggleFitFill
-                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", fitFill)) else emptyList()) + menuItems
+                val skipItem = if (skipChanged != null) {
+                    listOf(
+                        VideoMenuItem("Skip time (${clampSkipSeconds(skipSeconds)} s)", "video-menu-skip") {
+                            skipDialogOpen = true
+                            onMenuOpenChange(true)
+                        },
+                    )
+                } else {
+                    emptyList()
+                }
+                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", fitFill)) else emptyList()) + skipItem + menuItems
                 if (allMenuItems.isNotEmpty()) {
                     VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
                 }
@@ -499,6 +573,9 @@ internal fun VideoControls(
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.testTag("video-elapsed"),
                 )
+                // Shown only while a frame-step button is held; sits between the two times so
+                // nothing else moves.
+                holding?.let { forward -> Box(Modifier.padding(start = Tokens.Small)) { HoldBadge(forward) } }
                 Text(
                     "-" + formatPlaybackTime((duration - shown).coerceAtLeast(0L)),
                     style = MaterialTheme.typography.labelLarge,
@@ -515,11 +592,13 @@ internal fun VideoControls(
             ) {
                 PlayerWell(
                     onClick = {
-                        if (onSkip != null) onSkip(-SKIP_MS)
-                        else onSeek(skipTarget(shown, duration, -SKIP_MS))
+                        if (onSkip != null) onSkip(-skipBy)
+                        else onSeek(skipTarget(shown, duration, -skipBy))
                     },
-                    icon = Icons.Outlined.Replay10,
-                    description = "Back 10 seconds",
+                    icon = if (skipSeconds == DEFAULT_SKIP_SECONDS) Icons.Outlined.Replay10 else Icons.Outlined.Replay,
+                    description = skipDescription(false, skipSeconds),
+                    tag = "video-skip-back",
+                    badge = if (skipSeconds == DEFAULT_SKIP_SECONDS) null else clampSkipSeconds(skipSeconds).toString(),
                 )
                 // The one lead element on the player (rule 6): solid electric cyan disc.
                 IconButton(
@@ -545,13 +624,157 @@ internal fun VideoControls(
                 }
                 PlayerWell(
                     onClick = {
-                        if (onSkip != null) onSkip(SKIP_MS)
-                        else onSeek(skipTarget(shown, duration, SKIP_MS))
+                        if (onSkip != null) onSkip(skipBy)
+                        else onSeek(skipTarget(shown, duration, skipBy))
                     },
-                    icon = Icons.Outlined.Forward10,
-                    description = "Forward 10 seconds",
+                    icon = if (skipSeconds == DEFAULT_SKIP_SECONDS) Icons.Outlined.Forward10 else Icons.Outlined.Replay,
+                    description = skipDescription(true, skipSeconds),
+                    tag = "video-skip-forward",
+                    badge = if (skipSeconds == DEFAULT_SKIP_SECONDS) null else clampSkipSeconds(skipSeconds).toString(),
+                    // The Replay arrow turned to point forward; the number stays upright.
+                    iconMirrored = skipSeconds != DEFAULT_SKIP_SECONDS,
                 )
             }
+        }
+    }
+    if (skipDialogOpen && skipChanged != null) {
+        SkipTimeDialog(
+            seconds = skipSeconds,
+            onChange = skipChanged,
+            onDismiss = {
+                skipDialogOpen = false
+                onMenuOpenChange(false)
+            },
+        )
+    }
+}
+
+/** The small "0.2x" pill shown while a frame-step button is held. */
+@Composable
+private fun HoldBadge(forward: Boolean) {
+    val label = speedLabel(HOLD_SPEED)
+    Box(
+        Modifier
+            .background(GlassPalette.Well, Tokens.PillShape)
+            .border(Tokens.Hairline, MaterialTheme.colorScheme.primary, Tokens.PillShape)
+            .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny)
+            .testTag("video-hold-badge")
+            .semantics {
+                contentDescription = if (forward) "Playing forward at $label" else "Stepping back, about $label"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/**
+ * Skip time: how many seconds the skip back and forward buttons (and a double tap) jump, 1 to 60.
+ * A dialog stays solid (design system rule 3). The slider saves each step as it settles.
+ */
+@Composable
+private fun SkipTimeDialog(seconds: Int, onChange: (Int) -> Unit, onDismiss: () -> Unit) {
+    var value by remember { mutableStateOf(clampSkipSeconds(seconds).toFloat()) }
+    val shownSeconds = Math.round(value)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Skip time") },
+        text = {
+            Column(Modifier.testTag("video-skip-dialog")) {
+                Text(
+                    "The skip back and forward buttons, and a double tap on the video, jump this far.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    if (shownSeconds == 1) "1 second" else "$shownSeconds seconds",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = Tokens.Medium).testTag("video-skip-value"),
+                )
+                Slider(
+                    value = value,
+                    onValueChange = { value = it },
+                    onValueChangeFinished = { onChange(clampSkipSeconds(Math.round(value))) },
+                    valueRange = MIN_SKIP_SECONDS.toFloat()..MAX_SKIP_SECONDS.toFloat(),
+                    steps = MAX_SKIP_SECONDS - MIN_SKIP_SECONDS - 1,
+                    modifier = Modifier
+                        .testTag("video-skip-slider")
+                        .semantics { contentDescription = "Skip time in seconds, 1 to 60" },
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    onChange(clampSkipSeconds(Math.round(value)))
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("video-skip-done"),
+            ) { Text("Done") }
+        },
+    )
+}
+
+/**
+ * A frame-step button. A tap steps one frame ([onStep]). Pressing and holding calls
+ * [onHoldChange] with true, and with false when the finger lifts or the touch is cancelled, so
+ * the player can play slowly (forward) or repeat steps (back) for exactly as long as the press.
+ * Same look and 48 dp touch target as [PlayerWell].
+ */
+@Composable
+private fun StepWell(
+    forward: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tag: String,
+    onStep: () -> Unit,
+    onHoldChange: (Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    var held by remember { mutableStateOf(false) }
+    val currentOnStep by androidx.compose.runtime.rememberUpdatedState(onStep)
+    val currentOnHold by androidx.compose.runtime.rememberUpdatedState(onHoldChange)
+    // A long press starts the hold; the press ending (lift or cancel) ends it. After a long
+    // press detectTapGestures does not call onTap, so a hold never also counts as a step.
+    Box(
+        Modifier
+            .sizeIn(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
+            .pointerInput(forward) {
+                detectTapGestures(
+                    onPress = {
+                        tryAwaitRelease()
+                        if (held) {
+                            held = false
+                            currentOnHold(false)
+                        }
+                    },
+                    onLongPress = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        held = true
+                        currentOnHold(true)
+                    },
+                    onTap = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnStep()
+                    },
+                )
+            }
+            .testTag(tag)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                role = androidx.compose.ui.semantics.Role.Button
+                onClick(label = description) { currentOnStep(); true }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(Tokens.PlayerWell)
+                .background(GlassPalette.Well, CircleShape)
+                .border(Tokens.Hairline, if (held) MaterialTheme.colorScheme.primary else GlassPalette.WellEdge, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (held) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -651,6 +874,10 @@ private fun PlayerWell(
     tag: String? = null,
     /** Degrees the icon is turned clockwise, for a well that shows a state (the Turn control). */
     iconRotation: Float = 0f,
+    /** A short number drawn in the middle of the icon (the skip seconds). Null shows none. */
+    badge: String? = null,
+    /** Flips the icon left to right, so Replay points forward; a [badge] is not flipped. */
+    iconMirrored: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val edgeColor = if (active) MaterialTheme.colorScheme.primary else GlassPalette.WellEdge
@@ -676,8 +903,16 @@ private fun PlayerWell(
                 icon,
                 contentDescription = description,
                 tint = iconTint,
-                modifier = Modifier.graphicsLayer(rotationZ = iconRotation),
+                modifier = Modifier.graphicsLayer(rotationZ = iconRotation, scaleX = if (iconMirrored) -1f else 1f),
             )
+            if (badge != null) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = iconTint,
+                    modifier = Modifier.clearAndSetSemantics { },
+                )
+            }
         }
     }
 }

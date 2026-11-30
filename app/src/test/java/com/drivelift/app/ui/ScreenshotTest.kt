@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasStateDescription
@@ -2463,6 +2464,103 @@ class ScreenshotTest {
         ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
+    /** PR B: the forward frame-step button held, so the small 0.2x badge shows beside the times. */
+    @Test
+    fun videoControlsHoldBadge() {
+        eachVariant(
+            "video-controls-hold-badge", expect = null,
+            act = {
+                compose.onNodeWithTag("video-step-forward").performTouchInput { down(center) }
+                pump(10)
+                settle { compose.onAllNodesWithTag("video-hold-badge").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    onToggleFitFill = {},
+                    skipSeconds = 30,
+                    onSkipSecondsChange = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /** PR B: the Skip time dialog opened from the More menu, set to 30 seconds. */
+    @Test
+    fun videoControlsSkipTime() {
+        eachVariant(
+            "video-controls-skip-time", expect = "Skip time",
+            // The dialog is its own window, so the whole screen is captured.
+            overlay = true,
+            act = {
+                compose.onNodeWithTag("video-more").performClick()
+                pump(10)
+                compose.onNodeWithTag("video-menu-skip").performClick()
+                settle { compose.onAllNodesWithTag("video-skip-dialog").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    onToggleFitFill = {},
+                    skipSeconds = 30,
+                    onSkipSecondsChange = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /** PR B: the whole viewer while the forward frame-step button is held: the 0.2x badge is up. */
+    @Test
+    fun viewerVideoHoldBadge() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-hold-badge", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-step-forward").performTouchInput { down(center) }
+                pump(10)
+                settle { compose.onAllNodesWithTag("video-hold-badge").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** PR B: the whole viewer with the Skip time setting open (More, then Skip time), set to 30. */
+    @Test
+    fun viewerVideoSkipTime() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-skip-time", expect = null,
+            overlay = true,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-more").performClick()
+                pump(10)
+                compose.onNodeWithTag("video-menu-skip").performClick()
+                settle { compose.onAllNodesWithTag("video-skip-dialog").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm ->
+            vm.setSkipSeconds(30)
+            WithVideoFrameStandIn { AppRoot(vm) }
+        }
+    }
+
     @Test
     fun driveVideoError() {
         grantMedia()
@@ -2781,7 +2879,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.55 (build 47)",
+            "build-id", expect = "DriveLift 1.0.0-preview.56 (build 48)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")

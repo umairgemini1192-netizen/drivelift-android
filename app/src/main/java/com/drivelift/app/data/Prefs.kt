@@ -2,7 +2,9 @@ package com.drivelift.app.data
 
 import android.content.Context
 import com.drivelift.app.drive.AccountPinStore
+import com.drivelift.app.ui.DEFAULT_SKIP_SECONDS
 import com.drivelift.app.ui.GridDensity
+import com.drivelift.app.ui.clampSkipSeconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -31,6 +33,16 @@ class Prefs(context: Context) : AccountPinStore {
     val phoneSort: StateFlow<FileSort> = _phoneSort
     private val _driveSort = MutableStateFlow(FileSort.fromStored(sp.getString(KEY_DRIVE_SORT, null), FileSort.DRIVE_DEFAULT))
     val driveSort: StateFlow<FileSort> = _driveSort
+
+    // How many seconds the video player's skip back and forward buttons jump (1 to 60).
+    private val _skipSeconds = MutableStateFlow(clampSkipSeconds(sp.getInt(KEY_SKIP_SECONDS, DEFAULT_SKIP_SECONDS)))
+    val skipSeconds: StateFlow<Int> = _skipSeconds
+
+    fun setSkipSeconds(value: Int) {
+        val clamped = clampSkipSeconds(value)
+        sp.edit().putInt(KEY_SKIP_SECONDS, clamped).apply()
+        _skipSeconds.value = clamped
+    }
 
     fun setPhoneSort(value: FileSort) {
         sp.edit().putString(KEY_PHONE_SORT, value.name).apply()
@@ -78,5 +90,6 @@ class Prefs(context: Context) : AccountPinStore {
         const val KEY_GRID_DENSITY = "grid_density"
         const val KEY_PHONE_SORT = "phone_sort"
         const val KEY_DRIVE_SORT = "drive_sort"
+        const val KEY_SKIP_SECONDS = "skip_seconds"
     }
 }
