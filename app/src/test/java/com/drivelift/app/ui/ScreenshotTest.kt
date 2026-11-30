@@ -1,5 +1,11 @@
 package com.drivelift.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentUris
@@ -2383,10 +2389,10 @@ class ScreenshotTest {
                     infoLine = "Trip to the coast.mp4  ·  12 MB",
                     onToggleFitFill = {},
                     menuItems = listOf(
-                        VideoMenuItem("Share", "video-menu-share") {},
-                        VideoMenuItem("Add to favorites", "video-menu-favorite") {},
-                        VideoMenuItem("Move to this phone's trash", "video-menu-delete") {},
-                        VideoMenuItem("Open in another app", "video-menu-open") {},
+                        VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {},
+                        VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete", Icons.Outlined.DeleteOutline) {},
+                        VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew) {},
                     ),
                     modifier = androidx.compose.ui.Modifier
                         .align(androidx.compose.ui.Alignment.BottomCenter)
@@ -2460,6 +2466,23 @@ class ScreenshotTest {
                 openPhoneVideoFromCamera()
                 compose.onNodeWithTag("video-fullscreen-toggle").performClick()
                 settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer with the More menu open: every row has its icon, Fit / Fill first. */
+    @Test
+    fun viewerVideoMoreMenu() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-more-menu", expect = null,
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("video-more").performClick()
+                settle { compose.onAllNodesWithTag("video-menu-share").fetchSemanticsNodes().isNotEmpty() }
             },
         ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }

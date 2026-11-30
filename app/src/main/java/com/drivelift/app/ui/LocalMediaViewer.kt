@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -101,15 +105,18 @@ fun LocalMediaViewer(
                     if (item.size > 0) append("  ·  ${formatBytes(context, item.size)}")
                 },
                 menuItems = buildList {
-                    add(VideoMenuItem("Share", "video-menu-share", shareCurrent))
+                    add(VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share, shareCurrent))
                     add(
                         VideoMenuItem(
                             if (favorite) "Remove from favorites" else "Add to favorites",
                             "video-menu-favorite",
+                            favoriteMenuIcon(favorite),
                         ) { vm.toggleFavorite(item) },
                     )
-                    if (onDelete != null) add(VideoMenuItem("Move to this phone's trash", "video-menu-delete", onDelete))
-                    add(VideoMenuItem("Open in another app", "video-menu-open", openElsewhere))
+                    if (onDelete != null) {
+                        add(VideoMenuItem("Move to this phone's trash", "video-menu-delete", Icons.Outlined.DeleteOutline, onDelete))
+                    }
+                    add(VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew, openElsewhere))
                 },
             )
             // Only a small close button floats over the video; it hides with the controls.

@@ -279,7 +279,7 @@ fun DriveFileViewer(
                     },
                     menuItems = buildList {
                         add(
-                            VideoMenuItem("Share", "video-menu-share") {
+                            VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {
                                 shareDriveLink(context, file)?.let { vm.messages.tryEmit(it) }
                             },
                         )
@@ -288,13 +288,14 @@ fun DriveFileViewer(
                                 VideoMenuItem(
                                     if (driveFavorite) "Remove from favorites" else "Add to favorites",
                                     "video-menu-favorite",
+                                    favoriteMenuIcon(driveFavorite),
                                 ) { vm.toggleDriveFavorite(file, location) },
                             )
                         }
                         if (onDelete != null) {
-                            add(VideoMenuItem("Move to Google Drive's trash", "video-menu-delete", onDelete))
+                            add(VideoMenuItem("Move to Google Drive's trash", "video-menu-delete", Icons.Outlined.DeleteOutline, onDelete))
                         }
-                        add(VideoMenuItem("Open in Google Drive", "video-menu-open", onOpenExternally))
+                        add(VideoMenuItem("Open in Google Drive", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew, onOpenExternally))
                     },
                 )
                 // Only a small close button floats over the video; it hides with the controls.
