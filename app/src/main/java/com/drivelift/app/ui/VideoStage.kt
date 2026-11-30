@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,12 +27,30 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 internal const val DEFAULT_VIDEO_FULL_SCREEN = true
 
 /**
- * Full screen state of one video. Keyed by the video, so a different video starts again from
- * [DEFAULT_VIDEO_FULL_SCREEN]; it survives a rotation of the same video.
+ * Full screen state of one video. What is stored is the key of the one video that was taken out
+ * of full screen, not a flag, so any other video is full screen whatever happened before and a
+ * second video can never inherit the previous video's windowed state. It survives a rotation of
+ * the same video.
  */
 @Composable
-internal fun rememberVideoFullScreen(videoKey: String): MutableState<Boolean> =
-    rememberSaveable(videoKey) { mutableStateOf(DEFAULT_VIDEO_FULL_SCREEN) }
+internal fun rememberVideoFullScreen(videoKey: String): MutableState<Boolean> {
+    val windowedKey = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember(videoKey, windowedKey) { VideoFullScreenState(videoKey, windowedKey) }
+}
+
+private class VideoFullScreenState(
+    private val videoKey: String,
+    private val windowedKey: MutableState<String?>,
+) : MutableState<Boolean> {
+    override var value: Boolean
+        get() = windowedKey.value != videoKey
+        set(full) {
+            windowedKey.value = if (full) null else videoKey
+        }
+
+    override fun component1(): Boolean = value
+    override fun component2(): (Boolean) -> Unit = { value = it }
+}
 
 /**
  * The frame the video is drawn in. Full screen is edge to edge. Windowed keeps the picture clear
