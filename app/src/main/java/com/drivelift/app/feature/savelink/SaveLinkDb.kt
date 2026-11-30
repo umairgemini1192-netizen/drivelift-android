@@ -136,7 +136,13 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
 /** Version 4 added the pixel size of each saved item, so the list can show a video's resolution. */
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE `downloads` ADD COLUMN `width` INTEGER NOT NULL DEFAULT 0")
-        db.execSQL("ALTER TABLE `downloads` ADD COLUMN `height` INTEGER NOT NULL DEFAULT 0")
+        // A table made by an earlier step of a long update may already have the columns: add only what is missing.
+        val have = HashSet<String>()
+        db.query("PRAGMA table_info(`downloads`)").use { c ->
+            val name = c.getColumnIndex("name")
+            while (c.moveToNext()) have += c.getString(name)
+        }
+        if ("width" !in have) db.execSQL("ALTER TABLE `downloads` ADD COLUMN `width` INTEGER NOT NULL DEFAULT 0")
+        if ("height" !in have) db.execSQL("ALTER TABLE `downloads` ADD COLUMN `height` INTEGER NOT NULL DEFAULT 0")
     }
 }

@@ -82,6 +82,8 @@ class SaveLinkUiTest {
     ) = DownloadEntity(
         id = id, source = source, name = name, mime = mime, status = status.name, bytes = bytes, total = total,
         lastError = error, width = width, height = height, savedUri = savedUri,
+        // Fixed times, newest first by id, so the grid order is the order written here.
+        createdAt = 1_767_225_600_000L - id * 1_000L,
     )
 
     /** A generated picture on disk, so the grid has something real to load. No real photos are used. */
