@@ -2379,6 +2379,7 @@ class ScreenshotTest {
                     ),
                     onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                     infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    onToggleFitFill = {},
                     menuItems = listOf(
                         VideoMenuItem("Share", "video-menu-share") {},
                         VideoMenuItem("Add to favorites", "video-menu-favorite") {},
@@ -2391,6 +2392,61 @@ class ScreenshotTest {
                 )
             }
         }
+    }
+
+    /**
+     * Opens the first phone video in the Camera folder, the same fixture the phone flow test uses.
+     * Returns once the controls are on screen.
+     */
+    private fun openPhoneVideoFromCamera() {
+        waitFor("Camera")
+        compose.onNodeWithText("Camera").performClick()
+        waitFor("Select all")
+        compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
+        settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The whole viewer, controls shown: file name on the info line, the More button and the X. */
+    @Test
+    fun viewerVideoControlsShown() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-controls", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    /** The whole viewer after the controls step aside: only the video, no X, no panel. */
+    @Test
+    fun viewerVideoControlsHidden() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-hidden", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                // The controls hide 3 s after the last touch; 90 frames of 64 ms is about 5.8 s.
+                pump(90)
+                settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isEmpty() }
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    /** The whole viewer with full screen turned off for this video: the corners button says Enter. */
+    @Test
+    fun viewerVideoWindowed() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-windowed", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-fullscreen-toggle").performClick()
+                settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> AppRoot(vm) }
     }
 
     @Test

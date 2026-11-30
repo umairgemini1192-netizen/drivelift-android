@@ -545,16 +545,6 @@ internal fun VideoPlayer(
         interaction++
     }
 
-    // Fit / Fill now lives in the More menu (owner request, PR A). Fit also resets a zoomed picture.
-    val fitFillMenu = listOf(
-        VideoMenuItem("Fit / Fill", "video-menu-fit") {
-            fillMode = !fillMode
-            zoom.reset()
-            rememberZoom()
-            touched()
-        },
-    )
-
     fun captureFrame() {
         val view = textureView
         val size = player.videoSize
@@ -720,7 +710,15 @@ internal fun VideoPlayer(
                     touched()
                 },
                 infoLine = infoLine,
-                menuItems = fitFillMenu + menuItems,
+                menuItems = menuItems,
+                // Fit / Fill is the first item of the More menu (owner request, PR A). It also
+                // resets a zoomed picture.
+                onToggleFitFill = {
+                    fillMode = !fillMode
+                    zoom.reset()
+                    rememberZoom()
+                    touched()
+                },
                 onMenuOpenChange = { open ->
                     menuOpen = open
                     touched()

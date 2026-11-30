@@ -352,6 +352,8 @@ internal fun VideoControls(
     menuItems: List<VideoMenuItem> = emptyList(),
     /** True while the More menu is open, so the controls stay up until it closes. */
     onMenuOpenChange: (Boolean) -> Unit = {},
+    /** Fit / Fill, first in the More menu. Null leaves it out of the menu. */
+    onToggleFitFill: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     // Explicit isSeeking lock prevents incoming position ticks from fighting finger drag/tap.
@@ -442,8 +444,10 @@ internal fun VideoControls(
                     description = "Save this frame as a photo",
                     enabled = !state.capturing,
                 )
-                if (menuItems.isNotEmpty()) {
-                    VideoMoreMenu(items = menuItems, onOpenChange = onMenuOpenChange)
+                val fitFill = onToggleFitFill
+                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", fitFill)) else emptyList()) + menuItems
+                if (allMenuItems.isNotEmpty()) {
+                    VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
                 }
             }
             Slider(
