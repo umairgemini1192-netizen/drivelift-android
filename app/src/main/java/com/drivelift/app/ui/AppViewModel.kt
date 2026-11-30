@@ -256,6 +256,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setVideoFill(fill: Boolean) = graph.prefs.setVideoFill(fill)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
+    /** Seconds the video player's skip buttons jump, kept across restarts. */
+    val skipSeconds: StateFlow<Int> = graph.prefs.skipSeconds
+    fun setSkipSeconds(value: Int) = graph.prefs.setSkipSeconds(value)
     fun setPhoneSort(value: com.drivelift.app.data.FileSort) = graph.prefs.setPhoneSort(value)
     fun setDriveSort(value: com.drivelift.app.data.FileSort) = graph.prefs.setDriveSort(value)
 
