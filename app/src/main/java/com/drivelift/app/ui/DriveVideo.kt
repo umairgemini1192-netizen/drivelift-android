@@ -43,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -253,6 +254,13 @@ internal fun VideoPreviewContent(
         }
     }
 }
+
+/**
+ * Test seam for screenshots only. Robolectric cannot draw the real video surface (a TextureView),
+ * so a screenshot test sets this to draw a plain frame in its place. The controls, the menu and
+ * the full-screen state stay real. The app never sets it, so the real surface is used.
+ */
+internal val LocalVideoSurfaceOverride = compositionLocalOf<(@Composable (Modifier) -> Unit)?> { null }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -579,25 +587,31 @@ internal fun VideoPlayer(
             // quarter turn, which turns back to exactly the target size on screen.
             val density = LocalDensity.current
             val box = unturnedSize(basePictureSize, quarterTurns)
-            AndroidView(
-                factory = { viewContext ->
-                    TextureView(viewContext).also { view ->
-                        player.setVideoTextureView(view)
-                        view.keepScreenOn = player.isPlaying
-                        textureView = view
-                    }
-                },
-                modifier = Modifier
-                    .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
-                    .testTag("viewer-video")
-                    .graphicsLayer(
-                        rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
-                        scaleX = zoom.scale,
-                        scaleY = zoom.scale,
-                        translationX = zoom.offset.x,
-                        translationY = zoom.offset.y,
-                    ),
-            )
+            val surfaceModifier = Modifier
+                .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
+                .testTag("viewer-video")
+                .graphicsLayer(
+                    rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
+                    scaleX = zoom.scale,
+                    scaleY = zoom.scale,
+                    translationX = zoom.offset.x,
+                    translationY = zoom.offset.y,
+                )
+            val surfaceOverride = LocalVideoSurfaceOverride.current
+            if (surfaceOverride != null) {
+                surfaceOverride(surfaceModifier)
+            } else {
+                AndroidView(
+                    factory = { viewContext ->
+                        TextureView(viewContext).also { view ->
+                            player.setVideoTextureView(view)
+                            view.keepScreenOn = player.isPlaying
+                            textureView = view
+                        }
+                    },
+                    modifier = surfaceModifier,
+                )
+            }
         }
         // Tap shows or hides the controls; double tap on the left or right half skips 10 s; pinch
         // zooms smoothly up to 4x and a drag moves around the zoomed picture.

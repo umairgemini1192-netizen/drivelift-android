@@ -53,6 +53,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.isRoot
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -2406,6 +2407,19 @@ class ScreenshotTest {
         settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /**
+     * Robolectric cannot draw the real video surface, so the viewer's video is a plain dark frame
+     * here. Everything around it (controls, menu, full-screen state) is the real code.
+     */
+    @androidx.compose.runtime.Composable
+    private fun WithVideoFrameStandIn(content: @androidx.compose.runtime.Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalVideoSurfaceOverride provides { modifier ->
+                androidx.compose.foundation.layout.Box(modifier.background(GlassPalette.OledBlack))
+            },
+        ) { content() }
+    }
+
     /** The whole viewer, controls shown: file name on the info line, the More button and the X. */
     @Test
     fun viewerVideoControlsShown() {
@@ -2417,7 +2431,7 @@ class ScreenshotTest {
                 settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
                 settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
             },
-        ) { vm -> AppRoot(vm) }
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
     /** The whole viewer after the controls step aside: only the video, no X, no panel. */
@@ -2432,7 +2446,7 @@ class ScreenshotTest {
                 pump(90)
                 settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isEmpty() }
             },
-        ) { vm -> AppRoot(vm) }
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
     /** The whole viewer with full screen turned off for this video: the corners button says Enter. */
@@ -2446,7 +2460,7 @@ class ScreenshotTest {
                 compose.onNodeWithTag("video-fullscreen-toggle").performClick()
                 settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
             },
-        ) { vm -> AppRoot(vm) }
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
     @Test
