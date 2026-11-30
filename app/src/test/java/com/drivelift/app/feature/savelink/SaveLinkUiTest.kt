@@ -129,7 +129,7 @@ class SaveLinkUiTest {
         ),
         item(
             9, "post", "https://x.com/someone/status/1234567890123", DownloadStatus.FAILED,
-            error = XModel.message(XError.NEEDS_SIGN_IN),
+            error = XModel.message(XError.NEEDS_SIGN_IN, null),
         ),
     )
 
