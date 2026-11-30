@@ -1,9 +1,13 @@
 package com.drivelift.app.feature.savelink
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -86,7 +90,7 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
         fun describe(result: EnqueueResult): String {
             val parts = ArrayList<String>()
             if (result.added > 0) parts += if (result.added == 1) "Saving 1 link." else "Saving ${result.added} links."
-            if (result.alreadyQueued > 0) parts += "${result.alreadyQueued} already saved or queued."
+            if (result.alreadyQueued > 0) parts += "${result.alreadyQueued} already in the list."
             if (result.unsupported > 0) parts += "${result.unsupported} not a web link."
             return parts.joinToString(" ").ifEmpty { "Nothing to save." }
         }
@@ -96,28 +100,56 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
 /** What the list row says under the file name. */
 fun downloadStatusLine(context: Context, item: DownloadEntity, progress: SaveProgress.State): String = when (item.status) {
     DownloadStatus.DOWNLOADING.name -> {
-        val bytes = if (progress.id == item.id) progress.bytes else item.bytes
-        val total = if (progress.id == item.id && progress.total > 0) progress.total else item.total
-        if (total > 0) {
-            "Saving ${formatBytes(context, bytes)} of ${formatBytes(context, total)}"
+        val live = progress.id == item.id
+        val bytes = if (live) progress.bytes else item.bytes
+        val total = if (live && progress.total > 0) progress.total else item.total
+        val folder = folderOf(item)
+        val size = if (total > 0) {
+            "${formatBytes(context, bytes)} of ${formatBytes(context, total)}"
         } else {
-            "Saving ${formatBytes(context, bytes)}"
+            formatBytes(context, bytes)
         }
+        val rate = if (live && progress.bytesPerSecond > 0) ", ${formatBytes(context, progress.bytesPerSecond)}/s" else ""
+        val eta = if (live && progress.secondsLeft >= 0) ", ${timeLeft(progress.secondsLeft)} left" else ""
+        "Saving $size$rate$eta. Going to $folder"
     }
     DownloadStatus.QUEUED.name ->
         item.lastError?.let { "$it Trying again soon." } ?: "Waiting"
-    DownloadStatus.SAVED.name -> "Saved ${formatBytes(context, item.bytes)} in " +
-        (if (SaveLinkModel.mediaKindOf(item.mime) == MediaKind.VIDEO) "Movies/DriveLift" else "Pictures/DriveLift")
+    DownloadStatus.SAVED.name -> "Saved ${formatBytes(context, item.bytes)} in ${folderOf(item)}"
     DownloadStatus.FAILED.name -> item.lastError ?: "Could not save."
     else -> "Cancelled"
+}
+
+/** The phone folder a saved or saving picture or video goes to. */
+fun folderOf(item: DownloadEntity): String =
+    if (SaveLinkModel.mediaKindOf(item.mime) == MediaKind.VIDEO) "Movies/DriveLift" else "Pictures/DriveLift"
+
+private fun timeLeft(seconds: Long): String = when {
+    seconds < 60 -> "$seconds s"
+    seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
+    else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min"
+}
+
+/** Opens a saved picture or video in the app the phone picks for it. */
+fun openSaved(context: Context, item: DownloadEntity) {
+    val uri = item.savedUri?.let { android.net.Uri.parse(it) } ?: return
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+        .setDataAndType(uri, item.mime.ifBlank { "*/*" })
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(intent) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SaveLinkScreen(onBack: () -> Unit, vm: SaveLinkViewModel = viewModel()) {
+    val context = LocalContext.current
     val items by vm.items.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        // Back from the X sign-in page: a signed-in result means the failed X rows can be tried again.
+        if (result.resultCode == Activity.RESULT_OK) vm.retryFailed()
+    }
     SaveLinkContent(
         items = items,
         progress = progress,
@@ -129,6 +161,7 @@ fun SaveLinkScreen(onBack: () -> Unit, vm: SaveLinkViewModel = viewModel()) {
         onRemove = { vm.remove(it) },
         onRetryFailed = { vm.retryFailed() },
         onClearFinished = { vm.clearFinished() },
+        onSignIn = { signIn.launch(Intent(context, XSignInActivity::class.java)) },
     )
 }
 
@@ -145,6 +178,7 @@ fun SaveLinkContent(
     onRemove: (Long) -> Unit,
     onRetryFailed: () -> Unit,
     onClearFinished: () -> Unit,
+    onSignIn: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -238,7 +272,7 @@ fun SaveLinkContent(
                     }
                 }
                 items(items, key = { it.id }) { item ->
-                    SaveLinkRow(item, progress, onCancel, onRetry, onRemove)
+                    SaveLinkRow(item, progress, onCancel, onRetry, onRemove, onSignIn)
                 }
             }
         }
@@ -255,7 +289,11 @@ private fun SaveLinkRow(
     onCancel: (Long) -> Unit,
     onRetry: (Long) -> Unit,
     onRemove: (Long) -> Unit,
+    onSignIn: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val needsX = item.status == DownloadStatus.FAILED.name &&
+        (item.lastError == XError.NEEDS_SIGN_IN.text || item.lastError == XError.SESSION_EXPIRED.text)
     GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny).testTag("save-link-row-${item.id}")) {
         Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
             Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -279,7 +317,7 @@ private fun SaveLinkRow(
                 }
             }
             Text(
-                downloadStatusLine(LocalContext.current, item, progress),
+                downloadStatusLine(context, item, progress),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (item.status == DownloadStatus.FAILED.name) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -288,7 +326,20 @@ private fun SaveLinkRow(
                 when (item.status) {
                     DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name ->
                         TextButton(onClick = { onCancel(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Cancel") }
+                    DownloadStatus.SAVED.name -> {
+                        TextButton(
+                            onClick = { openSaved(context, item) },
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-open-${item.id}"),
+                        ) { Text("Open") }
+                        TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove from list") }
+                    }
                     DownloadStatus.FAILED.name, DownloadStatus.CANCELLED.name -> {
+                        if (needsX) {
+                            TextButton(
+                                onClick = onSignIn,
+                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-sign-in-${item.id}"),
+                            ) { Text("Sign in to X") }
+                        }
                         TextButton(onClick = { onRetry(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Retry") }
                         TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove") }
                     }

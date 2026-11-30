@@ -23,7 +23,16 @@ data class EnqueueResult(val added: Int, val alreadyQueued: Int, val unsupported
 
 /** Live byte progress of the file being saved, in memory only; the database holds the real state. */
 object SaveProgress {
-    data class State(val id: Long = -1, val name: String = "", val bytes: Long = 0, val total: Long = -1)
+    /** [bytesPerSecond] and [secondsLeft] (-1 when unknown) are measured between the worker's reports. */
+    data class State(
+        val id: Long = -1,
+        val name: String = "",
+        val bytes: Long = 0,
+        val total: Long = -1,
+        val bytesPerSecond: Long = 0,
+        val secondsLeft: Long = -1,
+        val folder: String = "",
+    )
 
     val state = MutableStateFlow(State())
 }
@@ -37,40 +46,54 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
 
     fun observe(limit: Int = 200): Flow<List<DownloadEntity>> = dao.observeRecent(limit)
 
+    /** Set when a notification asks for the Save to DriveLift screen; the screen clears it once shown. */
+    val openPending = MutableStateFlow(false)
+
+    fun requestOpen() {
+        openPending.value = true
+    }
+
+    fun consumeOpen() {
+        openPending.value = false
+    }
+
     suspend fun enqueueLinks(urls: List<String>): EnqueueResult {
         var unsupported = 0
         val rows = ArrayList<DownloadEntity>()
         for (url in urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()) {
             when (SaveLinkModel.classify(url)) {
                 LinkKind.UNSUPPORTED -> unsupported++
-                LinkKind.X_POST -> rows += DownloadEntity(
-                    source = url,
-                    name = "X post " + (XModel.postId(url) ?: ""),
-                )
+                LinkKind.X_POST -> {
+                    // Every link to one post is stored under one address, so x.com and twitter.com links match.
+                    val id = XModel.postId(url) ?: continue
+                    rows += DownloadEntity(source = XModel.canonical(id), name = "X post $id")
+                }
                 LinkKind.IMAGE, LinkKind.VIDEO, LinkKind.UNKNOWN_MEDIA -> rows += DownloadEntity(
                     source = url,
                     name = SaveLinkModel.fileNameFor(SaveLinkModel.bestQualityUrl(url), null),
                 )
             }
         }
-        val inserted = if (rows.isEmpty()) 0 else dao.insertAll(rows).count { it != -1L }
-        // A link saved before and finished or failed is queued again when the user adds it again.
-        var requeued = 0
-        for (row in rows) {
+        val distinct = rows.distinctBy { it.source }
+        val ids = if (distinct.isEmpty()) emptyList() else dao.insertAll(distinct)
+        // A link already in the list is not added twice. One that failed or was cancelled is tried again.
+        var added = 0
+        var inList = 0
+        for ((index, row) in distinct.withIndex()) {
+            if (ids[index] != -1L) {
+                added++
+                continue
+            }
             val existing = dao.bySource(row.source) ?: continue
-            if (existing.status != DownloadStatus.QUEUED.name && existing.status != DownloadStatus.DOWNLOADING.name &&
-                existing.status != DownloadStatus.SAVED.name
-            ) {
+            if (existing.status == DownloadStatus.FAILED.name || existing.status == DownloadStatus.CANCELLED.name) {
                 dao.retry(existing.id)
-                requeued++
+                added++
+            } else {
+                inList++
             }
         }
-        if (inserted + requeued > 0) kick(ExistingWorkPolicy.APPEND_OR_REPLACE)
-        return EnqueueResult(
-            added = inserted + requeued,
-            alreadyQueued = rows.size - inserted - requeued,
-            unsupported = unsupported,
-        )
+        if (added > 0) kick(ExistingWorkPolicy.APPEND_OR_REPLACE)
+        return EnqueueResult(added = added, alreadyQueued = inList, unsupported = unsupported)
     }
 
     suspend fun enqueueFiles(files: List<SharedFile>): Int {

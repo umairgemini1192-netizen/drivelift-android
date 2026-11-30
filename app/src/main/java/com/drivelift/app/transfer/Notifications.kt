@@ -20,6 +20,7 @@ object Notifications {
     /** Saving links and shared pictures; separate from Drive upload progress so the two never overwrite each other. */
     const val ID_SAVE = 1004
     const val EXTRA_OPEN_TRANSFERS = "open_transfers"
+    const val EXTRA_OPEN_SAVE_LINKS = "open_save_links"
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -58,8 +59,17 @@ object Notifications {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, percent.coerceIn(0, 100), percent < 0)
-            .setContentIntent(openApp(context))
+            .setContentIntent(openSaveLinks(context))
             .build()
+
+    /** Tapping a save notification opens the Save to DriveLift screen. */
+    private fun openSaveLinks(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 1,
+        Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(EXTRA_OPEN_SAVE_LINKS, true),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     fun savingForeground(context: Context, title: String, text: String, percent: Int): ForegroundInfo =
         ForegroundInfo(

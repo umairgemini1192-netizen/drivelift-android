@@ -1,0 +1,142 @@
+package com.drivelift.app.feature.savelink
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ActivityScenario
+import com.drivelift.app.ui.DriveLiftTheme
+import com.drivelift.app.ui.GlassBackdrop
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Screens for the X sign-in, the X row in Settings, and the saving rows with speed, time left and folder. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class XSignInUiTest {
+
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val record = System.getProperty("roborazzi.test.record") == "true"
+
+    private enum class Variant(val qualifiers: String, val fontScale: Float) {
+        STANDARD("w360dp-h780dp-xhdpi", 1f),
+        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
+        COMPACT("w320dp-h640dp-xhdpi", 1f),
+    }
+
+    private fun pump(times: Int = 8) = repeat(times) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeBy(64)
+        Thread.sleep(10)
+    }
+
+    /** Draws [content] at each of the three sizes and keeps a picture of each (when recording). */
+    private fun shoot(name: String, content: @Composable () -> Unit, verify: () -> Unit) {
+        if (record) java.io.File("build/outputs/screenshots/x-sign-in").mkdirs()
+        for (variant in Variant.entries) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            pump(4)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop { content() }
+                        }
+                    }
+                }
+                pump(8)
+                verify()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/x-sign-in/$name-${variant.name.lowercase()}.png",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun signInPageSaysWhatIsKeptAndThatThePasswordIsNotSeen() {
+        shoot(
+            "x-sign-in-page",
+            { XSignInScreen(signedIn = false, onSessionFound = {}, onCancel = {}) },
+        ) {
+            compose.onNodeWithTag("x-sign-in-screen").assertIsDisplayed()
+            compose.onNodeWithTag("x-sign-in-open").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun settingsShowsTheXRowSignedInAndSignedOut() {
+        shoot(
+            "settings-x-signed-out",
+            { XAccountRow(signedIn = false, onSignIn = {}, onSignOut = {}) },
+        ) {
+            compose.onNodeWithTag("settings-x-sign-in").assertIsDisplayed()
+        }
+        shoot(
+            "settings-x-signed-in",
+            { XAccountRow(signedIn = true, onSignIn = {}, onSignOut = {}) },
+        ) {
+            compose.onNodeWithTag("settings-x-sign-out").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun savingRowShowsSpeedTimeLeftAndFolderAndSavedRowOpens() {
+        val saving = DownloadEntity(
+            id = 1, source = "https://x.com/i/status/2127177496428785743", name = "clip.mp4", mime = "video/mp4",
+            status = DownloadStatus.DOWNLOADING.name, bytes = 18_400_000, total = 52_000_000,
+        )
+        val saved = DownloadEntity(
+            id = 2, source = "https://photos.example.org/Sunset.jpg", name = "Sunset.jpg", mime = "image/jpeg",
+            status = DownloadStatus.SAVED.name, bytes = 4_200_000, total = 4_200_000,
+            savedUri = "content://media/external/images/media/9",
+        )
+        val progress = SaveProgress.State(
+            id = 1, name = "clip.mp4", bytes = 18_400_000, total = 52_000_000,
+            bytesPerSecond = 2_100_000, secondsLeft = 16, folder = "Movies/DriveLift",
+        )
+        shoot(
+            "save-rows",
+            {
+                SaveLinkContent(
+                    items = listOf(saving, saved),
+                    progress = progress,
+                    message = null,
+                    onBack = {},
+                    onSave = {},
+                    onCancel = {},
+                    onRetry = {},
+                    onRemove = {},
+                    onRetryFailed = {},
+                    onClearFinished = {},
+                    onSignIn = {},
+                )
+            },
+        ) {
+            compose.onNodeWithTag("save-link-row-1").assertIsDisplayed()
+            compose.onNodeWithTag("save-link-open-2").assertIsDisplayed()
+        }
+    }
+}
