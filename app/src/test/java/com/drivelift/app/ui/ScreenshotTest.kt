@@ -2535,7 +2535,7 @@ class ScreenshotTest {
     @Test
     fun videoControlsBuffered() {
         eachVariant(
-            "video-controls-buffered", expect = "Original  ·  1920x1080  ·  30 fps",
+            "video-controls-buffered", expect = qualityLabel(1920, 1080, 30f),
             variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.LANDSCAPE),
         ) { _ ->
             androidx.compose.foundation.layout.Box(

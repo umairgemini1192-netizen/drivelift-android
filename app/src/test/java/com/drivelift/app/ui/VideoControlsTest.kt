@@ -704,10 +704,12 @@ class VideoControlsTest {
             compose.onNodeWithContentDescription("Buffered 45 percent", useUnmergedTree = true).assertExists()
             // The loaded amount follows the player.
             state = state.copy(buffered = 80_000)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             pump()
             compose.onNodeWithContentDescription("Buffered 80 percent", useUnmergedTree = true).assertExists()
             // Duration not known yet: no buffered bar.
             state = state.copy(duration = 0)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
             pump()
             assertTrue(compose.onAllNodesWithTag("video-buffered", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         }
