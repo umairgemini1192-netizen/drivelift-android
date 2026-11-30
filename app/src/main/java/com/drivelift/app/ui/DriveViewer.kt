@@ -264,6 +264,7 @@ fun DriveFileViewer(
                     .testTag("drive-video-viewer"),
             ) {
                 Box(Modifier.fillMaxSize().viewerPointerBarrier())
+                val driveFavorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, file.id) }
                 VideoPreviewContent(
                     vm = vm,
                     file = file,
@@ -271,26 +272,36 @@ fun DriveFileViewer(
                     cachedThumb = cachedThumb,
                     onOpenExternally = onOpenExternally,
                     onChromeVisibleChange = { chromeVisible = it },
+                    // Name, size and resolution go on the controls' info line (PR A: no top banner).
+                    infoLine = buildString {
+                        append(file.name)
+                        if (file.size > 0) append("  ·  ${formatBytes(context, file.size)}")
+                    },
+                    menuItems = buildList {
+                        add(
+                            VideoMenuItem("Share", "video-menu-share") {
+                                shareDriveLink(context, file)?.let { vm.messages.tryEmit(it) }
+                            },
+                        )
+                        if (driveFavorite != null) {
+                            add(
+                                VideoMenuItem(
+                                    if (driveFavorite) "Remove from favorites" else "Add to favorites",
+                                    "video-menu-favorite",
+                                ) { vm.toggleDriveFavorite(file, location) },
+                            )
+                        }
+                        if (onDelete != null) {
+                            add(VideoMenuItem("Move to Google Drive's trash", "video-menu-delete", onDelete))
+                        }
+                        add(VideoMenuItem("Open in Google Drive", "video-menu-open", onOpenExternally))
+                    },
                 )
+                // Only a small close button floats over the video; it hides with the controls.
                 if (chromeVisible) {
-                    ViewerTopBar(
-                        title = file.name,
-                        subtitle = buildString {
-                            append(drivePreviewTypeLabel(file))
-                            if (file.size > 0) append("  ·  ${formatBytes(context, file.size)}")
-                        },
-                        showResetZoom = false,
-                        onResetZoom = {},
+                    VideoFloatingClose(
                         onClose = onClose,
-                        externalLabel = "Open in Google Drive",
-                        onOpenExternally = onOpenExternally,
-                        modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                        onShare = { shareDriveLink(context, file)?.let { vm.messages.tryEmit(it) } },
-                        onDelete = onDelete,
-                        deleteLabel = "Move to Google Drive's trash",
-                        favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, file.id) },
-                        onToggleFavorite = { vm.toggleDriveFavorite(file, location) },
-                        showTopScrim = true,
+                        modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
                     )
                 }
             }

@@ -22,9 +22,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -33,6 +40,8 @@ import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -323,9 +332,10 @@ internal fun VideoControls(
     modifier: Modifier = Modifier,
     /** Direct relative skip (e.g. -10s / +10s); falls back to [onSeek] when null. */
     onSkip: ((Long) -> Unit)? = null,
-    onFit: () -> Unit = {},
-    /** Toggles between Fit (contain) and Fill (center-crop edge-to-edge) aspect ratio. */
-    onToggleFillMode: () -> Unit = {},
+    /** True while the video is full screen (system bars hidden). The corners button shows the change. */
+    fullScreen: Boolean = true,
+    /** Switches the video between full screen and normal view. */
+    onToggleFullScreen: () -> Unit = {},
     /** Turns the screen between portrait and landscape. */
     onRotate: () -> Unit = {},
     /** The video picture's quarter turns clockwise so far (0 to 3), for the Turn control. */
@@ -336,6 +346,14 @@ internal fun VideoControls(
     onScrubbingChange: (Boolean) -> Unit = {},
     /** About one frame back (false) or forward (true). The player pauses first if it is playing. */
     onStepFrame: (Boolean) -> Unit = {},
+    /** File name and size, shown before the quality on the info line. Empty shows quality only. */
+    infoLine: String = "",
+    /** Actions behind the More (three dots) button. An empty list hides the button. */
+    menuItems: List<VideoMenuItem> = emptyList(),
+    /** True while the More menu is open, so the controls stay up until it closes. */
+    onMenuOpenChange: (Boolean) -> Unit = {},
+    /** Fit / Fill, first in the More menu. Null leaves it out of the menu. */
+    onToggleFitFill: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     // Explicit isSeeking lock prevents incoming position ticks from fighting finger drag/tap.
@@ -357,7 +375,7 @@ internal fun VideoControls(
         Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small)) {
             // Never cut short: it wraps instead (owner decision #32).
             Text(
-                state.quality,
+                listOf(infoLine, state.quality).filter { it.isNotBlank() }.joinToString("  ·  "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = Tokens.Tiny).testTag("video-quality"),
@@ -402,15 +420,12 @@ internal fun VideoControls(
                     icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     description = "Step forward about one frame",
                 )
-                val showFit = state.zoomed || state.fillMode
+                // The corners button: full screen on or off. Its icon shows what a tap does.
                 PlayerWell(
-                    onClick = {
-                        if (state.zoomed) onFit() else onToggleFillMode()
-                    },
-                    icon = if (showFit) Icons.Outlined.FitScreen else Icons.Outlined.AspectRatio,
-                    description = if (showFit) "Fit the whole picture" else "Fill screen",
-                    active = showFit,
-                    tag = "video-aspect-toggle",
+                    onClick = onToggleFullScreen,
+                    icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                    description = if (fullScreen) "Exit full screen" else "Enter full screen",
+                    tag = "video-fullscreen-toggle",
                 )
                 PlayerWell(
                     onClick = onRotate,
@@ -429,6 +444,11 @@ internal fun VideoControls(
                     description = "Save this frame as a photo",
                     enabled = !state.capturing,
                 )
+                val fitFill = onToggleFitFill
+                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", fitFill)) else emptyList()) + menuItems
+                if (allMenuItems.isNotEmpty()) {
+                    VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
+                }
             }
             Slider(
                 value = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f,
@@ -530,6 +550,58 @@ internal fun VideoControls(
                     },
                     icon = Icons.Outlined.Forward10,
                     description = "Forward 10 seconds",
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The one control left over the video picture: a small close (X) button in the top corner, under
+ * the status bar. The caller hides it together with the controls.
+ */
+@Composable
+internal fun VideoFloatingClose(onClose: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(Tokens.Small)
+            .testTag("video-close"),
+    ) {
+        PlayerWell(onClick = onClose, icon = Icons.Outlined.Close, description = "Close viewer")
+    }
+}
+
+/** One action in the video's More menu. [tag] is the test tag of its row. */
+internal class VideoMenuItem(val label: String, val tag: String, val onClick: () -> Unit)
+
+/**
+ * The More (three dots) button and its menu: Share, Favourite, Delete and Open in another app,
+ * as supplied by the caller. Opening or closing the menu reports through [onOpenChange].
+ */
+@Composable
+private fun VideoMoreMenu(items: List<VideoMenuItem>, onOpenChange: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    fun setOpen(value: Boolean) {
+        open = value
+        onOpenChange(value)
+    }
+    Box {
+        PlayerWell(
+            onClick = { setOpen(true) },
+            icon = Icons.Outlined.MoreVert,
+            description = "More video actions",
+            tag = "video-more",
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(item.label) },
+                    onClick = {
+                        setOpen(false)
+                        item.onClick()
+                    },
+                    modifier = Modifier.testTag(item.tag),
                 )
             }
         }

@@ -53,6 +53,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.isRoot
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -299,7 +300,8 @@ class ScreenshotTest {
 
                 // Video: plays from the phone, no Drive connection used.
                 compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
-                settle { compose.onAllNodesWithText("Video on this phone", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                // PR A removed the top banner: the name is on the controls' info line now.
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Close viewer").performClick()
                 settle { compose.onAllNodesWithContentDescription("Close viewer").fetchSemanticsNodes().isEmpty() }
 
@@ -2357,6 +2359,110 @@ class ScreenshotTest {
         }
     }
 
+    /**
+     * PR A: the info line carries the file name and size, and the More (three dots) menu is open
+     * with Share, Favorite, Delete and Open in another app. Synthetic names only.
+     */
+    @Test
+    fun videoControlsMoreMenu() {
+        eachVariant(
+            "video-controls-more-menu",
+            expect = "Share",
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
+            act = { compose.onNodeWithTag("video-more").performClick() },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    onToggleFitFill = {},
+                    menuItems = listOf(
+                        VideoMenuItem("Share", "video-menu-share") {},
+                        VideoMenuItem("Add to favorites", "video-menu-favorite") {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete") {},
+                        VideoMenuItem("Open in another app", "video-menu-open") {},
+                    ),
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /**
+     * Opens the first phone video in the Camera folder, the same fixture the phone flow test uses.
+     * Returns once the controls are on screen.
+     */
+    private fun openPhoneVideoFromCamera() {
+        waitFor("Camera")
+        compose.onNodeWithText("Camera").performClick()
+        waitFor("Select all")
+        compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
+        settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Robolectric cannot draw the real video surface, so the viewer's video is a plain dark frame
+     * here. Everything around it (controls, menu, full-screen state) is the real code.
+     */
+    @androidx.compose.runtime.Composable
+    private fun WithVideoFrameStandIn(content: @androidx.compose.runtime.Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalVideoSurfaceOverride provides { modifier ->
+                androidx.compose.foundation.layout.Box(modifier.background(GlassPalette.OledBlack))
+            },
+        ) { content() }
+    }
+
+    /** The whole viewer, controls shown: file name on the info line, the More button and the X. */
+    @Test
+    fun viewerVideoControlsShown() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-controls", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer after the controls step aside: only the video, no X, no panel. */
+    @Test
+    fun viewerVideoControlsHidden() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-hidden", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                // The controls hide 3 s after the last touch; 90 frames of 64 ms is about 5.8 s.
+                pump(90)
+                settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer with full screen turned off for this video: the corners button says Enter. */
+    @Test
+    fun viewerVideoWindowed() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-windowed", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-fullscreen-toggle").performClick()
+                settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
     @Test
     fun driveVideoError() {
         grantMedia()
@@ -2675,7 +2781,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.53 (build 45)",
+            "build-id", expect = "DriveLift 1.0.0-preview.55 (build 47)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")

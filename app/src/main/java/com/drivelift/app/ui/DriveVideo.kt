@@ -43,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -174,6 +175,8 @@ internal fun VideoPreviewContent(
     cachedThumb: ImageBitmap?,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit = {},
+    infoLine: String = "",
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     var reload by remember(file.id) { mutableIntStateOf(0) }
     var stream by remember(file.id) { mutableStateOf<DriveVideoStream?>(null) }
@@ -209,6 +212,8 @@ internal fun VideoPreviewContent(
                 // A stream the player could not use is not kept: Try again asks Drive afresh.
                 onProblem = { vm.forgetVideoStream(file); problem = it },
                 onChromeVisibleChange = onChromeVisibleChange,
+                infoLine = infoLine,
+                menuItems = menuItems,
             )
         } else {
             if (cachedThumb != null) {
@@ -250,6 +255,13 @@ internal fun VideoPreviewContent(
     }
 }
 
+/**
+ * Test seam for screenshots only. Robolectric cannot draw the real video surface (a TextureView),
+ * so a screenshot test sets this to draw a plain frame in its place. The controls, the menu and
+ * the full-screen state stay real. The app never sets it, so the real surface is used.
+ */
+internal val LocalVideoSurfaceOverride = compositionLocalOf<(@Composable (Modifier) -> Unit)?> { null }
+
 @OptIn(UnstableApi::class)
 @Composable
 internal fun VideoPlayer(
@@ -257,6 +269,10 @@ internal fun VideoPlayer(
     source: VideoSource,
     onProblem: (VideoProblem) -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    /** File name and size for the controls' info line. */
+    infoLine: String = "",
+    /** Actions behind the More button in the controls. */
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -305,6 +321,11 @@ internal fun VideoPlayer(
     var capturing by remember(player) { mutableStateOf(false) }
     var controlsVisible by remember(player) { mutableStateOf(true) }
     var interaction by remember(player) { mutableIntStateOf(0) }
+    // True while the More menu is open; the controls then stay up.
+    var menuOpen by remember(player) { mutableStateOf(false) }
+    // Full screen (system bars hidden) for this video. Opens on; the corners button turns it off
+    // for this video only. The next video opens full screen again.
+    var fullScreen by rememberSaveable(source.key) { mutableStateOf(true) }
     // While a finger is dragging/tapping the scrubber the poller never overwrites position and
     // controls stay open so the seek is never fought or lost.
     var isSeeking by remember(player) { mutableStateOf(false) }
@@ -461,9 +482,10 @@ internal fun VideoPlayer(
         steps.timedOut(generation)
         stepRunning.set(steps.inFlightGeneration != null)
     }
-    // Controls step aside after a few seconds of playback without a touch.
-    LaunchedEffect(controlsVisible, playing, interaction, isSeeking) {
-        if (controlsVisible && playing && !isSeeking) {
+    // Controls step aside after a few seconds without a touch, paused or playing. A touch restarts
+    // the wait (through [interaction]); an open More menu or a scrub keeps them up.
+    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen) {
+        if (controlsVisible && !isSeeking && !menuOpen) {
             delay(Tokens.Motion.VIDEO_CONTROLS_HIDE.toLong())
             controlsVisible = false
         }
@@ -504,22 +526,26 @@ internal fun VideoPlayer(
             }
         }
     }
-    // True edge-to-edge immersive mode: hide system bars during playback or when chrome hides,
-    // restoring them cleanly when leaving the video player.
-    DisposableEffect(controlsVisible, playing) {
-        currentOnChrome(controlsVisible)
+    LaunchedEffect(controlsVisible) { currentOnChrome(controlsVisible) }
+    // Full screen for every video (owner request, PR A): the system bars stay hidden while the
+    // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
+    // They are restored when leaving the video player.
+    DisposableEffect(fullScreen) {
         val window = activity?.window
         val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (playing || !controlsVisible) {
+        if (fullScreen) {
             insets?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             insets?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             insets?.show(WindowInsetsCompat.Type.systemBars())
-            currentOnChrome(true)
         }
+    }
+    // The top-bar chrome is shown again when the player is left.
+    DisposableEffect(Unit) {
+        onDispose { currentOnChrome(true) }
     }
 
     fun touched() {
@@ -561,25 +587,31 @@ internal fun VideoPlayer(
             // quarter turn, which turns back to exactly the target size on screen.
             val density = LocalDensity.current
             val box = unturnedSize(basePictureSize, quarterTurns)
-            AndroidView(
-                factory = { viewContext ->
-                    TextureView(viewContext).also { view ->
-                        player.setVideoTextureView(view)
-                        view.keepScreenOn = player.isPlaying
-                        textureView = view
-                    }
-                },
-                modifier = Modifier
-                    .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
-                    .testTag("viewer-video")
-                    .graphicsLayer(
-                        rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
-                        scaleX = zoom.scale,
-                        scaleY = zoom.scale,
-                        translationX = zoom.offset.x,
-                        translationY = zoom.offset.y,
-                    ),
-            )
+            val surfaceModifier = Modifier
+                .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
+                .testTag("viewer-video")
+                .graphicsLayer(
+                    rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
+                    scaleX = zoom.scale,
+                    scaleY = zoom.scale,
+                    translationX = zoom.offset.x,
+                    translationY = zoom.offset.y,
+                )
+            val surfaceOverride = LocalVideoSurfaceOverride.current
+            if (surfaceOverride != null) {
+                surfaceOverride(surfaceModifier)
+            } else {
+                AndroidView(
+                    factory = { viewContext ->
+                        TextureView(viewContext).also { view ->
+                            player.setVideoTextureView(view)
+                            view.keepScreenOn = player.isPlaying
+                            textureView = view
+                        }
+                    },
+                    modifier = surfaceModifier,
+                )
+            }
         }
         // Tap shows or hides the controls; double tap on the left or right half skips 10 s; pinch
         // zooms smoothly up to 4x and a drag moves around the zoomed picture.
@@ -686,16 +718,23 @@ internal fun VideoPlayer(
                     isSeeking = active
                     touched()
                 },
-                onFit = {
-                    fillMode = false
+                fullScreen = fullScreen,
+                onToggleFullScreen = {
+                    fullScreen = !fullScreen
+                    touched()
+                },
+                infoLine = infoLine,
+                menuItems = menuItems,
+                // Fit / Fill is the first item of the More menu (owner request, PR A). It also
+                // resets a zoomed picture.
+                onToggleFitFill = {
+                    fillMode = !fillMode
                     zoom.reset()
                     rememberZoom()
                     touched()
                 },
-                onToggleFillMode = {
-                    fillMode = !fillMode
-                    zoom.reset()
-                    rememberZoom()
+                onMenuOpenChange = { open ->
+                    menuOpen = open
                     touched()
                 },
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
