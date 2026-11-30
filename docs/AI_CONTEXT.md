@@ -139,11 +139,19 @@ pictures it asks for `name=orig`). Files are written to the phone's media store,
 ordinary phone media, never a Drive copy and never `VERIFIED`, and no transfer or removal step
 treats it differently from other phone files. Recoverable errors retry with a growing wait and no
 limit; a link that is not a picture or video, or that the site refuses, fails once with a reason
-and can be retried by hand. Code lives in `feature/savelink/`. A link to an X post is read through
-X's public embed address (`cdn.syndication.twimg.com`): pictures are asked for at the original size
-and a video or GIF uses its highest-bitrate mp4 variant. A post that is deleted, protected or
-needs an X sign-in fails with a plain reason; reading those posts needs a sign-in, which is not
-built (no session is stored), and is a separate owner decision.
+and can be retried by hand. Code lives in `feature/savelink/`. Pictures are asked for at the original
+size and a video or GIF uses its highest-bitrate mp4 variant.
+
+**Owner decision, 30 November 2026 (X sign-in, route A).** "Sign in to X" opens X's own login page
+in a web view inside DriveLift. DriveLift never sees, stores or logs the password. Only the two X
+session cookies (`auth_token`, `ct0`) are kept, sealed with an Android Keystore key
+(`XSessionStore`, `KeystoreSecretBox`), and sent only to X's own host. "Sign out of X" wipes them
+and removes X's cookies from the web view. With a session, an X post is read through X's web API
+(`statuses/show`); without one, through X's public embed address (`cdn.syndication.twimg.com`), which
+answers only public posts. Both sit behind one interface (`XPostSource`) so another route can be
+added later. A post that needs a sign-in, when the user is not signed in, says so and offers "Sign in
+to X". A session that X refuses says so and asks the user to sign in again. Shared links to one post
+are stored under one address, so the same post added twice is "already in the list".
 
 ## Native design system
 
@@ -241,5 +249,7 @@ Keep this list honest and update it when it changes.
   listing is made-up entries from a fake. They do not show real photographs or video frames,
   the real Drive service, animation, scrolling, or Android's own dialogs (permission, Google
   consent, removal).
+- X sign-in (Save to DriveLift): the signed-in web API read and the sign-in page are tested only against
+  local fixtures and a local server. They have not been checked against live X on a phone yet.
 - Glass uses `RenderEffect` blur on API 31+ with denser glass fallback on API 30; hardware GPU blur
   compositing has not been verified on a physical phone yet.

@@ -36,7 +36,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val sink = graph.saveSink(applicationContext)
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
-        Notifications.savingForeground(applicationContext, "Saving to DriveLift", "", -1)
+        Notifications.savingForeground(applicationContext, "Saving to DriveLift", "Tap to follow the saves.", -1)
 
     override suspend fun doWork(): Result {
         runCatching { setForeground(getForegroundInfo()) }
@@ -88,24 +88,19 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     /**
-     * An X post link: asks X's public embed address for the post, saves the first picture or video
-     * in this row, and queues any others as rows of their own. Videos use the highest-bitrate mp4.
+     * An X post link: reads it with the signed-in session when there is one, and with X's public
+     * embed address when there is not. Saves the first picture or video in this row and queues any
+     * others as rows of their own. Videos use the highest-bitrate mp4.
      */
     private suspend fun saveXPost(item: DownloadEntity) {
         val id = XModel.postId(item.source) ?: throw PermanentSaveException(XError.SITE_CHANGED.text)
-        val request = Request.Builder()
-            .url("${graph.xEmbedBase}/tweet-result?id=$id&token=a")
-            .header("User-Agent", USER_AGENT)
-            .build()
-        val body = client.newCall(request).execute().use { response ->
-            when {
-                response.code == 404 -> throw PermanentSaveException(XError.POST_NOT_AVAILABLE.text)
-                response.code == 429 || response.code >= 500 -> throw IOException("X answered ${response.code}.")
-                !response.isSuccessful -> throw PermanentSaveException(XError.SITE_CHANGED.text)
-                else -> response.body?.string() ?: throw IOException("X sent nothing.")
-            }
+        val cookies = graph.xSession.load()
+        val source: XPostSource = if (cookies != null) {
+            XApiSource(client, graph.xApiBase, cookies)
+        } else {
+            XEmbedSource(client, graph.xEmbedBase)
         }
-        when (val result = XModel.parse(body)) {
+        when (val result = source.resolve(id)) {
             is XResolution.Failed -> throw PermanentSaveException(result.error.text)
             is XResolution.Found -> {
                 val rest = result.media.drop(1).map { DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null)) }
@@ -118,19 +113,19 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private suspend fun fetch(item: DownloadEntity, candidates: List<String>) {
         var lastCode = 0
         for ((index, address) in candidates.withIndex()) {
-            val request = Request.Builder().url(address).header("User-Agent", USER_AGENT).build()
+            val request = Request.Builder().url(address).header("User-Agent", XApiSource.USER_AGENT).build()
             val saved = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     lastCode = response.code
                     if (index == candidates.lastIndex) throw httpFailure(response.code)
                     return@use false
                 }
-                val body = response.body ?: throw IOException("The server sent nothing.")
+                val body = response.body ?: throw IOException("The site sent nothing.")
                 val reported = body.contentType()?.let { "${it.type}/${it.subtype}" }?.lowercase(Locale.ROOT)
                 val mime = resolveMime(reported, address)
                 val kind = SaveLinkModel.mediaKindOf(mime)
                     ?: throw PermanentSaveException(
-                        "This link is a web page or another kind of file, not a picture or video" +
+                        "This link leads to a web page or another kind of file, not a picture or video" +
                             (reported?.let { " (type $it)" } ?: "") + ".",
                     )
                 val name = SaveLinkModel.fileNameFor(address, mime)
@@ -163,34 +158,48 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         input: InputStream,
     ) {
         dao.setDetails(item.id, mime, name, total)
+        val folder = SaveLinkSink.relativePath(kind)
         val target = sink.create(kind, name, mime)
-            ?: throw PermanentSaveException("Android would not create the file in ${SaveLinkSink.relativePath(kind)}.")
+            ?: throw PermanentSaveException("Android would not create the file in $folder. Check that the phone has free storage.")
         var written = 0L
+        // Speed is measured between reports, so it follows the real rate rather than the whole average.
+        var reportedAt = SystemClock.elapsedRealtime()
+        var reportedBytes = 0L
+        var speed = 0L
         try {
             val out = target.open() ?: throw IOException("Android would not open the new file.")
             out.use { sink ->
                 val buffer = ByteArray(BUFFER)
-                var lastReport = 0L
                 while (true) {
                     val read = withContext(Dispatchers.IO) { input.read(buffer) }
                     if (read < 0) break
                     sink.write(buffer, 0, read)
                     written += read
                     val now = SystemClock.elapsedRealtime()
-                    if (now - lastReport >= REPORT_MS) {
-                        lastReport = now
+                    if (now - reportedAt >= REPORT_MS) {
+                        speed = (written - reportedBytes) * 1000 / (now - reportedAt)
+                        reportedAt = now
+                        reportedBytes = written
                         if (dao.get(item.id)?.status == DownloadStatus.CANCELLED.name) {
                             throw CancellationException("Cancelled by the user")
                         }
                         dao.setBytes(item.id, written)
-                        SaveProgress.state.value = SaveProgress.State(item.id, name, written, total)
+                        val left = if (speed > 0 && total > 0) (total - written) / speed else -1L
+                        SaveProgress.state.value = SaveProgress.State(item.id, name, written, total, speed, left, folder)
                         val percent = if (total > 0) (written * 100 / total).toInt() else -1
-                        Notifications.updateSaving(applicationContext, "Saving $name", sizeText(written, total), percent)
+                        Notifications.updateSaving(
+                            applicationContext,
+                            "Saving $name",
+                            progressLine(written, total, speed, left, folder),
+                            percent,
+                        )
                     }
                 }
             }
-            if (written == 0L) throw IOException("The server sent an empty file.")
-            if (total > 0 && written != total) throw IOException("The download stopped early.")
+            if (written == 0L) throw IOException("The site sent an empty file.")
+            if (total > 0 && written != total) {
+                throw IOException("The download stopped after ${formatMb(written)} of ${formatMb(total)}.")
+            }
             target.finish()
             dao.markSaved(item.id, target.uri, written)
         } catch (e: Throwable) {
@@ -200,35 +209,41 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun httpFailure(code: Int): Exception = when (code) {
-        400, 401, 403, 404, 410, 451 -> PermanentSaveException(
-            when (code) {
-                401, 403 -> "The site refused the download ($code). The link may need a sign-in."
-                404, 410 -> "The file is not there any more ($code)."
-                else -> "The site refused the download ($code)."
-            },
-        )
-        else -> IOException("The server answered $code.")
+        401, 403 -> PermanentSaveException("The site refused the download ($code). The file may need a sign-in.")
+        404, 410 -> PermanentSaveException("The file is not there any more ($code).")
+        400, 451 -> PermanentSaveException("The site will not give this file to the app ($code).")
+        else -> IOException("The site answered $code.")
     }
 
     private fun describe(e: Exception): String = when (e) {
         is java.net.UnknownHostException -> "No connection to the site."
         is java.net.SocketTimeoutException -> "The site took too long to answer."
-        else -> e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong."
-    }
-
-    private fun sizeText(written: Long, total: Long): String {
-        fun mb(b: Long) = String.format(Locale.US, "%.1f MB", b / 1_048_576.0)
-        return if (total > 0) "${mb(written)} of ${mb(total)}" else mb(written)
+        else -> e.message?.takeIf { it.isNotBlank() } ?: "The download was interrupted."
     }
 
     private companion object {
         const val BUFFER = 64 * 1024
         const val REPORT_MS = 400L
-        const val USER_AGENT = "DriveLift-Save/1.0"
         val client: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
+
+        fun formatMb(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+
+        /** The line under a saving file: size, speed, time left and where it goes. */
+        fun progressLine(written: Long, total: Long, speed: Long, left: Long, folder: String): String {
+            val size = if (total > 0) "${formatMb(written)} of ${formatMb(total)}" else formatMb(written)
+            val rate = if (speed > 0) ", ${formatMb(speed)} a second" else ""
+            val eta = if (left >= 0) ", ${timeText(left)} left" else ""
+            return "$size$rate$eta. Saving to $folder"
+        }
+
+        fun timeText(seconds: Long): String = when {
+            seconds < 60 -> "$seconds s"
+            seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
+            else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min"
+        }
     }
 }

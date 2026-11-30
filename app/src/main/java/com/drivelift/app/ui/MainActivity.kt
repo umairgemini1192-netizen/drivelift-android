@@ -135,6 +135,8 @@ class MainActivity : FragmentActivity() {
         when {
             intent?.getBooleanExtra(Notifications.EXTRA_OPEN_TRANSFERS, false) == true ->
                 vm.tab.value = AppViewModel.TAB_TRANSFERS
+            intent?.getBooleanExtra(Notifications.EXTRA_OPEN_SAVE_LINKS, false) == true ->
+                Graph.get(this).saveLinks.requestOpen()
             intent?.getBooleanExtra(
                 com.drivelift.app.feature.desktopdrop.service.DropApprovalNotifier.EXTRA_APPROVE_KNOCK,
                 false,
@@ -216,6 +218,15 @@ fun AppRoot(vm: AppViewModel) {
     var showIntelligence by rememberSaveable { mutableStateOf(false) }
     // All-Files Local Explorer opens over the Phone tab (null when closed, otherwise category name).
     var explorerCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    val openSavePending by remember(context) { Graph.get(context).saveLinks.openPending }.collectAsStateWithLifecycle()
+    LaunchedEffect(openSavePending) {
+        // A save notification was tapped: show Save to DriveLift over the Phone tab.
+        if (openSavePending) {
+            vm.tab.value = AppViewModel.TAB_PHONE
+            showSaveLink = true
+            Graph.get(context).saveLinks.consumeOpen()
+        }
+    }
     val openCockpitPending by remember(context) { Graph.get(context).cockpit.openHubPending }.collectAsStateWithLifecycle()
     LaunchedEffect(openCockpitPending) {
         if (openCockpitPending) {

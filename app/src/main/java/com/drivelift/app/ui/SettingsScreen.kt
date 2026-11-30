@@ -1,5 +1,6 @@
 package com.drivelift.app.ui
 
+import com.drivelift.app.feature.savelink.XAccountSection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -98,6 +99,8 @@ fun SettingsScreen(
             GlassPanel(Modifier.fillMaxWidth()) {
                 MediaManagementRow(granted = mediaManagement)
             }
+            SectionHeading("Save to DriveLift")
+            XAccountSection()
             SectionHeading("About")
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)) {

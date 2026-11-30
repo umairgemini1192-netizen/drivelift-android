@@ -18,10 +18,9 @@ data class XMedia(
 
 /** Why an X post could not be turned into files. Each says what happened in plain words. */
 enum class XError(val text: String) {
-    POST_NOT_AVAILABLE(
-        "This post is deleted, hidden or from a protected account. Posts that need an X sign-in are not supported yet.",
-    ),
-    NEEDS_SIGN_IN("This post needs an X sign-in to be seen, which is not supported yet."),
+    POST_NOT_AVAILABLE("This post is deleted, hidden or from a protected account."),
+    NEEDS_SIGN_IN("X only shows this post to signed-in users."),
+    SESSION_EXPIRED("Your X sign-in has expired. Sign in to X again in Settings."),
     SITE_CHANGED("X changed its site, so DriveLift could not read this post. Nothing was saved."),
     NO_MEDIA("This post has no picture or video."),
     ONLY_STREAMING("X only offered a streaming version of this video, which DriveLift cannot save yet."),
@@ -32,7 +31,7 @@ sealed interface XResolution {
     data class Failed(val error: XError) : XResolution
 }
 
-/** Pure rules for reading an X post: its id, and the files in the reply from X's public embed address. */
+/** Pure rules for reading an X post: its id, and the files in X's replies (signed-in API or public embed). */
 object XModel {
     private val idPattern = Regex("""/status(?:es)?/(\d{5,25})""")
     private val xHosts = setOf("x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com")
@@ -44,7 +43,10 @@ object XModel {
         return idPattern.find(uri.path.orEmpty())?.groupValues?.get(1)
     }
 
-    /** Reads X's reply for a post and returns the files to save, or why there are none. */
+    /** The one address every X post link is stored under, so x.com and twitter.com links of one post match. */
+    fun canonical(postId: String): String = "https://x.com/i/status/$postId"
+
+    /** Reads the public embed reply for a post and returns the files to save, or why there are none. */
     fun parse(body: String): XResolution {
         val root = try {
             JSONObject(body)
@@ -60,27 +62,45 @@ object XModel {
         if (!root.has("id_str") && !root.has("mediaDetails") && !root.has("photos")) {
             return XResolution.Failed(XError.SITE_CHANGED)
         }
+        val details = root.optJSONArray("mediaDetails")
+        if (details != null) return collect(details)
+        val photos = root.optJSONArray("photos") ?: return XResolution.Failed(XError.NO_MEDIA)
+        val found = ArrayList<XMedia>()
+        for (i in 0 until photos.length()) {
+            photoUrl(photos.optJSONObject(i)?.optString("url").orEmpty())?.let { found += XMedia(it, MediaKind.IMAGE) }
+        }
+        return if (found.isEmpty()) XResolution.Failed(XError.NO_MEDIA) else XResolution.Found(found)
+    }
+
+    /**
+     * Reads a post from X's signed-in web API (`statuses/show`). Its media sits under
+     * `extended_entities`, with the same picture and video rules as [parse].
+     */
+    fun parseStatus(body: String): XResolution {
+        val root = try {
+            JSONObject(body)
+        } catch (e: JSONException) {
+            return XResolution.Failed(XError.SITE_CHANGED)
+        }
+        if (!root.has("id_str")) return XResolution.Failed(XError.SITE_CHANGED)
+        val media = root.optJSONObject("extended_entities")?.optJSONArray("media")
+            ?: root.optJSONObject("entities")?.optJSONArray("media")
+            ?: return XResolution.Failed(XError.NO_MEDIA)
+        return collect(media)
+    }
+
+    private fun collect(items: JSONArray): XResolution {
         val found = ArrayList<XMedia>()
         var streamingOnly = false
-        val details = root.optJSONArray("mediaDetails")
-        if (details != null) {
-            for (i in 0 until details.length()) {
-                val item = details.optJSONObject(i) ?: continue
-                when (item.optString("type")) {
-                    "photo" -> photoUrl(item.optString("media_url_https"))?.let { found += XMedia(it, MediaKind.IMAGE) }
-                    "video", "animated_gif" -> {
-                        val gif = item.optString("type") == "animated_gif"
-                        val best = bestVideo(item.optJSONObject("video_info")?.optJSONArray("variants"))
-                        if (best != null) found += XMedia(best.first, MediaKind.VIDEO, isGif = gif, bitrate = best.second)
-                        else streamingOnly = true
-                    }
-                }
-            }
-        } else {
-            val photos = root.optJSONArray("photos")
-            if (photos != null) {
-                for (i in 0 until photos.length()) {
-                    photoUrl(photos.optJSONObject(i)?.optString("url").orEmpty())?.let { found += XMedia(it, MediaKind.IMAGE) }
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            when (item.optString("type")) {
+                "photo" -> photoUrl(item.optString("media_url_https"))?.let { found += XMedia(it, MediaKind.IMAGE) }
+                "video", "animated_gif" -> {
+                    val gif = item.optString("type") == "animated_gif"
+                    val best = bestVideo(item.optJSONObject("video_info")?.optJSONArray("variants"))
+                    if (best != null) found += XMedia(best.first, MediaKind.VIDEO, isGif = gif, bitrate = best.second)
+                    else streamingOnly = true
                 }
             }
         }

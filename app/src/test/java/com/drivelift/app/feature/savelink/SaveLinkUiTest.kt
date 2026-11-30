@@ -165,11 +165,11 @@ class SaveLinkUiTest {
         capture(
             "save-link-queue", queue,
             progress = SaveProgress.State(id = 1, name = "clip_2026.mp4", bytes = 18_400_000, total = 52_000_000),
-            message = "Saving 2 links. 1 already saved or queued.",
+            message = "Saving 2 links. 1 already in the list.",
             rowsCheck = {
                 compose.onNodeWithTag("save-link-row-1").assertExists()
                 compose.onNodeWithText(
-                    "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}",
+                    "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}. Going to Movies/DriveLift",
                 ).assertExists()
             },
         ) {
@@ -215,7 +215,7 @@ class SaveLinkUiTest {
         val none = SaveProgress.State()
         val live = SaveProgress.State(1, "clip", 18_400_000, 52_000_000)
         assertEquals(
-            "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}",
+            "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}. Going to Movies/DriveLift",
             downloadStatusLine(context, queue[0], live),
         )
         assertEquals("Waiting", downloadStatusLine(context, queue[1], none))
@@ -232,7 +232,7 @@ class SaveLinkUiTest {
     @Test
     fun enqueueSummaryNamesWhatWasQueuedAndSkipped() {
         assertEquals(
-            "Saving 2 links. 1 already saved or queued. 1 not a web link.",
+            "Saving 2 links. 1 already in the list. 1 not a web link.",
             SaveLinkViewModel.describe(EnqueueResult(added = 2, alreadyQueued = 1, unsupported = 1)),
         )
         assertEquals("Saving 1 link.", SaveLinkViewModel.describe(EnqueueResult(1, 0, 0)))

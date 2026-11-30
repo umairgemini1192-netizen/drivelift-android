@@ -46,6 +46,13 @@ class Graph(app: Application) {
     val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)
     /** X's public embed address for reading a post. Replaced in tests by a local server. */
     var xEmbedBase: String = "https://cdn.syndication.twimg.com"
+    /** X's web API, read with the signed-in session only. Replaced in tests by a local server. */
+    var xApiBase: String = "https://x.com"
+    /** The sealed X session (two cookies). Never sent anywhere except [xApiBase]. */
+    val xSession = com.drivelift.app.feature.savelink.XSessionStore(
+        app,
+        com.drivelift.app.feature.savelink.KeystoreSecretBox(),
+    )
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }
