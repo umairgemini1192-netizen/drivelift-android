@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -342,6 +345,22 @@ internal fun skipTarget(position: Long, duration: Long, deltaMs: Long): Long {
     return if (duration > 0) target.coerceAtMost(duration) else target
 }
 
+/**
+ * How far the buffered (downloaded) part of the video reaches, as a fraction of the whole video,
+ * for the seek bar. Null when the duration is unknown, so no buffered bar is drawn. The result is
+ * never behind [position] (what is playing is by definition loaded) and never past the end.
+ */
+internal fun bufferedFraction(buffered: Long, position: Long, duration: Long): Float? {
+    if (duration <= 0) return null
+    val played = position.coerceIn(0L, duration)
+    return buffered.coerceIn(played, duration).toFloat() / duration
+}
+
+/** The buffered amount as a whole percent of the video, for the screen reader. */
+internal fun bufferedPercent(fraction: Float): Int = Math.round(fraction * 100f).coerceIn(0, 100)
+
+internal fun bufferedDescription(fraction: Float): String = "Buffered ${bufferedPercent(fraction)} percent"
+
 /** What the controls show. Positions are in milliseconds. */
 internal data class VideoUiState(
     val playing: Boolean,
@@ -354,6 +373,8 @@ internal data class VideoUiState(
     val zoomed: Boolean = false,
     /** True when the video fills the viewport edge-to-edge (center crop), false when fitted. */
     val fillMode: Boolean = false,
+    /** How far the player has loaded ahead, in milliseconds. Drawn on the seek bar. */
+    val buffered: Long = 0L,
 )
 
 /**
@@ -423,6 +444,8 @@ internal fun VideoControls(
     val shown = if (isSeeking) seekPositionMs else state.position
     val duration = state.duration.coerceAtLeast(0)
     val scrubberInteraction = remember { MutableInteractionSource() }
+    // Never behind the finger or the playhead, so a seek past the loaded part still shows a bar.
+    val bufferedShare = bufferedFraction(state.buffered, shown, duration)
 
     GlassPanel(
         modifier
@@ -560,12 +583,42 @@ internal fun VideoControls(
                     )
                 },
                 track = { sliderState ->
-                    SliderDefaults.Track(
-                        sliderState = sliderState,
-                        enabled = duration > 0,
-                        thumbTrackGapSize = Tokens.NoInset,
-                        modifier = Modifier.height(Tokens.ProgressHeight),
-                    )
+                    if (bufferedShare == null) {
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            enabled = duration > 0,
+                            thumbTrackGapSize = Tokens.NoInset,
+                            modifier = Modifier.height(Tokens.ProgressHeight),
+                        )
+                    } else {
+                        // Back to front: the empty track, what is loaded, then the played part
+                        // (the slider's own track, with its empty half left clear).
+                        Box(Modifier.fillMaxWidth().height(Tokens.ProgressHeight)) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(bufferedShare)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.outline)
+                                    .testTag("video-buffered")
+                                    .semantics { contentDescription = bufferedDescription(bufferedShare) },
+                            )
+                            SliderDefaults.Track(
+                                sliderState = sliderState,
+                                enabled = true,
+                                colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
+                                drawStopIndicator = {},
+                                thumbTrackGapSize = Tokens.NoInset,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -573,7 +626,8 @@ internal fun VideoControls(
                     .testTag("video-scrubber")
                     .semantics {
                         contentDescription = "Seek"
-                        stateDescription = "${formatPlaybackTime(shown)} of ${formatPlaybackTime(duration)}"
+                        stateDescription = "${formatPlaybackTime(shown)} of ${formatPlaybackTime(duration)}" +
+                            (bufferedShare?.let { ", ${bufferedDescription(it).replaceFirstChar { c -> c.lowercase() }}" } ?: "")
                     },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

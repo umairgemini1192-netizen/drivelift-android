@@ -2528,6 +2528,34 @@ class ScreenshotTest {
         ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
     }
 
+    /**
+     * PR C: the seek bar with the buffered amount drawn ahead of the played part (video at 3:00 of
+     * 12:34, loaded to about 6:20). Portrait, large font, compact 320 dp and landscape.
+     */
+    @Test
+    fun videoControlsBuffered() {
+        eachVariant(
+            "video-controls-buffered", expect = qualityLabel(1920, 1080, 30f),
+            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.COMPACT, Variant.LANDSCAPE),
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(GlassPalette.OledBlack),
+            ) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true, position = 180_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                        buffered = 380_000,
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
     /** PR B: the forward frame-step button held, so the small 0.2x badge shows beside the times. */
     @Test
     fun videoControlsHoldBadge() {

@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -659,5 +660,58 @@ class VideoControlsTest {
     private fun pump() = repeat(6) {
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(64)
+    }
+
+    @Test
+    fun bufferedFractionIsClampedBetweenPlayedAndDuration() {
+        // Ahead of the playhead: the plain share.
+        assertEquals(0.5f, bufferedFraction(buffered = 50_000, position = 10_000, duration = 100_000)!!, 0.0001f)
+        // Behind the playhead (a seek past the loaded part): never behind the played part.
+        assertEquals(0.4f, bufferedFraction(buffered = 5_000, position = 40_000, duration = 100_000)!!, 0.0001f)
+        // Past the end, or negative: kept inside the video.
+        assertEquals(1f, bufferedFraction(buffered = 500_000, position = 10_000, duration = 100_000)!!, 0.0001f)
+        assertEquals(0f, bufferedFraction(buffered = -5, position = 0, duration = 100_000)!!, 0.0001f)
+        assertEquals(1f, bufferedFraction(buffered = 0, position = 900_000, duration = 100_000)!!, 0.0001f)
+        // Unknown duration: no buffered bar.
+        assertEquals(null, bufferedFraction(buffered = 50_000, position = 10_000, duration = 0))
+        assertEquals(null, bufferedFraction(buffered = 50_000, position = 10_000, duration = -1))
+        assertEquals(45, bufferedPercent(0.449f))
+        assertEquals(100, bufferedPercent(1.2f))
+        assertEquals("Buffered 45 percent", bufferedDescription(0.45f))
+    }
+
+    @Test
+    fun seekBarShowsAndDescribesTheBufferedAmount() {
+        compose.mainClock.autoAdvance = false
+        var state by androidx.compose.runtime.mutableStateOf(
+            VideoUiState(
+                playing = true, position = 10_000, duration = 100_000,
+                speed = 1f, quality = qualityLabel(1920, 1080, 30f), buffered = 45_000,
+            ),
+        )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoControls(
+                            state = state,
+                            onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithContentDescription("Buffered 45 percent", useUnmergedTree = true).assertExists()
+            // The loaded amount follows the player.
+            state = state.copy(buffered = 80_000)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            pump()
+            compose.onNodeWithContentDescription("Buffered 80 percent", useUnmergedTree = true).assertExists()
+            // Duration not known yet: no buffered bar.
+            state = state.copy(duration = 0)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            pump()
+            assertTrue(compose.onAllNodesWithTag("video-buffered", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        }
     }
 }
