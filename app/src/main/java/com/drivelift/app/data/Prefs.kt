@@ -81,7 +81,7 @@ class Prefs(context: Context) : AccountPinStore {
     }
 
     companion object {
-        /** Fill is the owner's default (PR for preview.57): the video fills the screen. */
+        /** Fill is the owner's default (preview.56): the video fills the screen. */
         const val DEFAULT_VIDEO_FILL = true
         private const val KEY_VIDEO_FILL = "video_fill"
         private const val KEY_WIFI = "wifi_only"
