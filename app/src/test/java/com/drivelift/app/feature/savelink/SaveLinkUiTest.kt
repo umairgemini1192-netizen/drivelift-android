@@ -169,7 +169,7 @@ class SaveLinkUiTest {
             rowsCheck = {
                 compose.onNodeWithTag("save-link-row-1").assertExists()
                 compose.onNodeWithText(
-                    "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}",
+                    "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}. Going to Movies/DriveLift",
                 ).assertExists()
             },
         ) {
@@ -215,7 +215,7 @@ class SaveLinkUiTest {
         val none = SaveProgress.State()
         val live = SaveProgress.State(1, "clip", 18_400_000, 52_000_000)
         assertEquals(
-            "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}",
+            "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}. Going to Movies/DriveLift",
             downloadStatusLine(context, queue[0], live),
         )
         assertEquals("Waiting", downloadStatusLine(context, queue[1], none))

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
@@ -136,7 +137,7 @@ class XSignInUiTest {
             },
         ) {
             compose.onNodeWithTag("save-link-row-1").assertIsDisplayed()
-            compose.onNodeWithTag("save-link-open-2").assertIsDisplayed()
+            compose.onNodeWithTag("save-link-open-2").performScrollTo().assertIsDisplayed()
         }
     }
 }
