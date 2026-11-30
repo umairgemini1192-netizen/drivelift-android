@@ -11,11 +11,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /**
  * The signed-in X route against recorded-style fake replies: signed out, signed in, an
  * age-restricted post, an expired sign-in, a deleted post, and X blocking requests.
  */
+@RunWith(RobolectricTestRunner::class)
 class XApiSourceTest {
     private lateinit var server: MockWebServer
     private val cookies = XCookies("AUTHSECRET", "CSRFSECRET")
