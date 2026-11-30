@@ -52,6 +52,8 @@ class XSignInActivity : ComponentActivity() {
                     signedIn = store.isSignedIn(),
                     onSessionFound = { cookies ->
                         store.save(cookies)
+                        // The sealed copy is the only one kept: the web view's own copy is wiped.
+                        clearXWebCookies()
                         setResult(RESULT_OK)
                         finish()
                     },
@@ -64,7 +66,9 @@ class XSignInActivity : ComponentActivity() {
 
 /** Whether a page address belongs to X, the only place the sign-in web view may go. */
 fun isXAddress(url: String?): Boolean {
-    val host = runCatching { URI(url.orEmpty()).host?.lowercase() }.getOrNull() ?: return false
+    val uri = runCatching { URI(url.orEmpty()) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase() != "https") return false
+    val host = uri.host?.lowercase() ?: return false
     return host == "x.com" || host.endsWith(".x.com") || host == "twitter.com" || host.endsWith(".twitter.com")
 }
 
@@ -76,7 +80,11 @@ fun clearXWebCookies() {
             manager.setCookie("https://$domain", "$name=; Max-Age=0; Path=/; Domain=.$domain")
         }
     }
+    // The web view is used only for the X sign-in, so nothing else lives in it: wipe the rest of X's
+    // cookies and page storage too, not just the two session cookies.
+    manager.removeAllCookies(null)
     manager.flush()
+    runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
 }
 
 @Composable

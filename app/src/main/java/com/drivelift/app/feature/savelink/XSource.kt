@@ -33,7 +33,9 @@ class XApiSource(
             .header("x-twitter-active-user", "yes")
             .header("User-Agent", USER_AGENT)
             .build()
-        return client.newCall(request).execute().use { response ->
+        // No redirects: the session cookies must never follow a redirect to another host.
+        val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        return noRedirects.newCall(request).execute().use { response ->
             when {
                 response.code == 401 -> XResolution.Failed(XError.SESSION_EXPIRED)
                 response.code == 403 || response.code == 404 -> XResolution.Failed(XError.POST_NOT_AVAILABLE)

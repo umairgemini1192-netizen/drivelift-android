@@ -10,7 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
@@ -48,7 +48,12 @@ class XSignInUiTest {
     }
 
     /** Draws [content] at each of the three sizes and keeps a picture of each (when recording). */
-    private fun shoot(name: String, content: @Composable () -> Unit, verify: () -> Unit) {
+    private fun shoot(
+        name: String,
+        content: @Composable () -> Unit,
+        verify: () -> Unit,
+        afterScroll: (() -> Unit)? = null,
+    ) {
         if (record) java.io.File("build/outputs/screenshots/x-sign-in").mkdirs()
         for (variant in Variant.entries) {
             RuntimeEnvironment.setQualifiers(variant.qualifiers)
@@ -71,6 +76,14 @@ class XSignInUiTest {
                     compose.onRoot().captureRoboImage(
                         "build/outputs/screenshots/x-sign-in/$name-${variant.name.lowercase()}.png",
                     )
+                }
+                if (afterScroll != null) {
+                    afterScroll()
+                    if (record) {
+                        compose.onRoot().captureRoboImage(
+                            "build/outputs/screenshots/x-sign-in/$name-more-${variant.name.lowercase()}.png",
+                        )
+                    }
                 }
             }
         }
@@ -135,9 +148,19 @@ class XSignInUiTest {
                     onSignIn = {},
                 )
             },
-        ) {
-            compose.onNodeWithTag("save-link-row-1").assertIsDisplayed()
-            compose.onNodeWithTag("save-link-open-2").performScrollTo().assertIsDisplayed()
-        }
+            {
+                // Rows start below the paste panel, which fills the screen at large text: scroll to them
+                // by index, the same way SaveLinkUiTest does (a scroll-to on a node that is not composed yet
+                // waits forever under the manual test clock).
+                compose.onNodeWithTag("save-link-list").performScrollToIndex(2)
+                pump(6)
+                compose.onNodeWithTag("save-link-row-1").assertExists()
+            },
+            {
+                compose.onNodeWithTag("save-link-list").performScrollToIndex(3)
+                pump(6)
+                compose.onNodeWithTag("save-link-open-2").assertExists()
+            },
+        )
     }
 }

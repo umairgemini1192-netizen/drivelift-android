@@ -72,7 +72,8 @@ class XSessionStore(context: Context, private val box: SecretBox) {
     /** The saved cookies, or null when signed out (or the saved copy cannot be opened). */
     fun load(): XCookies? {
         val stored = prefs.getString(KEY, null) ?: return null
-        val plain = box.open(Base64.decode(stored, Base64.NO_WRAP)) ?: return null
+        val sealed = runCatching { Base64.decode(stored, Base64.NO_WRAP) }.getOrNull() ?: return null
+        val plain = box.open(sealed) ?: return null
         val parts = String(plain, Charsets.UTF_8).split("\n")
         if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return null
         return XCookies(parts[0], parts[1])

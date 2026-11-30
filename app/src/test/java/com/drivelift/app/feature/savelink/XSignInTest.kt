@@ -81,6 +81,7 @@ class XSignInTest {
         assertTrue(isXAddress("https://twitter.com/login"))
         assertTrue(!isXAddress("https://accounts.google.com/signin"))
         assertTrue(!isXAddress("https://x.com.evil.example/login"))
+        assertTrue(!isXAddress("http://x.com/login"))
     }
 
     @Test
@@ -107,6 +108,15 @@ class XSignInTest {
         assertEquals(XError.SESSION_EXPIRED, (api.resolve("1234567890123") as XResolution.Failed).error)
         server.enqueue(MockResponse().setResponseCode(404))
         assertEquals(XError.POST_NOT_AVAILABLE, (api.resolve("1234567890123") as XResolution.Failed).error)
+    }
+
+    @Test
+    fun aRedirectIsNeverFollowedSoTheSessionStaysWithX() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://elsewhere.example/steal"))
+        val result = XApiSource(OkHttpClient(), base, XCookies("a", "b")).resolve("1234567890123")
+        assertEquals(XError.SITE_CHANGED, (result as XResolution.Failed).error)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
