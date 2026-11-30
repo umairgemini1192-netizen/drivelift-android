@@ -180,7 +180,7 @@ class ScreenshotTest {
         COMPACT("w320dp-h640dp-xhdpi", 1f),
 
         /** Not part of the default set: only scenarios that ask for it are captured in landscape. */
-        LANDSCAPE("w780dp-h360dp-xhdpi-land", 1f),
+        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f),
     }
 
     private val imagesStarted = AtomicInteger()

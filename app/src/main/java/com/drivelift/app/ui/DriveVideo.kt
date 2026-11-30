@@ -3,7 +3,10 @@ package com.drivelift.app.ui
 import androidx.annotation.OptIn
 import android.view.TextureView
 import android.view.WindowManager
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +24,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.media3.common.VideoSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
@@ -695,10 +699,34 @@ internal fun VideoPlayer(
                 .fillMaxSize()
                 .testTag("video-touch")
                 .pointerInput(player, fillMode) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                        val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
-                        zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
-                        rememberZoom()
+                    // Pinch zooms; a one-finger drag moves the picture only while it is zoomed. On an
+                    // unzoomed video a one-finger drag is left unconsumed, so the viewer's pager can
+                    // swipe to the next or previous item.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var pastSlop = false
+                        var totalPan = Offset.Zero
+                        var totalZoom = 1f
+                        val slop = viewConfiguration.touchSlop
+                        do {
+                            val event = awaitPointerEvent()
+                            val fingers = event.changes.count { it.pressed }
+                            val allowed = fingers >= 2 || zoom.scale > ZOOMED_THRESHOLD
+                            if (allowed && !event.changes.any { it.isConsumed }) {
+                                val gestureZoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                if (!pastSlop) {
+                                    totalZoom *= gestureZoom
+                                    totalPan += pan
+                                    pastSlop = abs(totalZoom - 1f) > 0.02f || totalPan.getDistance() > slop
+                                } else if (gestureZoom != 1f || pan != Offset.Zero) {
+                                    val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
+                                    zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
+                                    rememberZoom()
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 }
                 .pointerInput(player, skipSeconds) {
