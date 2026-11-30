@@ -89,25 +89,34 @@ fun LocalMediaViewer(
                 .testTag("local-viewer"),
         ) {
             Box(Modifier.fillMaxSize().viewerPointerBarrier())
-            LocalVideoContent(vm, item, openElsewhere, onChromeVisibleChange = { chromeVisible = it })
+            val favorite = com.drivelift.app.data.phoneMediaKey(item.id) in favoriteIds
+            LocalVideoContent(
+                vm,
+                item,
+                openElsewhere,
+                onChromeVisibleChange = { chromeVisible = it },
+                // Name, size and resolution go on the controls' info line (PR A: no top banner).
+                infoLine = buildString {
+                    append(item.name)
+                    if (item.size > 0) append("  ·  ${formatBytes(context, item.size)}")
+                },
+                menuItems = buildList {
+                    add(VideoMenuItem("Share", "video-menu-share", shareCurrent))
+                    add(
+                        VideoMenuItem(
+                            if (favorite) "Remove from favorites" else "Add to favorites",
+                            "video-menu-favorite",
+                        ) { vm.toggleFavorite(item) },
+                    )
+                    if (onDelete != null) add(VideoMenuItem("Move to this phone's trash", "video-menu-delete", onDelete))
+                    add(VideoMenuItem("Open in another app", "video-menu-open", openElsewhere))
+                },
+            )
+            // Only a small close button floats over the video; it hides with the controls.
             if (chromeVisible) {
-                ViewerTopBar(
-                    title = item.name,
-                    subtitle = buildString {
-                        append("Video on this phone")
-                        if (item.size > 0) append("  ·  ${formatBytes(context, item.size)}")
-                    },
-                    showResetZoom = false,
-                    onResetZoom = {},
+                VideoFloatingClose(
                     onClose = onClose,
-                    externalLabel = "Open in another app",
-                    onOpenExternally = openElsewhere,
-                    modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                    onShare = shareCurrent,
-                    onDelete = onDelete,
-                    favorite = com.drivelift.app.data.phoneMediaKey(item.id) in favoriteIds,
-                    onToggleFavorite = { vm.toggleFavorite(item) },
-                    showTopScrim = true,
+                    modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
                 )
             }
         }
@@ -197,6 +206,8 @@ private fun LocalVideoContent(
     item: MediaItem,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    infoLine: String,
+    menuItems: List<VideoMenuItem>,
 ) {
     val context = LocalContext.current
     var problem by remember(item.id) { mutableStateOf<VideoProblem?>(null) }
@@ -236,7 +247,14 @@ private fun LocalVideoContent(
         val p = problem
         when {
             p == null && readable == true ->
-                VideoPlayer(vm, source, onProblem = { problem = it }, onChromeVisibleChange = onChromeVisibleChange)
+                VideoPlayer(
+                    vm,
+                    source,
+                    onProblem = { problem = it },
+                    onChromeVisibleChange = onChromeVisibleChange,
+                    infoLine = infoLine,
+                    menuItems = menuItems,
+                )
             p == null -> CircularProgressIndicator()
             else -> ViewerNoticeCard(
                 title = "Could not play video",

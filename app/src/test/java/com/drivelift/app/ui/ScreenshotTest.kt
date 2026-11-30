@@ -2357,6 +2357,39 @@ class ScreenshotTest {
         }
     }
 
+    /**
+     * PR A: the info line carries the file name and size, and the More (three dots) menu is open
+     * with Share, Favorite, Delete and Open in another app. Synthetic names only.
+     */
+    @Test
+    fun videoControlsMoreMenu() {
+        eachVariant(
+            "video-controls-more-menu",
+            expect = "Share",
+            act = { compose.onNodeWithTag("video-more").performClick() },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    menuItems = listOf(
+                        VideoMenuItem("Share", "video-menu-share") {},
+                        VideoMenuItem("Add to favorites", "video-menu-favorite") {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete") {},
+                        VideoMenuItem("Open in another app", "video-menu-open") {},
+                    ),
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
     @Test
     fun driveVideoError() {
         grantMedia()

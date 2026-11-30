@@ -135,8 +135,8 @@ object Tokens {
         /** A thumbnail fading and growing in once its picture has loaded. */
         const val THUMB_IN = 220
 
-        /** Video player controls step aside after this long of playback without a touch. */
-        const val VIDEO_CONTROLS_HIDE = 3_500
+        /** Video player controls step aside after this long without a touch, paused or playing. */
+        const val VIDEO_CONTROLS_HIDE = 3_000
 
         /** How often the video scrubber and times are refreshed (state feedback only). */
         const val VIDEO_POSITION_REFRESH = 250

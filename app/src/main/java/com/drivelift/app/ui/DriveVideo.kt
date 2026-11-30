@@ -174,6 +174,8 @@ internal fun VideoPreviewContent(
     cachedThumb: ImageBitmap?,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit = {},
+    infoLine: String = "",
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     var reload by remember(file.id) { mutableIntStateOf(0) }
     var stream by remember(file.id) { mutableStateOf<DriveVideoStream?>(null) }
@@ -209,6 +211,8 @@ internal fun VideoPreviewContent(
                 // A stream the player could not use is not kept: Try again asks Drive afresh.
                 onProblem = { vm.forgetVideoStream(file); problem = it },
                 onChromeVisibleChange = onChromeVisibleChange,
+                infoLine = infoLine,
+                menuItems = menuItems,
             )
         } else {
             if (cachedThumb != null) {
@@ -257,6 +261,10 @@ internal fun VideoPlayer(
     source: VideoSource,
     onProblem: (VideoProblem) -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    /** File name and size for the controls' info line. */
+    infoLine: String = "",
+    /** Actions behind the More button in the controls. */
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -305,6 +313,8 @@ internal fun VideoPlayer(
     var capturing by remember(player) { mutableStateOf(false) }
     var controlsVisible by remember(player) { mutableStateOf(true) }
     var interaction by remember(player) { mutableIntStateOf(0) }
+    // True while the More menu is open; the controls then stay up.
+    var menuOpen by remember(player) { mutableStateOf(false) }
     // While a finger is dragging/tapping the scrubber the poller never overwrites position and
     // controls stay open so the seek is never fought or lost.
     var isSeeking by remember(player) { mutableStateOf(false) }
@@ -461,9 +471,10 @@ internal fun VideoPlayer(
         steps.timedOut(generation)
         stepRunning.set(steps.inFlightGeneration != null)
     }
-    // Controls step aside after a few seconds of playback without a touch.
-    LaunchedEffect(controlsVisible, playing, interaction, isSeeking) {
-        if (controlsVisible && playing && !isSeeking) {
+    // Controls step aside after a few seconds without a touch, paused or playing. A touch restarts
+    // the wait (through [interaction]); an open More menu or a scrub keeps them up.
+    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen) {
+        if (controlsVisible && !isSeeking && !menuOpen) {
             delay(Tokens.Motion.VIDEO_CONTROLS_HIDE.toLong())
             controlsVisible = false
         }
@@ -504,18 +515,15 @@ internal fun VideoPlayer(
             }
         }
     }
-    // True edge-to-edge immersive mode: hide system bars during playback or when chrome hides,
-    // restoring them cleanly when leaving the video player.
-    DisposableEffect(controlsVisible, playing) {
-        currentOnChrome(controlsVisible)
+    LaunchedEffect(controlsVisible) { currentOnChrome(controlsVisible) }
+    // Full screen for every video (owner request, PR A): the system bars stay hidden while the
+    // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
+    // They are restored when leaving the video player.
+    DisposableEffect(Unit) {
         val window = activity?.window
         val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (playing || !controlsVisible) {
-            insets?.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            insets?.show(WindowInsetsCompat.Type.systemBars())
-        }
+        insets?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             insets?.show(WindowInsetsCompat.Type.systemBars())
             currentOnChrome(true)
@@ -696,6 +704,12 @@ internal fun VideoPlayer(
                     fillMode = !fillMode
                     zoom.reset()
                     rememberZoom()
+                    touched()
+                },
+                infoLine = infoLine,
+                menuItems = menuItems,
+                onMenuOpenChange = { open ->
+                    menuOpen = open
                     touched()
                 },
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
