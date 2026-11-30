@@ -299,7 +299,8 @@ class ScreenshotTest {
 
                 // Video: plays from the phone, no Drive connection used.
                 compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
-                settle { compose.onAllNodesWithText("Video on this phone", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                // PR A removed the top banner: the name is on the controls' info line now.
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Close viewer").performClick()
                 settle { compose.onAllNodesWithContentDescription("Close viewer").fetchSemanticsNodes().isEmpty() }
 
@@ -2366,6 +2367,8 @@ class ScreenshotTest {
         eachVariant(
             "video-controls-more-menu",
             expect = "Share",
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
             act = { compose.onNodeWithTag("video-more").performClick() },
         ) { _ ->
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
@@ -2708,7 +2711,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.53 (build 45)",
+            "build-id", expect = "DriveLift 1.0.0-preview.55 (build 47)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")
