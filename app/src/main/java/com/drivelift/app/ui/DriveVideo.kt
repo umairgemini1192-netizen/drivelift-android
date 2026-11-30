@@ -328,6 +328,7 @@ internal fun VideoPlayer(
     var ended by remember(player) { mutableStateOf(false) }
     var position by remember(player) { mutableLongStateOf(0L) }
     var duration by remember(player) { mutableLongStateOf(0L) }
+    var buffered by remember(player) { mutableLongStateOf(0L) }
     var quality by remember(player) { mutableStateOf(qualityLabel(0, 0, -1f)) }
     var capturing by remember(player) { mutableStateOf(false) }
     var controlsVisible by remember(player) { mutableStateOf(true) }
@@ -485,6 +486,7 @@ internal fun VideoPlayer(
                 }
             }
             if (player.duration > 0) duration = player.duration
+            buffered = player.bufferedPosition.coerceAtLeast(0L)
             delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
         }
     }
@@ -755,6 +757,7 @@ internal fun VideoPlayer(
                     capturing = capturing,
                     zoomed = zoom.scale > ZOOMED_THRESHOLD,
                     fillMode = fillMode,
+                    buffered = buffered,
                 ),
                 onPlayPause = {
                     // Decided by intent, not by isPlaying: a buffering stream can still be paused.
