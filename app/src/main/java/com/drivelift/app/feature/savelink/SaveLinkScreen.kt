@@ -309,7 +309,7 @@ fun SaveLinkContent(
                     }
                 }
                 items(items, key = { it.id }) { item ->
-                    SaveLinkRow(item, progress, onCancel, onRetry, onRemove, onSignIn)
+                    SaveLinkRow(item, progress, onCancel, onRetry, onRemove, onSignIn, onOpen)
                 }
             }
         }
@@ -327,6 +327,7 @@ private fun SaveLinkRow(
     onRetry: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onSignIn: () -> Unit,
+    onOpen: ((DownloadEntity) -> Unit)?,
 ) {
     val context = LocalContext.current
     val needsX = item.status == DownloadStatus.FAILED.name &&
