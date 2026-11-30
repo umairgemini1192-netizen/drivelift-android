@@ -156,7 +156,7 @@ val DRIVE_VIDEO_EXTENSIONS: Set<String> = setOf(
 )
 
 /**
- * What the viewer does with a Drive file. Any `video/*` type is a video, whatever the subtype, so
+ * What the viewer does with a Drive file. Any type starting with `video/` is a video, whatever the subtype, so
  * the player tries it. A blank or `application/octet-stream` type is a video when the name ends in
  * a known video extension. A video that really cannot be played shows the player's own error.
  */
