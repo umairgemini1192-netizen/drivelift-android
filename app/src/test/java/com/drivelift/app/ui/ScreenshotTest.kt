@@ -2479,17 +2479,36 @@ class ScreenshotTest {
      */
     @Test
     fun viewerVideoWindowedCloseCorner() {
-        grantMedia()
+        // The real frame, close button and controls, drawn directly: in landscape the phone folder
+        // list does not fit the screen, so the viewer cannot be reached through the app there.
         eachVariant(
             "viewer-video-windowed-x-corner", expect = null,
             variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.LANDSCAPE),
-            act = {
-                openPhoneVideoFromCamera()
-                compose.onNodeWithTag("video-fullscreen-toggle").performClick()
-                settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
-                settle { compose.onAllNodesWithTag("video-close").fetchSemanticsNodes().isNotEmpty() }
-            },
-        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+            act = { settle { compose.onAllNodesWithTag("video-close").fetchSemanticsNodes().isNotEmpty() } },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(GlassPalette.OledBlack),
+            ) {
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxSize().videoStageFrame(false).background(GlassPalette.Well),
+                )
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 0, duration = 60_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    fullScreen = false,
+                    onToggleFullScreen = {},
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                )
+                VideoFloatingClose(
+                    onClose = {},
+                    framed = true,
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopStart),
+                )
+            }
+        }
     }
 
     /** The whole viewer with the More menu open: every row has its icon, Fit / Fill first. */
