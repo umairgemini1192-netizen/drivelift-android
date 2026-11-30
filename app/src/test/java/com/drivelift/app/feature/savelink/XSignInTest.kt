@@ -105,6 +105,30 @@ class XSignInTest {
         )
     }
 
+    @Test
+    fun userAgentLooksLikePlainMobileChromeAndCarriesNoSecrets() {
+        val webView = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.231205.015; wv) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36"
+        val built = XWebUserAgent.build(webView)
+        assertTrue(built.startsWith("Mozilla/5.0 (Linux; Android 14; Pixel 8)"))
+        assertTrue(built.contains("Chrome/120.0.6099.230 Mobile Safari/537.36"))
+        for (marker in listOf("wv", "Version/", "Build/", "DriveLift", "auth_token", "ct0")) {
+            assertTrue("user agent must not contain $marker: $built", !built.contains(marker))
+        }
+        // Anything that is not a Chrome-based string falls back to a generic one, never to the odd input.
+        for (odd in listOf(null, "", "curl/8.0", "Mozilla/5.0 (X11) Gecko/20100101 Firefox/120.0")) {
+            val fallback = XWebUserAgent.build(odd)
+            assertTrue(fallback.contains("Chrome/") && !fallback.contains("wv") && !fallback.contains("Version/"))
+        }
+    }
+
+    @Test
+    fun signInAlsoAllowsXApiAddressesButNotLookalikes() {
+        assertTrue(isXAddress("https://api.x.com/1.1/onboarding/task.json"))
+        assertTrue(!isXAddress("https://x.com.evil.example/login"))
+        assertTrue(!isXAddress(null))
+    }
+
     private companion object {
         const val STATUS_WITH_VIDEO = """{"id_str":"2127177496428785743","extended_entities":{"media":[
             {"type":"video","video_info":{"variants":[

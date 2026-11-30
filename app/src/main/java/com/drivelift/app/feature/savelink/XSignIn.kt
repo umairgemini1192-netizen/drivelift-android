@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.content.res.Configuration
+import android.net.http.SslError
+import android.view.ContextThemeWrapper
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceResponse
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -13,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +48,7 @@ import com.drivelift.app.Graph
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.delay
 import java.net.URI
 
 /**
@@ -78,6 +86,32 @@ fun isXAddress(url: String?): Boolean {
     return host == "x.com" || host.endsWith(".x.com") || host == "twitter.com" || host.endsWith(".twitter.com")
 }
 
+/**
+ * The browser identity the sign-in page presents. Android's default web view string contains `; wv` and
+ * `Version/x.x`, which X treats as an embedded browser and answers with a blank or broken login. This is
+ * the same string with those two markers removed (and the device build id dropped), so it reads as plain
+ * mobile Chrome. It holds nothing about the user: no account, cookie or app name.
+ */
+object XWebUserAgent {
+    private const val FALLBACK =
+        "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    fun build(webViewDefault: String?): String {
+        val base = webViewDefault.orEmpty()
+        if (!base.contains("Chrome/") || !base.startsWith("Mozilla/5.0")) return FALLBACK
+        return base
+            .replace(Regex(";\\s*wv\\b"), "")
+            .replace(Regex("\\s*Build/[^;)]*"), "")
+            .replace(Regex("\\s*Version/\\d+(\\.\\d+)*"), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+    }
+}
+
+/** How long the page may stay unpainted before the sign-in shows its failure bar with Retry. */
+internal const val X_BLANK_PAGE_TIMEOUT_MS = 12_000L
+
 /** Removes X's cookies from the web view, so a signed-out phone keeps no X session anywhere. */
 fun clearXWebCookies() {
     val manager = CookieManager.getInstance()
@@ -107,7 +141,7 @@ fun XSignInScreen(
         ) {
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                    Text("Sign in to X", style = MaterialTheme.typography.titleLarge)
+                    Text("Sign in to X", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         "Some X posts only show to signed-in users. To read them, sign in to X on X's own page. " +
                             "DriveLift never sees your password. It keeps only your X session, sealed on this phone, " +
@@ -146,7 +180,11 @@ fun XSignInBar(
     onClose: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().statusBarsPadding().testTag("x-sign-in-bar")) {
+    Column(
+        // An opaque surface of its own (not the glass behind it), so the title always reads and the bar
+        // never lets the black page show through.
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).statusBarsPadding().testTag("x-sign-in-bar"),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter),
             verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +194,7 @@ fun XSignInBar(
                 onClick = onClose,
                 modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("x-sign-in-close"),
             ) { Text("Close") }
-            Text("Sign in to X", style = MaterialTheme.typography.titleMedium)
+            Text("Sign in to X", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().testTag("x-sign-in-loading"))
@@ -188,7 +226,17 @@ private fun XSignInWebView(onSessionFound: (XCookies) -> Unit, onClose: () -> Un
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
-    Column(Modifier.fillMaxSize()) {
+    var attempt by remember { mutableStateOf(0) }
+    var painted by remember { mutableStateOf(false) }
+    // A page that never paints (a black screen) is reported as a failure instead of staying blank.
+    LaunchedEffect(attempt) {
+        delay(X_BLANK_PAGE_TIMEOUT_MS)
+        if (!painted) {
+            failed = true
+            loading = false
+        }
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         XSignInBar(
             loading = loading,
             failed = failed,
@@ -196,19 +244,30 @@ private fun XSignInWebView(onSessionFound: (XCookies) -> Unit, onClose: () -> Un
             onRetry = {
                 failed = false
                 loading = true
+                painted = false
+                attempt++
                 web?.loadUrl(LOGIN_URL)
             },
         )
         AndroidView(
             modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("x-sign-in-web"),
             factory = { context: Context ->
-                WebView(context).apply {
+                // X follows the phone's night mode through the page's own dark style (prefers-color-scheme),
+                // which painted the page black. The web view gets a daytime configuration of its own.
+                val day = Configuration(context.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+                }
+                val dayContext = ContextThemeWrapper(context, 0).apply { applyOverrideConfiguration(day) }
+                WebView(dayContext).apply {
                     web = this
                     // The page is drawn on white and never darkened by Android: forced dark mode
                     // turned the fields and buttons of X's page black on black.
                     setBackgroundColor(android.graphics.Color.WHITE)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
                     if (Build.VERSION.SDK_INT >= 33) {
                         settings.isAlgorithmicDarkeningAllowed = false
                     } else if (Build.VERSION.SDK_INT >= 29) {
@@ -246,6 +305,11 @@ private fun XSignInWebView(onSessionFound: (XCookies) -> Unit, onClose: () -> Un
                             loading = true
                         }
 
+                        // Something is on screen: the blank-page timer no longer applies.
+                        override fun onPageCommitVisible(view: WebView, url: String?) {
+                            painted = true
+                        }
+
                         override fun onPageFinished(view: WebView, url: String?) {
                             loading = false
                             checkCookies()
@@ -258,6 +322,20 @@ private fun XSignInWebView(onSessionFound: (XCookies) -> Unit, onClose: () -> Un
                                 failed = true
                                 loading = false
                             }
+                        }
+
+                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                            if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                                failed = true
+                                loading = false
+                            }
+                        }
+
+                        // A certificate problem is never clicked through: the page is refused.
+                        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                            handler.cancel()
+                            failed = true
+                            loading = false
                         }
                     }
                     loadUrl(LOGIN_URL)
@@ -302,7 +380,7 @@ fun XAccountRow(
         Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium).testTag("settings-x-row"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
-        Text("X account", style = MaterialTheme.typography.titleSmall)
+        Text("X account", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         Text(
             if (signedIn) {
                 "Signed in to X. Posts that need a sign-in can be saved. Your session is kept sealed on this phone."
