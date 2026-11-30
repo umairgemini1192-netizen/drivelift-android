@@ -22,8 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.MoreVert
@@ -332,9 +332,10 @@ internal fun VideoControls(
     modifier: Modifier = Modifier,
     /** Direct relative skip (e.g. -10s / +10s); falls back to [onSeek] when null. */
     onSkip: ((Long) -> Unit)? = null,
-    onFit: () -> Unit = {},
-    /** Toggles between Fit (contain) and Fill (center-crop edge-to-edge) aspect ratio. */
-    onToggleFillMode: () -> Unit = {},
+    /** True while the video is full screen (system bars hidden). The corners button shows the change. */
+    fullScreen: Boolean = true,
+    /** Switches the video between full screen and normal view. */
+    onToggleFullScreen: () -> Unit = {},
     /** Turns the screen between portrait and landscape. */
     onRotate: () -> Unit = {},
     /** The video picture's quarter turns clockwise so far (0 to 3), for the Turn control. */
@@ -417,15 +418,12 @@ internal fun VideoControls(
                     icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     description = "Step forward about one frame",
                 )
-                val showFit = state.zoomed || state.fillMode
+                // The corners button: full screen on or off. Its icon shows what a tap does.
                 PlayerWell(
-                    onClick = {
-                        if (state.zoomed) onFit() else onToggleFillMode()
-                    },
-                    icon = if (showFit) Icons.Outlined.FitScreen else Icons.Outlined.AspectRatio,
-                    description = if (showFit) "Fit the whole picture" else "Fill screen",
-                    active = showFit,
-                    tag = "video-aspect-toggle",
+                    onClick = onToggleFullScreen,
+                    icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                    description = if (fullScreen) "Exit full screen" else "Enter full screen",
+                    tag = "video-fullscreen-toggle",
                 )
                 PlayerWell(
                     onClick = onRotate,

@@ -119,7 +119,7 @@ class VideoControlsTest {
             }
             compose.onNodeWithTag("video-toolbar").assertExists()
             val speedLabels = listOf("Speed 0.5x", steppedSpeedDescription(1f))
-            for (label in listOf("Back 10 seconds", "Pause", "Forward 10 seconds", "Fill screen", "Save this frame as a photo", "Rotate the screen", turnDescription(0)) + speedLabels) {
+            for (label in listOf("Back 10 seconds", "Pause", "Forward 10 seconds", "Exit full screen", "Save this frame as a photo", "Rotate the screen", turnDescription(0)) + speedLabels) {
                 compose.onNodeWithContentDescription(label)
                     .assertWidthIsAtLeast(Tokens.TouchTarget)
                     .assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -213,7 +213,7 @@ class VideoControlsTest {
                                     playing = true, position = 3_729_000, duration = 7_200_000,
                                     speed = 0.5f, quality = qualityLabel(3840, 2160, 60f), zoomed = true,
                                 ),
-                                onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {}, onFit = {},
+                                onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                                 modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
                             )
                         }
@@ -223,7 +223,7 @@ class VideoControlsTest {
                 val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
                 for (label in listOf(
                     "Back 10 seconds", "Pause", "Forward 10 seconds", "Save this frame as a photo",
-                    "Rotate the screen", turnDescription(0), "Fit the whole picture",
+                    "Rotate the screen", turnDescription(0), "Exit full screen",
                     "Step back about one frame", "Step forward about one frame",
                 ) + listOf("Speed 0.5x", steppedSpeedDescription(0.5f))) {
                     val node = compose.onNodeWithContentDescription(label)
@@ -554,9 +554,9 @@ class VideoControlsTest {
     }
 
     @Test
-    fun fitAppearsOnlyWhenZoomedAndResets() {
-        var fits = 0
-        var zoomed by androidx.compose.runtime.mutableStateOf(true)
+    fun cornersButtonTogglesFullScreenAndItsIconSaysWhatTapDoes() {
+        var toggles = 0
+        var fullScreen by androidx.compose.runtime.mutableStateOf(true)
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -565,19 +565,24 @@ class VideoControlsTest {
                         VideoControls(
                             state = VideoUiState(
                                 playing = true, position = 1_000, duration = 10_000,
-                                speed = 1f, quality = qualityLabel(1920, 1080, 30f), zoomed = zoomed,
+                                speed = 1f, quality = qualityLabel(1920, 1080, 30f),
                             ),
                             onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
-                            onFit = { fits++; zoomed = false },
+                            fullScreen = fullScreen,
+                            onToggleFullScreen = { toggles++; fullScreen = !fullScreen },
                         )
                     }
                 }
             }
             pump()
-            compose.onNodeWithContentDescription("Fit the whole picture").performClick()
+            compose.onNodeWithContentDescription("Exit full screen").performClick()
             pump()
-            assertEquals(1, fits)
-            assertEquals("Fit must disappear once the picture fits", 0, compose.onAllNodesWithText("Fit").fetchSemanticsNodes().size)
+            assertEquals(1, toggles)
+            compose.onNodeWithContentDescription("Enter full screen").performClick()
+            pump()
+            assertEquals(2, toggles)
+            // The old Fit / Fill corner button is gone from the controls; it lives in the More menu.
+            assertEquals(0, compose.onAllNodesWithContentDescription("Fill screen").fetchSemanticsNodes().size)
         }
     }
 

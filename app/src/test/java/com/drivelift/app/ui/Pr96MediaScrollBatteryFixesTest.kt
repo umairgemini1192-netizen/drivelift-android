@@ -342,6 +342,7 @@ class Pr96MediaScrollBatteryFixesTest {
         assertEquals(16f / 9f, wideFilled.width / wideFilled.height, 0.001f)
 
         var fillMode by mutableStateOf(false)
+        var fullScreenToggles = 0
         val skips = mutableListOf<Long>()
 
         compose.mainClock.autoAdvance = false
@@ -363,21 +364,19 @@ class Pr96MediaScrollBatteryFixesTest {
                             onSkip = { skips += it },
                             onSpeed = {},
                             onCapture = {},
-                            onToggleFillMode = { fillMode = !fillMode },
+                            onToggleFullScreen = { fullScreenToggles++ },
                         )
                     }
                 }
             }
             pump()
-            // Aspect toggle switches Fit -> Fill -> Fit cleanly.
-            compose.onNodeWithContentDescription("Fill screen")
+            // The corners button (full screen) is a touch target and reports its tap.
+            compose.onNodeWithContentDescription("Exit full screen")
                 .assertWidthIsAtLeast(Tokens.TouchTarget)
                 .assertHeightIsAtLeast(Tokens.TouchTarget)
                 .performClick()
             pump()
-            assertTrue(fillMode)
-            compose.onNodeWithContentDescription("Fit the whole picture").performClick()
-            pump()
+            assertEquals(1, fullScreenToggles)
             assertFalse(fillMode)
 
             // -10s / +10s buttons wire directly to onSkip for immediate player.seekTo() sync.

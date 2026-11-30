@@ -315,6 +315,9 @@ internal fun VideoPlayer(
     var interaction by remember(player) { mutableIntStateOf(0) }
     // True while the More menu is open; the controls then stay up.
     var menuOpen by remember(player) { mutableStateOf(false) }
+    // Full screen (system bars hidden) for this video. Opens on; the corners button turns it off
+    // for this video only. The next video opens full screen again.
+    var fullScreen by rememberSaveable(source.key) { mutableStateOf(true) }
     // While a finger is dragging/tapping the scrubber the poller never overwrites position and
     // controls stay open so the seek is never fought or lost.
     var isSeeking by remember(player) { mutableStateOf(false) }
@@ -519,21 +522,38 @@ internal fun VideoPlayer(
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
     // They are restored when leaving the video player.
-    DisposableEffect(Unit) {
+    DisposableEffect(fullScreen) {
         val window = activity?.window
         val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insets?.hide(WindowInsetsCompat.Type.systemBars())
+        if (fullScreen) {
+            insets?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            insets?.show(WindowInsetsCompat.Type.systemBars())
+        }
         onDispose {
             insets?.show(WindowInsetsCompat.Type.systemBars())
-            currentOnChrome(true)
         }
+    }
+    // The top-bar chrome is shown again when the player is left.
+    DisposableEffect(Unit) {
+        onDispose { currentOnChrome(true) }
     }
 
     fun touched() {
         controlsVisible = true
         interaction++
     }
+
+    // Fit / Fill now lives in the More menu (owner request, PR A). Fit also resets a zoomed picture.
+    val fitFillMenu = listOf(
+        VideoMenuItem("Fit / Fill", "video-menu-fit") {
+            fillMode = !fillMode
+            zoom.reset()
+            rememberZoom()
+            touched()
+        },
+    )
 
     fun captureFrame() {
         val view = textureView
@@ -694,20 +714,13 @@ internal fun VideoPlayer(
                     isSeeking = active
                     touched()
                 },
-                onFit = {
-                    fillMode = false
-                    zoom.reset()
-                    rememberZoom()
-                    touched()
-                },
-                onToggleFillMode = {
-                    fillMode = !fillMode
-                    zoom.reset()
-                    rememberZoom()
+                fullScreen = fullScreen,
+                onToggleFullScreen = {
+                    fullScreen = !fullScreen
                     touched()
                 },
                 infoLine = infoLine,
-                menuItems = menuItems,
+                menuItems = fitFillMenu + menuItems,
                 onMenuOpenChange = { open ->
                     menuOpen = open
                     touched()
