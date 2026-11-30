@@ -190,7 +190,7 @@ interface PresetDao {
         TransferEntity::class, PresetEntity::class, FavoriteEntity::class,
         com.drivelift.app.feature.savelink.DownloadEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

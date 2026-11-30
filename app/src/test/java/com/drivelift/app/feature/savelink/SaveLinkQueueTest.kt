@@ -195,7 +195,7 @@ class SaveLinkQueueTest {
             assertEquals("drive-1", upgraded.transfers().byStatus(TransferStatus.VERIFIED.name, 10).single().driveFileId)
             upgraded.downloads().insertAll(listOf(DownloadEntity(source = "https://example.com/x.jpg", name = "x.jpg")))
             assertEquals("x.jpg", upgraded.downloads().nextPending()!!.name)
-            assertEquals(3, upgraded.openHelper.readableDatabase.version)
+            assertEquals(4, upgraded.openHelper.readableDatabase.version)
             upgraded.close()
         }
         context.deleteDatabase(name)

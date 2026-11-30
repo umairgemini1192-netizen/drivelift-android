@@ -1,0 +1,636 @@
+package com.drivelift.app.feature.savelink
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.drivelift.app.data.FileSort
+import com.drivelift.app.data.MediaItem
+import com.drivelift.app.data.SortField
+import com.drivelift.app.data.matchesQuery
+import com.drivelift.app.data.sortedFiles
+import com.drivelift.app.ui.DayHeader
+import com.drivelift.app.ui.FolderFindBar
+import com.drivelift.app.ui.GlassPanel
+import com.drivelift.app.ui.GridDensity
+import com.drivelift.app.ui.LongPressGuard
+import com.drivelift.app.ui.ThumbCell
+import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.dragSelect
+import com.drivelift.app.ui.formatDuration
+import com.drivelift.app.ui.pinchGridDensity
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, d MMM yyyy")
+
+private sealed interface SaveEntry {
+    data class Header(val key: String, val label: String, val ids: List<Long>) : SaveEntry
+    data class Tile(val item: DownloadEntity) : SaveEntry
+}
+
+private val IdSetSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
+
+/**
+ * The Save to DriveLift screen: the paste panel and list actions on top, then the saved and saving items in the same
+ * thumbnail grid as the phone folders (day headers, search, sort, hold to select, pinch to resize).
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SaveLinkContent(
+    items: List<DownloadEntity>,
+    progress: SaveProgress.State,
+    message: String?,
+    onBack: () -> Unit,
+    onSave: (String) -> Unit,
+    onCancel: (Long) -> Unit,
+    onRetry: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onRetryFailed: () -> Unit,
+    onClearFinished: () -> Unit,
+    onSignIn: () -> Unit = {},
+    onOpen: ((DownloadEntity) -> Unit)? = null,
+    media: List<MediaItem> = emptyList(),
+    density: GridDensity? = null,
+    onDensityChange: ((GridDensity) -> Unit)? = null,
+    onSizeKnown: (id: Long, width: Int, height: Int) -> Unit = { _, _, _ -> },
+) {
+    val context = LocalContext.current
+    var text by rememberSaveable { mutableStateOf("") }
+    var localDensity by rememberSaveable { mutableStateOf(GridDensity.MEDIUM) }
+    val gridDensity = density ?: localDensity
+    val changeDensity: (GridDensity) -> Unit = { next ->
+        if (onDensityChange != null) onDensityChange(next) else localDensity = next
+    }
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
+    var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
+    var detailsId by rememberSaveable { mutableStateOf(-1L) }
+
+    val shown = remember(items, query, sort) {
+        sortedFiles(
+            items.filter { matchesQuery(it.name, query) }, sort,
+            name = { it.name }, id = { it.id.toString() }, date = { it.createdAt }, size = { it.bytes },
+        )
+    }
+    val entries = remember(shown, sort) {
+        val out = ArrayList<SaveEntry>(shown.size + 16)
+        if (sort.field == SortField.DATE) {
+            val zone = ZoneId.systemDefault()
+            shown.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
+                .forEach { (day, list) ->
+                    out += SaveEntry.Header("h$day", day.format(DAY_FORMAT), list.map { it.id })
+                    list.forEach { out += SaveEntry.Tile(it) }
+                }
+        } else {
+            shown.forEach { out += SaveEntry.Tile(it) }
+        }
+        out
+    }
+    val indexById = remember(shown) { HashMap<Long, Int>().apply { shown.forEachIndexed { i, m -> put(m.id, i) } } }
+    val liveIds = remember(items) { items.map { it.id }.toSet() }
+    val selection = remember(selected, liveIds) { selected.filter { it in liveIds }.toSet() }
+    val selectionRef = remember { mutableStateOf(selection) }
+    selectionRef.value = selection
+    val details = remember(detailsId, items) { items.firstOrNull { it.id == detailsId } }
+    val gridState = rememberLazyGridState()
+    val longPress = remember { LongPressGuard() }
+    val autoScroll = remember { mutableFloatStateOf(0f) }
+    val pinchActive = remember { booleanArrayOf(false) }
+    LaunchedEffect(autoScroll.floatValue) {
+        if (autoScroll.floatValue != 0f) {
+            while (true) {
+                gridState.scrollBy(autoScroll.floatValue)
+                kotlinx.coroutines.delay(10)
+            }
+        }
+    }
+    BackHandler {
+        when {
+            details != null -> detailsId = -1L
+            selection.isNotEmpty() -> selected = emptySet()
+            else -> onBack()
+        }
+    }
+
+    fun tap(item: DownloadEntity) {
+        if (longPress.consume(item.id)) return
+        when (SaveTiles.tapAction(item, selection.isNotEmpty())) {
+            TapAction.TOGGLE_SELECTION -> selected = if (item.id in selection) selection - item.id else selection + item.id
+            TapAction.OPEN_VIEWER -> if (onOpen != null) onOpen(item) else openSaved(context, item)
+            TapAction.SHOW_DETAILS -> detailsId = item.id
+        }
+    }
+
+    Box(Modifier.fillMaxSize().testTag("save-link-screen")) {
+        Column(Modifier.fillMaxSize()) {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
+                title = {
+                    Column {
+                        Text(
+                            if (selection.isEmpty()) "Save to DriveLift" else "${selection.size} selected",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (items.isNotEmpty()) {
+                            Text(
+                                if (selection.isEmpty()) "Tap to open. Hold to select, or hold and drag for a range."
+                                else "Remove them from this list, or tap more to add.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (selection.isEmpty()) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(Tokens.TouchTarget)) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        }
+                    } else {
+                        IconButton(onClick = { selected = emptySet() }, modifier = Modifier.size(Tokens.TouchTarget)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear selection")
+                        }
+                    }
+                },
+                actions = {
+                    if (items.isNotEmpty()) {
+                        val all = shown.isNotEmpty() && shown.all { it.id in selection }
+                        IconButton(
+                            onClick = { changeDensity(gridDensity.nextAccessible()) },
+                            modifier = Modifier.size(Tokens.TouchTarget),
+                        ) {
+                            Icon(Icons.Outlined.PhotoSizeSelectLarge, contentDescription = "Thumbnail size: ${gridDensity.label}")
+                        }
+                        TextButton(
+                            onClick = {
+                                val ids = shown.map { it.id }
+                                selected = if (all) selection - ids.toSet() else selection + ids
+                            },
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget),
+                        ) { Text(if (all) "Select none" else "Select all") }
+                    }
+                },
+            )
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = gridDensity.phoneMinCell),
+                state = gridState,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.GridGap),
+                verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("save-link-list")
+                    .pinchGridDensity(
+                        gridState = gridState,
+                        density = gridDensity,
+                        onDensityChange = changeDensity,
+                        onPinchStateChange = { pinchActive[0] = it },
+                    )
+                    .dragSelect(
+                        state = gridState,
+                        isPinching = { pinchActive[0] },
+                        autoScroll = { autoScroll.floatValue = it },
+                        indexOfKey = { key -> (key as? Long)?.let(indexById::get) },
+                        current = { selectionRef.value },
+                        guard = longPress,
+                        idAt = { shown[it].id },
+                        onRange = { base, from, to ->
+                            val range = if (from <= to) from..to else to..from
+                            selected = base + range.map { shown[it].id }
+                        },
+                    ),
+            ) {
+                item(key = "paste", span = { GridItemSpan(maxLineSpan) }) {
+                    PastePanel(
+                        text = text,
+                        onTextChange = { text = it },
+                        message = message,
+                        onSave = {
+                            onSave(text)
+                            text = ""
+                        },
+                    )
+                }
+                if (items.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            "Nothing saved yet. Links you save and pictures you share to DriveLift show up here with their progress.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Medium).testTag("save-link-empty"),
+                        )
+                    }
+                } else {
+                    item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
+                        FlowRow(
+                            modifier = Modifier.padding(horizontal = Tokens.Edge),
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        ) {
+                            if (items.any { it.status == DownloadStatus.FAILED.name }) {
+                                TextButton(onClick = onRetryFailed, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                                    Text("Retry failed")
+                                }
+                            }
+                            if (items.any { it.status in SaveTiles.REMOVABLE }) {
+                                TextButton(onClick = onClearFinished, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                                    Text("Clear finished")
+                                }
+                            }
+                        }
+                    }
+                    item(key = "find", span = { GridItemSpan(maxLineSpan) }) {
+                        FolderFindBar(query = query, onQueryChange = { query = it }, sort = sort, onSortChange = { sort = it })
+                    }
+                    if (shown.isEmpty()) {
+                        item(key = "no-match", span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                "Nothing in this list matches “${query.trim()}”.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(Tokens.Edge),
+                            )
+                        }
+                    }
+                    items(
+                        entries,
+                        key = { e -> when (e) { is SaveEntry.Header -> e.key; is SaveEntry.Tile -> e.item.id } },
+                        span = { e -> if (e is SaveEntry.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                        contentType = { e -> if (e is SaveEntry.Header) 0 else 1 },
+                    ) { entry ->
+                        when (entry) {
+                            is SaveEntry.Header -> DayHeader(
+                                label = entry.label,
+                                count = entry.ids.size,
+                                allSelected = entry.ids.all { it in selection },
+                                onToggle = { all ->
+                                    selected = if (all) selection - entry.ids.toSet() else selection + entry.ids
+                                },
+                            )
+                            is SaveEntry.Tile -> SaveTile(
+                                item = entry.item,
+                                progress = progress,
+                                media = remember(entry.item.savedUri, media) { savedMediaItem(entry.item.savedUri, media) },
+                                selected = entry.item.id in selection,
+                                selecting = selection.isNotEmpty(),
+                                onTap = { tap(entry.item) },
+                                onSelect = { selected = selection + entry.item.id },
+                                onSizeKnown = onSizeKnown,
+                            )
+                        }
+                    }
+                }
+            }
+            if (selection.isNotEmpty()) {
+                val removable = remember(selection, items) {
+                    items.filter { it.id in selection && it.status in SaveTiles.REMOVABLE }.map { it.id }
+                }
+                GlassPanel(
+                    Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)
+                        .testTag("save-link-selection-bar"),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.padding(Tokens.Gutter),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    ) {
+                        OutlinedButton(onClick = { selected = emptySet() }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                            Text("Clear")
+                        }
+                        Button(
+                            onClick = {
+                                removable.forEach(onRemove)
+                                selected = emptySet()
+                            },
+                            enabled = removable.isNotEmpty(),
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-remove-selected"),
+                        ) { Text("Remove from list (${removable.size})") }
+                    }
+                }
+            }
+        }
+        details?.let { item ->
+            DetailsCard(
+                item = item,
+                progress = progress,
+                onDismiss = { detailsId = -1L },
+                onCancel = onCancel,
+                onRetry = {
+                    onRetry(it)
+                    detailsId = -1L
+                },
+                onRemove = {
+                    onRemove(it)
+                    detailsId = -1L
+                },
+                onSignIn = onSignIn,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PastePanel(text: String, onTextChange: (String) -> Unit, message: String?, onSave: () -> Unit) {
+    val context = LocalContext.current
+    GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)) {
+        Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+            Text("Paste a link", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Pictures and videos are saved at the largest quality the link gives. " +
+                    "You can also share a picture or link to DriveLift from another app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = text,
+                onValueChange = onTextChange,
+                label = { Text("Link to a picture or video") },
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth().testTag("save-link-field"),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                OutlinedButton(
+                    onClick = { onTextChange(readClipboard(context)) },
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-paste"),
+                ) { Text("Paste") }
+                Button(
+                    onClick = onSave,
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
+                ) { Text("Save") }
+            }
+            if (message != null) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("save-link-message"),
+                )
+            }
+        }
+    }
+}
+
+/** One tile of the Save to DriveLift grid, drawn with the same thumbnail cell the folder screen uses. */
+@Composable
+private fun SaveTile(
+    item: DownloadEntity,
+    progress: SaveProgress.State,
+    media: MediaItem?,
+    selected: Boolean,
+    selecting: Boolean,
+    onTap: () -> Unit,
+    onSelect: () -> Unit,
+    onSizeKnown: (Long, Int, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    // An older saved video has no stored size: read it from the file once and keep it on the row.
+    LaunchedEffect(item.id, item.status, item.width, item.height) {
+        val uri = item.savedUri
+        val needs = item.status == DownloadStatus.SAVED.name && uri != null &&
+            (item.width <= 0 || item.height <= 0) && (media?.isVideo ?: SaveTiles.isVideo(item))
+        if (needs && uri != null) {
+            SaveTiles.readVideoSize(context, uri)?.let { onSizeKnown(item.id, it.first, it.second) }
+        }
+    }
+    val tile = SaveTiles.content(item, progress, media)
+    ThumbCell(
+        model = tile.thumbnail,
+        contentDescription = tile.description,
+        selected = selected,
+        selecting = selecting,
+        onTap = onTap,
+        onSelect = onSelect,
+        modifier = Modifier.testTag("save-link-row-${item.id}"),
+        clickLabel = if (tile.kind == TileKind.SAVED) "Open" else "Show details",
+    ) {
+        if (tile.kind != TileKind.SAVED) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.45f)))
+            Text(
+                item.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.inverseOnSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.TopStart).padding(Tokens.Snug),
+            )
+        }
+        when (tile.kind) {
+            TileKind.SAVING, TileKind.WAITING -> {
+                val ring = Modifier.align(Alignment.Center).size(Tokens.TouchTarget)
+                val color = MaterialTheme.colorScheme.inverseOnSurface
+                val fraction = tile.progress
+                if (tile.kind == TileKind.SAVING && fraction != null) {
+                    CircularProgressIndicator(progress = { fraction }, modifier = ring, color = color)
+                } else if (tile.kind == TileKind.SAVING) {
+                    CircularProgressIndicator(modifier = ring, color = color)
+                } else {
+                    Text("Waiting", style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.align(Alignment.Center))
+                }
+            }
+            TileKind.FAILED, TileKind.CANCELLED -> ErrorBadge(cancelled = tile.kind == TileKind.CANCELLED)
+            TileKind.SAVED -> if (tile.isVideo) {
+                Icon(
+                    Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.align(Alignment.Center).size(Tokens.TouchTarget)
+                        .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.6f), CircleShape)
+                        .padding(Tokens.Small),
+                )
+                if (tile.durationMs > 0) TileTag(formatDuration(tile.durationMs), Modifier.align(Alignment.BottomEnd))
+            }
+        }
+        val resolution = tile.resolution
+        if (tile.isVideo && resolution != null) {
+            TileTag(resolution, Modifier.align(Alignment.BottomStart).testTag("save-link-resolution-${item.id}"))
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.ErrorBadge(cancelled: Boolean) {
+    Icon(
+        if (cancelled) Icons.Outlined.Cancel else Icons.Outlined.ErrorOutline,
+        contentDescription = null,
+        tint = if (cancelled) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.align(Alignment.Center).size(Tokens.TouchTarget),
+    )
+}
+
+@Composable
+private fun TileTag(label: String, modifier: Modifier) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.inverseOnSurface,
+        modifier = modifier.padding(Tokens.Snug)
+            .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.8f), Tokens.TagShape)
+            .padding(horizontal = Tokens.TagPaddingHorizontal, vertical = Tokens.Hairline),
+    )
+}
+
+/**
+ * Details for a tile that is not finished: the status line (with its diagnostic code), the size when known,
+ * and the actions that fit its state. A card over a scrim inside the screen, so it is captured with the screen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.DetailsCard(
+    item: DownloadEntity,
+    progress: SaveProgress.State,
+    onDismiss: () -> Unit,
+    onCancel: (Long) -> Unit,
+    onRetry: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onSignIn: () -> Unit,
+) {
+    val context = LocalContext.current
+    val failed = item.status == DownloadStatus.FAILED.name
+    val needsX = failed && XModel.asksForSignIn(item.lastError)
+    Box(
+        Modifier.matchParentSize()
+            .background(Color.Black.copy(alpha = 0.5f))
+            .clickable(onClickLabel = "Close details", onClick = onDismiss)
+            .testTag("save-link-details-scrim"),
+    )
+    GlassPanel(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(Tokens.Edge).testTag("save-link-details-${item.id}"),
+    ) {
+        Column(
+            Modifier.padding(Tokens.Gutter).heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (item.source.startsWith("file:")) "Shared from another app" else SaveLinkModel.displayHost(item.source),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            SaveTiles.sizeDetail(item)?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("save-link-size-detail"))
+            }
+            if (item.status == DownloadStatus.DOWNLOADING.name) {
+                val total = if (progress.id == item.id && progress.total > 0) progress.total else item.total
+                val bytes = if (progress.id == item.id) progress.bytes else item.bytes
+                if (total > 0) {
+                    LinearProgressIndicator(progress = { (bytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+            Text(
+                downloadStatusLine(context, item, progress),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("save-link-status-line"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                when (item.status) {
+                    DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name ->
+                        TextButton(
+                            onClick = { onCancel(item.id) },
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-cancel-${item.id}"),
+                        ) { Text("Cancel") }
+                    DownloadStatus.FAILED.name, DownloadStatus.CANCELLED.name -> {
+                        if (needsX) {
+                            TextButton(
+                                onClick = onSignIn,
+                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-sign-in-${item.id}"),
+                            ) { Text("Sign in to X") }
+                        }
+                        TextButton(
+                            onClick = { onRetry(item.id) },
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-retry-${item.id}"),
+                        ) { Text("Retry") }
+                        TextButton(
+                            onClick = { onRemove(item.id) },
+                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-remove-${item.id}"),
+                        ) { Text("Remove") }
+                    }
+                    else -> TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                        Text("Remove from list")
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Close") }
+            }
+        }
+    }
+}
+
+private fun readClipboard(context: Context): String {
+    val manager = context.getSystemService(ClipboardManager::class.java) ?: return ""
+    val clip = manager.primaryClip ?: return ""
+    if (clip.itemCount == 0) return ""
+    return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+}

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -99,6 +100,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -987,22 +989,12 @@ fun FolderScreen(
                     contentType = { e -> if (e is GridEntry.Header) 0 else 1 },
                 ) { entry ->
                     when (entry) {
-                        is GridEntry.Header -> {
-                            val allDay = entry.ids.all { it in selection }
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = Tokens.Gutter, end = Tokens.Tiny, top = Tokens.Medium),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${entry.label}\u00A0\u00A0·\u00A0\u00A0${entry.ids.size}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { vm.setSelected(entry.ids, !allDay) }) {
-                                    Text(if (allDay) "Deselect day" else "Select day")
-                                }
-                            }
-                        }
+                        is GridEntry.Header -> DayHeader(
+                            label = entry.label,
+                            count = entry.ids.size,
+                            allSelected = entry.ids.all { it in selection },
+                            onToggle = { all -> vm.setSelected(entry.ids, !all) },
+                        )
                         is GridEntry.Cell -> MediaCell(
                             item = entry.item,
                             selected = entry.item.id in selection,
@@ -1135,7 +1127,7 @@ private fun DeleteSelectedButton(onClick: () -> Unit) {
 }
 
 /** Remembers which cell a long press selected during the current touch. */
-private class LongPressGuard {
+internal class LongPressGuard {
     var id: Long? = null
 
     /** True once if [cellId] was just selected by a long press; the tap that ends it is ignored. */
@@ -1143,6 +1135,24 @@ private class LongPressGuard {
         if (id != cellId) return false
         id = null
         return true
+    }
+}
+
+/** The date line above a day's thumbnails, with its "Select day" button. Shared by every thumbnail grid. */
+@Composable
+internal fun DayHeader(label: String, count: Int, allSelected: Boolean, onToggle: (allSelected: Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Tokens.Gutter, end = Tokens.Tiny, top = Tokens.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$label  ·  $count",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { onToggle(allSelected) }) {
+            Text(if (allSelected) "Deselect day" else "Select day")
+        }
     }
 }
 
@@ -1160,42 +1170,14 @@ private fun MediaCell(
     onTap: () -> Unit,
     onSelect: () -> Unit,
 ) {
-    val inset by animateDpAsState(
-        if (selected) Tokens.SelectedInset else Tokens.NoInset, AppMotion.spec(Tokens.Motion.SELECTION), label = "inset",
-    )
-    // The picture fades and grows in when it arrives from disk; from the memory cache it just shows.
-    var loaded by remember(item.id) { mutableStateOf(false) }
-    var animateIn by remember(item.id) { mutableStateOf(true) }
-    val pictureShape = RoundedCornerShape(if (selected) Tokens.SelectedCorner else Tokens.NoInset)
-    Box(
-        Modifier
-            .aspectRatio(1f)
-            .background(GlassPalette.Thumb)
-            .then(
-                if (selecting) {
-                    Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { onTap() })
-                } else {
-                    Modifier
-                        .clickable(onClickLabel = "Open", role = Role.Button, onClick = onTap)
-                        .semantics {
-                            customActions = listOf(CustomAccessibilityAction("Select") { onSelect(); true })
-                        }
-                },
-            ),
+    ThumbCell(
+        model = item.uri,
+        contentDescription = item.name,
+        selected = selected,
+        selecting = selecting,
+        onTap = onTap,
+        onSelect = onSelect,
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(item.uri).size(256).build(),
-            contentDescription = item.name,
-            contentScale = ContentScale.Crop,
-            onSuccess = { state ->
-                animateIn = state.result.dataSource != coil.decode.DataSource.MEMORY_CACHE
-                loaded = true
-            },
-            modifier = Modifier.fillMaxSize().padding(inset)
-                .selectionGlow(selected, pictureShape)
-                .clip(pictureShape)
-                .revealWhen(loaded, animateIn),
-        )
         if (item.isVideo) {
             Text(
                 formatDuration(item.durationMs),
@@ -1216,6 +1198,67 @@ private fun MediaCell(
                     .padding(Tokens.BadgePadding),
             )
         }
+    }
+}
+
+/**
+ * The square thumbnail every grid draws: the picture loaded from [model] (a placeholder when null),
+ * the selection inset, glow, border and check, and the tap, checkbox and "Select" semantics.
+ * [overlay] adds badges on top of the picture (duration, progress, error) and sits beneath the selection marks.
+ */
+@Composable
+internal fun ThumbCell(
+    model: Any?,
+    contentDescription: String,
+    selected: Boolean,
+    selecting: Boolean,
+    onTap: () -> Unit,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    clickLabel: String = "Open",
+    overlay: @Composable BoxScope.() -> Unit = {},
+) {
+    val inset by animateDpAsState(
+        if (selected) Tokens.SelectedInset else Tokens.NoInset, AppMotion.spec(Tokens.Motion.SELECTION), label = "inset",
+    )
+    // The picture fades and grows in when it arrives from disk; from the memory cache it just shows.
+    var loaded by remember(model) { mutableStateOf(false) }
+    var animateIn by remember(model) { mutableStateOf(true) }
+    val pictureShape = RoundedCornerShape(if (selected) Tokens.SelectedCorner else Tokens.NoInset)
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .background(GlassPalette.Thumb)
+            .then(
+                if (selecting) {
+                    Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { onTap() })
+                        .semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                        .clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onTap)
+                        .semantics {
+                            this.contentDescription = contentDescription
+                            customActions = listOf(CustomAccessibilityAction("Select") { onSelect(); true })
+                        }
+                },
+            ),
+    ) {
+        if (model != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(model).size(256).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onSuccess = { state ->
+                    animateIn = state.result.dataSource != coil.decode.DataSource.MEMORY_CACHE
+                    loaded = true
+                },
+                modifier = Modifier.fillMaxSize().padding(inset)
+                    .selectionGlow(selected, pictureShape)
+                    .clip(pictureShape)
+                    .revealWhen(loaded, animateIn),
+            )
+        }
+        overlay()
         if (selected) {
             Box(Modifier.fillMaxSize().border(Tokens.SelectionStroke, MaterialTheme.colorScheme.primary))
             Icon(
@@ -1234,7 +1277,7 @@ private fun MediaCell(
  * finger joins the selection, and the grid scrolls itself near the edges.
  */
 @Composable
-private fun Modifier.dragSelect(
+internal fun Modifier.dragSelect(
     state: LazyGridState,
     isPinching: () -> Boolean,
     autoScroll: (Float) -> Unit,

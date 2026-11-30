@@ -39,6 +39,9 @@ data class DownloadEntity(
     val attempts: Int = 0,
     val lastError: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Pixel size of a video (or picture) when the resolver or the saved file told us; 0 while unknown. */
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 @Dao
@@ -73,6 +76,9 @@ interface DownloadDao {
 
     @Query("UPDATE downloads SET mime = :mime, name = :name, total = :total WHERE id = :id")
     suspend fun setDetails(id: Long, mime: String, name: String, total: Long)
+
+    @Query("UPDATE downloads SET width = :width, height = :height WHERE id = :id")
+    suspend fun setSize(id: Long, width: Int, height: Int)
 
     @Query("UPDATE downloads SET bytes = :bytes WHERE id = :id")
     suspend fun setBytes(id: Long, bytes: Long)
@@ -124,5 +130,13 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloads_status` ON `downloads` (`status`)")
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_downloads_source` ON `downloads` (`source`)")
+    }
+}
+
+/** Version 4 added the pixel size of each saved item, so the list can show a video's resolution. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `downloads` ADD COLUMN `width` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `downloads` ADD COLUMN `height` INTEGER NOT NULL DEFAULT 0")
     }
 }
