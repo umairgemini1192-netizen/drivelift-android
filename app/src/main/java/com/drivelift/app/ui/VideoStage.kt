@@ -38,6 +38,7 @@ internal fun rememberVideoFullScreen(videoKey: String): MutableState<Boolean> =
  * of the system bars and inside a rounded, outlined frame, so leaving full screen is plainly
  * visible and the picture is no longer behind the bars.
  */
+@Composable
 internal fun Modifier.videoStageFrame(fullScreen: Boolean): Modifier =
     if (fullScreen) {
         this
