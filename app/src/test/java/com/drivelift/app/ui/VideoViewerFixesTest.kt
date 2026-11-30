@@ -120,8 +120,8 @@ class VideoViewerFixesTest {
             }
             pump()
             val density = ApplicationProvider.getApplicationContext<android.content.Context>().resources.displayMetrics.density
-            val stage = compose.onNodeWithTag("stage").fetchSemanticsNodes().single().boundsInRoot
-            val close = compose.onNodeWithTag("video-close").fetchSemanticsNodes().single().boundsInRoot
+            val stage = compose.onNodeWithTag("stage").fetchSemanticsNode().boundsInRoot
+            val close = compose.onNodeWithTag("video-close").fetchSemanticsNode().boundsInRoot
             val inset = close.left - stage.left
             val cornerRadius = 20f * density
             assertTrue("48 dp wide target", close.width >= 48f * density - 1f)
