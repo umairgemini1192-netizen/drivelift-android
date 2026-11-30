@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.ui.DriveLiftTheme
@@ -151,6 +152,42 @@ class XSignInUiTest {
         val lo = minOf(luminance(surface), luminance(onSurface))
         val ratio = (hi + 0.05) / (lo + 0.05)
         assertTrue("title contrast $ratio", ratio >= 7.0)
+    }
+
+    @Test
+    fun openOnASavedVideoGoesToTheInAppViewerHandler() {
+        val saved = DownloadEntity(
+            id = 5, source = "https://x.com/i/status/1", name = "clip.mp4", mime = "video/mp4",
+            status = DownloadStatus.SAVED.name, bytes = 1_000, total = 1_000,
+            savedUri = "content://media/external/video/media/42",
+        )
+        var opened: Long? = null
+        RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SaveLinkContent(
+                                items = listOf(saved),
+                                progress = SaveProgress.State(),
+                                message = null,
+                                onBack = {}, onSave = {}, onCancel = {}, onRetry = {}, onRemove = {},
+                                onRetryFailed = {}, onClearFinished = {},
+                                onOpen = { opened = it.id },
+                            )
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onNodeWithTag("save-link-list").performScrollToIndex(2)
+            pump(6)
+            compose.onNodeWithTag("save-link-open-5").performClick()
+            pump(4)
+        }
+        assertEquals(5L, opened)
     }
 
     @Test

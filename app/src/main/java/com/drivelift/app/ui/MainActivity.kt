@@ -441,6 +441,7 @@ fun AppRoot(vm: AppViewModel) {
                             )
                             inSaveLink -> com.drivelift.app.feature.savelink.SaveLinkScreen(
                                 onBack = { showSaveLink = false },
+                                appVm = vm,
                             )
                             inWhatsAppQuickSender -> com.drivelift.app.feature.whatsappsender.ui.WhatsAppQuickSenderScreen(
                                 vm = vm,

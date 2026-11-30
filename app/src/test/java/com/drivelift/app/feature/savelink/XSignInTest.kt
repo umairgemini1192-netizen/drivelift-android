@@ -129,6 +129,20 @@ class XSignInTest {
         assertTrue(!isXAddress(null))
     }
 
+    @Test
+    fun savedVideoIsFoundInTheMediaListByTheIdInItsAddress() {
+        fun item(id: Long) = com.drivelift.app.data.MediaItem(
+            id = id, uri = android.net.Uri.parse("content://media/external/video/media/$id"), name = "clip$id.mp4",
+            size = 1, mime = "video/mp4", dateTakenMs = 0, dateModifiedMs = 0, bucketId = 7, bucketName = "DriveLift",
+            relativePath = "Movies/DriveLift/", isVideo = true, durationMs = 1000,
+        )
+        val media = listOf(item(11), item(42))
+        assertEquals(42L, savedMediaItem("content://media/external/video/media/42", media)?.id)
+        assertNull(savedMediaItem("content://media/external/video/media/99", media))
+        assertNull(savedMediaItem(null, media))
+        assertNull(savedMediaItem("content://other/not-a-number", media))
+    }
+
     private companion object {
         const val STATUS_WITH_VIDEO = """{"id_str":"2127177496428785743","extended_entities":{"media":[
             {"type":"video","video_info":{"variants":[

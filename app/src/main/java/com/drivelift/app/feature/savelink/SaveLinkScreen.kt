@@ -130,7 +130,16 @@ private fun timeLeft(seconds: Long): String = when {
     else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min"
 }
 
-/** Opens a saved picture or video in the app the phone picks for it. */
+/**
+ * The saved file inside the media list, found by the id at the end of its MediaStore address
+ * (`content://media/external/video/media/<id>`). Null when the address has no id or the file is not listed yet.
+ */
+fun savedMediaItem(savedUri: String?, media: List<com.drivelift.app.data.MediaItem>): com.drivelift.app.data.MediaItem? {
+    val id = savedUri?.substringAfterLast('/')?.toLongOrNull() ?: return null
+    return media.firstOrNull { it.id == id }
+}
+
+/** Opens a saved picture or video in the app the phone picks for it (used only when DriveLift's own viewer cannot show it). */
 fun openSaved(context: Context, item: DownloadEntity) {
     val uri = item.savedUri?.let { android.net.Uri.parse(it) } ?: return
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
@@ -141,8 +150,16 @@ fun openSaved(context: Context, item: DownloadEntity) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SaveLinkScreen(onBack: () -> Unit, vm: SaveLinkViewModel = viewModel()) {
+fun SaveLinkScreen(
+    onBack: () -> Unit,
+    vm: SaveLinkViewModel = viewModel(),
+    appVm: com.drivelift.app.ui.AppViewModel? = null,
+) {
     val context = LocalContext.current
+    val mediaFlow = remember(appVm) { appVm?.media ?: kotlinx.coroutines.flow.MutableStateFlow<List<com.drivelift.app.data.MediaItem>>(emptyList()) }
+    val media by mediaFlow.collectAsStateWithLifecycle()
+    var viewingId by rememberSaveable { mutableStateOf(-1L) }
+    val viewing = remember(viewingId, media) { media.firstOrNull { it.id == viewingId } }
     val items by vm.items.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -162,7 +179,26 @@ fun SaveLinkScreen(onBack: () -> Unit, vm: SaveLinkViewModel = viewModel()) {
         onRetryFailed = { vm.retryFailed() },
         onClearFinished = { vm.clearFinished() },
         onSignIn = { signIn.launch(Intent(context, XSignInActivity::class.java)) },
+        onOpen = { item ->
+            // Open in DriveLift's own viewer (full player controls, swipe to the next saved file). Only when
+            // the file is not in the media list does the phone's own app get it.
+            val found = savedMediaItem(item.savedUri, media)
+            if (found != null) viewingId = found.id else openSaved(context, item)
+        },
     )
+    if (appVm != null) {
+        viewing?.let { item ->
+            val folder = remember(media, item.bucketId) { media.filter { it.bucketId == item.bucketId } }
+            com.drivelift.app.ui.FullScreenOverlay {
+                com.drivelift.app.ui.LocalMediaViewer(
+                    vm = appVm,
+                    item = item,
+                    onClose = { viewingId = -1L },
+                    folderItems = folder,
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -179,6 +215,7 @@ fun SaveLinkContent(
     onRetryFailed: () -> Unit,
     onClearFinished: () -> Unit,
     onSignIn: () -> Unit = {},
+    onOpen: ((DownloadEntity) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -328,7 +365,7 @@ private fun SaveLinkRow(
                         TextButton(onClick = { onCancel(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Cancel") }
                     DownloadStatus.SAVED.name -> {
                         TextButton(
-                            onClick = { openSaved(context, item) },
+                            onClick = { if (onOpen != null) onOpen(item) else openSaved(context, item) },
                             modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-open-${item.id}"),
                         ) { Text("Open") }
                         TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove from list") }
