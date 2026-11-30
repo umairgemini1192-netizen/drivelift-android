@@ -245,9 +245,9 @@ class SaveLinkUiTest {
             variants = Variant.entries,
             rowsCheck = {
                 compose.onNodeWithTag("save-link-row-1").assertExists()
-                compose.onNodeWithTag("save-link-resolution-1").assertExists()
-                compose.onNodeWithTag("save-link-resolution-7").assertExists()
-                compose.onNodeWithTag("save-link-resolution-8").assertExists()
+                compose.onNodeWithTag("save-link-resolution-1", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("save-link-resolution-7", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("save-link-resolution-8", useUnmergedTree = true).assertExists()
             },
             afterRows = {
                 compose.onNodeWithTag("save-link-row-1").performClick()
