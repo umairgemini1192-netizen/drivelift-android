@@ -51,8 +51,8 @@ class XSignInUiTest {
     private fun shoot(
         name: String,
         content: @Composable () -> Unit,
-        verify: () -> Unit,
         afterScroll: (() -> Unit)? = null,
+        verify: () -> Unit,
     ) {
         if (record) java.io.File("build/outputs/screenshots/x-sign-in").mkdirs()
         for (variant in Variant.entries) {
@@ -148,18 +148,18 @@ class XSignInUiTest {
                     onSignIn = {},
                 )
             },
-            {
+            afterScroll = {
+                compose.onNodeWithTag("save-link-list").performScrollToIndex(3)
+                pump(6)
+                compose.onNodeWithTag("save-link-open-2").assertExists()
+            },
+            verify = {
                 // Rows start below the paste panel, which fills the screen at large text: scroll to them
                 // by index, the same way SaveLinkUiTest does (a scroll-to on a node that is not composed yet
                 // waits forever under the manual test clock).
                 compose.onNodeWithTag("save-link-list").performScrollToIndex(2)
                 pump(6)
                 compose.onNodeWithTag("save-link-row-1").assertExists()
-            },
-            {
-                compose.onNodeWithTag("save-link-list").performScrollToIndex(3)
-                pump(6)
-                compose.onNodeWithTag("save-link-open-2").assertExists()
             },
         )
     }
