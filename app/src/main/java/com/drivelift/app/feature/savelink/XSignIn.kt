@@ -172,6 +172,15 @@ fun XSignInScreen(
     }
 }
 
+/** The colours of the sign-in bar: an opaque surface with the matching on-surface title. */
+internal object XSignInBarStyle {
+    @Composable
+    fun background() = MaterialTheme.colorScheme.surface
+
+    @Composable
+    fun title() = MaterialTheme.colorScheme.onSurface
+}
+
 /** The bar over the sign-in page: a Close button that always shows, a loading line, and a failure message with Retry. */
 @Composable
 fun XSignInBar(
@@ -183,7 +192,7 @@ fun XSignInBar(
     Column(
         // An opaque surface of its own (not the glass behind it), so the title always reads and the bar
         // never lets the black page show through.
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).statusBarsPadding().testTag("x-sign-in-bar"),
+        Modifier.fillMaxWidth().background(XSignInBarStyle.background()).statusBarsPadding().testTag("x-sign-in-bar"),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter),
@@ -194,7 +203,7 @@ fun XSignInBar(
                 onClick = onClose,
                 modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("x-sign-in-close"),
             ) { Text("Close") }
-            Text("Sign in to X", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text("Sign in to X", style = MaterialTheme.typography.titleMedium, color = XSignInBarStyle.title())
         }
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().testTag("x-sign-in-loading"))

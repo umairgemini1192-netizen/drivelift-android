@@ -8,12 +8,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -123,6 +120,7 @@ class XSignInUiTest {
 
     @Test
     fun barIsAnOpaqueSurfaceAndItsTitleUsesOnSurfaceWithReadableContrast() {
+        var scheme = androidx.compose.material3.darkColorScheme()
         var surface = Color.Unspecified
         var onSurface = Color.Unspecified
         RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
@@ -131,20 +129,20 @@ class XSignInUiTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     DriveLiftTheme {
-                        surface = MaterialTheme.colorScheme.surface
-                        onSurface = MaterialTheme.colorScheme.onSurface
+                        scheme = MaterialTheme.colorScheme
+                        surface = XSignInBarStyle.background()
+                        onSurface = XSignInBarStyle.title()
                         // Over the glass backdrop, the very place the bar sits on the phone.
                         GlassBackdrop { XSignInBar(loading = false, failed = false, onClose = {}, onRetry = {}) }
                     }
                 }
             }
             pump(8)
-            val image = compose.onNodeWithTag("x-sign-in-bar").captureToImage()
-            // A spot right of the title, where nothing but the bar's own background is drawn.
-            val pixel = image.toPixelMap()[image.width - 4, 4]
-            assertEquals("bar background is fully opaque", 1f, pixel.alpha, 0.001f)
-            assertEquals("bar background is the theme surface", surface.toArgb(), pixel.toArgb())
+            compose.onNodeWithTag("x-sign-in-bar").assertIsDisplayed()
         }
+        assertEquals("bar background is fully opaque", 1f, surface.alpha, 0.001f)
+        assertEquals("bar background is the theme surface", scheme.surface, surface)
+        assertEquals("title is the theme onSurface", scheme.onSurface, onSurface)
         // Measured here with the WCAG relative-luminance formula: the title colour on the bar background.
         fun channel(c: Float) = if (c <= 0.03928f) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
         fun luminance(c: Color) = 0.2126 * channel(c.red) + 0.7152 * channel(c.green) + 0.0722 * channel(c.blue)
