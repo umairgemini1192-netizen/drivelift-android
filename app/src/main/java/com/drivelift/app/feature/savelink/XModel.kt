@@ -18,9 +18,11 @@ data class XMedia(
 
 /** Why an X post could not be turned into files. Each says what happened in plain words. */
 enum class XError(val text: String) {
-    POST_NOT_AVAILABLE("This post is deleted, hidden or from a protected account."),
-    NEEDS_SIGN_IN("X only shows this post to signed-in users."),
-    SESSION_EXPIRED("Your X sign-in has expired. Sign in to X again in Settings."),
+    POST_NOT_AVAILABLE("This post is deleted or private."),
+    NEEDS_SIGN_IN("Sign in to X to save this post."),
+    SESSION_EXPIRED("Your X sign-in expired, sign in again."),
+    NEEDS_AGE("This post is age-restricted. Confirm your age and allow sensitive content in your X account, then try again."),
+    BLOCKED("X is blocking requests right now, try later."),
     SITE_CHANGED("X changed its site, so DriveLift could not read this post. Nothing was saved."),
     NO_MEDIA("This post has no picture or video."),
     ONLY_STREAMING("X only offered a streaming version of this video, which DriveLift cannot save yet."),
@@ -28,7 +30,13 @@ enum class XError(val text: String) {
 
 sealed interface XResolution {
     data class Found(val media: List<XMedia>) : XResolution
-    data class Failed(val error: XError) : XResolution
+    /**
+     * [code] is a short, secret-free note on what X answered (for example `gql 404, rest 403`).
+     * It is shown after the message so a phone test says exactly what X returned.
+     */
+    data class Failed(val error: XError, val code: String? = null) : XResolution {
+        val message: String get() = XModel.message(error, code)
+    }
 }
 
 /** Pure rules for reading an X post: its id, and the files in X's replies (signed-in API or public embed). */
@@ -41,6 +49,70 @@ object XModel {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
         if (uri.host?.lowercase(Locale.ROOT) !in xHosts) return null
         return idPattern.find(uri.path.orEmpty())?.groupValues?.get(1)
+    }
+
+    /** The text shown on a failed row: the plain reason, then the diagnostic code when there is one. */
+    fun message(error: XError, code: String?): String =
+        if (code.isNullOrBlank()) error.text else "${error.text} (code $code)"
+
+    /** Whether a saved failure message asks the user to sign in to X (with or without a code). */
+    fun asksForSignIn(message: String?): Boolean =
+        message != null && (message.startsWith(XError.NEEDS_SIGN_IN.text) || message.startsWith(XError.SESSION_EXPIRED.text))
+
+    /** X's own error number from a failed reply (`{"errors":[{"code":32}]}`), or null. */
+    fun errorCode(body: String?): Int? {
+        if (body.isNullOrBlank()) return null
+        return runCatching { JSONObject(body).optJSONArray("errors")?.optJSONObject(0)?.optInt("code", -1) }
+            .getOrNull()?.takeIf { it >= 0 }
+    }
+
+    /**
+     * Reads X's GraphQL post reply (`TweetResultByRestId`). The post may come wrapped as
+     * `TweetWithVisibilityResults` (age-restricted and limited posts), or as a tombstone or
+     * `TweetUnavailable` that says why it cannot be shown.
+     */
+    fun parseGraphql(body: String): XResolution {
+        val root = try {
+            JSONObject(body)
+        } catch (e: JSONException) {
+            return XResolution.Failed(XError.SITE_CHANGED)
+        }
+        val data = root.optJSONObject("data") ?: return XResolution.Failed(XError.SITE_CHANGED)
+        val result = data.optJSONObject("tweetResult")?.optJSONObject("result")
+            ?: return XResolution.Failed(XError.POST_NOT_AVAILABLE, "gql empty")
+        return parseGraphqlResult(result, 0)
+    }
+
+    private fun parseGraphqlResult(result: JSONObject, depth: Int): XResolution {
+        when (val type = result.optString("__typename")) {
+            "TweetWithVisibilityResults" -> {
+                val inner = result.optJSONObject("tweet") ?: return XResolution.Failed(XError.SITE_CHANGED, "gql visibility")
+                return parseGraphqlResult(inner, depth)
+            }
+            "TweetTombstone" -> {
+                val text = result.optJSONObject("tombstone")?.optJSONObject("text")?.optString("text").orEmpty().lowercase(Locale.ROOT)
+                val needsSignIn = listOf("sign in", "log in", "age-restricted", "sensitive").any { text.contains(it) }
+                return XResolution.Failed(if (needsSignIn) XError.NEEDS_SIGN_IN else XError.POST_NOT_AVAILABLE, "gql tombstone")
+            }
+            "TweetUnavailable" -> {
+                val reason = result.optString("reason")
+                val error = when {
+                    reason.equals("NsfwLoggedOut", ignoreCase = true) -> XError.NEEDS_SIGN_IN
+                    reason.contains("Nsfw", ignoreCase = true) -> XError.NEEDS_AGE
+                    else -> XError.POST_NOT_AVAILABLE
+                }
+                return XResolution.Failed(error, "gql ${reason.ifBlank { "unavailable" }.take(40)}")
+            }
+            "Tweet" -> Unit
+            else -> if (!result.has("legacy")) return XResolution.Failed(XError.SITE_CHANGED, "gql ${type.take(30)}")
+        }
+        val legacy = result.optJSONObject("legacy") ?: return XResolution.Failed(XError.SITE_CHANGED, "gql no legacy")
+        val media = legacy.optJSONObject("extended_entities")?.optJSONArray("media")
+            ?: legacy.optJSONObject("entities")?.optJSONArray("media")
+        if (media != null) return collect(media)
+        val shared = legacy.optJSONObject("retweeted_status_result")?.optJSONObject("result")
+        if (shared != null && depth < 2) return parseGraphqlResult(shared, depth + 1)
+        return XResolution.Failed(XError.NO_MEDIA)
     }
 
     /** The one address every X post link is stored under, so x.com and twitter.com links of one post match. */

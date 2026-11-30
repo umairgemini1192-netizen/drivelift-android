@@ -259,10 +259,11 @@ class SaveLinkUiTest {
 
     @Test
     fun xRowsShowEachFailureReasonInPlainWords() {
-        fun failed(id: Long, error: XError) = item(id, "X post 1234567890$id", xPost + id, DownloadStatus.FAILED, error = error.text)
+        fun failed(id: Long, error: XError, code: String? = null) =
+            item(id, "X post 1234567890$id", xPost + id, DownloadStatus.FAILED, error = XModel.message(error, code))
         capture(
             "save-link-x-failed-a",
-            listOf(failed(21, XError.POST_NOT_AVAILABLE), failed(22, XError.NEEDS_SIGN_IN)),
+            listOf(failed(21, XError.POST_NOT_AVAILABLE), failed(22, XError.NEEDS_SIGN_IN), failed(23, XError.SESSION_EXPIRED)),
             rowsCheck = {
                 compose.onNodeWithText(XError.POST_NOT_AVAILABLE.text).assertExists()
             },
@@ -271,9 +272,9 @@ class SaveLinkUiTest {
         }
         capture(
             "save-link-x-failed-b",
-            listOf(failed(31, XError.SITE_CHANGED), failed(32, XError.NO_MEDIA), failed(33, XError.ONLY_STREAMING)),
+            listOf(failed(31, XError.BLOCKED, "gql 403, rest 403"), failed(32, XError.NEEDS_AGE), failed(33, XError.SITE_CHANGED, "gql 404, rest 404")),
             rowsCheck = {
-                compose.onNodeWithText(XError.SITE_CHANGED.text).assertExists()
+                compose.onNodeWithText(XModel.message(XError.SITE_CHANGED, "gql 404, rest 404")).assertExists()
             },
         ) {
             compose.onNodeWithText("Paste a link").assertIsDisplayed()

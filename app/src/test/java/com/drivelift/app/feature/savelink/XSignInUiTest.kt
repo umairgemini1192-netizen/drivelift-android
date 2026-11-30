@@ -101,6 +101,19 @@ class XSignInUiTest {
     }
 
     @Test
+    fun signInPageBarAlwaysShowsCloseAndSaysWhenLoadingOrFailed() {
+        shoot("x-sign-in-bar-loading", { XSignInBar(loading = true, failed = false, onClose = {}, onRetry = {}) }) {
+            compose.onNodeWithTag("x-sign-in-close").assertIsDisplayed()
+            compose.onNodeWithTag("x-sign-in-loading").assertIsDisplayed()
+        }
+        shoot("x-sign-in-bar-failed", { XSignInBar(loading = false, failed = true, onClose = {}, onRetry = {}) }) {
+            compose.onNodeWithTag("x-sign-in-close").assertIsDisplayed()
+            compose.onNodeWithTag("x-sign-in-failed").assertIsDisplayed()
+            compose.onNodeWithTag("x-sign-in-retry").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun settingsShowsTheXRowSignedInAndSignedOut() {
         shoot(
             "settings-x-signed-out",

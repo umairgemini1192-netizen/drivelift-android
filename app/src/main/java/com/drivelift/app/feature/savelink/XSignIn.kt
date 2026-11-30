@@ -3,6 +3,7 @@ package com.drivelift.app.feature.savelink
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -14,11 +15,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
@@ -128,40 +134,140 @@ fun XSignInScreen(
             }
         }
     } else {
-        XSignInWebView(onSessionFound = onSessionFound)
+        XSignInWebView(onSessionFound = onSessionFound, onClose = onCancel)
+    }
+}
+
+/** The bar over the sign-in page: a Close button that always shows, a loading line, and a failure message with Retry. */
+@Composable
+fun XSignInBar(
+    loading: Boolean,
+    failed: Boolean,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().testTag("x-sign-in-bar")) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+        ) {
+            OutlinedButton(
+                onClick = onClose,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("x-sign-in-close"),
+            ) { Text("Close") }
+            Text("Sign in to X", style = MaterialTheme.typography.titleMedium)
+        }
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("x-sign-in-loading"))
+        }
+        if (failed) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small).testTag("x-sign-in-failed"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                Text(
+                    "The X sign-in page did not load. Check your connection and try again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("x-sign-in-retry"),
+                ) { Text("Retry") }
+            }
+        }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun XSignInWebView(onSessionFound: (XCookies) -> Unit) {
-    AndroidView(
-        modifier = Modifier.fillMaxSize().testTag("x-sign-in-web"),
-        factory = { context: Context ->
-            WebView(context).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                CookieManager.getInstance().setAcceptCookie(true)
-                var found = false
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        !isXAddress(request.url.toString())
-
-                    override fun onPageFinished(view: WebView, url: String?) {
+private fun XSignInWebView(onSessionFound: (XCookies) -> Unit, onClose: () -> Unit) {
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var web by remember { mutableStateOf<WebView?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        XSignInBar(
+            loading = loading,
+            failed = failed,
+            onClose = onClose,
+            onRetry = {
+                failed = false
+                loading = true
+                web?.loadUrl(LOGIN_URL)
+            },
+        )
+        AndroidView(
+            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("x-sign-in-web"),
+            factory = { context: Context ->
+                WebView(context).apply {
+                    web = this
+                    // The page is drawn on white and never darkened by Android: forced dark mode
+                    // turned the fields and buttons of X's page black on black.
+                    setBackgroundColor(android.graphics.Color.WHITE)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        settings.isAlgorithmicDarkeningAllowed = false
+                    } else if (Build.VERSION.SDK_INT >= 29) {
+                        @Suppress("DEPRECATION")
+                        settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
+                    }
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    var found = false
+                    // Only the session cookies are read; the page itself is never inspected.
+                    fun checkCookies() {
                         if (found) return
-                        // Only the session cookies are read; the page itself is never inspected.
                         val header = CookieManager.getInstance().getCookie("https://x.com")
                         XSessionStore.fromCookieHeader(header)?.let {
                             found = true
                             onSessionFound(it)
                         }
                     }
+                    // The sign-in is a single-page app: after the password step it changes pages without
+                    // a full page load, so onPageFinished alone can miss the moment the cookies exist.
+                    // Also look when the page address changes and every second while the page is open.
+                    val poll = object : Runnable {
+                        override fun run() {
+                            checkCookies()
+                            if (!found) postDelayed(this, 1000)
+                        }
+                    }
+                    postDelayed(poll, 1000)
+                    webViewClient = object : WebViewClient() {
+                        // The flow moves between x.com and twitter.com (and their sub-addresses) while signing in.
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                            !isXAddress(request.url.toString())
+
+                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            loading = true
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            loading = false
+                            checkCookies()
+                        }
+
+                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = checkCookies()
+
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                            if (request.isForMainFrame) {
+                                failed = true
+                                loading = false
+                            }
+                        }
+                    }
+                    loadUrl(LOGIN_URL)
                 }
-                loadUrl("https://x.com/i/flow/login")
-            }
-        },
-    )
+            },
+        )
+    }
 }
+
+private const val LOGIN_URL = "https://x.com/i/flow/login"
 
 /** The X panel in Settings: reads the saved sign-in and signs in or out from there. */
 @Composable

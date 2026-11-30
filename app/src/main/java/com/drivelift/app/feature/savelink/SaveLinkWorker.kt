@@ -101,7 +101,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
             XEmbedSource(client, graph.xEmbedBase)
         }
         when (val result = source.resolve(id)) {
-            is XResolution.Failed -> throw PermanentSaveException(result.error.text)
+            is XResolution.Failed -> throw PermanentSaveException(result.message)
             is XResolution.Found -> {
                 val rest = result.media.drop(1).map { DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null)) }
                 if (rest.isNotEmpty()) dao.insertAll(rest)
