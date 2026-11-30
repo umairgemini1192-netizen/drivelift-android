@@ -150,7 +150,31 @@ suspend fun awaitVidsRender(
     return uri
 }
 
-fun classifyDriveFile(mimeType: String): DrivePreviewKind = when (mimeType.lowercase().trim()) {
+/** File extensions that mean a video when Drive gives no useful type (blank or octet-stream). */
+val DRIVE_VIDEO_EXTENSIONS: Set<String> = setOf(
+    "mp4", "m4v", "mov", "3gp", "3gpp", "3g2", "webm", "mkv", "avi", "mpg", "mpeg", "mts", "m2ts", "flv", "wmv", "ogv",
+)
+
+/**
+ * What the viewer does with a Drive file. Any type starting with `video/` is a video, whatever the subtype, so
+ * the player tries it. A blank or `application/octet-stream` type is a video when the name ends in
+ * a known video extension. A video that really cannot be played shows the player's own error.
+ */
+fun classifyDriveFile(file: DriveFile): DrivePreviewKind {
+    val mime = file.mimeType.lowercase().trim()
+    val unknownType = mime.isEmpty() || mime == "application/octet-stream"
+    if (unknownType && file.name.substringAfterLast('.', "").lowercase().trim() in DRIVE_VIDEO_EXTENSIONS) {
+        return DrivePreviewKind.VIDEO
+    }
+    return classifyDriveFile(file.mimeType)
+}
+
+fun classifyDriveFile(mimeType: String): DrivePreviewKind = when {
+    mimeType.lowercase().trim().startsWith("video/") -> DrivePreviewKind.VIDEO
+    else -> classifyDriveByExactType(mimeType)
+}
+
+private fun classifyDriveByExactType(mimeType: String): DrivePreviewKind = when (mimeType.lowercase().trim()) {
     "image/jpeg",
     "image/jpg",
     "image/png",
@@ -161,11 +185,6 @@ fun classifyDriveFile(mimeType: String): DrivePreviewKind = when (mimeType.lower
     "image/heif",
     -> DrivePreviewKind.IMAGE
 
-    "video/mp4",
-    "video/3gpp",
-    "video/webm",
-    "video/x-matroska",
-    "video/quicktime",
     // Google Vids projects have no bytes of their own. Drive renders them to MP4 on demand, see
     // [drivePlaybackSource].
     GOOGLE_VIDS_MIME,
@@ -234,6 +253,7 @@ fun classifyDriveVisualKind(file: DriveFile): DriveFileVisualKind {
         ) || ext in setOf("zip", "rar", "7z", "tar", "gz") -> DriveFileVisualKind.ARCHIVE
         mime.startsWith("image/") -> DriveFileVisualKind.IMAGE
         mime.startsWith("video/") || mime == GOOGLE_VIDS_MIME -> DriveFileVisualKind.VIDEO
+        classifyDriveFile(file) == DrivePreviewKind.VIDEO -> DriveFileVisualKind.VIDEO
         mime.startsWith("audio/") -> DriveFileVisualKind.AUDIO
         mime.startsWith("text/") || ext in setOf("txt", "md", "json", "xml") -> DriveFileVisualKind.TEXT
         else -> DriveFileVisualKind.OTHER
@@ -271,7 +291,7 @@ fun drivePreviewTypeLabel(file: DriveFile): String = when (classifyDriveVisualKi
 /** Local cache filename for a downloaded Drive file (Workspace docs export to PDF). */
 fun driveDownloadFileName(file: DriveFile): String {
     val clean = file.name.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_").trim().ifBlank { "drive_file_${file.id}" }
-    return if (classifyDriveFile(file.mimeType) == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
+    return if (classifyDriveFile(file) == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
         if (clean.endsWith(".pdf", ignoreCase = true)) clean else "$clean.pdf"
     } else {
         clean
@@ -279,7 +299,7 @@ fun driveDownloadFileName(file: DriveFile): String {
 }
 
 /** MIME type to use when opening a downloaded Drive file via FileProvider. */
-fun driveDownloadMimeType(file: DriveFile): String = when (classifyDriveFile(file.mimeType)) {
+fun driveDownloadMimeType(file: DriveFile): String = when (classifyDriveFile(file)) {
     DrivePreviewKind.WORKSPACE_PDF_EXPORT -> "application/pdf"
     else -> file.mimeType.ifBlank { com.drivelift.app.data.resolveLocalMimeType(file.name) }
 }

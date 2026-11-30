@@ -247,75 +247,41 @@ fun DriveFileViewer(
     val conn by vm.driveConn.collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val favoriteAccount by vm.connectedAccountHash.collectAsStateWithLifecycle()
-    val kind = remember(file.mimeType) { classifyDriveFile(file.mimeType) }
+    val kind = remember(file.mimeType, file.name) { classifyDriveFile(file) }
 
     BackHandler(onBack = onClose)
 
-    // For videos the top bar hides together with the player controls, for a clear picture.
-    var chromeVisible by remember(kind) { mutableStateOf(true) }
-
     when (kind) {
-        DrivePreviewKind.VIDEO -> {
-            // Pure #000000 OLED black fills edge-to-edge so no purple/navy bars frame the video.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(GlassPalette.OledBlack)
-                    .testTag("drive-video-viewer"),
-            ) {
-                Box(Modifier.fillMaxSize().viewerPointerBarrier())
-                VideoPreviewContent(
-                    vm = vm,
-                    file = file,
-                    conn = conn,
-                    cachedThumb = cachedThumb,
-                    onOpenExternally = onOpenExternally,
-                    onChromeVisibleChange = { chromeVisible = it },
-                )
-                if (chromeVisible) {
-                    ViewerTopBar(
-                        title = file.name,
-                        subtitle = buildString {
-                            append(drivePreviewTypeLabel(file))
-                            if (file.size > 0) append("  ·  ${formatBytes(context, file.size)}")
-                        },
-                        showResetZoom = false,
-                        onResetZoom = {},
-                        onClose = onClose,
-                        externalLabel = "Open in Google Drive",
-                        onOpenExternally = onOpenExternally,
-                        modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                        onShare = { shareDriveLink(context, file)?.let { vm.messages.tryEmit(it) } },
-                        onDelete = onDelete,
-                        deleteLabel = "Move to Google Drive's trash",
-                        favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, file.id) },
-                        onToggleFavorite = { vm.toggleDriveFavorite(file, location) },
-                        showTopScrim = true,
-                    )
+        // Pictures and videos share one pager: a horizontal swipe goes to the next or previous
+        // picture or video of the folder (found in the owner's phone test of preview.56).
+        DrivePreviewKind.VIDEO, DrivePreviewKind.IMAGE -> {
+            val folderMedia = remember(folderFiles) {
+                folderFiles.filter {
+                    val k = classifyDriveFile(it)
+                    k == DrivePreviewKind.IMAGE || k == DrivePreviewKind.VIDEO
                 }
             }
-        }
-
-        DrivePreviewKind.IMAGE -> {
-            val folderImages = remember(folderFiles) {
-                folderFiles.filter { classifyDriveFile(it.mimeType) == DrivePreviewKind.IMAGE }
+            val mediaFiles = remember(folderMedia, file.id) {
+                if (folderMedia.any { it.id == file.id }) folderMedia else listOf(file)
             }
-            val imageFiles = remember(folderImages, file.id) {
-                if (folderImages.any { it.id == file.id }) folderImages else listOf(file)
+            val initialPage = remember(folderMedia) {
+                mediaFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
             }
-            val initialPage = remember(folderImages) {
-                imageFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
-            }
-            val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { imageFiles.size })
+            val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { mediaFiles.size })
             val transforms = remember { mutableStateMapOf<String, ImageTransformState>() }
             var dismissDragY by remember { mutableFloatStateOf(0f) }
 
-            val activeFile = imageFiles.getOrElse(pagerState.currentPage) { file }
+            val activeFile = mediaFiles.getOrElse(pagerState.currentPage) { file }
+            val activeIsVideo = classifyDriveFile(activeFile) == DrivePreviewKind.VIDEO
             val activeTransform = transforms.getOrPut(activeFile.id) { ImageTransformState() }
             val currentOnFileChanged by rememberUpdatedState(onFileChanged)
+            // For videos the top bar is replaced by a small close button that hides with the controls.
+            var chromeVisible by remember(activeFile.id) { mutableStateOf(true) }
+            // False while the video is out of full screen (framed); the close button then sits inside the frame.
+            var videoFullScreen by remember(activeFile.id) { mutableStateOf(true) }
 
-            LaunchedEffect(pagerState.currentPage, imageFiles) {
-                imageFiles.getOrNull(pagerState.currentPage)?.let { currentOnFileChanged?.invoke(it) }
+            LaunchedEffect(pagerState.currentPage, mediaFiles) {
+                mediaFiles.getOrNull(pagerState.currentPage)?.let { currentOnFileChanged?.invoke(it) }
             }
 
             val openActiveExternally: () -> Unit = {
@@ -326,56 +292,111 @@ fun DriveFileViewer(
                 onDelete != null -> onDelete
                 else -> null
             }
-            val backdropAlpha = (1f - (dismissDragY / 900f)).coerceIn(0.35f, 1f)
+            val backdropAlpha = if (activeIsVideo) 1f else (1f - (dismissDragY / 900f)).coerceIn(0.35f, 1f)
 
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(GlassPalette.OledBlack.copy(alpha = backdropAlpha)),
+                    .background(GlassPalette.OledBlack.copy(alpha = backdropAlpha))
+                    .then(if (activeIsVideo) Modifier.testTag("drive-video-viewer") else Modifier),
             ) {
                 Box(Modifier.fillMaxSize().viewerPointerBarrier())
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = activeTransform.scale <= 1.05f,
-                    key = { imageFiles[it].id },
+                    // A video's own zoom is handled by the player, which keeps a zoomed drag to itself.
+                    userScrollEnabled = activeIsVideo || activeTransform.scale <= 1.05f,
+                    key = { mediaFiles[it].id },
                     modifier = Modifier.fillMaxSize().testTag("drive-image-pager"),
                 ) { page ->
-                    val pageFile = imageFiles[page]
-                    val pageTransform = transforms.getOrPut(pageFile.id) { ImageTransformState() }
+                    val pageFile = mediaFiles[page]
                     val pageOpenExternally: () -> Unit = {
                         if (onOpenFileExternally != null) onOpenFileExternally(pageFile) else onOpenExternally()
                     }
-                    ImagePreviewContent(
-                        vm = vm,
-                        file = pageFile,
-                        conn = conn,
-                        cachedThumb = thumbProvider(pageFile),
-                        transform = pageTransform,
+                    if (classifyDriveFile(pageFile) == DrivePreviewKind.VIDEO) {
+                        // Only the page the pager has settled on plays; a neighbour is black until it is reached.
+                        if (page == pagerState.settledPage) {
+                            val driveFavorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, pageFile.id) }
+                            VideoPreviewContent(
+                                vm = vm,
+                                file = pageFile,
+                                conn = conn,
+                                cachedThumb = thumbProvider(pageFile),
+                                onOpenExternally = pageOpenExternally,
+                                onChromeVisibleChange = { chromeVisible = it },
+                                onFullScreenChange = { videoFullScreen = it },
+                                // Name, size and resolution go on the controls' info line (PR A: no top banner).
+                                infoLine = buildString {
+                                    append(pageFile.name)
+                                    if (pageFile.size > 0) append("  ·  ${formatBytes(context, pageFile.size)}")
+                                },
+                                menuItems = buildList {
+                                    add(
+                                        VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {
+                                            shareDriveLink(context, pageFile)?.let { vm.messages.tryEmit(it) }
+                                        },
+                                    )
+                                    if (driveFavorite != null) {
+                                        add(
+                                            VideoMenuItem(
+                                                if (driveFavorite) "Remove from favorites" else "Add to favorites",
+                                                "video-menu-favorite",
+                                                favoriteMenuIcon(driveFavorite),
+                                            ) { vm.toggleDriveFavorite(pageFile, location) },
+                                        )
+                                    }
+                                    if (deleteActive != null) {
+                                        add(VideoMenuItem("Move to Google Drive's trash", "video-menu-delete", Icons.Outlined.DeleteOutline, deleteActive))
+                                    }
+                                    add(VideoMenuItem("Open in Google Drive", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew, pageOpenExternally))
+                                },
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack))
+                        }
+                    } else {
+                        val pageTransform = transforms.getOrPut(pageFile.id) { ImageTransformState() }
+                        ImagePreviewContent(
+                            vm = vm,
+                            file = pageFile,
+                            conn = conn,
+                            cachedThumb = thumbProvider(pageFile),
+                            transform = pageTransform,
+                            onClose = onClose,
+                            onOpenExternally = pageOpenExternally,
+                            onDismissDragChange = { dismissDragY = it },
+                        )
+                    }
+                }
+                if (activeIsVideo) {
+                    if (chromeVisible) {
+                        VideoFloatingClose(
+                            onClose = onClose,
+                            framed = !videoFullScreen,
+                            modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
+                        )
+                    }
+                } else {
+                    ViewerTopBar(
+                        title = activeFile.name,
+                        subtitle = buildString {
+                            append(drivePreviewTypeLabel(activeFile))
+                            if (mediaFiles.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${mediaFiles.size}")
+                            if (activeFile.size > 0) append("  ·  ${formatBytes(context, activeFile.size)}")
+                        },
+                        showResetZoom = activeTransform.scale > 1.05f,
+                        onResetZoom = { activeTransform.reset() },
                         onClose = onClose,
-                        onOpenExternally = pageOpenExternally,
-                        onDismissDragChange = { dismissDragY = it },
+                        externalLabel = "Open in Google Drive",
+                        onOpenExternally = openActiveExternally,
+                        modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
+                        onShare = { shareDriveLink(context, activeFile)?.let { vm.messages.tryEmit(it) } },
+                        onDelete = deleteActive,
+                        deleteLabel = "Move to Google Drive's trash",
+                        favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, activeFile.id) },
+                        onToggleFavorite = { vm.toggleDriveFavorite(activeFile, location) },
+                        showTopScrim = true,
                     )
                 }
-                ViewerTopBar(
-                    title = activeFile.name,
-                    subtitle = buildString {
-                        append(drivePreviewTypeLabel(activeFile))
-                        if (imageFiles.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${imageFiles.size}")
-                        if (activeFile.size > 0) append("  ·  ${formatBytes(context, activeFile.size)}")
-                    },
-                    showResetZoom = activeTransform.scale > 1.05f,
-                    onResetZoom = { activeTransform.reset() },
-                    onClose = onClose,
-                    externalLabel = "Open in Google Drive",
-                    onOpenExternally = openActiveExternally,
-                    modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                    onShare = { shareDriveLink(context, activeFile)?.let { vm.messages.tryEmit(it) } },
-                    onDelete = deleteActive,
-                    deleteLabel = "Move to Google Drive's trash",
-                    favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, activeFile.id) },
-                    onToggleFavorite = { vm.toggleDriveFavorite(activeFile, location) },
-                    showTopScrim = true,
-                )
             }
         }
 
@@ -809,8 +830,6 @@ private fun FileDetailsPreview(
     val summary = when (kind) {
         DrivePreviewKind.WORKSPACE_PDF_EXPORT ->
             "Download a PDF copy to open on this phone, or open directly in Google Drive."
-        DrivePreviewKind.VIDEO ->
-            "Download this video to open on this phone, or open in Google Drive."
         DrivePreviewKind.PDF ->
             "Download this PDF to open in your phone's PDF viewer, or open in Google Drive."
         else ->

@@ -469,7 +469,7 @@ class DriveClient internal constructor(
                 }
             }
         }
-        if (classifyDriveFile(file.mimeType) == DrivePreviewKind.IMAGE &&
+        if (classifyDriveFile(file) == DrivePreviewKind.IMAGE &&
             file.size in 1L..MAX_THUMB_FALLBACK_BYTES
         ) {
             val mediaUrl = "$API/files".toHttpUrl().newBuilder()
@@ -498,7 +498,7 @@ class DriveClient internal constructor(
         onProgress: (Long, Long) -> Unit,
     ): ByteArray {
         val email = requirePinnedAccount(prefs.accountEmail)
-        val kind = classifyDriveFile(file.mimeType)
+        val kind = classifyDriveFile(file)
         val variant = driveCacheVariant("preview_${kind.name}_$maxBytes", file)
         previewCache.getBytes(email, file.id, variant)?.let {
             onProgress(it.size.toLong(), it.size.toLong())
@@ -529,7 +529,7 @@ class DriveClient internal constructor(
         destination: File,
         onProgress: (Long, Long) -> Unit,
     ): File {
-        val kind = classifyDriveFile(file.mimeType)
+        val kind = classifyDriveFile(file)
         val url = if (kind == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
             "$API/files".toHttpUrl().newBuilder()
                 .addPathSegment(file.id)

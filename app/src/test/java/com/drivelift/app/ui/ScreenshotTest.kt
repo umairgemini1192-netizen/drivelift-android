@@ -1,5 +1,11 @@
 package com.drivelift.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentUris
@@ -44,6 +50,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasStateDescription
@@ -53,6 +60,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.isRoot
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -170,6 +178,9 @@ class ScreenshotTest {
         STANDARD("w360dp-h780dp-xhdpi", 1f),
         LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
         COMPACT("w320dp-h640dp-xhdpi", 1f),
+
+        /** Not part of the default set: only scenarios that ask for it are captured in landscape. */
+        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f),
     }
 
     private val imagesStarted = AtomicInteger()
@@ -299,7 +310,8 @@ class ScreenshotTest {
 
                 // Video: plays from the phone, no Drive connection used.
                 compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
-                settle { compose.onAllNodesWithText("Video on this phone", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                // PR A removed the top banner: the name is on the controls' info line now.
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Close viewer").performClick()
                 settle { compose.onAllNodesWithContentDescription("Close viewer").fetchSemanticsNodes().isEmpty() }
 
@@ -2357,6 +2369,290 @@ class ScreenshotTest {
         }
     }
 
+    /**
+     * PR A: the info line carries the file name and size, and the More (three dots) menu is open
+     * with Share, Favorite, Delete and Open in another app. Synthetic names only.
+     */
+    @Test
+    fun videoControlsMoreMenu() {
+        eachVariant(
+            "video-controls-more-menu",
+            expect = "Share",
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
+            act = { compose.onNodeWithTag("video-more").performClick() },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    onToggleFitFill = {},
+                    menuItems = listOf(
+                        VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {},
+                        VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete", Icons.Outlined.DeleteOutline) {},
+                        VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew) {},
+                    ),
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /**
+     * Opens the first phone video in the Camera folder, the same fixture the phone flow test uses.
+     * Returns once the controls are on screen.
+     */
+    private fun openPhoneVideoFromCamera() {
+        waitFor("Camera")
+        compose.onNodeWithText("Camera").performClick()
+        waitFor("Select all")
+        compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
+        settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Robolectric cannot draw the real video surface, so the viewer's video is a plain dark frame
+     * here. Everything around it (controls, menu, full-screen state) is the real code.
+     */
+    @androidx.compose.runtime.Composable
+    private fun WithVideoFrameStandIn(content: @androidx.compose.runtime.Composable () -> Unit) {
+        CompositionLocalProvider(
+            LocalVideoSurfaceOverride provides { modifier ->
+                androidx.compose.foundation.layout.Box(modifier.background(GlassPalette.OledBlack))
+            },
+        ) { content() }
+    }
+
+    /** The whole viewer, controls shown: file name on the info line, the More button and the X. */
+    @Test
+    fun viewerVideoControlsShown() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-controls", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithText("VID_0003.mp4", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer after the controls step aside: only the video, no X, no panel. */
+    @Test
+    fun viewerVideoControlsHidden() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-hidden", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                // The controls hide 3 s after the last touch; 90 frames of 64 ms is about 5.8 s.
+                pump(90)
+                settle { compose.onAllNodesWithTag("video-controls").fetchSemanticsNodes().isEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** The whole viewer with full screen turned off for this video: the corners button says Enter. */
+    @Test
+    fun viewerVideoWindowed() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-windowed", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-fullscreen-toggle").performClick()
+                settle { compose.onAllNodesWithContentDescription("Enter full screen").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /**
+     * The X in the corner of the windowed (corners button) viewer: inside the rounded frame, clear of
+     * its corner. Portrait, large font and landscape (PR cleanup).
+     */
+    @Test
+    fun viewerVideoWindowedCloseCorner() {
+        // The real frame, close button and controls, drawn directly: in landscape the phone folder
+        // list does not fit the screen, so the viewer cannot be reached through the app there.
+        eachVariant(
+            "viewer-video-windowed-x-corner", expect = null,
+            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.LANDSCAPE),
+            act = { settle { compose.onAllNodesWithTag("video-close").fetchSemanticsNodes().isNotEmpty() } },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(GlassPalette.OledBlack),
+            ) {
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxSize().videoStageFrame(false).background(GlassPalette.Well),
+                )
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 0, duration = 60_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    fullScreen = false,
+                    onToggleFullScreen = {},
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                )
+                VideoFloatingClose(
+                    onClose = {},
+                    framed = true,
+                    modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopStart),
+                )
+            }
+        }
+    }
+
+    /** The whole viewer with the More menu open: every row has its icon, Fit / Fill first. */
+    @Test
+    fun viewerVideoMoreMenu() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-more-menu", expect = null,
+            // The More menu is its own window, so the whole screen is captured.
+            overlay = true,
+            act = {
+                openPhoneVideoFromCamera()
+                settle { compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("video-more").performClick()
+                settle { compose.onAllNodesWithTag("video-menu-share").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /**
+     * PR C: the seek bar with the buffered amount drawn ahead of the played part (video at 3:00 of
+     * 12:34, loaded to about 6:20). Portrait, large font, compact 320 dp and landscape.
+     */
+    @Test
+    fun videoControlsBuffered() {
+        eachVariant(
+            "video-controls-buffered", expect = qualityLabel(1920, 1080, 30f),
+            variants = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.COMPACT, Variant.LANDSCAPE),
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(GlassPalette.OledBlack),
+            ) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true, position = 180_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                        buffered = 380_000,
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /** PR B: the forward frame-step button held, so the small 0.2x badge shows beside the times. */
+    @Test
+    fun videoControlsHoldBadge() {
+        eachVariant(
+            "video-controls-hold-badge", expect = null,
+            act = {
+                compose.onNodeWithTag("video-step-forward").performTouchInput { down(center) }
+                pump(10)
+                settle { compose.onAllNodesWithTag("video-hold-badge").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    onToggleFitFill = {},
+                    skipSeconds = 30,
+                    onSkipSecondsChange = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /** PR B: the Skip time dialog opened from the More menu, set to 30 seconds. */
+    @Test
+    fun videoControlsSkipTime() {
+        eachVariant(
+            "video-controls-skip-time", expect = "Skip time",
+            // The dialog is its own window, so the whole screen is captured.
+            overlay = true,
+            act = {
+                compose.onNodeWithTag("video-more").performClick()
+                pump(10)
+                compose.onNodeWithTag("video-menu-skip").performClick()
+                settle { compose.onAllNodesWithTag("video-skip-dialog").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = false, position = 83_000, duration = 754_000,
+                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                    ),
+                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                    infoLine = "Trip to the coast.mp4  ·  12 MB",
+                    onToggleFitFill = {},
+                    skipSeconds = 30,
+                    onSkipSecondsChange = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
+    /** PR B: the whole viewer while the forward frame-step button is held: the 0.2x badge is up. */
+    @Test
+    fun viewerVideoHoldBadge() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-hold-badge", expect = null,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-step-forward").performTouchInput { down(center) }
+                pump(10)
+                settle { compose.onAllNodesWithTag("video-hold-badge").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm -> WithVideoFrameStandIn { AppRoot(vm) } }
+    }
+
+    /** PR B: the whole viewer with the Skip time setting open (More, then Skip time), set to 30. */
+    @Test
+    fun viewerVideoSkipTime() {
+        grantMedia()
+        eachVariant(
+            "viewer-video-skip-time", expect = null,
+            overlay = true,
+            act = {
+                openPhoneVideoFromCamera()
+                compose.onNodeWithTag("video-more").performClick()
+                pump(10)
+                compose.onNodeWithTag("video-menu-skip").performClick()
+                settle { compose.onAllNodesWithTag("video-skip-dialog").fetchSemanticsNodes().isNotEmpty() }
+            },
+        ) { vm ->
+            vm.setSkipSeconds(30)
+            WithVideoFrameStandIn { AppRoot(vm) }
+        }
+    }
+
     @Test
     fun driveVideoError() {
         grantMedia()
@@ -2675,7 +2971,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.54 (build 46)",
+            "build-id", expect = "DriveLift 1.0.0-preview.57 (build 49)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")
@@ -4087,12 +4383,14 @@ class ScreenshotTest {
         drive: DriveFolders = FakeDrive(),
         /** False for a scenario that only checks behaviour and writes no image. */
         capture: Boolean = true,
+        /** The conditions to capture. The default is the usual three, never landscape. */
+        variants: List<Variant> = Variant.entries.filter { it != Variant.LANDSCAPE },
         /** Runs before the view model is made, as before an app launch: for state saved on the phone. */
         beforeLaunch: (() -> Unit)? = null,
         act: (() -> Unit)? = null,
         content: @Composable (AppViewModel) -> Unit,
     ) {
-        for (variant in Variant.entries) {
+        for (variant in variants) {
             // Each variant starts without a Drive folder count saved by the one before.
             Graph.get(app).driveFolderStore.clear()
             beforeLaunch?.invoke()

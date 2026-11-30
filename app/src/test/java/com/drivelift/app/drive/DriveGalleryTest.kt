@@ -56,6 +56,26 @@ class DriveGalleryTest {
     }
 
     @Test
+    fun unusualVideoTypesStillPlay() {
+        fun file(name: String, mime: String) = DriveFile("id", name, mime, 10L, null, false)
+        // Any video/* subtype is tried by the player.
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile(file("a.bin", "video/x-unheard-of")))
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile(file("a.avi", "video/avi")))
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile("VIDEO/MP2T"))
+        // Octet-stream or a missing type plus a known video extension is a video.
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile(file("Clip.MKV", "application/octet-stream")))
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile(file("Clip.mov", "")))
+        assertEquals(DrivePreviewKind.VIDEO, classifyDriveFile(file("Clip.m4v", "  ")))
+        // No video extension, or a different real type: not a video.
+        assertEquals(DrivePreviewKind.UNSUPPORTED, classifyDriveFile(file("data.bin", "application/octet-stream")))
+        assertEquals(DrivePreviewKind.UNSUPPORTED, classifyDriveFile(file("noextension", "")))
+        assertEquals(DrivePreviewKind.UNSUPPORTED, classifyDriveFile(file("clip.mp4.zip", "application/zip")))
+        assertEquals(DrivePreviewKind.UNSUPPORTED, classifyDriveFile(file("notes.mp4", "application/zip")))
+        // The tile icon agrees with the viewer.
+        assertEquals(DriveFileVisualKind.VIDEO, classifyDriveVisualKind(file("Clip.mkv", "application/octet-stream")))
+    }
+
+    @Test
     fun previewCacheIsolatesAccountsAndEvictsOldestEntries() {
         val cache = DrivePreviewCache(tempFolder.newFolder("preview_cache"), maxBytes = 10)
         val aliceBytes = byteArrayOf(1, 2, 3, 4, 5, 6)

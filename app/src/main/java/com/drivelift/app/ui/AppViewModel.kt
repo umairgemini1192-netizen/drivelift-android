@@ -251,8 +251,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val live = LiveProgress.state
     val pickerMetrics = MutableStateFlow(PickerWindowMetrics())
     val gridDensity: StateFlow<GridDensity> = graph.prefs.gridDensity
+    /** Fill (true) or Fit (false) for every video; see [com.drivelift.app.data.Prefs.videoFill]. */
+    val videoFill: StateFlow<Boolean> = graph.prefs.videoFill
+    fun setVideoFill(fill: Boolean) = graph.prefs.setVideoFill(fill)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
+    /** Seconds the video player's skip buttons jump, kept across restarts. */
+    val skipSeconds: StateFlow<Int> = graph.prefs.skipSeconds
+    fun setSkipSeconds(value: Int) = graph.prefs.setSkipSeconds(value)
     fun setPhoneSort(value: com.drivelift.app.data.FileSort) = graph.prefs.setPhoneSort(value)
     fun setDriveSort(value: com.drivelift.app.data.FileSort) = graph.prefs.setDriveSort(value)
 

@@ -62,6 +62,9 @@ object Tokens {
     val PlayerLead = 56.dp
     val PlayerWell = 44.dp
 
+    /** Skip seconds drawn inside a skip button's arrow; fixed so it fits at any text size. */
+    val PlayerBadgeText = 10.dp
+
     /** Video scrubber thumb, round and joined to the track. */
     val ScrubberThumb = 20.dp
     val AutoScrollEdge = 72.dp
@@ -135,8 +138,8 @@ object Tokens {
         /** A thumbnail fading and growing in once its picture has loaded. */
         const val THUMB_IN = 220
 
-        /** Video player controls step aside after this long of playback without a touch. */
-        const val VIDEO_CONTROLS_HIDE = 3_500
+        /** Video player controls step aside after this long without a touch, paused or playing. */
+        const val VIDEO_CONTROLS_HIDE = 3_000
 
         /** How often the video scrubber and times are refreshed (state feedback only). */
         const val VIDEO_POSITION_REFRESH = 250
@@ -152,6 +155,14 @@ object Tokens {
          * little reuses what was already streamed instead of fetching it from Drive again.
          */
         const val VIDEO_BACK_BUFFER = 15_000
+
+        /**
+         * Holding the back frame-step button steps back repeatedly. The pause between steps is the
+         * length of one frame at 0.2x, kept between these two so a fast clip does not flood the
+         * player and a slow one still moves.
+         */
+        const val VIDEO_HOLD_STEP_MIN = 80
+        const val VIDEO_HOLD_STEP_MAX = 400
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */

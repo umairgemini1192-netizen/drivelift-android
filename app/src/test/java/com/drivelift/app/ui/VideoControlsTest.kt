@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -119,7 +120,7 @@ class VideoControlsTest {
             }
             compose.onNodeWithTag("video-toolbar").assertExists()
             val speedLabels = listOf("Speed 0.5x", steppedSpeedDescription(1f))
-            for (label in listOf("Back 10 seconds", "Pause", "Forward 10 seconds", "Fill screen", "Save this frame as a photo", "Rotate the screen", turnDescription(0)) + speedLabels) {
+            for (label in listOf("Back 10 seconds", "Pause", "Forward 10 seconds", "Exit full screen", "Save this frame as a photo", "Rotate the screen", turnDescription(0)) + speedLabels) {
                 compose.onNodeWithContentDescription(label)
                     .assertWidthIsAtLeast(Tokens.TouchTarget)
                     .assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -213,7 +214,7 @@ class VideoControlsTest {
                                     playing = true, position = 3_729_000, duration = 7_200_000,
                                     speed = 0.5f, quality = qualityLabel(3840, 2160, 60f), zoomed = true,
                                 ),
-                                onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {}, onFit = {},
+                                onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                                 modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
                             )
                         }
@@ -223,7 +224,7 @@ class VideoControlsTest {
                 val rootWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
                 for (label in listOf(
                     "Back 10 seconds", "Pause", "Forward 10 seconds", "Save this frame as a photo",
-                    "Rotate the screen", turnDescription(0), "Fit the whole picture",
+                    "Rotate the screen", turnDescription(0), "Exit full screen",
                     "Step back about one frame", "Step forward about one frame",
                 ) + listOf("Speed 0.5x", steppedSpeedDescription(0.5f))) {
                     val node = compose.onNodeWithContentDescription(label)
@@ -554,9 +555,9 @@ class VideoControlsTest {
     }
 
     @Test
-    fun fitAppearsOnlyWhenZoomedAndResets() {
-        var fits = 0
-        var zoomed by androidx.compose.runtime.mutableStateOf(true)
+    fun cornersButtonTogglesFullScreenAndItsIconSaysWhatTapDoes() {
+        var toggles = 0
+        var fullScreen by androidx.compose.runtime.mutableStateOf(true)
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -565,19 +566,24 @@ class VideoControlsTest {
                         VideoControls(
                             state = VideoUiState(
                                 playing = true, position = 1_000, duration = 10_000,
-                                speed = 1f, quality = qualityLabel(1920, 1080, 30f), zoomed = zoomed,
+                                speed = 1f, quality = qualityLabel(1920, 1080, 30f),
                             ),
                             onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
-                            onFit = { fits++; zoomed = false },
+                            fullScreen = fullScreen,
+                            onToggleFullScreen = { toggles++; fullScreen = !fullScreen },
                         )
                     }
                 }
             }
             pump()
-            compose.onNodeWithContentDescription("Fit the whole picture").performClick()
+            compose.onNodeWithContentDescription("Exit full screen").performClick()
             pump()
-            assertEquals(1, fits)
-            assertEquals("Fit must disappear once the picture fits", 0, compose.onAllNodesWithText("Fit").fetchSemanticsNodes().size)
+            assertEquals(1, toggles)
+            compose.onNodeWithContentDescription("Enter full screen").performClick()
+            pump()
+            assertEquals(2, toggles)
+            // The old Fit / Fill corner button is gone from the controls; it lives in the More menu.
+            assertEquals(0, compose.onAllNodesWithContentDescription("Fill screen").fetchSemanticsNodes().size)
         }
     }
 
@@ -654,5 +660,58 @@ class VideoControlsTest {
     private fun pump() = repeat(6) {
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(64)
+    }
+
+    @Test
+    fun bufferedFractionIsClampedBetweenPlayedAndDuration() {
+        // Ahead of the playhead: the plain share.
+        assertEquals(0.5f, bufferedFraction(buffered = 50_000, position = 10_000, duration = 100_000)!!, 0.0001f)
+        // Behind the playhead (a seek past the loaded part): never behind the played part.
+        assertEquals(0.4f, bufferedFraction(buffered = 5_000, position = 40_000, duration = 100_000)!!, 0.0001f)
+        // Past the end, or negative: kept inside the video.
+        assertEquals(1f, bufferedFraction(buffered = 500_000, position = 10_000, duration = 100_000)!!, 0.0001f)
+        assertEquals(0f, bufferedFraction(buffered = -5, position = 0, duration = 100_000)!!, 0.0001f)
+        assertEquals(1f, bufferedFraction(buffered = 0, position = 900_000, duration = 100_000)!!, 0.0001f)
+        // Unknown duration: no buffered bar.
+        assertEquals(null, bufferedFraction(buffered = 50_000, position = 10_000, duration = 0))
+        assertEquals(null, bufferedFraction(buffered = 50_000, position = 10_000, duration = -1))
+        assertEquals(45, bufferedPercent(0.449f))
+        assertEquals(100, bufferedPercent(1.2f))
+        assertEquals("Buffered 45 percent", bufferedDescription(0.45f))
+    }
+
+    @Test
+    fun seekBarShowsAndDescribesTheBufferedAmount() {
+        compose.mainClock.autoAdvance = false
+        var state by androidx.compose.runtime.mutableStateOf(
+            VideoUiState(
+                playing = true, position = 10_000, duration = 100_000,
+                speed = 1f, quality = qualityLabel(1920, 1080, 30f), buffered = 45_000,
+            ),
+        )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoControls(
+                            state = state,
+                            onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithContentDescription("Buffered 45 percent", useUnmergedTree = true).assertExists()
+            // The loaded amount follows the player.
+            state = state.copy(buffered = 80_000)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            pump()
+            compose.onNodeWithContentDescription("Buffered 80 percent", useUnmergedTree = true).assertExists()
+            // Duration not known yet: no buffered bar.
+            state = state.copy(duration = 0)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            pump()
+            assertTrue(compose.onAllNodesWithTag("video-buffered", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        }
     }
 }

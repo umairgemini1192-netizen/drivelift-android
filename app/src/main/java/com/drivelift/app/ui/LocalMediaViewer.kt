@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,67 +74,30 @@ fun LocalMediaViewer(
 ) {
     val context = LocalContext.current
     BackHandler(onBack = onClose)
-    // For videos the top bar hides together with the player controls, for a clear picture.
-    var chromeVisible by remember(item.isVideo) { mutableStateOf(true) }
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
 
-    if (item.isVideo) {
-        val openElsewhere: () -> Unit = {
-            openLocalExternally(context, item)?.let { vm.messages.tryEmit(it) }
-        }
-        val shareCurrent: () -> Unit = {
-            shareLocalMedia(context, item)?.let { vm.messages.tryEmit(it) }
-        }
-        // Pure #000000 OLED black fills edge-to-edge so no purple/navy bars frame the video.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(GlassPalette.OledBlack)
-                .testTag("local-viewer"),
-        ) {
-            Box(Modifier.fillMaxSize().viewerPointerBarrier())
-            LocalVideoContent(vm, item, openElsewhere, onChromeVisibleChange = { chromeVisible = it })
-            if (chromeVisible) {
-                ViewerTopBar(
-                    title = item.name,
-                    subtitle = buildString {
-                        append("Video on this phone")
-                        if (item.size > 0) append("  ·  ${formatBytes(context, item.size)}")
-                    },
-                    showResetZoom = false,
-                    onResetZoom = {},
-                    onClose = onClose,
-                    externalLabel = "Open in another app",
-                    onOpenExternally = openElsewhere,
-                    modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                    onShare = shareCurrent,
-                    onDelete = onDelete,
-                    favorite = com.drivelift.app.data.phoneMediaKey(item.id) in favoriteIds,
-                    onToggleFavorite = { vm.toggleFavorite(item) },
-                    showTopScrim = true,
-                )
-            }
-        }
-        return
+    // Every item of the folder, pictures and videos, is one page: a horizontal swipe goes to the
+    // next or previous item whatever kind it is (owner's phone test of preview.56).
+    val pageItems = remember(folderItems, item.id) {
+        if (folderItems.any { it.id == item.id }) folderItems else listOf(item)
     }
-
-    val folderImages = remember(folderItems) { folderItems.filterNot { it.isVideo } }
-    val imageItems = remember(folderImages, item.id) {
-        if (folderImages.any { it.id == item.id }) folderImages else listOf(item)
+    val initialPage = remember(folderItems) {
+        pageItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
     }
-    val initialPage = remember(folderImages) {
-        imageItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-    }
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { imageItems.size })
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pageItems.size })
     val transforms = remember { mutableStateMapOf<Long, ImageTransformState>() }
     var dismissDragY by remember { mutableFloatStateOf(0f) }
 
-    val activeItem = imageItems.getOrElse(pagerState.currentPage) { item }
+    val activeItem = pageItems.getOrElse(pagerState.currentPage) { item }
     val activeTransform = transforms.getOrPut(activeItem.id) { ImageTransformState() }
     val currentOnItemChanged by rememberUpdatedState(onItemChanged)
+    // For videos the top bar is replaced by a small close button that hides with the controls.
+    var chromeVisible by remember(activeItem.id) { mutableStateOf(true) }
+    // False while the video is out of full screen (framed); the close button then sits inside the frame.
+    var videoFullScreen by remember(activeItem.id) { mutableStateOf(true) }
 
-    LaunchedEffect(pagerState.currentPage, imageItems) {
-        imageItems.getOrNull(pagerState.currentPage)?.let { currentOnItemChanged?.invoke(it) }
+    LaunchedEffect(pagerState.currentPage, pageItems) {
+        pageItems.getOrNull(pagerState.currentPage)?.let { currentOnItemChanged?.invoke(it) }
     }
 
     val openElsewhere: () -> Unit = {
@@ -139,7 +106,7 @@ fun LocalMediaViewer(
     val shareCurrent: () -> Unit = {
         shareLocalMedia(context, activeItem)?.let { vm.messages.tryEmit(it) }
     }
-    val backdropAlpha = (1f - (dismissDragY / 900f)).coerceIn(0.35f, 1f)
+    val backdropAlpha = if (activeItem.isVideo) 1f else (1f - (dismissDragY / 900f)).coerceIn(0.35f, 1f)
 
     Box(
         Modifier
@@ -151,42 +118,92 @@ fun LocalMediaViewer(
         Box(Modifier.fillMaxSize().viewerPointerBarrier())
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = activeTransform.scale <= 1.05f,
-            key = { imageItems[it].id },
+            // A video's own zoom is handled by the player, which keeps a zoomed drag to itself.
+            userScrollEnabled = activeItem.isVideo || activeTransform.scale <= 1.05f,
+            key = { pageItems[it].id },
             modifier = Modifier.fillMaxSize().testTag("local-image-pager"),
         ) { page ->
-            val pageItem = imageItems[page]
-            val pageTransform = transforms.getOrPut(pageItem.id) { ImageTransformState() }
+            val pageItem = pageItems[page]
             val pageOpenElsewhere: () -> Unit = {
                 openLocalExternally(context, pageItem)?.let { vm.messages.tryEmit(it) }
             }
-            LocalImageContent(
-                item = pageItem,
-                transform = pageTransform,
+            if (pageItem.isVideo) {
+                // Only the page the pager has settled on plays; a neighbour is black until it is reached.
+                if (page == pagerState.settledPage) {
+                    val favorite = com.drivelift.app.data.phoneMediaKey(pageItem.id) in favoriteIds
+                    LocalVideoContent(
+                        vm,
+                        pageItem,
+                        pageOpenElsewhere,
+                        onChromeVisibleChange = { chromeVisible = it },
+                        onFullScreenChange = { videoFullScreen = it },
+                        // Name, size and resolution go on the controls' info line (PR A: no top banner).
+                        infoLine = buildString {
+                            append(pageItem.name)
+                            if (pageItem.size > 0) append("  ·  ${formatBytes(context, pageItem.size)}")
+                        },
+                        menuItems = buildList {
+                            add(
+                                VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {
+                                    shareLocalMedia(context, pageItem)?.let { vm.messages.tryEmit(it) }
+                                },
+                            )
+                            add(
+                                VideoMenuItem(
+                                    if (favorite) "Remove from favorites" else "Add to favorites",
+                                    "video-menu-favorite",
+                                    favoriteMenuIcon(favorite),
+                                ) { vm.toggleFavorite(pageItem) },
+                            )
+                            if (onDelete != null) {
+                                add(VideoMenuItem("Move to this phone's trash", "video-menu-delete", Icons.Outlined.DeleteOutline, onDelete))
+                            }
+                            add(VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew, pageOpenElsewhere))
+                        },
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack))
+                }
+            } else {
+                val pageTransform = transforms.getOrPut(pageItem.id) { ImageTransformState() }
+                LocalImageContent(
+                    item = pageItem,
+                    transform = pageTransform,
+                    onClose = onClose,
+                    onOpenExternally = pageOpenElsewhere,
+                    onDismissDragChange = { dismissDragY = it },
+                )
+            }
+        }
+        if (activeItem.isVideo) {
+            if (chromeVisible) {
+                VideoFloatingClose(
+                    onClose = onClose,
+                    framed = !videoFullScreen,
+                    modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
+                )
+            }
+        } else {
+            ViewerTopBar(
+                title = activeItem.name,
+                subtitle = buildString {
+                    append("Photo on this phone")
+                    if (pageItems.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${pageItems.size}")
+                    if (activeItem.size > 0) append("  ·  ${formatBytes(context, activeItem.size)}")
+                },
+                showResetZoom = activeTransform.scale > 1.05f,
+                onResetZoom = { activeTransform.reset() },
                 onClose = onClose,
-                onOpenExternally = pageOpenElsewhere,
-                onDismissDragChange = { dismissDragY = it },
+                externalLabel = "Open in another app",
+                onOpenExternally = openElsewhere,
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
+                onShare = shareCurrent,
+                onDelete = onDelete,
+                favorite = com.drivelift.app.data.phoneMediaKey(activeItem.id) in favoriteIds,
+                onToggleFavorite = { vm.toggleFavorite(activeItem) },
+                showTopScrim = true,
             )
         }
-        ViewerTopBar(
-            title = activeItem.name,
-            subtitle = buildString {
-                append("Photo on this phone")
-                if (imageItems.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${imageItems.size}")
-                if (activeItem.size > 0) append("  ·  ${formatBytes(context, activeItem.size)}")
-            },
-            showResetZoom = activeTransform.scale > 1.05f,
-            onResetZoom = { activeTransform.reset() },
-            onClose = onClose,
-            externalLabel = "Open in another app",
-            onOpenExternally = openElsewhere,
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-            onShare = shareCurrent,
-            onDelete = onDelete,
-            favorite = com.drivelift.app.data.phoneMediaKey(activeItem.id) in favoriteIds,
-            onToggleFavorite = { vm.toggleFavorite(activeItem) },
-            showTopScrim = true,
-        )
     }
 }
 
@@ -197,6 +214,9 @@ private fun LocalVideoContent(
     item: MediaItem,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    onFullScreenChange: (Boolean) -> Unit,
+    infoLine: String,
+    menuItems: List<VideoMenuItem>,
 ) {
     val context = LocalContext.current
     var problem by remember(item.id) { mutableStateOf<VideoProblem?>(null) }
@@ -236,7 +256,15 @@ private fun LocalVideoContent(
         val p = problem
         when {
             p == null && readable == true ->
-                VideoPlayer(vm, source, onProblem = { problem = it }, onChromeVisibleChange = onChromeVisibleChange)
+                VideoPlayer(
+                    vm,
+                    source,
+                    onProblem = { problem = it },
+                    onChromeVisibleChange = onChromeVisibleChange,
+                    onFullScreenChange = onFullScreenChange,
+                    infoLine = infoLine,
+                    menuItems = menuItems,
+                )
             p == null -> CircularProgressIndicator()
             else -> ViewerNoticeCard(
                 title = "Could not play video",

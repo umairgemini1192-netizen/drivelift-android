@@ -3,7 +3,10 @@ package com.drivelift.app.ui
 import androidx.annotation.OptIn
 import android.view.TextureView
 import android.view.WindowManager
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -14,8 +17,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 import android.graphics.Bitmap
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +24,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.media3.common.VideoSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
@@ -43,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -174,6 +180,9 @@ internal fun VideoPreviewContent(
     cachedThumb: ImageBitmap?,
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit = {},
+    onFullScreenChange: (Boolean) -> Unit = {},
+    infoLine: String = "",
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     var reload by remember(file.id) { mutableIntStateOf(0) }
     var stream by remember(file.id) { mutableStateOf<DriveVideoStream?>(null) }
@@ -209,6 +218,9 @@ internal fun VideoPreviewContent(
                 // A stream the player could not use is not kept: Try again asks Drive afresh.
                 onProblem = { vm.forgetVideoStream(file); problem = it },
                 onChromeVisibleChange = onChromeVisibleChange,
+                onFullScreenChange = onFullScreenChange,
+                infoLine = infoLine,
+                menuItems = menuItems,
             )
         } else {
             if (cachedThumb != null) {
@@ -250,6 +262,13 @@ internal fun VideoPreviewContent(
     }
 }
 
+/**
+ * Test seam for screenshots only. Robolectric cannot draw the real video surface (a TextureView),
+ * so a screenshot test sets this to draw a plain frame in its place. The controls, the menu and
+ * the full-screen state stay real. The app never sets it, so the real surface is used.
+ */
+internal val LocalVideoSurfaceOverride = compositionLocalOf<(@Composable (Modifier) -> Unit)?> { null }
+
 @OptIn(UnstableApi::class)
 @Composable
 internal fun VideoPlayer(
@@ -257,6 +276,12 @@ internal fun VideoPlayer(
     source: VideoSource,
     onProblem: (VideoProblem) -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit,
+    /** Tells the screen whether the video is full screen, so its close button can follow the frame. */
+    onFullScreenChange: (Boolean) -> Unit = {},
+    /** File name and size for the controls' info line. */
+    infoLine: String = "",
+    /** Actions behind the More button in the controls. */
+    menuItems: List<VideoMenuItem> = emptyList(),
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -265,6 +290,8 @@ internal fun VideoPlayer(
     var savedSpeed by rememberSaveable(source.key) { mutableFloatStateOf(1f) }
     var savedPlay by rememberSaveable(source.key) { mutableStateOf(true) }
     val currentOnChrome by rememberUpdatedState(onChromeVisibleChange)
+    // The Skip time setting (More menu): seconds jumped by the skip buttons and a double tap.
+    val skipSeconds by vm.skipSeconds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val currentOnProblem by rememberUpdatedState(onProblem)
     val player = remember(source) {
@@ -301,10 +328,16 @@ internal fun VideoPlayer(
     var ended by remember(player) { mutableStateOf(false) }
     var position by remember(player) { mutableLongStateOf(0L) }
     var duration by remember(player) { mutableLongStateOf(0L) }
+    var buffered by remember(player) { mutableLongStateOf(0L) }
     var quality by remember(player) { mutableStateOf(qualityLabel(0, 0, -1f)) }
     var capturing by remember(player) { mutableStateOf(false) }
     var controlsVisible by remember(player) { mutableStateOf(true) }
     var interaction by remember(player) { mutableIntStateOf(0) }
+    // True while the More menu is open; the controls then stay up.
+    var menuOpen by remember(player) { mutableStateOf(false) }
+    // Full screen (system bars hidden) for this video. Opens on; the corners button turns it off
+    // for this video only. The next video opens full screen again.
+    var fullScreen by rememberVideoFullScreen(source.key)
     // While a finger is dragging/tapping the scrubber the poller never overwrites position and
     // controls stay open so the seek is never fought or lost.
     var isSeeking by remember(player) { mutableStateOf(false) }
@@ -316,8 +349,8 @@ internal fun VideoPlayer(
     // frame on screen is the one at or after it; after playback it is the one at or before.
     // Restoring after rotation or recreation is itself a seek to the saved position.
     var lastSeekTarget by remember(player) { mutableStateOf<Long?>(savedPosition) }
-    // Fit (contain) vs Fill (edge-to-edge center crop) aspect-ratio toggle.
-    var fillMode by rememberSaveable(source.key) { mutableStateOf(false) }
+    // Fit (contain) vs Fill (edge-to-edge center crop), remembered across videos and restarts.
+    val fillMode by vm.videoFill.collectAsStateWithLifecycle()
     // Step seeks run one at a time; see StepController. [stepGeneration] starts the give-up
     // timer for the step seek that is running now, and only that one.
     var stepGeneration by remember(player) { mutableIntStateOf(0) }
@@ -356,6 +389,10 @@ internal fun VideoPlayer(
         val target = skipTarget(base, effectiveDuration, deltaMs)
         seekTo(target)
     }
+    // True while a frame-step button is held; the controls stay up for the whole press.
+    var stepHolding by remember(player) { mutableStateOf(false) }
+    var holdJob by remember(player) { mutableStateOf<Job?>(null) }
+    var volumeBeforeHold by remember(player) { mutableFloatStateOf(1f) }
     var textureView by remember(player) { mutableStateOf<TextureView?>(null) }
     var videoAspect by remember(player) { mutableFloatStateOf(DEFAULT_ASPECT) }
     // False until the player reports the real picture size; until then the default shape is only
@@ -449,6 +486,7 @@ internal fun VideoPlayer(
                 }
             }
             if (player.duration > 0) duration = player.duration
+            buffered = player.bufferedPosition.coerceAtLeast(0L)
             delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
         }
     }
@@ -461,9 +499,10 @@ internal fun VideoPlayer(
         steps.timedOut(generation)
         stepRunning.set(steps.inFlightGeneration != null)
     }
-    // Controls step aside after a few seconds of playback without a touch.
-    LaunchedEffect(controlsVisible, playing, interaction, isSeeking) {
-        if (controlsVisible && playing && !isSeeking) {
+    // Controls step aside after a few seconds without a touch, paused or playing. A touch restarts
+    // the wait (through [interaction]); an open More menu or a scrub keeps them up.
+    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen, stepHolding) {
+        if (controlsVisible && !isSeeking && !menuOpen && !stepHolding) {
             delay(Tokens.Motion.VIDEO_CONTROLS_HIDE.toLong())
             controlsVisible = false
         }
@@ -504,27 +543,84 @@ internal fun VideoPlayer(
             }
         }
     }
-    // True edge-to-edge immersive mode: hide system bars during playback or when chrome hides,
-    // restoring them cleanly when leaving the video player.
-    DisposableEffect(controlsVisible, playing) {
-        currentOnChrome(controlsVisible)
-        val window = activity?.window
-        val insets = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        insets?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (playing || !controlsVisible) {
-            insets?.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            insets?.show(WindowInsetsCompat.Type.systemBars())
-        }
+    LaunchedEffect(controlsVisible) { currentOnChrome(controlsVisible) }
+    // Full screen for every video (owner request, PR A): the system bars stay hidden while the
+    // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
+    // The corners button turns it off for this video, which also puts the picture in a frame.
+    VideoSystemBars(activity, fullScreen)
+    val currentOnFullScreen by rememberUpdatedState(onFullScreenChange)
+    LaunchedEffect(fullScreen) { currentOnFullScreen(fullScreen) }
+    // The top-bar chrome is shown again when the player is left.
+    DisposableEffect(Unit) {
         onDispose {
-            insets?.show(WindowInsetsCompat.Type.systemBars())
             currentOnChrome(true)
+            currentOnFullScreen(true)
         }
     }
 
     fun touched() {
         controlsVisible = true
         interaction++
+    }
+
+    // One tap on a frame-step button: pause first, then move about one frame. Rapid taps count
+    // from the newest step target.
+    fun stepFrame(forward: Boolean) {
+        player.pause()
+        val queued = steps.latest
+        val now = player.currentPosition
+        val target = frameStepTarget(
+            queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
+            afterSeek = queued != null || lastSeekTarget == now,
+        )
+        steps.tap(target)
+        pendingSeekTarget = target
+        pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
+        position = target
+        savedPosition = target
+        touched()
+    }
+
+    // Holding forward plays at HOLD_SPEED (muted, as slow audio is only noise) and letting go
+    // pauses on that frame. Holding back repeats single-frame steps: real reverse playback is
+    // not possible on most phones, so it is choppy.
+    fun startStepHold(forward: Boolean) {
+        holdJob?.cancel()
+        holdJob = null
+        if (forward) {
+            if (player.playbackState == Player.STATE_ENDED) return
+            val waiting = steps.pendingTarget
+            if (waiting != null) seekTo(waiting) else { steps.clear(); stepRunning.set(false) }
+            volumeBeforeHold = player.volume
+            player.volume = 0f
+            player.setPlaybackSpeed(HOLD_SPEED)
+            player.play()
+        } else {
+            holdJob = scope.launch {
+                while (true) {
+                    stepFrame(false)
+                    if (position <= 0L) break
+                    delay(holdStepIntervalMs(player.videoFormat?.frameRate ?: -1f))
+                }
+            }
+        }
+        stepHolding = true
+        touched()
+    }
+
+    fun endStepHold(forward: Boolean) {
+        holdJob?.cancel()
+        holdJob = null
+        if (forward && stepHolding) {
+            player.pause()
+            player.setPlaybackSpeed(savedSpeed)
+            player.volume = volumeBeforeHold
+            val reported = player.currentPosition.coerceAtLeast(0L)
+            position = reported
+            savedPosition = reported
+        }
+        stepHolding = false
+        touched()
     }
 
     fun captureFrame() {
@@ -548,10 +644,21 @@ internal fun VideoPlayer(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (fullScreen) GlassPalette.OledBlack else MaterialTheme.colorScheme.background)
+            .testTag("video-stage-root"),
+    ) {
         val basePictureSize = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
         Box(
-            Modifier.fillMaxSize().clipToBounds().onSizeChanged { viewport = it },
+            Modifier
+                .fillMaxSize()
+                .videoStageFrame(fullScreen)
+                .background(GlassPalette.OledBlack)
+                .clipToBounds()
+                .onSizeChanged { viewport = it }
+                .testTag("video-stage"),
             contentAlignment = Alignment.Center,
         ) {
             // Full screen, fitted or filled to the video's shape; the top bar overlays it while the
@@ -561,25 +668,31 @@ internal fun VideoPlayer(
             // quarter turn, which turns back to exactly the target size on screen.
             val density = LocalDensity.current
             val box = unturnedSize(basePictureSize, quarterTurns)
-            AndroidView(
-                factory = { viewContext ->
-                    TextureView(viewContext).also { view ->
-                        player.setVideoTextureView(view)
-                        view.keepScreenOn = player.isPlaying
-                        textureView = view
-                    }
-                },
-                modifier = Modifier
-                    .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
-                    .testTag("viewer-video")
-                    .graphicsLayer(
-                        rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
-                        scaleX = zoom.scale,
-                        scaleY = zoom.scale,
-                        translationX = zoom.offset.x,
-                        translationY = zoom.offset.y,
-                    ),
-            )
+            val surfaceModifier = Modifier
+                .requiredSize(with(density) { box.width.toDp() }, with(density) { box.height.toDp() })
+                .testTag("viewer-video")
+                .graphicsLayer(
+                    rotationZ = quarterTurnDegrees(quarterTurns).toFloat(),
+                    scaleX = zoom.scale,
+                    scaleY = zoom.scale,
+                    translationX = zoom.offset.x,
+                    translationY = zoom.offset.y,
+                )
+            val surfaceOverride = LocalVideoSurfaceOverride.current
+            if (surfaceOverride != null) {
+                surfaceOverride(surfaceModifier)
+            } else {
+                AndroidView(
+                    factory = { viewContext ->
+                        TextureView(viewContext).also { view ->
+                            player.setVideoTextureView(view)
+                            view.keepScreenOn = player.isPlaying
+                            textureView = view
+                        }
+                    },
+                    modifier = surfaceModifier,
+                )
+            }
         }
         // Tap shows or hides the controls; double tap on the left or right half skips 10 s; pinch
         // zooms smoothly up to 4x and a drag moves around the zoomed picture.
@@ -588,19 +701,43 @@ internal fun VideoPlayer(
                 .fillMaxSize()
                 .testTag("video-touch")
                 .pointerInput(player, fillMode) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                        val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
-                        zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
-                        rememberZoom()
+                    // Pinch zooms; a one-finger drag moves the picture only while it is zoomed. On an
+                    // unzoomed video a one-finger drag is left unconsumed, so the viewer's pager can
+                    // swipe to the next or previous item.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var pastSlop = false
+                        var totalPan = Offset.Zero
+                        var totalZoom = 1f
+                        val slop = viewConfiguration.touchSlop
+                        do {
+                            val event = awaitPointerEvent()
+                            val fingers = event.changes.count { it.pressed }
+                            val allowed = fingers >= 2 || zoom.scale > ZOOMED_THRESHOLD
+                            if (allowed && !event.changes.any { it.isConsumed }) {
+                                val gestureZoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                if (!pastSlop) {
+                                    totalZoom *= gestureZoom
+                                    totalPan += pan
+                                    pastSlop = abs(totalZoom - 1f) > 0.02f || totalPan.getDistance() > slop
+                                } else if (gestureZoom != 1f || pan != Offset.Zero) {
+                                    val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
+                                    zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
+                                    rememberZoom()
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(player) {
+                .pointerInput(player, skipSeconds) {
                     detectTapGestures(
                         onTap = {
                             if (controlsVisible) controlsVisible = false else touched()
                         },
                         onDoubleTap = { offset ->
-                            val delta = if (offset.x < size.width / 2f) -SKIP_MS else SKIP_MS
+                            val delta = if (offset.x < size.width / 2f) -skipMs(skipSeconds) else skipMs(skipSeconds)
                             skipBy(delta)
                             touched()
                         },
@@ -620,6 +757,7 @@ internal fun VideoPlayer(
                     capturing = capturing,
                     zoomed = zoom.scale > ZOOMED_THRESHOLD,
                     fillMode = fillMode,
+                    buffered = buffered,
                 ),
                 onPlayPause = {
                     // Decided by intent, not by isPlaying: a buffering stream can still be paused.
@@ -665,37 +803,31 @@ internal fun VideoPlayer(
                     captureFrame()
                     touched()
                 },
-                onStepFrame = { forward ->
-                    // Stepping implies a still picture: a tap while playing pauses first, then
-                    // moves about one frame. Rapid taps count from the newest step target.
-                    player.pause()
-                    val queued = steps.latest
-                    val now = player.currentPosition
-                    val target = frameStepTarget(
-                        queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
-                        afterSeek = queued != null || lastSeekTarget == now,
-                    )
-                    steps.tap(target)
-                    pendingSeekTarget = target
-                    pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
-                    position = target
-                    savedPosition = target
-                    touched()
-                },
+                onStepFrame = { forward -> stepFrame(forward) },
+                onStepHold = { forward, held -> if (held) startStepHold(forward) else endStepHold(forward) },
+                skipSeconds = skipSeconds,
+                onSkipSecondsChange = { vm.setSkipSeconds(it) },
                 onScrubbingChange = { active ->
                     isSeeking = active
                     touched()
                 },
-                onFit = {
-                    fillMode = false
+                fullScreen = fullScreen,
+                onToggleFullScreen = {
+                    fullScreen = !fullScreen
+                    touched()
+                },
+                infoLine = infoLine,
+                menuItems = menuItems,
+                // Fit / Fill is the first item of the More menu (owner request, PR A). It also
+                // resets a zoomed picture.
+                onToggleFitFill = {
+                    vm.setVideoFill(!fillMode)
                     zoom.reset()
                     rememberZoom()
                     touched()
                 },
-                onToggleFillMode = {
-                    fillMode = !fillMode
-                    zoom.reset()
-                    rememberZoom()
+                onMenuOpenChange = { open ->
+                    menuOpen = open
                     touched()
                 },
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
