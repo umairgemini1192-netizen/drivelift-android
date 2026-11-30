@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.media3.common.VideoSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
@@ -281,6 +283,8 @@ internal fun VideoPlayer(
     var savedSpeed by rememberSaveable(source.key) { mutableFloatStateOf(1f) }
     var savedPlay by rememberSaveable(source.key) { mutableStateOf(true) }
     val currentOnChrome by rememberUpdatedState(onChromeVisibleChange)
+    // The Skip time setting (More menu): seconds jumped by the skip buttons and a double tap.
+    val skipSeconds by vm.skipSeconds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val currentOnProblem by rememberUpdatedState(onProblem)
     val player = remember(source) {
@@ -377,6 +381,10 @@ internal fun VideoPlayer(
         val target = skipTarget(base, effectiveDuration, deltaMs)
         seekTo(target)
     }
+    // True while a frame-step button is held; the controls stay up for the whole press.
+    var stepHolding by remember(player) { mutableStateOf(false) }
+    var holdJob by remember(player) { mutableStateOf<Job?>(null) }
+    var volumeBeforeHold by remember(player) { mutableFloatStateOf(1f) }
     var textureView by remember(player) { mutableStateOf<TextureView?>(null) }
     var videoAspect by remember(player) { mutableFloatStateOf(DEFAULT_ASPECT) }
     // False until the player reports the real picture size; until then the default shape is only
@@ -484,8 +492,8 @@ internal fun VideoPlayer(
     }
     // Controls step aside after a few seconds without a touch, paused or playing. A touch restarts
     // the wait (through [interaction]); an open More menu or a scrub keeps them up.
-    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen) {
-        if (controlsVisible && !isSeeking && !menuOpen) {
+    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen, stepHolding) {
+        if (controlsVisible && !isSeeking && !menuOpen && !stepHolding) {
             delay(Tokens.Motion.VIDEO_CONTROLS_HIDE.toLong())
             controlsVisible = false
         }
@@ -551,6 +559,66 @@ internal fun VideoPlayer(
     fun touched() {
         controlsVisible = true
         interaction++
+    }
+
+    // One tap on a frame-step button: pause first, then move about one frame. Rapid taps count
+    // from the newest step target.
+    fun stepFrame(forward: Boolean) {
+        player.pause()
+        val queued = steps.latest
+        val now = player.currentPosition
+        val target = frameStepTarget(
+            queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
+            afterSeek = queued != null || lastSeekTarget == now,
+        )
+        steps.tap(target)
+        pendingSeekTarget = target
+        pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
+        position = target
+        savedPosition = target
+        touched()
+    }
+
+    // Holding forward plays at HOLD_SPEED (muted, as slow audio is only noise) and letting go
+    // pauses on that frame. Holding back repeats single-frame steps: real reverse playback is
+    // not possible on most phones, so it is choppy.
+    fun startStepHold(forward: Boolean) {
+        holdJob?.cancel()
+        holdJob = null
+        if (forward) {
+            if (player.playbackState == Player.STATE_ENDED) return
+            val waiting = steps.pendingTarget
+            if (waiting != null) seekTo(waiting) else { steps.clear(); stepRunning.set(false) }
+            volumeBeforeHold = player.volume
+            player.volume = 0f
+            player.setPlaybackSpeed(HOLD_SPEED)
+            player.play()
+        } else {
+            holdJob = scope.launch {
+                while (true) {
+                    stepFrame(false)
+                    if (position <= 0L) break
+                    delay(holdStepIntervalMs(player.videoFormat?.frameRate ?: -1f))
+                }
+            }
+        }
+        stepHolding = true
+        touched()
+    }
+
+    fun endStepHold(forward: Boolean) {
+        holdJob?.cancel()
+        holdJob = null
+        if (forward && stepHolding) {
+            player.pause()
+            player.setPlaybackSpeed(savedSpeed)
+            player.volume = volumeBeforeHold
+            val reported = player.currentPosition.coerceAtLeast(0L)
+            position = reported
+            savedPosition = reported
+        }
+        stepHolding = false
+        touched()
     }
 
     fun captureFrame() {
@@ -626,13 +694,13 @@ internal fun VideoPlayer(
                         rememberZoom()
                     }
                 }
-                .pointerInput(player) {
+                .pointerInput(player, skipSeconds) {
                     detectTapGestures(
                         onTap = {
                             if (controlsVisible) controlsVisible = false else touched()
                         },
                         onDoubleTap = { offset ->
-                            val delta = if (offset.x < size.width / 2f) -SKIP_MS else SKIP_MS
+                            val delta = if (offset.x < size.width / 2f) -skipMs(skipSeconds) else skipMs(skipSeconds)
                             skipBy(delta)
                             touched()
                         },
@@ -697,23 +765,10 @@ internal fun VideoPlayer(
                     captureFrame()
                     touched()
                 },
-                onStepFrame = { forward ->
-                    // Stepping implies a still picture: a tap while playing pauses first, then
-                    // moves about one frame. Rapid taps count from the newest step target.
-                    player.pause()
-                    val queued = steps.latest
-                    val now = player.currentPosition
-                    val target = frameStepTarget(
-                        queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
-                        afterSeek = queued != null || lastSeekTarget == now,
-                    )
-                    steps.tap(target)
-                    pendingSeekTarget = target
-                    pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
-                    position = target
-                    savedPosition = target
-                    touched()
-                },
+                onStepFrame = { forward -> stepFrame(forward) },
+                onStepHold = { forward, held -> if (held) startStepHold(forward) else endStepHold(forward) },
+                skipSeconds = skipSeconds,
+                onSkipSecondsChange = { vm.setSkipSeconds(it) },
                 onScrubbingChange = { active ->
                     isSeeking = active
                     touched()
