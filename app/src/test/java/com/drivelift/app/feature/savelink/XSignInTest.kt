@@ -105,6 +105,44 @@ class XSignInTest {
         )
     }
 
+    @Test
+    fun userAgentLooksLikePlainMobileChromeAndCarriesNoSecrets() {
+        val webView = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UQ1A.231205.015; wv) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36"
+        val built = XWebUserAgent.build(webView)
+        assertTrue(built.startsWith("Mozilla/5.0 (Linux; Android 14; Pixel 8)"))
+        assertTrue(built.contains("Chrome/120.0.6099.230 Mobile Safari/537.36"))
+        for (marker in listOf("wv", "Version/", "Build/", "DriveLift", "auth_token", "ct0")) {
+            assertTrue("user agent must not contain $marker: $built", !built.contains(marker))
+        }
+        // Anything that is not a Chrome-based string falls back to a generic one, never to the odd input.
+        for (odd in listOf(null, "", "curl/8.0", "Mozilla/5.0 (X11) Gecko/20100101 Firefox/120.0")) {
+            val fallback = XWebUserAgent.build(odd)
+            assertTrue(fallback.contains("Chrome/") && !fallback.contains("wv") && !fallback.contains("Version/"))
+        }
+    }
+
+    @Test
+    fun signInAlsoAllowsXApiAddressesButNotLookalikes() {
+        assertTrue(isXAddress("https://api.x.com/1.1/onboarding/task.json"))
+        assertTrue(!isXAddress("https://x.com.evil.example/login"))
+        assertTrue(!isXAddress(null))
+    }
+
+    @Test
+    fun savedVideoIsFoundInTheMediaListByTheIdInItsAddress() {
+        fun item(id: Long) = com.drivelift.app.data.MediaItem(
+            id = id, uri = android.net.Uri.parse("content://media/external/video/media/$id"), name = "clip$id.mp4",
+            size = 1, mime = "video/mp4", dateTakenMs = 0, dateModifiedMs = 0, bucketId = 7, bucketName = "DriveLift",
+            relativePath = "Movies/DriveLift/", isVideo = true, durationMs = 1000,
+        )
+        val media = listOf(item(11), item(42))
+        assertEquals(42L, savedMediaItem("content://media/external/video/media/42", media)?.id)
+        assertNull(savedMediaItem("content://media/external/video/media/99", media))
+        assertNull(savedMediaItem(null, media))
+        assertNull(savedMediaItem("content://other/not-a-number", media))
+    }
+
     private companion object {
         const val STATUS_WITH_VIDEO = """{"id_str":"2127177496428785743","extended_entities":{"media":[
             {"type":"video","video_info":{"variants":[
