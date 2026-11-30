@@ -908,7 +908,11 @@ private fun PlayerWell(
             if (badge != null) {
                 Text(
                     badge,
+                    // Decorative number inside the icon (the description carries it for speech), so
+                    // it keeps one size when text is enlarged instead of spilling over the arrow.
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { Tokens.PlayerBadgeText.toSp() },
+                    fontWeight = FontWeight.Bold,
                     color = iconTint,
                     modifier = Modifier.clearAndSetSemantics { },
                 )

@@ -62,6 +62,9 @@ object Tokens {
     val PlayerLead = 56.dp
     val PlayerWell = 44.dp
 
+    /** Skip seconds drawn inside a skip button's arrow; fixed so it fits at any text size. */
+    val PlayerBadgeText = 10.dp
+
     /** Video scrubber thumb, round and joined to the track. */
     val ScrubberThumb = 20.dp
     val AutoScrollEdge = 72.dp
