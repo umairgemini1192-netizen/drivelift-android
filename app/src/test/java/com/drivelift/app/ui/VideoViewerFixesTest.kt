@@ -115,7 +115,12 @@ class VideoViewerFixesTest {
             pump()
             assertNotEquals("First video is windowed", root, size("stage"))
 
-            compose.runOnUiThread { key.value = "video-b" }
+            compose.runOnUiThread {
+                key.value = "video-b"
+                // A write made outside the input pipeline is only seen by the Recomposer once
+                // apply notifications are sent.
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
             pump()
             assertEquals("Second video opens full screen", root, size("stage"))
             compose.onNodeWithContentDescription("Exit full screen").assertExists()
