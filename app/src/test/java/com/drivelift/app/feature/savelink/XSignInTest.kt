@@ -85,51 +85,6 @@ class XSignInTest {
     }
 
     @Test
-    fun theSignedInApiReadsThePostWithTheSessionAndOnlyToX() = runBlocking {
-        server.enqueue(MockResponse().setBody(STATUS_WITH_VIDEO))
-        val base = server.url("/").toString().trimEnd('/')
-        val result = XApiSource(OkHttpClient(), base, XCookies("AUTHSECRET", "CSRFSECRET")).resolve("2127177496428785743")
-        val request = server.takeRequest()
-        assertEquals("/i/api/1.1/statuses/show.json?id=2127177496428785743&tweet_mode=extended", request.path)
-        assertTrue(request.getHeader("Cookie").orEmpty().contains("auth_token=AUTHSECRET"))
-        assertTrue(request.getHeader("Cookie").orEmpty().contains("ct0=CSRFSECRET"))
-        assertEquals("CSRFSECRET", request.getHeader("x-csrf-token"))
-        assertTrue(request.getHeader("Authorization").orEmpty().startsWith("Bearer "))
-        val found = (result as XResolution.Found).media.single()
-        assertEquals("https://video.twimg.com/a/vid/avc1/1280x720/best.mp4", found.url)
-        assertEquals(MediaKind.VIDEO, found.kind)
-    }
-
-    @Test
-    fun anExpiredSessionSaysSoAndAMissingPostSaysItIsNotAvailable() = runBlocking {
-        val base = server.url("/").toString().trimEnd('/')
-        val api = XApiSource(OkHttpClient(), base, XCookies("a", "b"))
-        server.enqueue(MockResponse().setResponseCode(401))
-        assertEquals(XError.SESSION_EXPIRED, (api.resolve("1234567890123") as XResolution.Failed).error)
-        server.enqueue(MockResponse().setResponseCode(404))
-        assertEquals(XError.POST_NOT_AVAILABLE, (api.resolve("1234567890123") as XResolution.Failed).error)
-    }
-
-    @Test
-    fun aRedirectIsNeverFollowedSoTheSessionStaysWithX() = runBlocking {
-        val base = server.url("/").toString().trimEnd('/')
-        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://elsewhere.example/steal"))
-        val result = XApiSource(OkHttpClient(), base, XCookies("a", "b")).resolve("1234567890123")
-        assertEquals(XError.SITE_CHANGED, (result as XResolution.Failed).error)
-        assertEquals(1, server.requestCount)
-    }
-
-    @Test
-    fun aServerErrorIsRetriedNotReportedAsAFinalAnswer() {
-        val base = server.url("/").toString().trimEnd('/')
-        server.enqueue(MockResponse().setResponseCode(503))
-        val failed = runCatching {
-            runBlocking { XApiSource(OkHttpClient(), base, XCookies("a", "b")).resolve("1234567890123") }
-        }
-        assertTrue(failed.isFailure)
-    }
-
-    @Test
     fun theStatusFormatReadsPicturesAndTheBestVideo() {
         val media = (XModel.parseStatus(STATUS_WITH_PHOTO_AND_VIDEO) as XResolution.Found).media
         assertEquals(

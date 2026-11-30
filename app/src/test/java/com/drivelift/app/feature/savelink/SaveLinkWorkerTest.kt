@@ -308,7 +308,7 @@ class SaveLinkWorkerTest {
     }
 
     @Test
-    fun anUnavailableXPostFailsOnceWithTheReason() {
+    fun anXPostTheEmbedCannotShowAsksForASignInAndFailsOnce() {
         server.enqueue(MockResponse().setResponseCode(404))
         val id = add(postLink)
 
@@ -316,7 +316,7 @@ class SaveLinkWorkerTest {
 
         val failed = row(id)
         assertEquals(DownloadStatus.FAILED.name, failed.status)
-        assertEquals(XError.POST_NOT_AVAILABLE.text, failed.lastError)
+        assertEquals("${XError.NEEDS_SIGN_IN.text} (code embed 404)", failed.lastError)
         assertEquals(1, server.requestCount)
         assertTrue(sink.created.isEmpty())
     }

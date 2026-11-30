@@ -293,7 +293,7 @@ private fun SaveLinkRow(
 ) {
     val context = LocalContext.current
     val needsX = item.status == DownloadStatus.FAILED.name &&
-        (item.lastError == XError.NEEDS_SIGN_IN.text || item.lastError == XError.SESSION_EXPIRED.text)
+        XModel.asksForSignIn(item.lastError)
     GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny).testTag("save-link-row-${item.id}")) {
         Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
             Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

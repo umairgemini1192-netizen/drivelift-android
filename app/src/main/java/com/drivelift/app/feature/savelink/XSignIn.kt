@@ -143,19 +143,32 @@ private fun XSignInWebView(onSessionFound: (XCookies) -> Unit) {
                 settings.domStorageEnabled = true
                 CookieManager.getInstance().setAcceptCookie(true)
                 var found = false
+                // Only the session cookies are read; the page itself is never inspected.
+                fun checkCookies() {
+                    if (found) return
+                    val header = CookieManager.getInstance().getCookie("https://x.com")
+                    XSessionStore.fromCookieHeader(header)?.let {
+                        found = true
+                        onSessionFound(it)
+                    }
+                }
+                // X's sign-in is a single-page app: after the password step it changes pages without
+                // a full page load, so onPageFinished alone can miss the moment the cookies exist.
+                // Also look when the page address changes and every second while the page is open.
+                val poll = object : Runnable {
+                    override fun run() {
+                        checkCookies()
+                        if (!found) postDelayed(this, 1000)
+                    }
+                }
+                postDelayed(poll, 1000)
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                         !isXAddress(request.url.toString())
 
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        if (found) return
-                        // Only the session cookies are read; the page itself is never inspected.
-                        val header = CookieManager.getInstance().getCookie("https://x.com")
-                        XSessionStore.fromCookieHeader(header)?.let {
-                            found = true
-                            onSessionFound(it)
-                        }
-                    }
+                    override fun onPageFinished(view: WebView, url: String?) = checkCookies()
+
+                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = checkCookies()
                 }
                 loadUrl("https://x.com/i/flow/login")
             }
