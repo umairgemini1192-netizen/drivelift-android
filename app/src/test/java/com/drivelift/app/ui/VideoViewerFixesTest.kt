@@ -1,5 +1,11 @@
 package com.drivelift.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -132,10 +138,10 @@ class VideoViewerFixesTest {
                             onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                             onToggleFitFill = {},
                             menuItems = listOf(
-                                VideoMenuItem("Share", "video-menu-share", androidx.compose.material.icons.Icons.Outlined.Share) {},
+                                VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {},
                                 VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) {},
-                                VideoMenuItem("Move to trash", "video-menu-delete", androidx.compose.material.icons.Icons.Outlined.DeleteOutline) {},
-                                VideoMenuItem("Open in another app", "video-menu-open", androidx.compose.material.icons.Icons.AutoMirrored.Outlined.OpenInNew) {},
+                                VideoMenuItem("Move to trash", "video-menu-delete", Icons.Outlined.DeleteOutline) {},
+                                VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew) {},
                             ),
                         )
                     }
@@ -149,8 +155,8 @@ class VideoViewerFixesTest {
             }
         }
         assertNotEquals("Favorite icon differs by state", favoriteMenuIcon(true), favoriteMenuIcon(false))
-        assertEquals(androidx.compose.material.icons.Icons.Filled.Favorite, favoriteMenuIcon(true))
-        assertEquals(androidx.compose.material.icons.Icons.Outlined.FavoriteBorder, favoriteMenuIcon(false))
+        assertEquals(Icons.Filled.Favorite, favoriteMenuIcon(true))
+        assertEquals(Icons.Outlined.FavoriteBorder, favoriteMenuIcon(false))
     }
 
     @Test

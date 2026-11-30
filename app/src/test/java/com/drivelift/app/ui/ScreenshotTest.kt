@@ -1,5 +1,11 @@
 package com.drivelift.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentUris
@@ -2382,10 +2388,10 @@ class ScreenshotTest {
                     infoLine = "Trip to the coast.mp4  ·  12 MB",
                     onToggleFitFill = {},
                     menuItems = listOf(
-                        VideoMenuItem("Share", "video-menu-share", androidx.compose.material.icons.Icons.Outlined.Share) {},
+                        VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {},
                         VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) {},
-                        VideoMenuItem("Move to this phone's trash", "video-menu-delete", androidx.compose.material.icons.Icons.Outlined.DeleteOutline) {},
-                        VideoMenuItem("Open in another app", "video-menu-open", androidx.compose.material.icons.Icons.AutoMirrored.Outlined.OpenInNew) {},
+                        VideoMenuItem("Move to this phone's trash", "video-menu-delete", Icons.Outlined.DeleteOutline) {},
+                        VideoMenuItem("Open in another app", "video-menu-open", Icons.AutoMirrored.Outlined.OpenInNew) {},
                     ),
                     modifier = androidx.compose.ui.Modifier
                         .align(androidx.compose.ui.Alignment.BottomCenter)

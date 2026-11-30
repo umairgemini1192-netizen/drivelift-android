@@ -1,5 +1,11 @@
 package com.drivelift.app.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -83,7 +89,7 @@ class VideoChromeTest {
                             ),
                             onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                             menuItems = listOf(
-                                VideoMenuItem("Share", "video-menu-share", androidx.compose.material.icons.Icons.Outlined.Share) { shared++ },
+                                VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) { shared++ },
                                 VideoMenuItem("Add to favorites", "video-menu-favorite", favoriteMenuIcon(false)) { favorited++ },
                             ),
                         )
