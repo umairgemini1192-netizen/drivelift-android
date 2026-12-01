@@ -103,9 +103,13 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         when (val result = source.resolve(id)) {
             is XResolution.Failed -> throw PermanentSaveException(result.message)
             is XResolution.Found -> {
-                val rest = result.media.drop(1).map { DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null)) }
+                val rest = result.media.drop(1).map {
+                    DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null), width = it.width, height = it.height)
+                }
                 if (rest.isNotEmpty()) dao.insertAll(rest)
-                fetch(item, SaveLinkModel.candidates(result.media.first().url))
+                val first = result.media.first()
+                if (first.width > 0 && first.height > 0) dao.setSize(item.id, first.width, first.height)
+                fetch(item, SaveLinkModel.candidates(first.url))
             }
         }
     }

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import android.content.Context
 import androidx.test.core.app.ActivityScenario
@@ -55,7 +56,10 @@ class SaveLinkUiTest {
         STANDARD("w360dp-h780dp-xhdpi", 1f),
         LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
         COMPACT("w320dp-h640dp-xhdpi", 1f),
+        LANDSCAPE("w780dp-h360dp-xhdpi", 1f),
     }
+
+    private val usual = Variant.entries.filter { it != Variant.LANDSCAPE }
 
     private fun pump(times: Int = 8) = repeat(times) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -72,9 +76,68 @@ class SaveLinkUiTest {
         total: Long = -1,
         mime: String = "image/jpeg",
         error: String? = null,
+        width: Int = 0,
+        height: Int = 0,
+        savedUri: String? = null,
     ) = DownloadEntity(
         id = id, source = source, name = name, mime = mime, status = status.name, bytes = bytes, total = total,
-        lastError = error,
+        lastError = error, width = width, height = height, savedUri = savedUri,
+        // Fixed times, newest first by id, so the grid order is the order written here.
+        createdAt = 1_767_225_600_000L - id * 1_000L,
+    )
+
+    /** A generated picture on disk, so the grid has something real to load. No real photos are used. */
+    private fun picture(name: String, color: Int): android.net.Uri {
+        val file = java.io.File(context.cacheDir, name)
+        val bitmap = android.graphics.Bitmap.createBitmap(320, 320, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(color)
+        val light = android.graphics.Paint().apply { this.color = android.graphics.Color.argb(120, 255, 255, 255) }
+        canvas.drawCircle(220f, 110f, 70f, light)
+        val dark = android.graphics.Paint().apply { this.color = android.graphics.Color.argb(90, 0, 0, 0) }
+        canvas.drawRect(0f, 220f, 320f, 320f, dark)
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        return android.net.Uri.fromFile(file)
+    }
+
+    private fun mediaItem(id: Long, uri: android.net.Uri, name: String, video: Boolean, durationMs: Long = 0) =
+        com.drivelift.app.data.MediaItem(
+            id = id, uri = uri, name = name, size = 1_000, mime = if (video) "video/mp4" else "image/jpeg",
+            dateTakenMs = 1, dateModifiedMs = 1, bucketId = 1, bucketName = "DriveLift", relativePath = "Movies/DriveLift/",
+            isVideo = video, durationMs = durationMs,
+        )
+
+    /** Saving, waiting, failed and finished items with sizes, the way the grid shows them. */
+    private fun richQueue(): List<DownloadEntity> = listOf(
+        item(1, "clip_2026.mp4", "https://video.example.com/clip_2026.mp4", DownloadStatus.DOWNLOADING, 18_400_000, 52_000_000, "video/mp4", width = 1920, height = 1080),
+        item(2, "Abc123.jpg", "https://pbs.twimg.com/media/Abc123?format=jpg&name=orig", DownloadStatus.QUEUED),
+        item(3, "Beach.png", "https://photos.example.org/Beach.png", DownloadStatus.QUEUED, error = "No connection to the site."),
+        item(
+            4, "Sunset.jpg", "https://photos.example.org/Sunset.jpg", DownloadStatus.SAVED, 4_200_000, 4_200_000,
+            savedUri = picture("save-grid-sunset.png", android.graphics.Color.rgb(214, 110, 60)).toString(),
+        ),
+        item(
+            5, "page", "https://news.example.com/article", DownloadStatus.FAILED,
+            error = "This link is a web page or another kind of file, not a picture or video (type text/html).",
+        ),
+        item(6, "old.jpg", "https://photos.example.org/old.jpg", DownloadStatus.CANCELLED),
+        item(
+            7, "dance.mp4", "https://video.twimg.com/ext_tw_video/7/pu/vid/avc1/1080x1920/dance.mp4", DownloadStatus.SAVED, 31_000_000, 31_000_000,
+            "video/mp4", width = 1080, height = 1920, savedUri = "content://media/external/video/media/7",
+        ),
+        item(
+            8, "match.mp4", "https://video.twimg.com/ext_tw_video/8/pu/vid/avc1/1280x720/match.mp4", DownloadStatus.SAVED, 12_000_000, 12_000_000,
+            "video/mp4", width = 1280, height = 720, savedUri = "content://media/external/video/media/8",
+        ),
+        item(
+            9, "post", "https://x.com/someone/status/1234567890123", DownloadStatus.FAILED,
+            error = XModel.message(XError.NEEDS_SIGN_IN, null),
+        ),
+    )
+
+    private fun richMedia(): List<com.drivelift.app.data.MediaItem> = listOf(
+        mediaItem(7, picture("save-grid-dance.png", android.graphics.Color.rgb(60, 110, 200)), "dance.mp4", true, 47_000),
+        mediaItem(8, picture("save-grid-match.png", android.graphics.Color.rgb(70, 160, 110)), "match.mp4", true, 3_725_000),
     )
 
     private val queue = listOf(
@@ -92,12 +155,15 @@ class SaveLinkUiTest {
         items: List<DownloadEntity>,
         progress: SaveProgress.State = SaveProgress.State(),
         message: String? = null,
-        scrollTo: Int = 2,
+        scrollTo: Int = 3,
+        media: List<com.drivelift.app.data.MediaItem> = emptyList(),
+        variants: List<Variant> = usual,
+        afterRows: (() -> Unit)? = null,
         rowsCheck: (() -> Unit)? = null,
         verify: () -> Unit,
     ) {
         if (record) java.io.File("build/outputs/screenshots/save-link").mkdirs()
-        for (variant in Variant.entries) {
+        for (variant in variants) {
             RuntimeEnvironment.setQualifiers(variant.qualifiers)
             RuntimeEnvironment.setFontScale(variant.fontScale)
             compose.mainClock.autoAdvance = false
@@ -120,6 +186,7 @@ class SaveLinkUiTest {
                                     onRemove = {},
                                     onRetryFailed = {},
                                     onClearFinished = {},
+                                    media = media,
                                 )
                             }
                         }
@@ -142,6 +209,14 @@ class SaveLinkUiTest {
                             "build/outputs/screenshots/save-link/$name-rows-${variant.name.lowercase()}.png",
                         )
                     }
+                    if (afterRows != null) {
+                        afterRows()
+                        if (record) {
+                            compose.onRoot().captureRoboImage(
+                                "build/outputs/screenshots/save-link/$name-details-${variant.name.lowercase()}.png",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -163,14 +238,24 @@ class SaveLinkUiTest {
     @Test
     fun mixedQueueShowsProgressWaitingSavedFailedAndCancelled() {
         capture(
-            "save-link-queue", queue,
+            "save-link-queue", richQueue(),
             progress = SaveProgress.State(id = 1, name = "clip_2026.mp4", bytes = 18_400_000, total = 52_000_000),
             message = "Saving 2 links. 1 already in the list.",
+            media = richMedia(),
+            variants = Variant.entries,
             rowsCheck = {
                 compose.onNodeWithTag("save-link-row-1").assertExists()
+                compose.onNodeWithTag("save-link-resolution-1", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("save-link-resolution-7", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("save-link-resolution-8", useUnmergedTree = true).assertExists()
+            },
+            afterRows = {
+                compose.onNodeWithTag("save-link-row-1").performClick()
+                pump(6)
                 compose.onNodeWithText(
                     "Saving ${formatBytes(context, 18_400_000)} of ${formatBytes(context, 52_000_000)}. Going to Movies/DriveLift",
                 ).assertExists()
+                compose.onNodeWithTag("save-link-size-detail").assertExists()
             },
         ) {
             compose.onNodeWithTag("save-link-message").assertIsDisplayed()
@@ -265,7 +350,13 @@ class SaveLinkUiTest {
             "save-link-x-failed-a",
             listOf(failed(21, XError.POST_NOT_AVAILABLE), failed(22, XError.NEEDS_SIGN_IN), failed(23, XError.SESSION_EXPIRED)),
             rowsCheck = {
-                compose.onNodeWithText(XError.POST_NOT_AVAILABLE.text).assertExists()
+                compose.onNodeWithTag("save-link-row-21").assertExists()
+            },
+            afterRows = {
+                compose.onNodeWithTag("save-link-row-22").performClick()
+                pump(6)
+                compose.onNodeWithText(XError.NEEDS_SIGN_IN.text).assertExists()
+                compose.onNodeWithTag("save-link-sign-in-22").assertExists()
             },
         ) {
             compose.onNodeWithText("Paste a link").assertIsDisplayed()
@@ -274,10 +365,96 @@ class SaveLinkUiTest {
             "save-link-x-failed-b",
             listOf(failed(31, XError.BLOCKED, "gql 403, rest 403"), failed(32, XError.NEEDS_AGE), failed(33, XError.SITE_CHANGED, "gql 404, rest 404")),
             rowsCheck = {
+                compose.onNodeWithTag("save-link-row-33").assertExists()
+            },
+            afterRows = {
+                compose.onNodeWithTag("save-link-row-33").performClick()
+                pump(6)
                 compose.onNodeWithText(XModel.message(XError.SITE_CHANGED, "gql 404, rest 404")).assertExists()
             },
         ) {
             compose.onNodeWithText("Paste a link").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun tappingAFailedTileShowsItsActionsAndAFinishedTileOpensTheViewer() {
+        var opened: Long? = null
+        var retried: Long? = null
+        var removed: Long? = null
+        var signedIn = false
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(1f)
+        compose.mainClock.autoAdvance = false
+        val items = richQueue()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SaveLinkContent(
+                                items = items, progress = SaveProgress.State(), message = null, onBack = {},
+                                onSave = {}, onCancel = {}, onRetry = { retried = it }, onRemove = { removed = it },
+                                onRetryFailed = {}, onClearFinished = {}, onSignIn = { signedIn = true },
+                                onOpen = { opened = it.id }, media = richMedia(),
+                            )
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onNodeWithTag("save-link-list").performScrollToKey(9L)
+            pump(6)
+            // A finished video goes straight to the viewer handler.
+            compose.onNodeWithTag("save-link-row-7").performClick()
+            pump(4)
+            assertEquals(7L, opened)
+            // A failed X post opens its card with the reason and Sign in to X, Retry and Remove.
+            compose.onNodeWithTag("save-link-row-9").performClick()
+            pump(6)
+            compose.onNodeWithText(XError.NEEDS_SIGN_IN.text).assertExists()
+            compose.onNodeWithTag("save-link-sign-in-9").performClick()
+            assertTrue(signedIn)
+            compose.onNodeWithTag("save-link-retry-9").performClick()
+            pump(4)
+            assertEquals(9L, retried)
+            // The card closes after Retry; a second tile's Remove works the same way.
+            compose.onNodeWithTag("save-link-row-5").performClick()
+            pump(6)
+            compose.onNodeWithTag("save-link-remove-5").performClick()
+            pump(4)
+            assertEquals(5L, removed)
+        }
+    }
+
+    @Test
+    fun heldTilesAreSelectedAndRemovedFromTheListTogether() {
+        val removed = ArrayList<Long>()
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(1f)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SaveLinkContent(
+                                items = richQueue(), progress = SaveProgress.State(), message = null, onBack = {},
+                                onSave = {}, onCancel = {}, onRetry = {}, onRemove = { removed += it },
+                                onRetryFailed = {}, onClearFinished = {}, media = richMedia(),
+                            )
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onNodeWithText("Select all").performClick()
+            pump(4)
+            compose.onNodeWithTag("save-link-selection-bar").assertExists()
+            compose.onNodeWithTag("save-link-remove-selected").performClick()
+            pump(4)
+            // Saving and waiting items stay in the list; only finished, failed and cancelled ones are removed.
+            assertEquals(listOf(4L, 5L, 6L, 7L, 8L, 9L), removed.sorted())
         }
     }
 }

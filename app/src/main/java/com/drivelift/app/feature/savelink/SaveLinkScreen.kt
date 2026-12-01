@@ -85,6 +85,7 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(id: Long) = viewModelScope.launch { repo.remove(id) }
     fun retryFailed() = viewModelScope.launch { repo.retryFailed() }
     fun clearFinished() = viewModelScope.launch { repo.clearFinished() }
+    fun setSize(id: Long, width: Int, height: Int) = viewModelScope.launch { repo.setSize(id, width, height) }
 
     companion object {
         fun describe(result: EnqueueResult): String {
@@ -163,6 +164,8 @@ fun SaveLinkScreen(
     val items by vm.items.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
+    val density by (appVm?.gridDensity ?: remember { MutableStateFlow(com.drivelift.app.ui.GridDensity.MEDIUM) })
+        .collectAsStateWithLifecycle()
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         // Back from the X sign-in page: a signed-in result means the failed X rows can be tried again.
         if (result.resultCode == Activity.RESULT_OK) vm.retryFailed()
@@ -185,6 +188,10 @@ fun SaveLinkScreen(
             val found = savedMediaItem(item.savedUri, media)
             if (found != null) viewingId = found.id else openSaved(context, item)
         },
+        media = media,
+        density = density,
+        onDensityChange = if (appVm != null) appVm::setGridDensity else null,
+        onSizeKnown = { id, w, h -> vm.setSize(id, w, h) },
     )
     if (appVm != null) {
         viewing?.let { item ->
@@ -199,198 +206,4 @@ fun SaveLinkScreen(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun SaveLinkContent(
-    items: List<DownloadEntity>,
-    progress: SaveProgress.State,
-    message: String?,
-    onBack: () -> Unit,
-    onSave: (String) -> Unit,
-    onCancel: (Long) -> Unit,
-    onRetry: (Long) -> Unit,
-    onRemove: (Long) -> Unit,
-    onRetryFailed: () -> Unit,
-    onClearFinished: () -> Unit,
-    onSignIn: () -> Unit = {},
-    onOpen: ((DownloadEntity) -> Unit)? = null,
-) {
-    val context = LocalContext.current
-    var text by rememberSaveable { mutableStateOf("") }
-    BackHandler(onBack = onBack)
-
-    Column(Modifier.fillMaxSize().testTag("save-link-screen")) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Color.Transparent,
-                scrolledContainerColor = Color.Transparent,
-            ),
-            title = { Text("Save to DriveLift") },
-            navigationIcon = {
-                IconButton(onClick = onBack, modifier = Modifier.size(Tokens.TouchTarget)) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                }
-            },
-        )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("save-link-list")) {
-            item(key = "paste") {
-                GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)) {
-                    Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                        Text("Paste a link", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Pictures and videos are saved at the largest quality the link gives. " +
-                                "You can also share a picture or link to DriveLift from another app.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        OutlinedTextField(
-                            value = text,
-                            onValueChange = { text = it },
-                            label = { Text("Link to a picture or video") },
-                            singleLine = false,
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth().testTag("save-link-field"),
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-                        ) {
-                            OutlinedButton(
-                                onClick = { text = readClipboard(context) },
-                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-paste"),
-                            ) { Text("Paste") }
-                            Button(
-                                onClick = {
-                                    onSave(text)
-                                    text = ""
-                                },
-                                enabled = text.isNotBlank(),
-                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
-                            ) { Text("Save") }
-                        }
-                        if (message != null) {
-                            Text(
-                                message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("save-link-message"),
-                            )
-                        }
-                    }
-                }
-            }
-            if (items.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        "Nothing saved yet. Links you save and pictures you share to DriveLift show up here with their progress.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Medium).testTag("save-link-empty"),
-                    )
-                }
-            } else {
-                item(key = "actions") {
-                    FlowRow(
-                        modifier = Modifier.padding(horizontal = Tokens.Edge),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                    ) {
-                        if (items.any { it.status == DownloadStatus.FAILED.name }) {
-                            TextButton(onClick = onRetryFailed, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
-                                Text("Retry failed")
-                            }
-                        }
-                        if (items.any { it.status in FINISHED }) {
-                            TextButton(onClick = onClearFinished, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
-                                Text("Clear finished")
-                            }
-                        }
-                    }
-                }
-                items(items, key = { it.id }) { item ->
-                    SaveLinkRow(item, progress, onCancel, onRetry, onRemove, onSignIn, onOpen)
-                }
-            }
-        }
-    }
-}
-
-private val FINISHED = setOf(DownloadStatus.SAVED.name, DownloadStatus.FAILED.name, DownloadStatus.CANCELLED.name)
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SaveLinkRow(
-    item: DownloadEntity,
-    progress: SaveProgress.State,
-    onCancel: (Long) -> Unit,
-    onRetry: (Long) -> Unit,
-    onRemove: (Long) -> Unit,
-    onSignIn: () -> Unit,
-    onOpen: ((DownloadEntity) -> Unit)?,
-) {
-    val context = LocalContext.current
-    val needsX = item.status == DownloadStatus.FAILED.name &&
-        XModel.asksForSignIn(item.lastError)
-    GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny).testTag("save-link-row-${item.id}")) {
-        Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-            Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (item.source.startsWith("file:")) "Shared from another app" else SaveLinkModel.displayHost(item.source),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (item.status == DownloadStatus.DOWNLOADING.name) {
-                val total = if (progress.id == item.id && progress.total > 0) progress.total else item.total
-                val bytes = if (progress.id == item.id) progress.bytes else item.bytes
-                if (total > 0) {
-                    LinearProgressIndicator(
-                        progress = { (bytes.toFloat() / total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-            Text(
-                downloadStatusLine(context, item, progress),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (item.status == DownloadStatus.FAILED.name) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                when (item.status) {
-                    DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name ->
-                        TextButton(onClick = { onCancel(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Cancel") }
-                    DownloadStatus.SAVED.name -> {
-                        TextButton(
-                            onClick = { if (onOpen != null) onOpen(item) else openSaved(context, item) },
-                            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-open-${item.id}"),
-                        ) { Text("Open") }
-                        TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove from list") }
-                    }
-                    DownloadStatus.FAILED.name, DownloadStatus.CANCELLED.name -> {
-                        if (needsX) {
-                            TextButton(
-                                onClick = onSignIn,
-                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-sign-in-${item.id}"),
-                            ) { Text("Sign in to X") }
-                        }
-                        TextButton(onClick = { onRetry(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Retry") }
-                        TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove") }
-                    }
-                    else -> TextButton(onClick = { onRemove(item.id) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Remove from list") }
-                }
-            }
-        }
-    }
-}
-
-private fun readClipboard(context: Context): String {
-    val manager = context.getSystemService(ClipboardManager::class.java) ?: return ""
-    val clip = manager.primaryClip ?: return ""
-    if (clip.itemCount == 0) return ""
-    return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
 }

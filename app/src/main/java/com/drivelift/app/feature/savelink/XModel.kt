@@ -14,6 +14,9 @@ data class XMedia(
     val isGif: Boolean = false,
     /** Bits per second of the chosen video variant; 0 for pictures. */
     val bitrate: Long = 0,
+    /** Pixel size of the chosen variant, read from its address (`/1920x1080/`); 0 when X does not say. */
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 /** Why an X post could not be turned into files. Each says what happened in plain words. */
@@ -171,7 +174,10 @@ object XModel {
                 "video", "animated_gif" -> {
                     val gif = item.optString("type") == "animated_gif"
                     val best = bestVideo(item.optJSONObject("video_info")?.optJSONArray("variants"))
-                    if (best != null) found += XMedia(best.first, MediaKind.VIDEO, isGif = gif, bitrate = best.second)
+                    if (best != null) found += XMedia(
+                            best.first, MediaKind.VIDEO, isGif = gif, bitrate = best.second,
+                            width = sizeInAddress(best.first)?.first ?: 0, height = sizeInAddress(best.first)?.second ?: 0,
+                        )
                     else streamingOnly = true
                 }
             }
@@ -181,6 +187,16 @@ object XModel {
             streamingOnly -> XResolution.Failed(XError.ONLY_STREAMING)
             else -> XResolution.Failed(XError.NO_MEDIA)
         }
+    }
+
+    private val sizePattern = Regex("""/(\d{2,5})x(\d{2,5})/""")
+
+    /** The width and height X puts in a video address (`.../vid/avc1/1920x1080/x.mp4`), or null. */
+    fun sizeInAddress(url: String): Pair<Int, Int>? {
+        val m = sizePattern.find(url) ?: return null
+        val w = m.groupValues[1].toIntOrNull() ?: return null
+        val h = m.groupValues[2].toIntOrNull() ?: return null
+        return if (w > 0 && h > 0) w to h else null
     }
 
     /** A picture address asked for at the original size. */

@@ -195,7 +195,59 @@ class SaveLinkQueueTest {
             assertEquals("drive-1", upgraded.transfers().byStatus(TransferStatus.VERIFIED.name, 10).single().driveFileId)
             upgraded.downloads().insertAll(listOf(DownloadEntity(source = "https://example.com/x.jpg", name = "x.jpg")))
             assertEquals("x.jpg", upgraded.downloads().nextPending()!!.name)
-            assertEquals(3, upgraded.openHelper.readableDatabase.version)
+            assertEquals(4, upgraded.openHelper.readableDatabase.version)
+            upgraded.close()
+        }
+        context.deleteDatabase(name)
+    }
+
+    /** Updating from version 3 adds the size columns, defaulted to 0, and keeps the transfer ledger and every saved row. */
+    @Test
+    fun updatingFromVersionThreeKeepsRowsAndDefaultsTheNewSizeColumns() {
+        val name = "save-link-migration-3-4-test.db"
+        context.deleteDatabase(name)
+        fun open(): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(*ALL_MIGRATIONS)
+                .allowMainThreadQueries()
+                .build()
+        val transfer = TransferEntity(
+            mediaUri = "content://media/external/images/media/1", name = "IMG_0001.jpg", mime = "image/jpeg",
+            size = 3_400_000, dateModifiedMs = 1, dateTakenMs = 1, bucketName = "Camera", destFolderId = "folder-1",
+            destLabel = "DriveLift Backup / Camera", status = TransferStatus.VERIFIED.name, driveFileId = "drive-1",
+        )
+        runBlocking {
+            open().apply {
+                transfers().insertAll(listOf(transfer))
+                close()
+            }
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+                // The version 3 table: no size columns.
+                raw.execSQL("DROP TABLE downloads")
+                raw.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `downloads` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`source` TEXT NOT NULL, `name` TEXT NOT NULL, `mime` TEXT NOT NULL, `status` TEXT NOT NULL, " +
+                        "`bytes` INTEGER NOT NULL, `total` INTEGER NOT NULL, `savedUri` TEXT, `attempts` INTEGER NOT NULL, " +
+                        "`lastError` TEXT, `createdAt` INTEGER NOT NULL)",
+                )
+                raw.execSQL("CREATE INDEX IF NOT EXISTS `index_downloads_status` ON `downloads` (`status`)")
+                raw.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_downloads_source` ON `downloads` (`source`)")
+                raw.execSQL(
+                    "INSERT INTO downloads (source, name, mime, status, bytes, total, savedUri, attempts, lastError, createdAt) " +
+                        "VALUES ('https://example.com/v.mp4', 'v.mp4', 'video/mp4', 'SAVED', 10, 10, 'content://media/external/video/media/5', 0, NULL, 1)",
+                )
+                raw.version = 3
+            }
+            val upgraded = open()
+            assertEquals("drive-1", upgraded.transfers().byStatus(TransferStatus.VERIFIED.name, 10).single().driveFileId)
+            val row = upgraded.downloads().observeRecent(10).first().single()
+            assertEquals("v.mp4", row.name)
+            assertEquals("content://media/external/video/media/5", row.savedUri)
+            assertEquals(0, row.width)
+            assertEquals(0, row.height)
+            upgraded.downloads().setSize(row.id, 1920, 1080)
+            assertEquals(1920, upgraded.downloads().get(row.id)!!.width)
+            assertEquals(4, upgraded.openHelper.readableDatabase.version)
             upgraded.close()
         }
         context.deleteDatabase(name)

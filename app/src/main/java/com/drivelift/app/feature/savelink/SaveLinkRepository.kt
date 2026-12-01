@@ -121,6 +121,9 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
 
     suspend fun remove(id: Long) = dao.remove(id)
 
+    /** Stores a size read from the saved file, so it is read once. */
+    suspend fun setSize(id: Long, width: Int, height: Int) = dao.setSize(id, width, height)
+
     suspend fun clearFinished() = dao.clearFinished()
 
     fun kick(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
