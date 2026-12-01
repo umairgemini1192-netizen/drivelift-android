@@ -1129,7 +1129,15 @@ class CockpitUiScreenshotTest {
                 timerNode.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult]
                     .action?.invoke(timerLayouts)
                 assertTrue("call timer must be laid out", timerLayouts.isNotEmpty())
-                assertFalse("call timer must not overflow its width", timerLayouts.first().didOverflowWidth)
+                val timerLayout = timerLayouts.first()
+                val timerDiagnostics = "fontScale=" +
+                    RuntimeEnvironment.getApplication().resources.configuration.fontScale +
+                    " layoutSizePx=" + timerLayout.size +
+                    " paragraphWidthPx=" + timerLayout.multiParagraph.width +
+                    " intrinsicWidthPx=" + timerLayout.multiParagraph.maxIntrinsicWidth +
+                    " lineCount=" + timerLayout.lineCount +
+                    " boundsDp=" + compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
+                assertFalse("call timer must not overflow its width: $timerDiagnostics", timerLayout.didOverflowWidth)
                 assertEquals("call timer must stay on one line", 1, timerLayouts.first().lineCount)
                 val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
                 val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
