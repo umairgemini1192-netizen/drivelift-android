@@ -1137,7 +1137,12 @@ class CockpitUiScreenshotTest {
                     " intrinsicWidthPx=" + timerLayout.multiParagraph.maxIntrinsicWidth +
                     " lineCount=" + timerLayout.lineCount +
                     " boundsDp=" + compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
-                assertFalse("call timer must not overflow its width: $timerDiagnostics", timerLayout.didOverflowWidth)
+                // didOverflowWidth is always true for softWrap = false text (the paragraph width is
+                // unbounded), so compare the node's laid-out width with the text's natural width.
+                assertTrue(
+                    "call timer node must be at least as wide as its text: $timerDiagnostics",
+                    timerLayout.size.width >= kotlin.math.ceil(timerLayout.multiParagraph.maxIntrinsicWidth).toInt(),
+                )
                 assertEquals("call timer must stay on one line", 1, timerLayouts.first().lineCount)
                 val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
                 val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
