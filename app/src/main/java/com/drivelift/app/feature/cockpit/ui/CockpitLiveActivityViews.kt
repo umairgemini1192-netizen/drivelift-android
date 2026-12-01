@@ -474,6 +474,52 @@ internal fun CallTimerWithIcon(call: CockpitLiveActivity.CallActivity) {
     }
 }
 
+/**
+ * Collapsed ongoing-call pill: timer first, then the waveform at the far end, then the call icon.
+ * Each lower-priority piece is shown only when it fits beside the timer, so the timer is never
+ * squeezed to "02:" at large text (issue #110).
+ */
+@Composable
+private fun OngoingCallPillContent(call: CockpitLiveActivity.CallActivity, modifier: Modifier) {
+    val now by rememberTickingNowMs()
+    Layout(
+        modifier = modifier,
+        content = {
+            CallTimerText(CockpitDurationFormat.clock(now - call.startedAtMs))
+            Icon(
+                imageVector = Icons.Outlined.Call,
+                contentDescription = null,
+                tint = CockpitLivePalette.Emerald,
+                modifier = Modifier.size(Tokens.IconSmall),
+            )
+            VoiceWaveform(modifier = Modifier.testTag("cockpit-call-waveform"))
+        },
+    ) { measurables, constraints ->
+        val snug = Tokens.Snug.roundToPx()
+        val small = Tokens.Small.roundToPx()
+        val unbounded = Constraints()
+        val timer = measurables[0].measure(unbounded)
+        val icon = measurables[1].measure(unbounded)
+        val wave = measurables[2].measure(unbounded)
+        val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val showWave = timer.width + small + wave.width <= maxW
+        val tail = if (showWave) small + wave.width else 0
+        val showIcon = icon.width + snug + timer.width + tail <= maxW
+        val leadWidth = if (showIcon) icon.width + snug + timer.width else timer.width
+        val height = maxOf(timer.height, icon.height, wave.height)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else leadWidth + small + wave.width
+        layout(width, height) {
+            var x = 0
+            if (showIcon) {
+                icon.placeRelative(x, (height - icon.height) / 2)
+                x += icon.width + snug
+            }
+            timer.placeRelative(x, (height - timer.height) / 2)
+            if (showWave) wave.placeRelative(width - wave.width, (height - wave.height) / 2)
+        }
+    }
+}
+
 @Composable
 internal fun CallTimerText(text: String) {
     Text(
@@ -492,6 +538,10 @@ internal fun CallTimerText(text: String) {
 @Composable
 internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivity) {
     val ringing = call.state == CallState.INCOMING
+    if (!ringing) {
+        OngoingCallPillContent(call, Modifier.weight(1f))
+        return
+    }
     Row(
         modifier = Modifier.weight(1f, fill = false),
         verticalAlignment = Alignment.CenterVertically,
