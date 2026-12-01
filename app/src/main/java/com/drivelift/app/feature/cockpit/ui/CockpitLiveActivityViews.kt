@@ -76,6 +76,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -436,6 +438,57 @@ internal fun PulsingDot(color: Color, modifier: Modifier = Modifier) {
 // Collapsed pill bodies. Each emits two clusters into a Row that spaces them apart.
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Ongoing-call timer for a fixed-width pill zone. The timer is measured first at its natural width
+ * so it is never cut to "02:" at large text; the call icon is dropped only when both do not fit.
+ */
+@Composable
+internal fun CallTimerWithIcon(call: CockpitLiveActivity.CallActivity) {
+    val now by rememberTickingNowMs()
+    Layout(
+        content = {
+            Icon(
+                imageVector = Icons.Outlined.Call,
+                contentDescription = null,
+                tint = CockpitLivePalette.Emerald,
+                modifier = Modifier.size(Tokens.IconSmall),
+            )
+            CallTimerText(CockpitDurationFormat.clock(now - call.startedAtMs))
+        },
+    ) { measurables, constraints ->
+        val gap = Tokens.Snug.roundToPx()
+        val unbounded = Constraints()
+        val timer = measurables[1].measure(unbounded)
+        val icon = measurables[0].measure(unbounded)
+        val showIcon = icon.width + gap + timer.width <= constraints.maxWidth
+        val width = if (showIcon) icon.width + gap + timer.width else timer.width
+        val height = maxOf(timer.height, if (showIcon) icon.height else 0)
+        layout(width.coerceAtMost(constraints.maxWidth).coerceAtLeast(constraints.minWidth), height) {
+            var x = 0
+            if (showIcon) {
+                icon.placeRelative(x, (height - icon.height) / 2)
+                x += icon.width + gap
+            }
+            timer.placeRelative(x, (height - timer.height) / 2)
+        }
+    }
+}
+
+@Composable
+internal fun CallTimerText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+        ),
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.testTag("cockpit-call-timer"),
+    )
+}
+
 @Composable
 internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivity) {
     val ringing = call.state == CallState.INCOMING
@@ -460,13 +513,7 @@ internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivit
             )
         } else {
             val now by rememberTickingNowMs()
-            Text(
-                text = CockpitDurationFormat.clock(now - call.startedAtMs),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.testTag("cockpit-call-timer"),
-            )
+            CallTimerText(CockpitDurationFormat.clock(now - call.startedAtMs))
         }
     }
     Spacer(Modifier.width(Tokens.Small))

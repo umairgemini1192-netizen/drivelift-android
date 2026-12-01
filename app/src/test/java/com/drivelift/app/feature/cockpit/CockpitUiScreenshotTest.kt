@@ -1123,6 +1123,14 @@ class CockpitUiScreenshotTest {
             },
             verify = {
                 compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).assert(hasText("02:14"))
+                // Issue #110: at large text the timer must not be cut short (for example "02:").
+                val timerLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                val timerNode = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).fetchSemanticsNode()
+                timerNode.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult]
+                    .action?.invoke(timerLayouts)
+                assertTrue("call timer must be laid out", timerLayouts.isNotEmpty())
+                assertFalse("call timer must not overflow its width", timerLayouts.first().didOverflowWidth)
+                assertEquals("call timer must stay on one line", 1, timerLayouts.first().lineCount)
                 val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
                 val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
                 assertTrue("timer must end before the waveform", timer.right <= waveform.left)
