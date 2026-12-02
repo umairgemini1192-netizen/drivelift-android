@@ -222,7 +222,11 @@ class CockpitTelemetryMonitor(
             }
             Intent.ACTION_POWER_CONNECTED,
             Intent.ACTION_POWER_DISCONNECTED,
-            -> evaluateNow(batteryIntent = intent, pushWidget = true, bypassDebounce = true)
+            -> evaluateNow(
+                batteryIntent = intent,
+                pushWidget = !screenPaused && isScreenInteractive(),
+                bypassDebounce = true,
+            )
         }
     }
 

@@ -230,17 +230,17 @@ class CockpitWindowOrderAndTelemetryTest {
         scope.runCurrent()
         assertEquals(2, pushCount)
 
-        // Power connected event wakes instant battery update even before ticker fires.
+        // Power events update the snapshot but do not push while the screen is off.
         monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_POWER_CONNECTED))
         scope.runCurrent()
-        assertEquals(3, pushCount)
+        assertEquals(2, pushCount)
 
         // Screen on refreshes immediately & restarts ticker.
         screenOn = true
         batteryPct = 82
         monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
         scope.runCurrent()
-        assertEquals(4, pushCount)
+        assertEquals(3, pushCount)
 
         monitor.release()
     }
