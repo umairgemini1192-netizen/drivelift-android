@@ -10,6 +10,19 @@
                 android:startColor="@color/cockpit_glass_fill_top" />
         </shape>
     </item>
+    <!-- Subtle center vignette scrim so bright wallpapers keep strong contrast behind telemetry/alarm text. -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="26dp" />
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.5"
+                android:endColor="#00000000"
+                android:gradientRadius="260dp"
+                android:startColor="@color/cockpit_glass_vignette_center"
+                android:type="radial" />
+        </shape>
+    </item>
     <!-- Soft top-left highlight catch. -->
     <item>
         <shape android:shape="rectangle">

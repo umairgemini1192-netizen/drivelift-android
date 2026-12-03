@@ -928,7 +928,7 @@ class CockpitUiScreenshotTest {
 
             compose.onNodeWithText("No alarm set").assertIsDisplayed()
             compose.onNodeWithText("Cam Busy").assertIsDisplayed()
-            compose.onNodeWithText("No Wi-Fi").assertIsDisplayed()
+            compose.onNodeWithText("Drop \u00B7 Offline").assertIsDisplayed()
             compose.onAllNodesWithText("READY")[0].assertIsDisplayed()
             compose.onAllNodesWithTag("cockpit-widget-toggle-drop")[0].assertIsNotEnabled()
             compose.onAllNodesWithTag("cockpit-widget-toggle-torch")[0].assertIsNotEnabled()

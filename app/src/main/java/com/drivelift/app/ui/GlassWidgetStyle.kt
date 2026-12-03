@@ -60,7 +60,7 @@ object GlassWidgetStyle {
         val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
 
         val (startFill, endFill) = when (level) {
-            GlassWidgetLevel.Shell -> GlassPalette.PanelFillTop to GlassPalette.IslandFillBottom
+            GlassWidgetLevel.Shell -> GlassPalette.WidgetShellFillTop to GlassPalette.WidgetShellFillBottom
             GlassWidgetLevel.Dock -> GlassPalette.HudDockFill to GlassPalette.IslandFillBottom
             GlassWidgetLevel.StatusPill -> GlassPalette.HudStatusPillBg to GlassPalette.IslandFillBottom
             GlassWidgetLevel.Tile -> when {
@@ -88,6 +88,22 @@ object GlassWidgetStyle {
         // Top-left specular highlight bloom (plus accent glow on active tiles / status pills).
         when {
             level == GlassWidgetLevel.Shell -> {
+                val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    shader = RadialGradient(
+                        w * 0.5f,
+                        h * 0.5f,
+                        maxOf(w, h) * 0.62f,
+                        intArrayOf(
+                            GlassPalette.WidgetVignetteCenter.toArgb(),
+                            android.graphics.Color.TRANSPARENT,
+                        ),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRoundRect(rect, radiusPx, radiusPx, vignettePaint)
+
                 val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                     shader = RadialGradient(

@@ -854,10 +854,33 @@ class CockpitTelemetryMonitor(
             current: TelemetryHudSnapshot,
         ): Boolean {
             if (previous == null) return true
-            if (previous.battery.percent != current.battery.percent) return true
-            if (previous.battery.isCharging != current.battery.isCharging) return true
-            return CockpitHudBitmapRenderer.batteryThresholdBand(previous.battery.percent, previous.battery.isCharging) !=
-                CockpitHudBitmapRenderer.batteryThresholdBand(current.battery.percent, current.battery.isCharging)
+            val prevBatt = previous.battery
+            val currBatt = current.battery
+            if (prevBatt.percent != currBatt.percent) return true
+            if (prevBatt.isCharging != currBatt.isCharging) return true
+            if (CockpitHudBitmapRenderer.batteryThresholdBand(
+                    percent = prevBatt.percent,
+                    isCharging = prevBatt.isCharging,
+                    currentMilliAmps = prevBatt.current.milliAmps,
+                    temperatureTenthsC = prevBatt.temperatureTenthsC,
+                ) != CockpitHudBitmapRenderer.batteryThresholdBand(
+                    percent = currBatt.percent,
+                    isCharging = currBatt.isCharging,
+                    currentMilliAmps = currBatt.current.milliAmps,
+                    temperatureTenthsC = currBatt.temperatureTenthsC,
+                )
+            ) {
+                return true
+            }
+            return CockpitHudBitmapRenderer.batterySubLabel(
+                percent = prevBatt.percent,
+                isCharging = prevBatt.isCharging,
+                temperatureTenthsC = prevBatt.temperatureTenthsC,
+            ) != CockpitHudBitmapRenderer.batterySubLabel(
+                percent = currBatt.percent,
+                isCharging = currBatt.isCharging,
+                temperatureTenthsC = currBatt.temperatureTenthsC,
+            )
         }
 
         fun shouldRedrawRamGauge(
@@ -865,7 +888,10 @@ class CockpitTelemetryMonitor(
             current: TelemetryHudSnapshot,
         ): Boolean {
             if (previous == null) return true
-            return previous.ram.usedPercentText != current.ram.usedPercentText
+            if (previous.ram.usedPercentText != current.ram.usedPercentText) return true
+            val prevBand = CockpitHudBitmapRenderer.ramThresholdBand(CockpitHudBitmapRenderer.ramUsedPercent(previous.ram))
+            val currBand = CockpitHudBitmapRenderer.ramThresholdBand(CockpitHudBitmapRenderer.ramUsedPercent(current.ram))
+            return prevBand != currBand
         }
 
         private fun temperatureChangedEnough(prevTenthsC: Int?, currTenthsC: Int?): Boolean {
@@ -928,6 +954,8 @@ class CockpitTelemetryMonitor(
                 return true
             }
             if (abs(previous.ram.usedGb - current.ram.usedGb) >= Tokens.Cockpit.RAM_DELTA_THRESHOLD_GB) return true
+            if (shouldRedrawBatteryGauge(previous, current)) return true
+            if (shouldRedrawRamGauge(previous, current)) return true
             if (signalChangedEnough(previous.signal, current.signal)) return true
             if (previous.alarmCountdownText != current.alarmCountdownText) return true
             return false
@@ -941,6 +969,8 @@ class CockpitTelemetryMonitor(
             if (previous.battery.percent != current.battery.percent) return true
             if (previous.battery.isCharging != current.battery.isCharging) return true
             if (abs(previous.ram.usedGb - current.ram.usedGb) >= Tokens.Cockpit.RAM_DELTA_THRESHOLD_GB) return true
+            if (shouldRedrawBatteryGauge(previous, current)) return true
+            if (shouldRedrawRamGauge(previous, current)) return true
             if (previous.alarmCountdownText != current.alarmCountdownText) return true
             return false
         }
@@ -950,6 +980,8 @@ class CockpitTelemetryMonitor(
             current: TelemetryHudSnapshot,
         ): Boolean {
             if (previous == null) return false
+            if (shouldRedrawBatteryGauge(previous, current)) return false
+            if (shouldRedrawRamGauge(previous, current)) return false
             if (isUrgentWidgetChange(previous, current)) return false
             if (temperatureChangedEnough(previous.battery.temperatureTenthsC, current.battery.temperatureTenthsC)) {
                 return false

@@ -313,8 +313,9 @@
 
             <LinearLayout
                 android:id="@+id/cockpit_widget_alarm_container"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1.22"
                 android:background="@drawable/cockpit_widget_well_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
@@ -366,7 +367,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="5dp"
-                    android:ellipsize="none"
+                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
                     android:includeFontPadding="false"
                     android:maxLines="1"
@@ -379,11 +380,12 @@
 
             <LinearLayout
                 android:id="@+id/cockpit_widget_net_row"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:layout_weight="1"
                 android:background="@drawable/cockpit_widget_well_bg"
-                android:gravity="center_vertical"
+                android:gravity="center"
                 android:orientation="horizontal"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="6dp">
