@@ -27,14 +27,13 @@ data class NextAlarmUiModel(
 /**
  * Formats Android's next scheduled alarm (`AlarmManager.getNextAlarmClock()`) into:
  * - formatted alarm time ("06:30 AM" / "Mon 06:30 AM" / "No alarm set")
- * - `<24h` native `<Chronometer>` countdown base (`elapsedRealtime + remainingMs`)
- * - `>=24h` human-readable duration ("Rings in 1d 6h")
+ * - `<24h` minute-granularity countdown ("in 1h 15m" / "in 45m", zero seconds so no 1Hz IPC occurs)
+ * - `>=24h` human-readable duration ("in 1d 6h" / "in 1d 15m" / "in 1d")
  */
 object NextAlarmFormatter {
     private const val DAY_MS = 24L * 60L * 60L * 1000L
     private const val HOUR_MS = 60L * 60L * 1000L
     private const val MINUTE_MS = 60L * 1000L
-    private const val SECOND_MS = 1000L
 
     fun readFromSystem(
         context: Context,
@@ -84,16 +83,20 @@ object NextAlarmFormatter {
         val remainingMs = triggerAtMillis - nowMillis
 
         return if (remainingMs < DAY_MS) {
-            val totalSeconds = remainingMs / SECOND_MS
-            val hours = totalSeconds / 3600L
-            val minutes = (totalSeconds % 3600L) / 60L
-            val seconds = totalSeconds % 60L
+            val totalMinutes = (remainingMs / MINUTE_MS).coerceAtLeast(1L)
+            val hours = totalMinutes / 60L
+            val minutes = totalMinutes % 60L
+            val text = if (hours > 0L) {
+                "in ${hours}h ${minutes}m"
+            } else {
+                "in ${minutes}m"
+            }
             NextAlarmUiModel(
                 hasAlarm = true,
                 formattedTime = formattedTime,
                 countdownMode = AlarmCountdownMode.CHRONOMETER_UNDER_24H,
                 chronometerBaseElapsedMs = elapsedRealtimeMillis + remainingMs,
-                countdownText = "Rings in %02d:%02d:%02d".format(locale, hours, minutes, seconds),
+                countdownText = text,
                 triggerAtMillis = triggerAtMillis,
             )
         } else {
@@ -101,9 +104,9 @@ object NextAlarmFormatter {
             val hours = (remainingMs % DAY_MS) / HOUR_MS
             val mins = (remainingMs % HOUR_MS) / MINUTE_MS
             val text = when {
-                hours > 0L -> "Rings in ${days}d ${hours}h"
-                mins > 0L -> "Rings in ${days}d ${mins}m"
-                else -> "Rings in ${days}d"
+                hours > 0L -> "in ${days}d ${hours}h"
+                mins > 0L -> "in ${days}d ${mins}m"
+                else -> "in ${days}d"
             }
             NextAlarmUiModel(
                 hasAlarm = true,

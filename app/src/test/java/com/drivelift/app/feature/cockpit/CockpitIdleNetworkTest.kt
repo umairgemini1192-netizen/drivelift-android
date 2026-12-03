@@ -124,22 +124,25 @@ class CockpitIdleNetworkTest {
     fun screenOffPausesSamplingAndTrafficWhileOffNeverShowsAsABurst() {
         val counters = Counters()
         val monitor = monitor(counters)
-        monitor.acquireIdleNetwork()
-        monitor.sampleSpeed()
-        counters.nowMs += 1_000L
-        counters.rx += 5L * 1024L * 1024L
-        monitor.sampleSpeed()
-        assertEquals("5.0M", monitor.network.value.downloadText)
+        try {
+            monitor.acquireIdleNetwork()
+            monitor.sampleSpeed()
+            counters.nowMs += 1_000L
+            counters.rx += 5L * 1024L * 1024L
+            monitor.sampleSpeed()
+            assertEquals("5.0M", monitor.network.value.downloadText)
 
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
-        // A gigabyte moves while the screen is off. The first reading after wake is a baseline.
-        counters.nowMs += 600_000L
-        counters.rx += 1024L * 1024L * 1024L
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-        monitor.sampleSpeed()
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            // A gigabyte moves while the screen is off. The first reading after wake is a baseline.
+            counters.nowMs += 600_000L
+            counters.rx += 1024L * 1024L * 1024L
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            monitor.sampleSpeed()
 
-        assertEquals("0K", monitor.network.value.downloadText)
-        monitor.releaseIdleNetwork()
+            assertEquals("0K", monitor.network.value.downloadText)
+        } finally {
+            monitor.releaseIdleNetwork()
+        }
     }
 
     @Test
@@ -148,17 +151,21 @@ class CockpitIdleNetworkTest {
         val monitor = monitor(counters)
         assertEquals(IdleNetworkKind.OFFLINE, monitor.network.value.kind)
 
-        monitor.acquireIdleNetwork()
-        assertEquals(IdleNetworkKind.WIFI, monitor.network.value.kind)
-        assertEquals("Wi-Fi", monitor.network.value.label)
+        try {
+            monitor.acquireIdleNetwork()
+            assertEquals(IdleNetworkKind.WIFI, monitor.network.value.kind)
+            assertEquals("Wi-Fi", monitor.network.value.label)
 
-        monitor.sampleSpeed()
-        counters.nowMs += 1_000L
-        counters.tx += 64L * 1024L
-        monitor.sampleSpeed()
-        assertEquals("64K", monitor.network.value.uploadText)
+            monitor.sampleSpeed()
+            counters.nowMs += 1_000L
+            counters.tx += 64L * 1024L
+            monitor.sampleSpeed()
+            assertEquals("64K", monitor.network.value.uploadText)
 
-        monitor.releaseIdleNetwork()
-        assertEquals("0K", monitor.network.value.uploadText)
+            monitor.releaseIdleNetwork()
+            assertEquals("0K", monitor.network.value.uploadText)
+        } finally {
+            monitor.releaseIdleNetwork()
+        }
     }
 }

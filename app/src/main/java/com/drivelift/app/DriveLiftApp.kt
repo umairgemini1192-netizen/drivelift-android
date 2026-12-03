@@ -163,6 +163,11 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         graph = Graph(this)
+        // Restore widget monitoring when another component starts a new app process, including
+        // an existing overlay service. The widget receiver may not run again after process death.
+        if (com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget.hasBoundWidgets(this)) {
+            graph.cockpit.telemetryMonitor.setWidgetBound(true)
+        }
         Notifications.ensureChannels(this)
         com.drivelift.app.feature.automode.AdbPairingNotifier.ensureChannel(this)
         // If a previous Auto Mode run crashed mid-session, close the Wireless debugging port immediately.

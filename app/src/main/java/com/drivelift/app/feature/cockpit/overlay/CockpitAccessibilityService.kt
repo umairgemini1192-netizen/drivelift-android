@@ -17,6 +17,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
+import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +59,7 @@ class CockpitAccessibilityService :
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
+    private var telemetryAcquired = false
 
     override fun onCreate() {
         super.onCreate()
@@ -79,9 +81,15 @@ class CockpitAccessibilityService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         val cockpit = Graph.get(this).cockpit
-        cockpit.quickControlsController.start()
-        cockpit.telemetryMonitor.acquire()
-        cockpit.acquireSystemAlerts(this)
+        if (!telemetryAcquired) {
+            telemetryAcquired = true
+            cockpit.quickControlsController.start()
+            cockpit.telemetryMonitor.acquire()
+            cockpit.acquireSystemAlerts(this)
+        }
+        if (CockpitGlanceWidget.hasBoundWidgets(this)) {
+            cockpit.telemetryMonitor.setWidgetBound(true)
+        }
         cockpit.syncOverlayService()
         Graph.get(applicationContext).appLock.syncMonitoringMode()
         serviceScope.launch {
@@ -141,9 +149,12 @@ class CockpitAccessibilityService :
         if (activeInstance === this) activeInstance = null
         controller?.detach()
         Graph.get(applicationContext).cockpit.let { cockpit ->
-            cockpit.telemetryMonitor.release()
-            cockpit.releaseSystemAlerts(this)
-            cockpit.quickControlsController.stop()
+            if (telemetryAcquired) {
+                telemetryAcquired = false
+                cockpit.telemetryMonitor.release()
+                cockpit.releaseSystemAlerts(this)
+                cockpit.quickControlsController.stop()
+            }
             if (cockpit.prefsRepo.isMasterEnabledMirrored() && cockpit.hasOverlayPermission()) {
                 cockpit.syncOverlayService(true)
             }

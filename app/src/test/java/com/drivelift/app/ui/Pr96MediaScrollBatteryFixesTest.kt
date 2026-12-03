@@ -53,6 +53,7 @@ import com.drivelift.app.feature.cockpit.hardware.TelemetryHudSnapshot
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -468,83 +469,93 @@ class Pr96MediaScrollBatteryFixesTest {
             elapsedClock = { nowMs },
         )
 
-        monitor.acquire()
-        monitor.acquireIdleNetwork()
-        scope.runCurrent()
-        assertTrue(monitor.isScreenOn.value)
-        assertTrue(monitor.isTelemetryTickerActive)
-        assertTrue(monitor.isSpeedTickerActive)
-        assertEquals(1, pushCount)
+        var quickControls: CockpitQuickControlsController? = null
+        var fallback: UsageStatsForegroundFallbackMonitor? = null
+        try {
+            monitor.acquire()
+            monitor.acquireIdleNetwork()
+            scope.runCurrent()
+            assertTrue(monitor.isScreenOn.value)
+            assertTrue(monitor.isTelemetryTickerActive)
+            assertTrue(monitor.isSpeedTickerActive)
+            assertEquals(1, pushCount)
 
-        // ACTION_SCREEN_OFF immediately pauses both widget telemetry and 1 Hz network speed loops.
-        screenOn = false
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
-        scope.runCurrent()
-        assertFalse(monitor.isScreenOn.value)
-        assertFalse(monitor.isTelemetryTickerActive)
-        assertFalse(monitor.isSpeedTickerActive)
+            // ACTION_SCREEN_OFF immediately pauses both widget telemetry and 1 Hz network speed loops.
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            scope.runCurrent()
+            assertFalse(monitor.isScreenOn.value)
+            assertFalse(monitor.isTelemetryTickerActive)
+            assertFalse(monitor.isSpeedTickerActive)
 
-        // Battery broadcasts arriving while screen is off must NOT wake RemoteViews widget pushes.
-        val batteryOffIntent = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 74)
-        monitor.onBatteryOrScreenEvent(batteryOffIntent)
-        nowMs += 30_000L
-        txBytes += 5_000_000L
-        rxBytes += 9_000_000L
-        scope.advanceTimeBy(30_000L)
-        scope.runCurrent()
-        assertEquals("No widget pushes allowed during screen-off battery broadcasts", 1, pushCount)
-        assertEquals(0L, monitor.network.value.downloadBytesPerSec)
+            // Battery broadcasts arriving while screen is off must NOT wake RemoteViews widget pushes.
+            val batteryOffIntent = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 74)
+            monitor.onBatteryOrScreenEvent(batteryOffIntent)
+            nowMs += 30_000L
+            txBytes += 5_000_000L
+            rxBytes += 9_000_000L
+            scope.advanceTimeBy(30_000L)
+            scope.runCurrent()
+            assertEquals("No widget pushes allowed during screen-off battery broadcasts", 1, pushCount)
+            assertEquals(0L, monitor.network.value.downloadBytesPerSec)
 
-        // ACTION_SCREEN_ON cleanly resumes both polling loops and refreshes the widget once.
-        screenOn = true
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-        scope.runCurrent()
-        assertTrue(monitor.isScreenOn.value)
-        assertTrue(monitor.isTelemetryTickerActive)
-        assertTrue(monitor.isSpeedTickerActive)
-        assertEquals(2, pushCount)
+            // ACTION_SCREEN_ON cleanly resumes both polling loops and refreshes the widget once.
+            screenOn = true
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            scope.runCurrent()
+            assertTrue(monitor.isScreenOn.value)
+            assertTrue(monitor.isTelemetryTickerActive)
+            assertTrue(monitor.isSpeedTickerActive)
+            assertEquals(2, pushCount)
 
-        monitor.releaseIdleNetwork()
-        monitor.release()
+            monitor.releaseIdleNetwork()
+            monitor.release()
 
-        // CockpitQuickControlsController usage polling pauses on screen off and resumes on screen on.
-        val quickControls = CockpitQuickControlsController(
-            context = app,
-            scope = scope,
-            isScreenInteractive = { screenOn },
-        )
-        quickControls.start()
-        assertTrue(quickControls.isUsagePollingActive)
-        screenOn = false
-        quickControls.onScreenOff()
-        assertFalse(quickControls.isUsagePollingActive)
-        screenOn = true
-        quickControls.onScreenOn()
-        assertTrue(quickControls.isUsagePollingActive)
-        quickControls.stop()
+            // CockpitQuickControlsController usage polling pauses on screen off and resumes on screen on.
+            quickControls = CockpitQuickControlsController(
+                context = app,
+                scope = scope,
+                isScreenInteractive = { screenOn },
+            )
+            quickControls.start()
+            assertTrue(quickControls.isUsagePollingActive)
+            screenOn = false
+            quickControls.onScreenOff()
+            assertFalse(quickControls.isUsagePollingActive)
+            screenOn = true
+            quickControls.onScreenOn()
+            assertTrue(quickControls.isUsagePollingActive)
+            quickControls.stop()
 
-        // App Lock UsageStats fallback 500ms polling pauses on screen off and resumes on screen on.
-        var polls = 0
-        val fallback = UsageStatsForegroundFallbackMonitor(
-            context = app,
-            scope = scope,
-            isAccessibilityConnected = { false },
-            hasUsageAccessProvider = { true },
-            eventReader = { _, _ -> polls++; null },
-            onForegroundEvent = { _, _ -> },
-        )
-        fallback.sync(appLockEnabled = true)
-        assertTrue(fallback.isRunning)
-        fallback.onScreenOff()
-        assertFalse(fallback.isRunning)
-        val pollsBeforeSleep = polls
-        scope.advanceTimeBy(5_000L)
-        scope.runCurrent()
-        assertEquals("App Lock fallback must not poll while screen is off", pollsBeforeSleep, polls)
+            // App Lock UsageStats fallback 500ms polling pauses on screen off and resumes on screen on.
+            var polls = 0
+            fallback = UsageStatsForegroundFallbackMonitor(
+                context = app,
+                scope = scope,
+                isAccessibilityConnected = { false },
+                hasUsageAccessProvider = { true },
+                eventReader = { _, _ -> polls++; null },
+                onForegroundEvent = { _, _ -> },
+            )
+            fallback.sync(appLockEnabled = true)
+            assertTrue(fallback.isRunning)
+            fallback.onScreenOff()
+            assertFalse(fallback.isRunning)
+            val pollsBeforeSleep = polls
+            scope.advanceTimeBy(5_000L)
+            scope.runCurrent()
+            assertEquals("App Lock fallback must not poll while screen is off", pollsBeforeSleep, polls)
 
-        fallback.onScreenOn(appLockEnabled = true)
-        assertTrue(fallback.isRunning)
-        fallback.stop()
+            fallback.onScreenOn(appLockEnabled = true)
+            assertTrue(fallback.isRunning)
+            fallback.stop()
+        } finally {
+            fallback?.stop()
+            quickControls?.stop()
+            monitor.releaseIdleNetwork()
+            monitor.release()
+            scope.cancel()
+        }
     }
 
     // ------------------------------------------------------------------ helpers
