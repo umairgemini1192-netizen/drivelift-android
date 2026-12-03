@@ -1,8 +1,10 @@
 package com.drivelift.app.feature.cockpit
 
 import android.app.Service
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.view.View
 import android.view.WindowManager
@@ -31,6 +33,7 @@ import com.drivelift.app.feature.cockpit.widget.WidgetSignalState
 import com.drivelift.app.feature.cockpit.widget.WidgetSizeVariant
 import com.drivelift.app.feature.cockpit.widget.WifiSignal
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -46,6 +49,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSettings
 
@@ -229,42 +233,45 @@ class CockpitWindowOrderAndTelemetryTest {
             widgetPusher = { pushCount++ },
         )
 
-        monitor.acquire()
-        scope.runCurrent()
-        assertEquals(1, pushCount)
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(1, pushCount)
 
-        // 20s tick with unchanged values produces zero extra widget pushes.
-        scope.advanceTimeBy(20_000L)
-        scope.runCurrent()
-        assertEquals(1, pushCount)
+            // 20s tick with unchanged values produces zero extra widget pushes.
+            scope.advanceTimeBy(20_000L)
+            scope.runCurrent()
+            assertEquals(1, pushCount)
 
-        // 20s tick while screen is on and RAM changed >= 0.1 GB pushes widget update.
-        currentRamUsed = 8.4
-        scope.advanceTimeBy(20_000L)
-        scope.runCurrent()
-        assertEquals(2, pushCount)
+            // 20s tick while screen is on and RAM changed >= 0.1 GB pushes widget update.
+            currentRamUsed = 8.4
+            scope.advanceTimeBy(20_000L)
+            scope.runCurrent()
+            assertEquals(2, pushCount)
 
-        // Screen turns off -> ticker stops even if RAM changes while asleep.
-        screenOn = false
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
-        currentRamUsed = 9.5
-        scope.advanceTimeBy(60_000L)
-        scope.runCurrent()
-        assertEquals(2, pushCount)
+            // Screen turns off -> ticker stops even if RAM changes while asleep.
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            currentRamUsed = 9.5
+            scope.advanceTimeBy(60_000L)
+            scope.runCurrent()
+            assertEquals(2, pushCount)
 
-        // Power events update the snapshot but do not push while the screen is off.
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_POWER_CONNECTED))
-        scope.runCurrent()
-        assertEquals(2, pushCount)
+            // Power events update the snapshot but do not push while the screen is off.
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_POWER_CONNECTED))
+            scope.runCurrent()
+            assertEquals(2, pushCount)
 
-        // Screen on refreshes immediately & restarts ticker.
-        screenOn = true
-        batteryPct = 82
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-        scope.runCurrent()
-        assertEquals(3, pushCount)
-
-        monitor.release()
+            // Screen on refreshes immediately & restarts ticker.
+            screenOn = true
+            batteryPct = 82
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            scope.runCurrent()
+            assertEquals(3, pushCount)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
     }
 
     @Test
@@ -529,8 +536,9 @@ class CockpitWindowOrderAndTelemetryTest {
             scope.cancel()
         }
 
-        // Verify CockpitOverlayService returns START_STICKY, acquires telemetry once across restarts,
-        // and releases cleanly on destroy without leaking clients.
+        // Verify CockpitOverlayService returns START_STICKY, acquires telemetry once across restarts
+        // (including intent = null after LMK process recreation with a bound widget), and releases
+        // cleanly on destroy without leaking clients.
         val previousMaster = cockpit.prefsRepo.isMasterEnabledMirrored()
         ShadowSettings.setCanDrawOverlays(true)
         cockpit.prefsRepo.setMasterEnabledAsync(true)
@@ -550,6 +558,33 @@ class CockpitWindowOrderAndTelemetryTest {
             cockpit.prefsRepo.setMasterEnabledAsync(previousMaster)
         }
         assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
+
+        // Simulate OS START_STICKY recreation (intent = null) with a bound home widget.
+        ShadowSettings.setCanDrawOverlays(true)
+        cockpit.prefsRepo.setMasterEnabledAsync(true)
+        val appWidgetManager = AppWidgetManager.getInstance(app)
+        shadowOf(appWidgetManager).createWidget(CockpitGlanceWidgetReceiver::class.java, R.layout.cockpit_widget_master)
+        val recreatedController = Robolectric.buildService(CockpitOverlayService::class.java).create()
+        try {
+            val recreatedService = recreatedController.get()
+            val stickyNull = recreatedService.onStartCommand(null, 0, 1)
+            assertEquals(Service.START_STICKY, stickyNull)
+            val serviceShadow = shadowOf(recreatedService)
+            assertNotNull(serviceShadow.lastForegroundNotification)
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, serviceShadow.foregroundServiceType)
+            assertFalse(serviceShadow.isForegroundStopped)
+            assertEquals(clientsBefore + 1, cockpit.telemetryMonitor.activeClientCount)
+            assertTrue(cockpit.telemetryMonitor.isWidgetBound)
+            assertTrue(cockpit.telemetryMonitor.hasRegisteredScreenReceiver)
+            assertTrue(cockpit.telemetryMonitor.hasRegisteredNetworkCallback)
+        } finally {
+            recreatedController.destroy()
+            cockpit.telemetryMonitor.setWidgetBound(false)
+            ShadowSettings.setCanDrawOverlays(false)
+            cockpit.prefsRepo.setMasterEnabledAsync(previousMaster)
+        }
+        assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
+        assertFalse(cockpit.telemetryMonitor.isWidgetBound)
     }
 
     @Test
@@ -577,12 +612,286 @@ class CockpitWindowOrderAndTelemetryTest {
 
         // Receiving ACTION_REFRESH_TELEMETRY re-binds telemetry cleanly without throwing.
         val receiver = CockpitGlanceWidgetReceiver()
-        receiver.onReceive(
-            app,
-            Intent(CockpitWidgetActions.ACTION_REFRESH_TELEMETRY)
-                .putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, 7),
+        try {
+            receiver.onReceive(
+                app,
+                Intent(CockpitWidgetActions.ACTION_REFRESH_TELEMETRY)
+                    .putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, 7),
+            )
+            assertNotNull(app.graph.cockpit.telemetryMonitor.snapshot.value)
+        } finally {
+            app.graph.cockpit.telemetryMonitor.setWidgetBound(false)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun queuedGaugeRedrawAndFullRefreshAreNotLostWhenLaterUpdateOverwritesQueue() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        var pct = 80
+        var ramUsedGb = 8.0
+        var pushCount = 0
+        var fullPushCount = 0
+        val pushZeroStarted = CompletableDeferred<Unit>()
+        val releasePushZero = CompletableDeferred<Unit>()
+
+        val monitor = CockpitTelemetryMonitor(
+            context = context,
+            scope = scope,
+            isScreenInteractive = { true },
+            snapshotReader = {
+                TelemetryHudSnapshot(
+                    battery = BatteryHudMetric(
+                        percent = pct,
+                        fraction = pct / 100f,
+                        valueText = "$pct%",
+                        label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging = false),
+                        isCharging = false,
+                    ),
+                    ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                        availBytes = ((12.0 - ramUsedGb) * 1024 * 1024 * 1024).toLong(),
+                        totalBytes = (12.0 * 1024 * 1024 * 1024).toLong(),
+                    ),
+                    isLoadingInitial = false,
+                )
+            },
+            widgetPusher = {
+                pushCount++
+                if (pushCount == 1) {
+                    pushZeroStarted.complete(Unit)
+                    releasePushZero.await()
+                }
+            },
+            fullWidgetPusher = {
+                fullPushCount++
+            },
+            elapsedClock = { nowMs },
         )
-        assertNotNull(app.graph.cockpit.telemetryMonitor.snapshot.value)
-        app.graph.cockpit.telemetryMonitor.setWidgetBound(false)
+
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertTrue(pushZeroStarted.isCompleted)
+
+            // Queue update 1 while Push 0 is still in-flight: battery changes 80% -> 79% + fullRefresh=true.
+            nowMs += 3_000L
+            pct = 79
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = true))
+
+            // Overwrite queued update before Push 0 completes with RAM change (8.0 -> 8.1 GB) and fullRefresh=false.
+            ramUsedGb = 8.1
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
+
+            // Release Push 0; queued coalesced dispatch compares against delivered baseline (80%, 8.0 GB).
+            releasePushZero.complete(Unit)
+            scope.runCurrent()
+
+            assertEquals(1, pushCount)
+            assertEquals(1, fullPushCount)
+            assertTrue("Superseded battery gauge redraw must still be included", monitor.lastPushIncludedBatteryGauge)
+            assertTrue("Overwriting RAM gauge redraw must also be included", monitor.lastPushIncludedRamGauge)
+            assertTrue("Overwritten fullRefresh flag must be preserved", monitor.lastPushWasFullRefresh)
+        } finally {
+            if (!releasePushZero.isCompleted) releasePushZero.complete(Unit)
+            monitor.release()
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun failedWidgetPushPreservesDeliveredBaselineAndReseedsBothGaugesOnRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        var pct = 80
+        var ramUsedGb = 8.0
+        var failNextPush = false
+        var successCount = 0
+
+        val monitor = CockpitTelemetryMonitor(
+            context = context,
+            scope = scope,
+            isScreenInteractive = { true },
+            snapshotReader = {
+                TelemetryHudSnapshot(
+                    battery = BatteryHudMetric(
+                        percent = pct,
+                        fraction = pct / 100f,
+                        valueText = "$pct%",
+                        label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging = false),
+                        isCharging = false,
+                    ),
+                    ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                        availBytes = ((12.0 - ramUsedGb) * 1024 * 1024 * 1024).toLong(),
+                        totalBytes = (12.0 * 1024 * 1024 * 1024).toLong(),
+                    ),
+                    isLoadingInitial = false,
+                )
+            },
+            widgetPusher = {
+                if (failNextPush) throw IllegalStateException("Simulated AppWidgetManager IPC failure")
+                successCount++
+            },
+            elapsedClock = { nowMs },
+        )
+
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(1, successCount)
+            assertFalse(monitor.isDeliveryUncertainForTest)
+
+            // Fail battery % push; delivered baseline stays at 80% / 8.0 GB and deliveryUncertain becomes true.
+            failNextPush = true
+            nowMs += 3_000L
+            pct = 79
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(1, successCount)
+            assertTrue(monitor.isDeliveryUncertainForTest)
+
+            // Even if telemetry stays unchanged (or reverts), the next tick retries and reseeds BOTH gauges.
+            failNextPush = false
+            pct = 80
+            nowMs += 3_000L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, successCount)
+            assertFalse(monitor.isDeliveryUncertainForTest)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun screenOffCancellingInFlightGaugePushReseedsBothGaugesOnWake() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var screenOn = true
+        var nowMs = 1_000L
+        var pct = 80
+        var blockSecondPush = false
+        val secondPushStarted = CompletableDeferred<Unit>()
+        val neverCompletes = CompletableDeferred<Unit>()
+        var completedPushes = 0
+
+        val monitor = CockpitTelemetryMonitor(
+            context = context,
+            scope = scope,
+            isScreenInteractive = { screenOn },
+            snapshotReader = {
+                TelemetryHudSnapshot(
+                    battery = BatteryHudMetric(
+                        percent = pct,
+                        fraction = pct / 100f,
+                        valueText = "$pct%",
+                        label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging = false),
+                        isCharging = false,
+                    ),
+                    ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                        availBytes = 4L * 1024L * 1024L * 1024L,
+                        totalBytes = 12L * 1024L * 1024L * 1024L,
+                    ),
+                    isLoadingInitial = false,
+                )
+            },
+            widgetPusher = {
+                if (blockSecondPush) {
+                    blockSecondPush = false
+                    secondPushStarted.complete(Unit)
+                    neverCompletes.await()
+                }
+                completedPushes++
+            },
+            elapsedClock = { nowMs },
+        )
+
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(1, completedPushes)
+
+            // Start an 80% -> 79% gauge push, then turn screen off before it completes.
+            blockSecondPush = true
+            nowMs += 3_000L
+            pct = 79
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertTrue(secondPushStarted.isCompleted)
+
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            scope.runCurrent()
+            assertTrue(monitor.isDeliveryUncertainForTest)
+            assertEquals(1, completedPushes)
+
+            // Wake back up (even back at 80%); uncertain delivery reseeds both gauges.
+            screenOn = true
+            pct = 80
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            scope.runCurrent()
+            assertEquals(2, completedPushes)
+            assertFalse(monitor.isDeliveryUncertainForTest)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
+        } finally {
+            if (!neverCompletes.isCompleted) neverCompletes.cancel()
+            monitor.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun batteryStatusUnknownAndMissingExtraPreservePriorChargingStateAcrossParserAndSnapshot() {
+        val unknownIntent = Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 80)
+            .putExtra(BatteryManager.EXTRA_SCALE, 100)
+        val missingStatusIntent = Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 80)
+            .putExtra(BatteryManager.EXTRA_SCALE, 100)
+        val chargingIntent = Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 80)
+            .putExtra(BatteryManager.EXTRA_SCALE, 100)
+        val dischargingIntent = Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 79)
+            .putExtra(BatteryManager.EXTRA_SCALE, 100)
+
+        assertEquals(null, CockpitTelemetryMonitor.extractBatteryChargingFromIntent(unknownIntent))
+        assertEquals(null, CockpitTelemetryMonitor.extractBatteryChargingFromIntent(missingStatusIntent))
+        assertTrue(CockpitGlanceWidget.readBatteryMetric(context, unknownIntent, lastKnownCharging = true).isCharging)
+        assertFalse(CockpitGlanceWidget.readBatteryMetric(context, dischargingIntent, lastKnownCharging = true).isCharging)
+
+        val scope = TestScope(StandardTestDispatcher())
+        val monitor = CockpitTelemetryMonitor(
+            context = context,
+            scope = scope,
+            isScreenInteractive = { true },
+            widgetPusher = {},
+        )
+        try {
+            monitor.onBatteryOrScreenEvent(chargingIntent)
+            assertTrue(monitor.snapshot.value.battery.isCharging)
+
+            // Transient BATTERY_STATUS_UNKNOWN must preserve active charging state in production snapshotReader.
+            monitor.onBatteryOrScreenEvent(unknownIntent)
+            assertTrue(monitor.snapshot.value.battery.isCharging)
+
+            // Authoritative BATTERY_STATUS_DISCHARGING flips charging back to false.
+            monitor.onBatteryOrScreenEvent(dischargingIntent)
+            assertFalse(monitor.snapshot.value.battery.isCharging)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
     }
 }

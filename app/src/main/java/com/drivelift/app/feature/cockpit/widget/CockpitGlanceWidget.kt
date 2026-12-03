@@ -403,17 +403,29 @@ class CockpitGlanceWidget {
 
         /**
          * Immediately updates all bound widgets with a full RemoteViews pass (used when user taps
-         * Drop, Torch, Island, Alarm changes, or pinned apps change).
+         * Drop, Torch, Island, Alarm changes, or pinned apps change). Never throws so BroadcastReceiver
+         * and UI click handlers stay safe.
          */
         fun updateAllWidgets(context: Context) {
+            runCatching { updateAllWidgetsOrThrow(context) }
+        }
+
+        /**
+         * Immediately updates all bound widgets with a full RemoteViews pass, propagating any
+         * `AppWidgetManager` IPC failure so callers (such as [CockpitTelemetryMonitor]) do not
+         * advance their delivered baseline when an update fails.
+         */
+        fun updateAllWidgetsOrThrow(context: Context) {
             val appContext = context.applicationContext ?: context
-            val manager = runCatching { AppWidgetManager.getInstance(appContext) }.getOrNull() ?: return
-            val ids = runCatching {
-                manager.getAppWidgetIds(ComponentName(appContext, CockpitGlanceWidgetReceiver::class.java))
-            }.getOrDefault(IntArray(0))
+            val manager = AppWidgetManager.getInstance(appContext) ?: return
+            val ids = manager.getAppWidgetIds(ComponentName(appContext, CockpitGlanceWidgetReceiver::class.java))
             if (ids.isEmpty()) return
             for (id in ids) {
-                updateWidget(appContext, id, manager = manager)
+                val views = buildFullRemoteViews(
+                    context = appContext,
+                    appWidgetId = id,
+                )
+                manager.updateAppWidget(id, views)
             }
         }
 
@@ -527,7 +539,7 @@ class CockpitGlanceWidget {
                 )
             }
             if (runCatching { manager.partiallyUpdateAppWidget(ids, partial) }.isFailure) {
-                runCatching { updateAllWidgets(appContext) }
+                updateAllWidgetsOrThrow(appContext)
             }
         }
 
@@ -1300,7 +1312,11 @@ class CockpitGlanceWidget {
             return views
         }
 
-        fun readBatteryMetric(context: Context, batteryIntent: Intent? = null): BatteryHudMetric {
+        fun readBatteryMetric(
+            context: Context,
+            batteryIntent: Intent? = null,
+            lastKnownCharging: Boolean? = null,
+        ): BatteryHudMetric {
             val batteryManager = runCatching {
                 context.getSystemService(BatteryManager::class.java)
             }.getOrNull()
@@ -1325,16 +1341,16 @@ class CockpitGlanceWidget {
                 if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else -1
             }
 
-            val status = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val explicitCharging = CockpitTelemetryMonitor.extractBatteryChargingFromIntent(resolvedIntent)
             val bmCharging = runCatching {
                 batteryManager?.isCharging == true
             }.getOrDefault(false)
-            val explicitCharging = CockpitTelemetryMonitor.extractBatteryChargingFromIntent(batteryIntent)
-            val isCharging = explicitCharging ?: (
-                bmCharging ||
-                    status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL
-            )
+            val isCharging = when {
+                explicitCharging != null -> explicitCharging
+                bmCharging -> true
+                lastKnownCharging != null -> lastKnownCharging
+                else -> false
+            }
             val isLow = !isCharging && pct in 0..20
             val rawTempTenths = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                 ?: Int.MIN_VALUE

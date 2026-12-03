@@ -41,6 +41,7 @@ import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -390,74 +391,79 @@ class CockpitPr97Pixel8FieldFixesTest {
             elapsedClock = { nowMs },
         )
 
-        // Binding a widget starts the 2s screen-on ticker and pushes the initial snapshot.
-        monitor.setWidgetBound(true)
-        scope.runCurrent()
-        assertTrue(monitor.isTelemetryTickerActive)
-        assertEquals(1, pushCount)
+        try {
+            // Binding a widget starts the 2s screen-on ticker and pushes the initial snapshot.
+            monitor.setWidgetBound(true)
+            scope.runCurrent()
+            assertTrue(monitor.isTelemetryTickerActive)
+            assertEquals(1, pushCount)
 
-        // 3s later: tiny < 10 mA drift does not redraw.
-        nowMs += 3_000L
-        rawCurrentUa = -506_000L
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(1, pushCount)
+            // 3s later: tiny < 10 mA drift does not redraw.
+            nowMs += 3_000L
+            rawCurrentUa = -506_000L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(1, pushCount)
 
-        // 3s later: >= 10 mA change pushes immediately.
-        nowMs += 3_000L
-        rawCurrentUa = -650_000L
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(2, pushCount)
+            // 3s later: >= 10 mA change pushes immediately.
+            nowMs += 3_000L
+            rawCurrentUa = -650_000L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, pushCount)
 
-        // Another 3s later: next >= 10 mA change pushes again.
-        nowMs += 3_000L
-        rawCurrentUa = -850_000L
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(3, pushCount)
+            // Another 3s later: next >= 10 mA change pushes again.
+            nowMs += 3_000L
+            rawCurrentUa = -850_000L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(3, pushCount)
 
-        // Another 3s later: >= 1 mAh charge counter change alone triggers a redraw.
-        nowMs += 3_000L
-        chargeUah = 3_999_000L
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(4, pushCount)
+            // Another 3s later: >= 1 mAh charge counter change alone triggers a redraw.
+            nowMs += 3_000L
+            chargeUah = 3_999_000L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(4, pushCount)
 
-        // Verify partial battery-current-only classification and lightweight RemoteViews builder.
-        val baseSnap = monitor.snapshot.value
-        val maOnlySnap = baseSnap.copy(
-            battery = baseSnap.battery.copy(
-                current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(950L, isCharging = false),
-            ),
-        )
-        assertTrue(CockpitTelemetryMonitor.isBatteryCurrentOnlyChange(baseSnap, maOnlySnap))
-        assertNotNull(CockpitGlanceWidget.buildBatteryCurrentPartialRemoteViews(app, maOnlySnap.battery))
+            // Verify partial battery-current-only classification and lightweight RemoteViews builder.
+            val baseSnap = monitor.snapshot.value
+            val maOnlySnap = baseSnap.copy(
+                battery = baseSnap.battery.copy(
+                    current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(950L, isCharging = false),
+                ),
+            )
+            assertTrue(CockpitTelemetryMonitor.isBatteryCurrentOnlyChange(baseSnap, maOnlySnap))
+            assertNotNull(CockpitGlanceWidget.buildBatteryCurrentPartialRemoteViews(app, maOnlySnap.battery))
 
-        // Screen off stops sampling completely; even huge current/charge changes cause 0 pushes.
-        screenOn = false
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
-        scope.runCurrent()
-        assertFalse(monitor.isTelemetryTickerActive)
+            // Screen off stops sampling completely; even huge current/charge changes cause 0 pushes.
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            scope.runCurrent()
+            assertFalse(monitor.isTelemetryTickerActive)
 
-        nowMs += 30_000L
-        rawCurrentUa = -1_800_000L
-        chargeUah = 3_900_000L
-        scope.advanceTimeBy(30_000L)
-        scope.runCurrent()
-        assertEquals(4, pushCount)
+            nowMs += 30_000L
+            rawCurrentUa = -1_800_000L
+            chargeUah = 3_900_000L
+            scope.advanceTimeBy(30_000L)
+            scope.runCurrent()
+            assertEquals(4, pushCount)
 
-        // Screen on resumes 2s sampling and refreshes immediately.
-        screenOn = true
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-        scope.runCurrent()
-        assertTrue(monitor.isTelemetryTickerActive)
-        assertEquals(5, pushCount)
+            // Screen on resumes 2s sampling and refreshes immediately.
+            screenOn = true
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            scope.runCurrent()
+            assertTrue(monitor.isTelemetryTickerActive)
+            assertEquals(5, pushCount)
 
-        // Unbinding the last widget stops the telemetry ticker cleanly.
-        monitor.setWidgetBound(false)
-        scope.runCurrent()
-        assertFalse(monitor.isTelemetryTickerActive)
+            // Unbinding the last widget stops the telemetry ticker cleanly.
+            monitor.setWidgetBound(false)
+            scope.runCurrent()
+            assertFalse(monitor.isTelemetryTickerActive)
+        } finally {
+            monitor.setWidgetBound(false)
+            scope.cancel()
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -498,31 +504,36 @@ class CockpitPr97Pixel8FieldFixesTest {
             elapsedClock = { nowMs },
         )
 
-        // Initial push renders full telemetry (RAM = 8.00 GB).
-        assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
-        scope.runCurrent()
-        assertEquals(1, pushCount)
-        assertFalse(monitor.lastPushWasBatteryCurrentOnly)
+        try {
+            // Initial push renders full telemetry (RAM = 8.00 GB).
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
+            scope.runCurrent()
+            assertEquals(1, pushCount)
+            assertFalse(monitor.lastPushWasBatteryCurrentOnly)
 
-        // Tick 1: +0.06 GB RAM (< 0.1 GB) alongside -50 mA current change uses current-only partial push
-        // and preserves the 8.00 GB last-rendered RAM baseline.
-        nowMs += 2_000L
-        usedRamGb = 8.06
-        currentMagnitudeMa = 550L
-        assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
-        scope.runCurrent()
-        assertEquals(2, pushCount)
-        assertTrue(monitor.lastPushWasBatteryCurrentOnly)
+            // Tick 1: +0.06 GB RAM (< 0.1 GB) alongside -50 mA current change uses current-only partial push
+            // and preserves the 8.00 GB last-rendered RAM baseline.
+            nowMs += 2_000L
+            usedRamGb = 8.06
+            currentMagnitudeMa = 550L
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
+            scope.runCurrent()
+            assertEquals(2, pushCount)
+            assertTrue(monitor.lastPushWasBatteryCurrentOnly)
 
-        // Tick 2: another +0.06 GB RAM (8.12 GB total, +0.12 GB vs last rendered 8.00 GB) alongside
-        // -50 mA current change escalates to a full telemetry update.
-        nowMs += 2_000L
-        usedRamGb = 8.12
-        currentMagnitudeMa = 600L
-        assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
-        scope.runCurrent()
-        assertEquals(3, pushCount)
-        assertFalse(monitor.lastPushWasBatteryCurrentOnly)
+            // Tick 2: another +0.06 GB RAM (8.12 GB total, +0.12 GB vs last rendered 8.00 GB) alongside
+            // -50 mA current change escalates to a full telemetry update.
+            nowMs += 2_000L
+            usedRamGb = 8.12
+            currentMagnitudeMa = 600L
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true))
+            scope.runCurrent()
+            assertEquals(3, pushCount)
+            assertFalse(monitor.lastPushWasBatteryCurrentOnly)
+        } finally {
+            monitor.setWidgetBound(false)
+            scope.cancel()
+        }
     }
 
     // ------------------------------------------------------------------ 3. Lock-screen relayout

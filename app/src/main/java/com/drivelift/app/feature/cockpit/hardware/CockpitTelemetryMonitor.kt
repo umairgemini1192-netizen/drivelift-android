@@ -20,6 +20,7 @@ import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import com.drivelift.app.feature.cockpit.widget.RamHudMetric
 import com.drivelift.app.feature.cockpit.widget.WidgetSignalState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,17 +65,7 @@ class CockpitTelemetryMonitor(
     private val isScreenInteractive: () -> Boolean = {
         context.getSystemService(PowerManager::class.java)?.isInteractive == true
     },
-    private val snapshotReader: (Intent?) -> TelemetryHudSnapshot = { batteryIntent ->
-        TelemetryHudSnapshot(
-            battery = CockpitGlanceWidget.readBatteryMetric(context, batteryIntent),
-            ram = CockpitGlanceWidget.readRamMetric(context),
-            isLoadingInitial = false,
-            signal = CockpitSignalReader.read(context),
-            alarmCountdownText = NextAlarmFormatter.readFromSystem(context)
-                .takeIf { it.hasAlarm }
-                ?.countdownText,
-        )
-    },
+    private val snapshotReader: ((Intent?) -> TelemetryHudSnapshot)? = null,
     private val widgetPusher: (suspend () -> Unit)? = null,
     private val trafficReader: () -> Pair<Long, Long> = {
         TrafficStats.getTotalTxBytes() to TrafficStats.getTotalRxBytes()
@@ -105,15 +96,22 @@ class CockpitTelemetryMonitor(
     /** Monotonic counter incremented on every ACTION_SCREEN_ON / ACTION_USER_PRESENT wake event. */
     val screenWakeCount: StateFlow<Long> = _screenWakeCount.asStateFlow()
 
-    private data class PendingWidgetPush(
+    private data class PendingWidgetRequest(
         val snapshot: TelemetryHudSnapshot,
-        val batteryCurrentOnly: Boolean,
         val network: IdleNetworkSnapshot,
-        val networkOnly: Boolean,
         val wifiSsid: String?,
+        val forcePush: Boolean,
+        val fullRefresh: Boolean,
+    )
+
+    private data class QueuedWidgetDispatch(
+        val request: PendingWidgetRequest,
+        val netLabel: String,
+        val telemetryChanged: Boolean,
+        val batteryCurrentOnly: Boolean,
+        val networkOnly: Boolean,
         val includeBatteryGauge: Boolean,
         val includeRamGauge: Boolean,
-        val fullRefresh: Boolean,
     )
 
     private var activeClients = 0
@@ -127,16 +125,25 @@ class CockpitTelemetryMonitor(
     private var discreteDebounceJob: Job? = null
     private var pendingDiscreteIntent: Intent? = null
     private var pendingFullRefresh = false
-    private var queuedWidgetPush: PendingWidgetPush? = null
+    private var pendingWakeFullRefresh = false
+    private var queuedWidgetPush: PendingWidgetRequest? = null
+    private var inFlightWidgetPush: PendingWidgetRequest? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var lastPushedSnapshot: TelemetryHudSnapshot? = null
-    private var lastPushedNetworkLabel: String? = null
+    private var lastDeliveredSnapshot: TelemetryHudSnapshot? = null
+    private var lastDeliveredNetworkLabel: String? = null
+    private var deliveryUncertain = false
     private var lastWidgetPushElapsedMs: Long = Long.MIN_VALUE
+    internal val isWidgetBound: Boolean
+        get() = widgetBound
+    internal val isDeliveryUncertainForTest: Boolean
+        get() = deliveryUncertain
     internal var lastPushWasBatteryCurrentOnly: Boolean = false
         private set
     internal var lastPushIncludedBatteryGauge: Boolean = false
         private set
     internal var lastPushIncludedRamGauge: Boolean = false
+        private set
+    internal var lastPushWasFullRefresh: Boolean = false
         private set
     private val speedLock = Any()
     private var lastTxBytes = -1L
@@ -241,8 +248,25 @@ class CockpitTelemetryMonitor(
                 _isScreenOn.value = false
                 stopScreenOnTicker()
                 stopSpeedTicker()
+                val hadPendingFullRefresh = pendingFullRefresh
+                val hadPendingDiscrete = discreteDebounceJob?.isActive == true
                 cancelDiscreteDebounce()
+                if (hadPendingFullRefresh) {
+                    pendingWakeFullRefresh = true
+                }
+                if (
+                    hadPendingDiscrete ||
+                    queuedWidgetPush != null ||
+                    inFlightWidgetPush != null ||
+                    widgetPushJob?.isActive == true
+                ) {
+                    deliveryUncertain = true
+                }
+                if (queuedWidgetPush?.fullRefresh == true || inFlightWidgetPush?.fullRefresh == true) {
+                    pendingWakeFullRefresh = true
+                }
                 queuedWidgetPush = null
+                inFlightWidgetPush = null
                 widgetPushJob?.cancel()
                 widgetPushJob = null
                 _network.update { it.copy(uploadBytesPerSec = 0L, downloadBytesPerSec = 0L) }
@@ -259,12 +283,15 @@ class CockpitTelemetryMonitor(
                     startSpeedTicker()
                 }
                 if (activeClients > 0) {
+                    val resumeFullRefresh = pendingWakeFullRefresh || pendingFullRefresh
+                    pendingWakeFullRefresh = false
                     cancelDiscreteDebounce()
                     evaluateNow(
                         batteryIntent = null,
                         pushWidget = true,
                         bypassDebounce = true,
                         forcePush = true,
+                        fullRefresh = resumeFullRefresh,
                     )
                     startScreenOnTicker()
                 }
@@ -292,9 +319,12 @@ class CockpitTelemetryMonitor(
         fullRefresh: Boolean = false,
     ) {
         if (batteryIntent != null) {
-            _snapshot.value = snapshotReader(batteryIntent).copy(isLoadingInitial = false)
+            _snapshot.value = readSnapshot(batteryIntent)
         }
         if (screenPaused || !isScreenInteractive()) {
+            if (fullRefresh) {
+                pendingWakeFullRefresh = true
+            }
             cancelDiscreteDebounce()
             return
         }
@@ -337,6 +367,27 @@ class CockpitTelemetryMonitor(
         pendingFullRefresh = false
     }
 
+    private fun readSnapshot(batteryIntent: Intent?): TelemetryHudSnapshot {
+        val customReader = snapshotReader
+        if (customReader != null) {
+            return customReader(batteryIntent).copy(isLoadingInitial = false)
+        }
+        val previousCharging = _snapshot.value.takeIf { !it.isLoadingInitial }?.battery?.isCharging
+        return TelemetryHudSnapshot(
+            battery = CockpitGlanceWidget.readBatteryMetric(
+                context = context,
+                batteryIntent = batteryIntent,
+                lastKnownCharging = previousCharging,
+            ),
+            ram = CockpitGlanceWidget.readRamMetric(context),
+            isLoadingInitial = false,
+            signal = CockpitSignalReader.read(context),
+            alarmCountdownText = NextAlarmFormatter.readFromSystem(context)
+                .takeIf { it.hasAlarm }
+                ?.countdownText,
+        )
+    }
+
     @Synchronized
     fun evaluateNow(
         batteryIntent: Intent? = null,
@@ -345,52 +396,50 @@ class CockpitTelemetryMonitor(
         forcePush: Boolean = false,
         fullRefresh: Boolean = false,
     ): Boolean {
-        val current = snapshotReader(batteryIntent).copy(isLoadingInitial = false)
+        val current = readSnapshot(batteryIntent)
         _snapshot.value = current
         val currentNet = _network.value
         val wifiSsid = wifiSsidReader()
         val currentNetLabel = CockpitGlanceWidget.formatWidgetNetworkSpeed(currentNet, wifiSsid = wifiSsid)
-        val previous = lastPushedSnapshot
-        val telemetryChanged = shouldPushWidgetUpdate(previous, current)
-        val networkChanged = previous != null &&
-            lastPushedNetworkLabel != null &&
-            currentNetLabel != lastPushedNetworkLabel
-        val changed = telemetryChanged || networkChanged || forcePush
+        val pendingOrInFlight = queuedWidgetPush ?: inFlightWidgetPush
+        val baselineSnapshot = if (deliveryUncertain) {
+            lastDeliveredSnapshot
+        } else {
+            pendingOrInFlight?.snapshot ?: lastDeliveredSnapshot
+        }
+        val baselineNetLabel = if (deliveryUncertain) {
+            lastDeliveredNetworkLabel
+        } else {
+            pendingOrInFlight?.let {
+                CockpitGlanceWidget.formatWidgetNetworkSpeed(it.network, wifiSsid = it.wifiSsid)
+            } ?: lastDeliveredNetworkLabel
+        }
+        val telemetryChanged = shouldPushWidgetUpdate(baselineSnapshot, current)
+        val networkChanged = baselineSnapshot != null &&
+            baselineNetLabel != null &&
+            currentNetLabel != baselineNetLabel
+        val changed = telemetryChanged || networkChanged || forcePush || deliveryUncertain
         if (changed && pushWidget) {
-            if (screenPaused || !isScreenInteractive()) return false
-            val nowMs = elapsedClock()
-            val urgent = telemetryChanged && isUrgentWidgetChange(previous, current)
-            val batteryCurrentOnly = !forcePush && !fullRefresh && telemetryChanged && isBatteryCurrentOnlyChange(previous, current)
-            val networkOnly = !forcePush && !fullRefresh && !telemetryChanged
-            val withinDebounce = lastWidgetPushElapsedMs != Long.MIN_VALUE &&
-                (nowMs - lastWidgetPushElapsedMs) in 0L until Tokens.Cockpit.WIDGET_PUSH_DEBOUNCE_MS
-            if (!forcePush && !urgent && !bypassDebounce && withinDebounce) {
+            if (screenPaused || !isScreenInteractive()) {
+                if (fullRefresh) {
+                    pendingWakeFullRefresh = true
+                }
                 return false
             }
-            val includeBatteryGauge = shouldRedrawBatteryGauge(previous, current)
-            val includeRamGauge = shouldRedrawRamGauge(previous, current)
-            if (telemetryChanged || forcePush) {
-                lastPushedSnapshot = nextPushedSnapshotBaseline(
-                    previous = previous,
-                    current = current,
-                    batteryCurrentOnly = batteryCurrentOnly,
-                )
+            val nowMs = elapsedClock()
+            val urgent = telemetryChanged && isUrgentWidgetChange(baselineSnapshot, current)
+            val withinDebounce = lastWidgetPushElapsedMs != Long.MIN_VALUE &&
+                (nowMs - lastWidgetPushElapsedMs) in 0L until Tokens.Cockpit.WIDGET_PUSH_DEBOUNCE_MS
+            if (!forcePush && !urgent && !bypassDebounce && !deliveryUncertain && withinDebounce) {
+                return false
             }
-            lastPushedNetworkLabel = currentNetLabel
-            lastPushWasBatteryCurrentOnly = batteryCurrentOnly
-            lastPushIncludedBatteryGauge = !batteryCurrentOnly && !networkOnly && includeBatteryGauge
-            lastPushIncludedRamGauge = !batteryCurrentOnly && !networkOnly && includeRamGauge
-            lastWidgetPushElapsedMs = nowMs
-
-            queuedWidgetPush = PendingWidgetPush(
+            val prior = queuedWidgetPush
+            queuedWidgetPush = PendingWidgetRequest(
                 snapshot = current,
-                batteryCurrentOnly = batteryCurrentOnly,
                 network = currentNet,
-                networkOnly = networkOnly,
                 wifiSsid = wifiSsid,
-                includeBatteryGauge = includeBatteryGauge,
-                includeRamGauge = includeRamGauge,
-                fullRefresh = fullRefresh,
+                forcePush = (prior?.forcePush == true) || forcePush,
+                fullRefresh = (prior?.fullRefresh == true) || fullRefresh,
             )
             if (widgetPushJob?.isActive != true) {
                 widgetPushJob = scope.launch {
@@ -403,35 +452,124 @@ class CockpitTelemetryMonitor(
 
     private suspend fun drainWidgetPushQueue() {
         while (true) {
-            val next = synchronized(this) {
+            val dispatch = synchronized(this) {
                 if (screenPaused || !isScreenInteractive()) {
+                    if (queuedWidgetPush?.fullRefresh == true) {
+                        pendingWakeFullRefresh = true
+                    }
+                    if (queuedWidgetPush != null) {
+                        deliveryUncertain = true
+                    }
                     queuedWidgetPush = null
+                    inFlightWidgetPush = null
                     widgetPushJob = null
                     return
                 }
-                val taken = queuedWidgetPush
+                val next = queuedWidgetPush
                 queuedWidgetPush = null
-                if (taken == null) {
+                if (next == null) {
                     widgetPushJob = null
                     return
                 }
-                taken
-            }
-            val customFullPusher = if (next.fullRefresh) fullWidgetPusher else null
-            val customPusher = widgetPusher
-            when {
-                customFullPusher != null -> customFullPusher()
-                customPusher != null -> customPusher()
-                else -> CockpitGlanceWidget.pushTelemetryUpdate(
-                    context = context,
-                    snapshot = next.snapshot,
-                    batteryCurrentOnly = next.batteryCurrentOnly,
-                    network = next.network,
-                    networkOnly = next.networkOnly,
+                val previous = lastDeliveredSnapshot
+                val prevNetLabel = lastDeliveredNetworkLabel
+                val nextNetLabel = CockpitGlanceWidget.formatWidgetNetworkSpeed(
+                    next.network,
                     wifiSsid = next.wifiSsid,
-                    includeBatteryGauge = next.includeBatteryGauge,
-                    includeRamGauge = next.includeRamGauge,
                 )
+                val telemetryChanged = shouldPushWidgetUpdate(previous, next.snapshot)
+                val networkChanged = previous != null &&
+                    prevNetLabel != null &&
+                    nextNetLabel != prevNetLabel
+                val reseedGauges = deliveryUncertain || next.fullRefresh
+                if (!telemetryChanged && !networkChanged && !next.forcePush && !reseedGauges) {
+                    inFlightWidgetPush = null
+                    return@synchronized null
+                }
+                val batteryCurrentOnly = !next.forcePush &&
+                    !reseedGauges &&
+                    telemetryChanged &&
+                    isBatteryCurrentOnlyChange(previous, next.snapshot)
+                val networkOnly = !next.forcePush &&
+                    !reseedGauges &&
+                    !telemetryChanged
+                val includeBatteryGauge = reseedGauges ||
+                    shouldRedrawBatteryGauge(previous, next.snapshot)
+                val includeRamGauge = reseedGauges ||
+                    shouldRedrawRamGauge(previous, next.snapshot)
+                inFlightWidgetPush = next
+                lastWidgetPushElapsedMs = elapsedClock()
+                lastPushWasBatteryCurrentOnly = batteryCurrentOnly
+                lastPushIncludedBatteryGauge =
+                    !batteryCurrentOnly && !networkOnly && includeBatteryGauge
+                lastPushIncludedRamGauge =
+                    !batteryCurrentOnly && !networkOnly && includeRamGauge
+                lastPushWasFullRefresh = next.fullRefresh
+                QueuedWidgetDispatch(
+                    request = next,
+                    netLabel = nextNetLabel,
+                    telemetryChanged = telemetryChanged,
+                    batteryCurrentOnly = batteryCurrentOnly,
+                    networkOnly = networkOnly,
+                    includeBatteryGauge = includeBatteryGauge,
+                    includeRamGauge = includeRamGauge,
+                )
+            }
+            if (dispatch == null) continue
+
+            try {
+                val customFullPusher = if (dispatch.request.fullRefresh) fullWidgetPusher else null
+                val customPusher = widgetPusher
+                when {
+                    customFullPusher != null -> customFullPusher()
+                    customPusher != null -> customPusher()
+                    else -> CockpitGlanceWidget.pushTelemetryUpdate(
+                        context = context,
+                        snapshot = dispatch.request.snapshot,
+                        batteryCurrentOnly = dispatch.batteryCurrentOnly,
+                        network = dispatch.request.network,
+                        networkOnly = dispatch.networkOnly,
+                        wifiSsid = dispatch.request.wifiSsid,
+                        includeBatteryGauge = dispatch.includeBatteryGauge,
+                        includeRamGauge = dispatch.includeRamGauge,
+                    )
+                }
+                synchronized(this) {
+                    inFlightWidgetPush = null
+                    if (dispatch.telemetryChanged || dispatch.request.forcePush || dispatch.request.fullRefresh) {
+                        lastDeliveredSnapshot = nextPushedSnapshotBaseline(
+                            previous = lastDeliveredSnapshot,
+                            current = dispatch.request.snapshot,
+                            batteryCurrentOnly = dispatch.batteryCurrentOnly,
+                        )
+                    } else if (lastDeliveredSnapshot == null) {
+                        lastDeliveredSnapshot = dispatch.request.snapshot
+                    }
+                    lastDeliveredNetworkLabel = dispatch.netLabel
+                    deliveryUncertain = false
+                }
+            } catch (cancelled: CancellationException) {
+                synchronized(this) {
+                    inFlightWidgetPush = null
+                    deliveryUncertain = true
+                    if (dispatch.request.fullRefresh) {
+                        pendingWakeFullRefresh = true
+                    }
+                    widgetPushJob = null
+                }
+                throw cancelled
+            } catch (_: Throwable) {
+                synchronized(this) {
+                    inFlightWidgetPush = null
+                    deliveryUncertain = true
+                    if (dispatch.request.fullRefresh) {
+                        pendingWakeFullRefresh = true
+                    }
+                    if (queuedWidgetPush == null) {
+                        widgetPushJob = null
+                        return
+                    }
+                }
             }
         }
     }
@@ -795,7 +933,7 @@ class CockpitTelemetryMonitor(
             if (intent.action == Intent.ACTION_POWER_DISCONNECTED) return false
             if (intent.action != Intent.ACTION_BATTERY_CHANGED) return null
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-            if (status == -1) return null
+            if (status == -1 || status == BatteryManager.BATTERY_STATUS_UNKNOWN) return null
             return status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
         }

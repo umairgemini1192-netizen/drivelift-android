@@ -97,7 +97,7 @@ class CockpitModule(
                 }
             },
             fullWidgetPusher = {
-                CockpitGlanceWidget.updateAllWidgets(app)
+                CockpitGlanceWidget.updateAllWidgetsOrThrow(app)
             },
         )
     }
