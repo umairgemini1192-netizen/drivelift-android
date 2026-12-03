@@ -574,7 +574,7 @@ class CockpitWindowOrderAndTelemetryTest {
             assertEquals(Service.START_STICKY, stickyNull2)
             val serviceShadow = shadowOf(recreatedService)
             assertNotNull(serviceShadow.lastForegroundNotification)
-            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, serviceShadow.foregroundServiceType)
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, recreatedService.foregroundServiceType)
             assertFalse(serviceShadow.isForegroundStopped)
             assertEquals(clientsBefore + 2, cockpit.telemetryMonitor.activeClientCount)
             assertTrue(cockpit.telemetryMonitor.isWidgetBound)
