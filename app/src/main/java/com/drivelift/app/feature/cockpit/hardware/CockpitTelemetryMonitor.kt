@@ -795,6 +795,7 @@ class CockpitTelemetryMonitor(
             if (intent.action == Intent.ACTION_POWER_DISCONNECTED) return false
             if (intent.action != Intent.ACTION_BATTERY_CHANGED) return null
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            if (status == -1) return null
             return status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
         }

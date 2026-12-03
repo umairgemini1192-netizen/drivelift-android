@@ -32,6 +32,7 @@ import com.drivelift.app.feature.cockpit.widget.WidgetSizeVariant
 import com.drivelift.app.feature.cockpit.widget.WifiSignal
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -348,56 +349,61 @@ class CockpitWindowOrderAndTelemetryTest {
             elapsedClock = { nowMs },
         )
 
-        monitor.acquire()
-        scope.runCurrent()
-        assertEquals(listOf(70 to false), pushedStates)
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(listOf(70 to false), pushedStates)
 
-        // Burst of discrete events inside 250ms coalesces to ONE push carrying final state (72%, charging=true).
-        monitor.onBatteryOrScreenEvent(
-            Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 71),
-        )
-        nowMs += 80L
-        scope.advanceTimeBy(80L)
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_POWER_CONNECTED))
-        nowMs += 80L
-        scope.advanceTimeBy(80L)
-        monitor.onBatteryOrScreenEvent(
-            Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 72),
-        )
-        scope.runCurrent()
-        assertEquals(1, pushedStates.size)
-        assertTrue(monitor.isDiscreteDebouncePending)
+            // Burst of discrete events inside 250ms coalesces to ONE push carrying final state (72%, charging=true).
+            monitor.onBatteryOrScreenEvent(
+                Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 71),
+            )
+            nowMs += 80L
+            scope.advanceTimeBy(80L)
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_POWER_CONNECTED))
+            nowMs += 80L
+            scope.advanceTimeBy(80L)
+            monitor.onBatteryOrScreenEvent(
+                Intent(Intent.ACTION_BATTERY_CHANGED)
+                    .putExtra(BatteryManager.EXTRA_LEVEL, 72)
+                    .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING),
+            )
+            scope.runCurrent()
+            assertEquals(1, pushedStates.size)
+            assertTrue(monitor.isDiscreteDebouncePending)
 
-        // Advancing past 250ms flushes once with the exact final state.
-        nowMs += 250L
-        scope.advanceTimeBy(250L)
-        scope.runCurrent()
-        assertEquals(listOf(70 to false, 72 to true), pushedStates)
-        assertFalse(monitor.isDiscreteDebouncePending)
+            // Advancing past 250ms flushes once with the exact final state.
+            nowMs += 250L
+            scope.advanceTimeBy(250L)
+            scope.runCurrent()
+            assertEquals(listOf(70 to false, 72 to true), pushedStates)
+            assertFalse(monitor.isDiscreteDebouncePending)
 
-        // A pending discrete push is cancelled immediately if the screen turns off before 250ms elapses,
-        // and ACTION_USER_PRESENT triggers an immediate refresh + resumes ticker.
-        monitor.onBatteryOrScreenEvent(
-            Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 73),
-        )
-        assertTrue(monitor.isDiscreteDebouncePending)
-        screenOn = false
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
-        nowMs += 1_000L
-        scope.advanceTimeBy(1_000L)
-        scope.runCurrent()
-        assertFalse(monitor.isDiscreteDebouncePending)
-        assertFalse(monitor.isTelemetryTickerActive)
-        assertEquals(2, pushedStates.size)
+            // A pending discrete push is cancelled immediately if the screen turns off before 250ms elapses,
+            // and ACTION_USER_PRESENT triggers an immediate refresh + resumes ticker.
+            monitor.onBatteryOrScreenEvent(
+                Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 73),
+            )
+            assertTrue(monitor.isDiscreteDebouncePending)
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            nowMs += 1_000L
+            scope.advanceTimeBy(1_000L)
+            scope.runCurrent()
+            assertFalse(monitor.isDiscreteDebouncePending)
+            assertFalse(monitor.isTelemetryTickerActive)
+            assertEquals(2, pushedStates.size)
 
-        screenOn = true
-        batteryPct = 74
-        monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_USER_PRESENT))
-        scope.runCurrent()
-        assertTrue(monitor.isTelemetryTickerActive)
-        assertEquals(listOf(70 to false, 72 to true, 74 to true), pushedStates)
-
-        monitor.release()
+            screenOn = true
+            batteryPct = 74
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_USER_PRESENT))
+            scope.runCurrent()
+            assertTrue(monitor.isTelemetryTickerActive)
+            assertEquals(listOf(70 to false, 72 to true, 74 to true), pushedStates)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -442,59 +448,61 @@ class CockpitWindowOrderAndTelemetryTest {
             elapsedClock = { nowMs },
         )
 
-        monitor.acquire()
-        scope.runCurrent()
-        assertEquals(1, pushCount)
-        assertTrue(monitor.lastPushIncludedBatteryGauge)
-        assertTrue(monitor.lastPushIncludedRamGauge)
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(1, pushCount)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
 
-        // Sub-threshold LTE dBm (-1 dBm) and temp (+0.2 C) do not trigger a push.
-        nowMs += 3_000L
-        lteDbm = -96
-        tempTenthsC = 322
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(1, pushCount)
+            // Sub-threshold LTE dBm (-1 dBm) and temp (+0.2 C) do not trigger a push.
+            nowMs += 3_000L
+            lteDbm = -96
+            tempTenthsC = 322
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(1, pushCount)
 
-        // >= 2 dBm LTE shift pushes partial update while SKIPPING unchanged battery + RAM gauge bitmaps.
-        nowMs += 3_000L
-        lteDbm = -99
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(2, pushCount)
-        assertFalse(monitor.lastPushIncludedBatteryGauge)
-        assertFalse(monitor.lastPushIncludedRamGauge)
+            // >= 2 dBm LTE shift pushes partial update while SKIPPING unchanged battery + RAM gauge bitmaps.
+            nowMs += 3_000L
+            lteDbm = -99
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, pushCount)
+            assertFalse(monitor.lastPushIncludedBatteryGauge)
+            assertFalse(monitor.lastPushIncludedRamGauge)
 
-        // >= 0.5 C battery temperature delta pushes while still skipping unchanged gauge bitmaps.
-        nowMs += 3_000L
-        tempTenthsC = 330
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(3, pushCount)
-        assertFalse(monitor.lastPushIncludedBatteryGauge)
-        assertFalse(monitor.lastPushIncludedRamGauge)
+            // >= 0.5 C battery temperature delta pushes while still skipping unchanged gauge bitmaps.
+            nowMs += 3_000L
+            tempTenthsC = 330
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(3, pushCount)
+            assertFalse(monitor.lastPushIncludedBatteryGauge)
+            assertFalse(monitor.lastPushIncludedRamGauge)
 
-        // Battery threshold crossing (charging = true) redraws battery gauge only.
-        nowMs += 3_000L
-        charging = true
-        scope.advanceTimeBy(3_000L)
-        scope.runCurrent()
-        assertEquals(4, pushCount)
-        assertTrue(monitor.lastPushIncludedBatteryGauge)
-        assertFalse(monitor.lastPushIncludedRamGauge)
-
-        monitor.release()
+            // Battery threshold crossing (charging = true) redraws battery gauge only.
+            nowMs += 3_000L
+            charging = true
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(4, pushCount)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertFalse(monitor.lastPushIncludedRamGauge)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun monitorAndOverlayServiceRestartIdempotencyPreventsDuplicateReceiversAndReturnsSticky() = runTest {
+    fun monitorAndOverlayServiceRestartIdempotencyPreventsDuplicateReceiversAndReturnsSticky() {
         val app = context.applicationContext as DriveLiftApp
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         val cockpit = app.graph.cockpit
 
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val scope = TestScope(dispatcher)
+        val scope = TestScope(StandardTestDispatcher())
         val isolatedMonitor = CockpitTelemetryMonitor(
             context = app,
             scope = scope,
@@ -502,24 +510,30 @@ class CockpitWindowOrderAndTelemetryTest {
             snapshotReader = { TelemetryHudSnapshot(isLoadingInitial = false) },
             widgetPusher = {},
         )
-        isolatedMonitor.setWidgetBound(true)
-        isolatedMonitor.setWidgetBound(true)
-        isolatedMonitor.acquire()
-        assertTrue(isolatedMonitor.hasRegisteredScreenReceiver)
-        assertTrue(isolatedMonitor.hasRegisteredNetworkCallback)
-        assertEquals(2, isolatedMonitor.activeClientCount)
-        isolatedMonitor.release()
-        isolatedMonitor.setWidgetBound(false)
-        isolatedMonitor.setWidgetBound(false)
-        assertFalse(isolatedMonitor.hasRegisteredScreenReceiver)
-        assertFalse(isolatedMonitor.hasRegisteredNetworkCallback)
-        assertEquals(0, isolatedMonitor.activeClientCount)
+        try {
+            isolatedMonitor.setWidgetBound(true)
+            isolatedMonitor.setWidgetBound(true)
+            isolatedMonitor.acquire()
+            assertTrue(isolatedMonitor.hasRegisteredScreenReceiver)
+            assertTrue(isolatedMonitor.hasRegisteredNetworkCallback)
+            assertEquals(2, isolatedMonitor.activeClientCount)
+            isolatedMonitor.release()
+            isolatedMonitor.setWidgetBound(false)
+            isolatedMonitor.setWidgetBound(false)
+            assertFalse(isolatedMonitor.hasRegisteredScreenReceiver)
+            assertFalse(isolatedMonitor.hasRegisteredNetworkCallback)
+            assertEquals(0, isolatedMonitor.activeClientCount)
+        } finally {
+            isolatedMonitor.release()
+            isolatedMonitor.setWidgetBound(false)
+            scope.cancel()
+        }
 
         // Verify CockpitOverlayService returns START_STICKY, acquires telemetry once across restarts,
         // and releases cleanly on destroy without leaking clients.
         val previousMaster = cockpit.prefsRepo.isMasterEnabledMirrored()
         ShadowSettings.setCanDrawOverlays(true)
-        cockpit.prefsRepo.setMasterEnabled(true)
+        cockpit.prefsRepo.setMasterEnabledAsync(true)
         val clientsBefore = cockpit.telemetryMonitor.activeClientCount
         val controller = Robolectric.buildService(CockpitOverlayService::class.java).create()
         try {
@@ -533,7 +547,7 @@ class CockpitWindowOrderAndTelemetryTest {
         } finally {
             controller.destroy()
             ShadowSettings.setCanDrawOverlays(false)
-            cockpit.prefsRepo.setMasterEnabled(previousMaster)
+            cockpit.prefsRepo.setMasterEnabledAsync(previousMaster)
         }
         assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
     }
