@@ -560,6 +560,7 @@ class CockpitWindowOrderAndTelemetryTest {
         assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
 
         // Simulate OS START_STICKY recreation (intent = null) with a bound home widget.
+        assertFalse(cockpit.telemetryMonitor.isWidgetBound)
         ShadowSettings.setCanDrawOverlays(true)
         cockpit.prefsRepo.setMasterEnabledAsync(true)
         val appWidgetManager = AppWidgetManager.getInstance(app)
@@ -567,13 +568,15 @@ class CockpitWindowOrderAndTelemetryTest {
         val recreatedController = Robolectric.buildService(CockpitOverlayService::class.java).create()
         try {
             val recreatedService = recreatedController.get()
-            val stickyNull = recreatedService.onStartCommand(null, 0, 1)
-            assertEquals(Service.START_STICKY, stickyNull)
+            val stickyNull1 = recreatedService.onStartCommand(null, 0, 1)
+            val stickyNull2 = recreatedService.onStartCommand(null, 0, 2)
+            assertEquals(Service.START_STICKY, stickyNull1)
+            assertEquals(Service.START_STICKY, stickyNull2)
             val serviceShadow = shadowOf(recreatedService)
             assertNotNull(serviceShadow.lastForegroundNotification)
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, serviceShadow.foregroundServiceType)
             assertFalse(serviceShadow.isForegroundStopped)
-            assertEquals(clientsBefore + 1, cockpit.telemetryMonitor.activeClientCount)
+            assertEquals(clientsBefore + 2, cockpit.telemetryMonitor.activeClientCount)
             assertTrue(cockpit.telemetryMonitor.isWidgetBound)
             assertTrue(cockpit.telemetryMonitor.hasRegisteredScreenReceiver)
             assertTrue(cockpit.telemetryMonitor.hasRegisteredNetworkCallback)
@@ -636,6 +639,8 @@ class CockpitWindowOrderAndTelemetryTest {
         var fullPushCount = 0
         val pushZeroStarted = CompletableDeferred<Unit>()
         val releasePushZero = CompletableDeferred<Unit>()
+        val phaseTwoStarted = CompletableDeferred<Unit>()
+        val releasePhaseTwo = CompletableDeferred<Unit>()
 
         val monitor = CockpitTelemetryMonitor(
             context = context,
@@ -659,9 +664,15 @@ class CockpitWindowOrderAndTelemetryTest {
             },
             widgetPusher = {
                 pushCount++
-                if (pushCount == 1) {
-                    pushZeroStarted.complete(Unit)
-                    releasePushZero.await()
+                when (pushCount) {
+                    1 -> {
+                        pushZeroStarted.complete(Unit)
+                        releasePushZero.await()
+                    }
+                    3 -> {
+                        phaseTwoStarted.complete(Unit)
+                        releasePhaseTwo.await()
+                    }
                 }
             },
             fullWidgetPusher = {
@@ -675,26 +686,50 @@ class CockpitWindowOrderAndTelemetryTest {
             scope.runCurrent()
             assertTrue(pushZeroStarted.isCompleted)
 
-            // Queue update 1 while Push 0 is still in-flight: battery changes 80% -> 79% + fullRefresh=true.
+            // Phase A (partial-only): Queue update 1 while Push 0 is still in-flight (80% -> 79%, fullRefresh=false).
             nowMs += 3_000L
             pct = 79
-            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = true))
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
 
             // Overwrite queued update before Push 0 completes with RAM change (8.0 -> 8.1 GB) and fullRefresh=false.
             ramUsedGb = 8.1
             assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
 
-            // Release Push 0; queued coalesced dispatch compares against delivered baseline (80%, 8.0 GB).
+            // Release Push 0; queued coalesced partial dispatch compares against delivered baseline (80%, 8.0 GB).
             releasePushZero.complete(Unit)
             scope.runCurrent()
 
-            assertEquals(1, pushCount)
-            assertEquals(1, fullPushCount)
+            assertEquals(2, pushCount)
+            assertEquals(0, fullPushCount)
             assertTrue("Superseded battery gauge redraw must still be included", monitor.lastPushIncludedBatteryGauge)
             assertTrue("Overwriting RAM gauge redraw must also be included", monitor.lastPushIncludedRamGauge)
+            assertFalse(monitor.lastPushWasFullRefresh)
+
+            // Phase B (fullRefresh preservation): Block Push 3, then overwrite a queued fullRefresh=true
+            // with fullRefresh=false before Push 3 finishes.
+            nowMs += 3_000L
+            pct = 78
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
+            scope.runCurrent()
+            assertTrue(phaseTwoStarted.isCompleted)
+
+            nowMs += 3_000L
+            pct = 77
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = true))
+            ramUsedGb = 8.2
+            assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
+
+            releasePhaseTwo.complete(Unit)
+            scope.runCurrent()
+
+            assertEquals(3, pushCount)
+            assertEquals(1, fullPushCount)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
             assertTrue("Overwritten fullRefresh flag must be preserved", monitor.lastPushWasFullRefresh)
         } finally {
             if (!releasePushZero.isCompleted) releasePushZero.complete(Unit)
+            if (!releasePhaseTwo.isCompleted) releasePhaseTwo.complete(Unit)
             monitor.release()
             scope.cancel()
         }
