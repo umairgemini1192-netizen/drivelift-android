@@ -716,7 +716,7 @@ class CockpitWindowOrderAndTelemetryTest {
             nowMs += 3_000L
             pct = 77
             assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = true))
-            ramUsedGb = 8.2
+            ramUsedGb = 8.4
             assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
 
             releasePhaseTwo.complete(Unit)
