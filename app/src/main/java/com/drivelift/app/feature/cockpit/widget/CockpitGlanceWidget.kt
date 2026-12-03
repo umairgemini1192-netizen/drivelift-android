@@ -824,8 +824,7 @@ class CockpitGlanceWidget {
                     views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
                     views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
                 }
-                applyResponsiveFontScale(views, variant, fontScale)
-            return views
+                return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
                 wrapResponsiveRemoteViews(
@@ -861,8 +860,7 @@ class CockpitGlanceWidget {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyBatteryCurrentToRemoteViews(views, context, battery, variant)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
-                applyResponsiveFontScale(views, variant, fontScale)
-            return views
+                return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
                 wrapResponsiveRemoteViews(
@@ -891,8 +889,7 @@ class CockpitGlanceWidget {
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, variant, resolvedSsid)
-                applyResponsiveFontScale(views, variant, fontScale)
-            return views
+                return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
                 wrapResponsiveRemoteViews(
@@ -913,7 +910,6 @@ class CockpitGlanceWidget {
         ): RemoteViews {
             val views = RemoteViews(context.packageName, WidgetSizeVariant.TALL.layoutResId)
             applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, WidgetSizeVariant.TALL)
-            applyResponsiveFontScale(views, variant, fontScale)
             return views
         }
 
