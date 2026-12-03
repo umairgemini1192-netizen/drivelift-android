@@ -96,9 +96,6 @@ class CockpitModule(
                     null
                 }
             },
-            fullWidgetPusher = {
-                CockpitGlanceWidget.updateAllWidgetsOrThrow(app)
-            },
         )
     }
     val telemetryMonitor: CockpitTelemetryMonitor by telemetryMonitorLazy

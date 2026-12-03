@@ -415,7 +415,12 @@ class CockpitGlanceWidget {
          * `AppWidgetManager` IPC failure so callers (such as [CockpitTelemetryMonitor]) do not
          * advance their delivered baseline when an update fails.
          */
-        fun updateAllWidgetsOrThrow(context: Context) {
+        fun updateAllWidgetsOrThrow(
+            context: Context,
+            snapshot: TelemetryHudSnapshot? = null,
+            network: IdleNetworkSnapshot? = null,
+            wifiSsid: String? = null,
+        ) {
             val appContext = context.applicationContext ?: context
             val manager = AppWidgetManager.getInstance(appContext) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(appContext, CockpitGlanceWidgetReceiver::class.java))
@@ -424,6 +429,9 @@ class CockpitGlanceWidget {
                 val views = buildFullRemoteViews(
                     context = appContext,
                     appWidgetId = id,
+                    snapshotOverride = snapshot,
+                    networkOverride = network,
+                    wifiSsidOverride = wifiSsid,
                 )
                 manager.updateAppWidget(id, views)
             }
@@ -490,9 +498,11 @@ class CockpitGlanceWidget {
 
         /**
          * Pushes an already-sampled [TelemetryHudSnapshot] without re-sampling the rolling current
-         * averager. When [batteryCurrentOnly] is true, patches only the mA and mAh TextViews (plus
-         * the Tall network row when provided) via `partiallyUpdateAppWidget()` with zero bitmap
-         * redraws. When [networkOnly] is true, patches only the Tall widget network/data row.
+         * averager. Any update requiring gauge bitmap redraws (`includeBatteryGauge || includeRamGauge`)
+         * is routed through a full `updateAppWidget()` call via [updateAllWidgetsOrThrow] so
+         * `system_server` replaces prior gauge bitmaps cleanly under Android 17 `RemoteViews` limits.
+         * `partiallyUpdateAppWidget()` is reserved strictly for text/label-only updates (`networkOnly`,
+         * `batteryCurrentOnly`, or unchanged-gauge telemetry updates).
          */
         suspend fun pushTelemetryUpdate(
             context: Context,
@@ -503,6 +513,8 @@ class CockpitGlanceWidget {
             wifiSsid: String? = null,
             includeBatteryGauge: Boolean = true,
             includeRamGauge: Boolean = true,
+            partialUpdater: ((AppWidgetManager, IntArray, RemoteViews) -> Unit)? = null,
+            fullUpdater: ((Context, TelemetryHudSnapshot?, IdleNetworkSnapshot?, String?) -> Unit)? = null,
         ) {
             val appContext = context.applicationContext ?: context
             if (networkOnly && (network == null || Build.VERSION.SDK_INT < 31)) return
@@ -513,6 +525,21 @@ class CockpitGlanceWidget {
             if (ids.isEmpty()) return
 
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(appContext)
+
+            if (!batteryCurrentOnly && !networkOnly && (includeBatteryGauge || includeRamGauge)) {
+                val customFull = fullUpdater
+                if (customFull != null) {
+                    customFull(appContext, snapshot, network, resolvedSsid)
+                } else {
+                    updateAllWidgetsOrThrow(
+                        context = appContext,
+                        snapshot = snapshot,
+                        network = network,
+                        wifiSsid = resolvedSsid,
+                    )
+                }
+                return
+            }
 
             val partial = when {
                 networkOnly && network != null -> buildNetworkPartialRemoteViews(
@@ -532,14 +559,32 @@ class CockpitGlanceWidget {
                     ram = snapshot.ram,
                     network = network,
                     wifiSsid = resolvedSsid,
-                    includeBatteryGauge = includeBatteryGauge,
-                    includeRamGauge = includeRamGauge,
+                    includeBatteryGauge = false,
+                    includeRamGauge = false,
                     signal = snapshot.signal,
                     alarmCountdownText = snapshot.alarmCountdownText,
                 )
             }
-            if (runCatching { manager.partiallyUpdateAppWidget(ids, partial) }.isFailure) {
-                updateAllWidgetsOrThrow(appContext)
+            val partialDispatch = runCatching {
+                val customPartial = partialUpdater
+                if (customPartial != null) {
+                    customPartial(manager, ids, partial)
+                } else {
+                    manager.partiallyUpdateAppWidget(ids, partial)
+                }
+            }
+            if (partialDispatch.isFailure) {
+                val customFull = fullUpdater
+                if (customFull != null) {
+                    customFull(appContext, snapshot, network, resolvedSsid)
+                } else {
+                    updateAllWidgetsOrThrow(
+                        context = appContext,
+                        snapshot = snapshot,
+                        network = network,
+                        wifiSsid = resolvedSsid,
+                    )
+                }
             }
         }
 
@@ -585,6 +630,9 @@ class CockpitGlanceWidget {
             context: Context,
             appWidgetId: Int,
             overridePageIndex: Int? = null,
+            snapshotOverride: TelemetryHudSnapshot? = null,
+            networkOverride: IdleNetworkSnapshot? = null,
+            wifiSsidOverride: String? = null,
         ): RemoteViews {
             val graph = Graph.get(context)
             val cockpit = graph.cockpit
@@ -603,12 +651,15 @@ class CockpitGlanceWidget {
                 telemetry = telemetry.copy(isDesktopDropRunning = dropLive),
                 mode = dropSnapshot.mode,
             )
-            val battery = readBatteryMetric(context)
-            val ram = readRamMetric(context)
-            val network = cockpit.telemetryMonitor.network.value
-            val wifiSsid = readCurrentWifiSsid(context)
-            val todayDataLabel = readCachedTodayMobileDataLabel(context, forceRefresh = true)
-            val signal = CockpitSignalReader.read(context)
+            val battery = snapshotOverride?.battery ?: readBatteryMetric(context)
+            val ram = snapshotOverride?.ram ?: readRamMetric(context)
+            val network = networkOverride ?: cockpit.telemetryMonitor.network.value
+            val wifiSsid = wifiSsidOverride ?: readCurrentWifiSsid(context)
+            val todayDataLabel = readCachedTodayMobileDataLabel(
+                context,
+                forceRefresh = snapshotOverride == null,
+            )
+            val signal = snapshotOverride?.signal ?: CockpitSignalReader.read(context)
 
             val allPinned = resolveDockApps(context)
             val pageCount = CockpitWidgetModel.pageCount(allPinned.size)

@@ -1,7 +1,10 @@
 package com.drivelift.app.feature.cockpit.overlay
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationChannel
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -52,6 +55,7 @@ class CockpitOverlayService :
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
     private var telemetryAcquired = false
+    internal var startForegroundOverrideForTest: ((Notification) -> Unit)? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,10 +102,31 @@ class CockpitOverlayService :
         }
 
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val foregroundStarted = try {
+            val testOverride = startForegroundOverrideForTest
+            if (testOverride != null) {
+                testOverride(notification)
+            } else if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (denied: RuntimeException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                denied is ForegroundServiceStartNotAllowedException
+            ) {
+                false
+            } else {
+                throw denied
+            }
+        }
+        if (!foregroundStarted) {
+            releaseTelemetryIfAcquired()
+            stopOverlayAndSelf()
+            return START_NOT_STICKY
         }
 
         if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -126,16 +151,19 @@ class CockpitOverlayService :
         controller?.updateMetrics()
     }
 
-    override fun onDestroy() {
-        if (telemetryAcquired) {
-            telemetryAcquired = false
-            runCatching {
-                val cockpit = Graph.get(this).cockpit
-                cockpit.telemetryMonitor.release()
-                cockpit.releaseSystemAlerts(this)
-                cockpit.quickControlsController.stop()
-            }
+    private fun releaseTelemetryIfAcquired() {
+        if (!telemetryAcquired) return
+        telemetryAcquired = false
+        runCatching {
+            val cockpit = Graph.get(this).cockpit
+            cockpit.telemetryMonitor.release()
+            cockpit.releaseSystemAlerts(this)
+            cockpit.quickControlsController.stop()
         }
+    }
+
+    override fun onDestroy() {
+        releaseTelemetryIfAcquired()
         controller?.detach()
         serviceScope.cancel()
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
@@ -150,7 +178,7 @@ class CockpitOverlayService :
     private fun stopOverlayAndSelf() {
         runCatching { Graph.get(this).cockpit.coordinator.setExpanded(false) }
         controller?.detach()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 

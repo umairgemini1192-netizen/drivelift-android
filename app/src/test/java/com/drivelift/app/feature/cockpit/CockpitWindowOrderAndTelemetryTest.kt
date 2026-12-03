@@ -1,11 +1,13 @@
 package com.drivelift.app.feature.cockpit
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
+import android.os.Build
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -35,12 +37,15 @@ import com.drivelift.app.feature.cockpit.widget.WifiSignal
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -635,7 +640,7 @@ class CockpitWindowOrderAndTelemetryTest {
         var nowMs = 1_000L
         var pct = 80
         var ramUsedGb = 8.0
-        var pushCount = 0
+        var partialPushCount = 0
         var fullPushCount = 0
         val pushZeroStarted = CompletableDeferred<Unit>()
         val releasePushZero = CompletableDeferred<Unit>()
@@ -663,8 +668,11 @@ class CockpitWindowOrderAndTelemetryTest {
                 )
             },
             widgetPusher = {
-                pushCount++
-                when (pushCount) {
+                partialPushCount++
+            },
+            fullWidgetPusher = {
+                fullPushCount++
+                when (fullPushCount) {
                     1 -> {
                         pushZeroStarted.complete(Unit)
                         releasePushZero.await()
@@ -675,9 +683,6 @@ class CockpitWindowOrderAndTelemetryTest {
                     }
                 }
             },
-            fullWidgetPusher = {
-                fullPushCount++
-            },
             elapsedClock = { nowMs },
         )
 
@@ -686,7 +691,7 @@ class CockpitWindowOrderAndTelemetryTest {
             scope.runCurrent()
             assertTrue(pushZeroStarted.isCompleted)
 
-            // Phase A (partial-only): Queue update 1 while Push 0 is still in-flight (80% -> 79%, fullRefresh=false).
+            // Phase A (gauge redraw without fullRefresh): Queue update 1 while Push 0 is still in-flight (80% -> 79%).
             nowMs += 3_000L
             pct = 79
             assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
@@ -695,15 +700,17 @@ class CockpitWindowOrderAndTelemetryTest {
             ramUsedGb = 8.1
             assertTrue(monitor.evaluateNow(pushWidget = true, bypassDebounce = true, fullRefresh = false))
 
-            // Release Push 0; queued coalesced partial dispatch compares against delivered baseline (80%, 8.0 GB).
+            // Release Push 0; queued coalesced dispatch compares against delivered baseline (80%, 8.0 GB)
+            // and routes through fullWidgetPusher because gauge bitmaps are included.
             releasePushZero.complete(Unit)
             scope.runCurrent()
 
-            assertEquals(2, pushCount)
-            assertEquals(0, fullPushCount)
+            assertEquals(0, partialPushCount)
+            assertEquals(2, fullPushCount)
             assertTrue("Superseded battery gauge redraw must still be included", monitor.lastPushIncludedBatteryGauge)
             assertTrue("Overwriting RAM gauge redraw must also be included", monitor.lastPushIncludedRamGauge)
             assertFalse(monitor.lastPushWasFullRefresh)
+            assertTrue(monitor.lastPushUsedFullUpdate)
 
             // Phase B (fullRefresh preservation): Block Push 3, then overwrite a queued fullRefresh=true
             // with fullRefresh=false before Push 3 finishes.
@@ -722,11 +729,12 @@ class CockpitWindowOrderAndTelemetryTest {
             releasePhaseTwo.complete(Unit)
             scope.runCurrent()
 
-            assertEquals(3, pushCount)
-            assertEquals(1, fullPushCount)
+            assertEquals(0, partialPushCount)
+            assertEquals(4, fullPushCount)
             assertTrue(monitor.lastPushIncludedBatteryGauge)
             assertTrue(monitor.lastPushIncludedRamGauge)
             assertTrue("Overwritten fullRefresh flag must be preserved", monitor.lastPushWasFullRefresh)
+            assertTrue(monitor.lastPushUsedFullUpdate)
         } finally {
             if (!releasePushZero.isCompleted) releasePushZero.complete(Unit)
             if (!releasePhaseTwo.isCompleted) releasePhaseTwo.complete(Unit)
@@ -925,6 +933,397 @@ class CockpitWindowOrderAndTelemetryTest {
             monitor.onBatteryOrScreenEvent(dischargingIntent)
             assertFalse(monitor.snapshot.value.battery.isCharging)
         } finally {
+            monitor.release()
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun gaugeBitmapRedrawsRouteThroughFullWidgetUpdateAndTextOnlyUpdatesStayPartial() = runTest {
+        val app = context.applicationContext as DriveLiftApp
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val appWidgetManager = AppWidgetManager.getInstance(app)
+        shadowOf(appWidgetManager).createWidget(CockpitGlanceWidgetReceiver::class.java, R.layout.cockpit_widget_master)
+
+        val baseSnap = TelemetryHudSnapshot(
+            battery = BatteryHudMetric(
+                percent = 80,
+                fraction = 0.80f,
+                valueText = "80%",
+                label = CockpitHudBitmapRenderer.batterySubLabel(80, isCharging = false),
+                isCharging = false,
+                current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(500L, isCharging = false),
+                charge = CockpitWidgetModel.formatBatteryCharge(4_000_000L),
+            ),
+            ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                availBytes = 4L * 1024L * 1024L * 1024L,
+                totalBytes = 12L * 1024L * 1024L * 1024L,
+            ),
+            isLoadingInitial = false,
+        )
+
+        // Direct CockpitGlanceWidget.pushTelemetryUpdate routing verification across all combinations:
+        var directPartialCalls = 0
+        var directFullCalls = 0
+        val recordPartial: (AppWidgetManager, IntArray, android.widget.RemoteViews) -> Unit = { _, _, _ ->
+            directPartialCalls++
+        }
+        val recordFull: (Context, TelemetryHudSnapshot?, com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot?, String?) -> Unit =
+            { _, _, _, _ ->
+                directFullCalls++
+            }
+
+        // Battery gauge only -> full update (zero partiallyUpdateAppWidget calls).
+        CockpitGlanceWidget.pushTelemetryUpdate(
+            context = app,
+            snapshot = baseSnap,
+            includeBatteryGauge = true,
+            includeRamGauge = false,
+            partialUpdater = recordPartial,
+            fullUpdater = recordFull,
+        )
+        assertEquals(0, directPartialCalls)
+        assertEquals(1, directFullCalls)
+
+        // RAM gauge only -> full update.
+        CockpitGlanceWidget.pushTelemetryUpdate(
+            context = app,
+            snapshot = baseSnap,
+            includeBatteryGauge = false,
+            includeRamGauge = true,
+            partialUpdater = recordPartial,
+            fullUpdater = recordFull,
+        )
+        assertEquals(0, directPartialCalls)
+        assertEquals(2, directFullCalls)
+
+        // Both gauges -> full update.
+        CockpitGlanceWidget.pushTelemetryUpdate(
+            context = app,
+            snapshot = baseSnap,
+            includeBatteryGauge = true,
+            includeRamGauge = true,
+            partialUpdater = recordPartial,
+            fullUpdater = recordFull,
+        )
+        assertEquals(0, directPartialCalls)
+        assertEquals(3, directFullCalls)
+
+        // Text-only telemetry update (both gauges false) -> partial update.
+        CockpitGlanceWidget.pushTelemetryUpdate(
+            context = app,
+            snapshot = baseSnap,
+            includeBatteryGauge = false,
+            includeRamGauge = false,
+            partialUpdater = recordPartial,
+            fullUpdater = recordFull,
+        )
+        assertEquals(1, directPartialCalls)
+        assertEquals(3, directFullCalls)
+
+        // mA-only update -> partial update.
+        CockpitGlanceWidget.pushTelemetryUpdate(
+            context = app,
+            snapshot = baseSnap,
+            batteryCurrentOnly = true,
+            includeBatteryGauge = true,
+            includeRamGauge = true,
+            partialUpdater = recordPartial,
+            fullUpdater = recordFull,
+        )
+        assertEquals(2, directPartialCalls)
+        assertEquals(3, directFullCalls)
+
+        // Verify monitor routing: gauge changes call fullWidgetPusher; text-only ticks call partial widgetPusher.
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        var pct = 80
+        var ramUsedGb = 8.0
+        var currentMa = 500L
+        var tempTenthsC = 320
+        var partialCount = 0
+        var fullCount = 0
+
+        val monitor = CockpitTelemetryMonitor(
+            context = app,
+            scope = scope,
+            isScreenInteractive = { true },
+            snapshotReader = {
+                TelemetryHudSnapshot(
+                    battery = BatteryHudMetric(
+                        percent = pct,
+                        fraction = pct / 100f,
+                        valueText = "$pct%",
+                        label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging = false),
+                        isCharging = false,
+                        temperatureTenthsC = tempTenthsC,
+                        current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(currentMa, isCharging = false),
+                    ),
+                    ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                        availBytes = ((12.0 - ramUsedGb) * 1024 * 1024 * 1024).toLong(),
+                        totalBytes = (12.0 * 1024 * 1024 * 1024).toLong(),
+                    ),
+                    isLoadingInitial = false,
+                )
+            },
+            widgetPusher = { partialCount++ },
+            fullWidgetPusher = { fullCount++ },
+            elapsedClock = { nowMs },
+        )
+
+        try {
+            // Initial push draws both gauges -> full update.
+            monitor.acquire()
+            scope.runCurrent()
+            assertEquals(0, partialCount)
+            assertEquals(1, fullCount)
+            assertTrue(monitor.lastPushUsedFullUpdate)
+
+            // Current-only tick -> partial update only.
+            nowMs += 3_000L
+            currentMa = 650L
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(1, partialCount)
+            assertEquals(1, fullCount)
+            assertFalse(monitor.lastPushUsedFullUpdate)
+
+            // Temp-only tick -> partial update only (gauges unchanged).
+            nowMs += 3_000L
+            tempTenthsC = 330
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, partialCount)
+            assertEquals(1, fullCount)
+            assertFalse(monitor.lastPushUsedFullUpdate)
+
+            // Battery % change alone -> full update.
+            nowMs += 3_000L
+            pct = 79
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, partialCount)
+            assertEquals(2, fullCount)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertFalse(monitor.lastPushIncludedRamGauge)
+            assertTrue(monitor.lastPushUsedFullUpdate)
+
+            // RAM change alone -> full update.
+            nowMs += 3_000L
+            ramUsedGb = 8.4
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(2, partialCount)
+            assertEquals(3, fullCount)
+            assertFalse(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
+            assertTrue(monitor.lastPushUsedFullUpdate)
+        } finally {
+            monitor.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun overlayServiceHandlesForegroundStartNotAllowedOnStickyNullIntentRestartWithoutCrashOrLeak() {
+        val app = context.applicationContext as DriveLiftApp
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val cockpit = app.graph.cockpit
+        val previousMaster = cockpit.prefsRepo.isMasterEnabledMirrored()
+        ShadowSettings.setCanDrawOverlays(true)
+        cockpit.prefsRepo.setMasterEnabledAsync(true)
+        val appWidgetManager = AppWidgetManager.getInstance(app)
+        shadowOf(appWidgetManager).createWidget(CockpitGlanceWidgetReceiver::class.java, R.layout.cockpit_widget_master)
+        cockpit.telemetryMonitor.setWidgetBound(false)
+        val clientsBefore = cockpit.telemetryMonitor.activeClientCount
+
+        // Case A: Background sticky null-intent restart denied with ForegroundServiceStartNotAllowedException.
+        val deniedController = Robolectric.buildService(CockpitOverlayService::class.java).create()
+        try {
+            val deniedService = deniedController.get()
+            deniedService.startForegroundOverrideForTest = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    throw ForegroundServiceStartNotAllowedException("Simulated Android 14+ FGS denial")
+                } else {
+                    throw SecurityException("Simulated FGS denial")
+                }
+            }
+            val result = deniedService.onStartCommand(null, 0, 1)
+            assertEquals(Service.START_NOT_STICKY, result)
+            assertTrue(shadowOf(deniedService).isStoppedBySelf)
+            assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
+            assertFalse(cockpit.telemetryMonitor.isWidgetBound)
+        } finally {
+            deniedController.destroy()
+            cockpit.telemetryMonitor.setWidgetBound(false)
+        }
+        assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
+
+        // Case B: Running service encounters SecurityException on subsequent null-intent restart:
+        // releases service acquisition once without underflowing on destroy.
+        val fallbackController = Robolectric.buildService(CockpitOverlayService::class.java).create()
+        try {
+            val service = fallbackController.get()
+            assertEquals(Service.START_STICKY, service.onStartCommand(Intent(CockpitOverlayService.ACTION_START), 0, 1))
+            assertEquals(clientsBefore + 2, cockpit.telemetryMonitor.activeClientCount)
+            assertTrue(cockpit.telemetryMonitor.isWidgetBound)
+
+            service.startForegroundOverrideForTest = {
+                throw SecurityException("Simulated foreground promotion denial on sticky restart")
+            }
+            val deniedResult = service.onStartCommand(null, 0, 2)
+            assertEquals(Service.START_NOT_STICKY, deniedResult)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            // Service acquisition (-1) released on denial; widget binding (+1) stays clean until unbound.
+            assertEquals(clientsBefore + 1, cockpit.telemetryMonitor.activeClientCount)
+        } finally {
+            fallbackController.destroy()
+            cockpit.telemetryMonitor.setWidgetBound(false)
+            ShadowSettings.setCanDrawOverlays(false)
+            cockpit.prefsRepo.setMasterEnabledAsync(previousMaster)
+        }
+        assertEquals(clientsBefore, cockpit.telemetryMonitor.activeClientCount)
+        assertFalse(cockpit.telemetryMonitor.isWidgetBound)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun screenOffDelayedCancellationAndRapidTogglesDoNotCorruptReplacementWorkerOrOverlapIpc() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var screenOn = true
+        var nowMs = 1_000L
+        var pct = 80
+        var ramUsedGb = 8.0
+        var callSeq = 0
+        val activeIpc = AtomicInteger(0)
+        var maxConcurrent = 0
+        val deliveredPcts = mutableListOf<Int>()
+
+        val pushOneEntered = CompletableDeferred<Unit>()
+        val releasePushOne = CompletableDeferred<Unit>()
+        val pushTwoEntered = CompletableDeferred<Unit>()
+        val neverCompletes = CompletableDeferred<Unit>()
+        val oldCleanupStarted = CompletableDeferred<Unit>()
+        val releaseOldCleanup = CompletableDeferred<Unit>()
+
+        lateinit var monitor: CockpitTelemetryMonitor
+        monitor = CockpitTelemetryMonitor(
+            context = context,
+            scope = scope,
+            isScreenInteractive = { screenOn },
+            snapshotReader = {
+                TelemetryHudSnapshot(
+                    battery = BatteryHudMetric(
+                        percent = pct,
+                        fraction = pct / 100f,
+                        valueText = "$pct%",
+                        label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging = false),
+                        isCharging = false,
+                    ),
+                    ram = CockpitHudBitmapRenderer.formatRamHudMetric(
+                        availBytes = ((12.0 - ramUsedGb) * 1024 * 1024 * 1024).toLong(),
+                        totalBytes = (12.0 * 1024 * 1024 * 1024).toLong(),
+                    ),
+                    isLoadingInitial = false,
+                )
+            },
+            widgetPusher = {
+                val seq = ++callSeq
+                val concurrent = activeIpc.incrementAndGet()
+                if (concurrent > maxConcurrent) {
+                    maxConcurrent = concurrent
+                }
+                try {
+                    val snap = monitor.snapshot.value
+                    when (seq) {
+                        1 -> {
+                            pushOneEntered.complete(Unit)
+                            releasePushOne.await()
+                        }
+                        2 -> {
+                            pushTwoEntered.complete(Unit)
+                            try {
+                                neverCompletes.await()
+                            } finally {
+                                withContext(NonCancellable) {
+                                    oldCleanupStarted.complete(Unit)
+                                    releaseOldCleanup.await()
+                                }
+                            }
+                        }
+                    }
+                    deliveredPcts += snap.battery.percent
+                } finally {
+                    activeIpc.decrementAndGet()
+                }
+            },
+            elapsedClock = { nowMs },
+        )
+
+        try {
+            monitor.acquire()
+            scope.runCurrent()
+            assertTrue(pushOneEntered.isCompleted)
+            releasePushOne.complete(Unit)
+            scope.runCurrent()
+            assertEquals(listOf(80), deliveredPcts)
+
+            // Start Push 2 (81%) which will hold a NonCancellable cleanup lock across cancellation.
+            nowMs += 3_000L
+            pct = 81
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertTrue(pushTwoEntered.isCompleted)
+
+            // Screen turns off while Push 2 is mid-IPC; Push 2 enters delayed NonCancellable cleanup.
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            scope.runCurrent()
+            assertTrue(oldCleanupStarted.isCompleted)
+
+            // Before Push 2's cancellation cleanup finishes, fire wake + rapid OFF->ON->OFF->ON toggles + 83% update.
+            screenOn = true
+            pct = 82
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
+            scope.runCurrent()
+
+            screenOn = false
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
+            screenOn = true
+            pct = 83
+            ramUsedGb = 8.4
+            monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_USER_PRESENT))
+            scope.runCurrent()
+
+            // Replacement worker must wait behind retiring worker so concurrent IPC never exceeds 1.
+            assertEquals(1, maxConcurrent)
+            assertEquals(listOf(80), deliveredPcts)
+
+            // Release Push 2's delayed cancellation cleanup. Old handler must not corrupt or overwrite
+            // the replacement worker, which must finish the wake push cleanly.
+            releaseOldCleanup.complete(Unit)
+            scope.runCurrent()
+
+            assertEquals(1, maxConcurrent)
+            assertEquals(listOf(80, 83), deliveredPcts)
+            assertFalse(monitor.isDeliveryUncertainForTest)
+            assertTrue(monitor.lastPushIncludedBatteryGauge)
+            assertTrue(monitor.lastPushIncludedRamGauge)
+
+            // Prove worker bookkeeping remains healthy for subsequent ticks.
+            nowMs += 3_000L
+            pct = 84
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(listOf(80, 83, 84), deliveredPcts)
+            assertEquals(1, maxConcurrent)
+        } finally {
+            if (!releasePushOne.isCompleted) releasePushOne.complete(Unit)
+            if (!neverCompletes.isCompleted) neverCompletes.cancel()
+            if (!releaseOldCleanup.isCompleted) releaseOldCleanup.complete(Unit)
             monitor.release()
             scope.cancel()
         }
