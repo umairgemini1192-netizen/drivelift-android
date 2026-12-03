@@ -447,6 +447,14 @@ class CockpitPhase2WidgetPolishTest {
         val brightContrast = renderAndMeasure(Color.rgb(245, 247, 250), "cockpit-widget-wallpaper-bright.png")
         val darkContrast = renderAndMeasure(Color.rgb(7, 10, 30), "cockpit-widget-wallpaper-dark.png")
         println("Measured Phase 2 widget text contrast -> bright_wallpaper=${"%.2f".format(brightContrast)}:1 dark_wallpaper=${"%.2f".format(darkContrast)}:1")
+        if (record) {
+            val outDir = File("build/outputs/screenshots/widget-phase2")
+            outDir.mkdirs()
+            File(outDir, "contrast-metrics.txt").writeText(
+                "bright_wallpaper=${"%.2f".format(java.util.Locale.US, brightContrast)}:1\n" +
+                    "dark_wallpaper=${"%.2f".format(java.util.Locale.US, darkContrast)}:1\n",
+            )
+        }
 
         assertTrue("Bright wallpaper scrim contrast $brightContrast < 7.0", brightContrast >= 7.0)
         assertTrue("Dark wallpaper scrim contrast $darkContrast < 10.0", darkContrast >= 10.0)

@@ -427,11 +427,11 @@ class CockpitPr97Pixel8FieldFixesTest {
             assertEquals(4, pushCount)
 
             // Verify partial battery-current-only classification and lightweight RemoteViews builder
-            // using a delta inside the healthy band (-780 mA, above the -900 mA amber threshold).
+            // using a delta inside the healthy band (-600 mA, above the -900 mA amber threshold).
             val baseSnap = monitor.snapshot.value
             val maOnlySnap = baseSnap.copy(
                 battery = baseSnap.battery.copy(
-                    current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(780L, isCharging = false),
+                    current = CockpitWidgetModel.formatBatteryCurrentMilliAmps(600L, isCharging = false),
                 ),
             )
             assertTrue(CockpitTelemetryMonitor.isBatteryCurrentOnlyChange(baseSnap, maOnlySnap))
