@@ -250,7 +250,7 @@
                             android:singleLine="true"
                             android:text="-- mA"
                             android:textColor="@color/cockpit_secondary"
-                            android:textSize="11sp"
+                            android:textSize="11.5sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -301,7 +301,7 @@
                             android:singleLine="true"
                             android:text="--"
                             android:textColor="@color/cockpit_primary"
-                            android:textSize="11sp"
+                            android:textSize="11.5sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -367,7 +367,7 @@
                     android:singleLine="true"
                     android:text="No alarm set"
                     android:textColor="@color/cockpit_on_surface"
-                    android:textSize="10.5sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <Chronometer
@@ -387,7 +387,7 @@
                     android:maxLines="1"
                     android:singleLine="true"
                     android:textColor="@color/cockpit_primary"
-                    android:textSize="10sp"
+                    android:textSize="9.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
@@ -415,7 +415,7 @@
                     android:singleLine="true"
                     android:text="Wi-Fi"
                     android:textColor="@color/cockpit_primary"
-                    android:textSize="10.5sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -629,7 +629,7 @@
                         android:paddingBottom="22dp"
                         android:text="&#8249;"
                         android:textColor="@color/cockpit_primary"
-                        android:textSize="16sp"
+                        android:textSize="17sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -658,7 +658,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="8.5sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -687,7 +687,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="8.5sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -716,7 +716,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="8.5sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -745,7 +745,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="8.5sp" />
+                            android:textSize="8sp" />
                     </LinearLayout>
 
                     <TextView
@@ -761,7 +761,7 @@
                         android:paddingBottom="22dp"
                         android:text="&#8250;"
                         android:textColor="@color/cockpit_primary"
-                        android:textSize="16sp"
+                        android:textSize="17sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 

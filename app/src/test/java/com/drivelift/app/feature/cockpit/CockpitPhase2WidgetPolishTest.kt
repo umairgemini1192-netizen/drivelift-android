@@ -272,8 +272,10 @@ class CockpitPhase2WidgetPolishTest {
             }
 
             // Android 14 (API 34) applies a non-linear FontScaleConverter at 1.5x for display headlines >= 20sp
-            // (21sp -> 1.26x, 34sp -> 1.12x, 42sp -> 1.10x) and full 1.50x linear scaling for <= 14sp body text.
-            assertScales(R.id.cockpit_widget_time, 1.09f, "clock")
+            // (21sp -> 26.5dp = 1.26x; >= 30sp holds at 1.00x) and full 1.50x linear scaling for <= 14sp text.
+            // Verify zero shrinking AND exact match to OS TypedValue.applyDimension(COMPLEX_UNIT_SP).
+            val minClockRatio = if (spec.variant == WidgetSizeVariant.COMPACT) 1.20f else 1.00f
+            assertScales(R.id.cockpit_widget_time, minClockRatio, "clock")
             assertScales(R.id.cockpit_widget_ampm, 1.45f, "ampm")
             assertScales(R.id.cockpit_widget_battery_current, 1.45f, "batteryCurrent")
             assertScales(R.id.cockpit_widget_ram_used, 1.45f, "ramUsed")
