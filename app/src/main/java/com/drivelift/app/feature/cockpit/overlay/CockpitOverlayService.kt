@@ -22,6 +22,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
+import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ class CockpitOverlayService :
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
+    private var telemetryAcquired = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,13 +104,21 @@ class CockpitOverlayService :
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        cockpit.quickControlsController.start()
-        cockpit.telemetryMonitor.acquire()
-        cockpit.acquireSystemAlerts(this)
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        if (!telemetryAcquired) {
+            telemetryAcquired = true
+            cockpit.quickControlsController.start()
+            cockpit.telemetryMonitor.acquire()
+            cockpit.acquireSystemAlerts(this)
+        }
+        if (CockpitGlanceWidget.hasBoundWidgets(this)) {
+            cockpit.telemetryMonitor.setWidgetBound(true)
+        }
         controller?.attachIfNeeded(serviceScope)
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -117,16 +127,21 @@ class CockpitOverlayService :
     }
 
     override fun onDestroy() {
-        runCatching {
-            val cockpit = Graph.get(this).cockpit
-            cockpit.telemetryMonitor.release()
-            cockpit.releaseSystemAlerts(this)
-            cockpit.quickControlsController.stop()
+        if (telemetryAcquired) {
+            telemetryAcquired = false
+            runCatching {
+                val cockpit = Graph.get(this).cockpit
+                cockpit.telemetryMonitor.release()
+                cockpit.releaseSystemAlerts(this)
+                cockpit.quickControlsController.stop()
+            }
         }
         controller?.detach()
         serviceScope.cancel()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         viewModelStore.clear()
         super.onDestroy()

@@ -127,6 +127,16 @@ class CockpitGlanceWidgetReceiver : AppWidgetProvider() {
                 }
             }
 
+            CockpitWidgetActions.ACTION_REFRESH_TELEMETRY -> {
+                CockpitHaptics.performClick(context)
+                val cockpit = Graph.get(context).cockpit
+                cockpit.telemetryMonitor.setWidgetBound(true)
+                cockpit.syncOverlayService()
+                CockpitGlanceWidget.invalidateTodayMobileDataCache()
+                cockpit.telemetryMonitor.evaluateNow(batteryIntent = null, pushWidget = false)
+                refreshTarget(context, appWidgetId)
+            }
+
             else -> super.onReceive(context, intent)
         }
     }

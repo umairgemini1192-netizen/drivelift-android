@@ -396,31 +396,31 @@ class CockpitPr97Pixel8FieldFixesTest {
         assertTrue(monitor.isTelemetryTickerActive)
         assertEquals(1, pushCount)
 
-        // 2s later: tiny < 10 mA drift does not redraw.
-        nowMs += 2_000L
+        // 3s later: tiny < 10 mA drift does not redraw.
+        nowMs += 3_000L
         rawCurrentUa = -506_000L
-        scope.advanceTimeBy(2_000L)
+        scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertEquals(1, pushCount)
 
-        // 2s later: >= 10 mA change pushes immediately (no 5s debounce blocking 2s updates).
-        nowMs += 2_000L
+        // 3s later: >= 10 mA change pushes immediately.
+        nowMs += 3_000L
         rawCurrentUa = -650_000L
-        scope.advanceTimeBy(2_000L)
+        scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertEquals(2, pushCount)
 
-        // Another 2s later: next >= 10 mA change pushes again without waiting 5s.
-        nowMs += 2_000L
+        // Another 3s later: next >= 10 mA change pushes again.
+        nowMs += 3_000L
         rawCurrentUa = -850_000L
-        scope.advanceTimeBy(2_000L)
+        scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertEquals(3, pushCount)
 
-        // Another 2s later: >= 1 mAh charge counter change alone triggers a redraw.
-        nowMs += 2_000L
+        // Another 3s later: >= 1 mAh charge counter change alone triggers a redraw.
+        nowMs += 3_000L
         chargeUah = 3_999_000L
-        scope.advanceTimeBy(2_000L)
+        scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertEquals(4, pushCount)
 

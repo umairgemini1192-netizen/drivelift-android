@@ -29,9 +29,9 @@ import androidx.core.content.ContextCompat
 import com.drivelift.app.Graph
 import com.drivelift.app.R
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
-import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
 import com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader
+import com.drivelift.app.feature.cockpit.hardware.CockpitTelemetryMonitor
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmFormatter
@@ -104,6 +104,8 @@ data class BatteryHudMetric(
     val current: BatteryCurrentReading = CockpitWidgetModel.unknownCurrent(),
     /** Live battery charge counter in mAh, converted from `BATTERY_PROPERTY_CHARGE_COUNTER` (uAh). */
     val charge: BatteryChargeReading = CockpitWidgetModel.unknownCharge(),
+    /** Battery temperature in tenths of a degree Celsius (from `BatteryManager.EXTRA_TEMPERATURE`). */
+    val temperatureTenthsC: Int? = null,
 )
 
 data class RamHudMetric(
@@ -132,6 +134,7 @@ object CockpitWidgetActions {
     const val ACTION_PINNED_PREV = "com.drivelift.app.cockpit.widget.PINNED_PREV"
     const val ACTION_PINNED_NEXT = "com.drivelift.app.cockpit.widget.PINNED_NEXT"
     const val ACTION_LAUNCH_APP = "com.drivelift.app.cockpit.widget.LAUNCH_APP"
+    const val ACTION_REFRESH_TELEMETRY = "com.drivelift.app.cockpit.widget.REFRESH_TELEMETRY"
 
     const val EXTRA_APP_WIDGET_ID = "cockpit_app_widget_id"
     const val EXTRA_PACKAGE_NAME = "cockpit_pinned_package"
@@ -146,6 +149,7 @@ object CockpitWidgetActions {
     const val SLOT_PAGER_NEXT = 8
     const val SLOT_DOCK_EMPTY = 9
     const val SLOT_PINNED_APP_BASE = 10
+    const val SLOT_GAUGES_REFRESH = 14
 
     private const val REQUEST_CODE_STRIDE = 32
 
@@ -453,6 +457,10 @@ class CockpitGlanceWidget {
                 battery = readBatteryMetric(appContext),
                 ram = readRamMetric(appContext),
                 isLoadingInitial = false,
+                signal = CockpitSignalReader.read(appContext),
+                alarmCountdownText = NextAlarmFormatter.readFromSystem(appContext)
+                    .takeIf { it.hasAlarm }
+                    ?.countdownText,
             )
             val network = runCatching { Graph.get(appContext).cockpit.telemetryMonitor.network.value }.getOrNull()
             pushTelemetryUpdate(
@@ -481,6 +489,8 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot? = null,
             networkOnly: Boolean = false,
             wifiSsid: String? = null,
+            includeBatteryGauge: Boolean = true,
+            includeRamGauge: Boolean = true,
         ) {
             val appContext = context.applicationContext ?: context
             if (networkOnly && (network == null || Build.VERSION.SDK_INT < 31)) return
@@ -510,9 +520,15 @@ class CockpitGlanceWidget {
                     ram = snapshot.ram,
                     network = network,
                     wifiSsid = resolvedSsid,
+                    includeBatteryGauge = includeBatteryGauge,
+                    includeRamGauge = includeRamGauge,
+                    signal = snapshot.signal,
+                    alarmCountdownText = snapshot.alarmCountdownText,
                 )
             }
-            runCatching { manager.partiallyUpdateAppWidget(ids, partial) }
+            if (runCatching { manager.partiallyUpdateAppWidget(ids, partial) }.isFailure) {
+                runCatching { updateAllWidgets(appContext) }
+            }
         }
 
         /** Pushes a real-time refresh to all bound Cockpit widgets. */
@@ -710,6 +726,10 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot? = null,
             todayDataLabel: String? = null,
             wifiSsid: String? = null,
+            includeBatteryGauge: Boolean = true,
+            includeRamGauge: Boolean = true,
+            signal: WidgetSignalState? = null,
+            alarmCountdownText: String? = null,
         ): RemoteViews {
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val resolvedToday = if (network != null) {
@@ -718,12 +738,26 @@ class CockpitGlanceWidget {
                 todayDataLabel
             }
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
-            val signal = CockpitSignalReader.read(context)
+            val resolvedSignal = signal ?: CockpitSignalReader.read(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
-                applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
-                applySignalToRemoteViews(views, context, signal, variant)
+                applyTelemetryToRemoteViews(
+                    views = views,
+                    context = context,
+                    battery = battery,
+                    ram = ram,
+                    density = density,
+                    variant = variant,
+                    includeBatteryGauge = includeBatteryGauge,
+                    includeRamGauge = includeRamGauge,
+                )
+                applySignalToRemoteViews(views, context, resolvedSignal, variant)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
+                if (alarmCountdownText != null && variant.showExtendedTelemetry) {
+                    views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+                    views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
+                    views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
+                }
                 return views
             }
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -924,32 +958,37 @@ class CockpitGlanceWidget {
             ram: RamHudMetric,
             density: Float,
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
+            includeBatteryGauge: Boolean = true,
+            includeRamGauge: Boolean = true,
         ) {
             val bitmapDensity = density.coerceIn(1.5f, 2f)
             val gaugePx = (variant.gaugeSizeDp * bitmapDensity).toInt()
-            val batteryBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
-                sizePx = gaugePx,
-                fraction = battery.fraction,
-                valueText = battery.valueText,
-                subLabel = battery.label,
-                accentColor = CockpitHudBitmapRenderer.batteryArcColor(battery.percent, battery.isCharging),
-                density = bitmapDensity,
-                isCharging = battery.isCharging,
-            )
-            val ramBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
-                sizePx = gaugePx,
-                fraction = ram.fraction,
-                valueText = ram.usedPercentText,
-                subLabel = ram.label,
-                accentColor = GlassPalette.HudElectricCyan,
-                density = bitmapDensity,
-            )
-
-            views.setImageViewBitmap(R.id.cockpit_widget_battery_gauge, batteryBmp)
+            if (includeBatteryGauge) {
+                val batteryBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
+                    sizePx = gaugePx,
+                    fraction = battery.fraction,
+                    valueText = battery.valueText,
+                    subLabel = battery.label,
+                    accentColor = CockpitHudBitmapRenderer.batteryArcColor(battery.percent, battery.isCharging),
+                    density = bitmapDensity,
+                    isCharging = battery.isCharging,
+                )
+                views.setImageViewBitmap(R.id.cockpit_widget_battery_gauge, batteryBmp)
+            }
             views.setContentDescription(R.id.cockpit_widget_battery_gauge, "Battery ${battery.valueText}")
             applyBatteryCurrentToRemoteViews(views, context, battery, variant)
 
-            views.setImageViewBitmap(R.id.cockpit_widget_ram_gauge, ramBmp)
+            if (includeRamGauge) {
+                val ramBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
+                    sizePx = gaugePx,
+                    fraction = ram.fraction,
+                    valueText = ram.usedPercentText,
+                    subLabel = ram.label,
+                    accentColor = GlassPalette.HudElectricCyan,
+                    density = bitmapDensity,
+                )
+                views.setImageViewBitmap(R.id.cockpit_widget_ram_gauge, ramBmp)
+            }
             views.setContentDescription(R.id.cockpit_widget_ram_gauge, "RAM ${ram.valueText}")
             views.setTextViewText(R.id.cockpit_widget_ram_used, ram.valueText)
             if (variant.showExtendedTelemetry) {
@@ -996,30 +1035,12 @@ class CockpitGlanceWidget {
                 else -> "Alarm ${alarm.formattedTime}"
             }
             views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
-            if (variant.showExtendedTelemetry) {
-                when {
-                    alarm.hasAlarm &&
-                        alarm.countdownMode == AlarmCountdownMode.CHRONOMETER_UNDER_24H &&
-                        alarm.triggerAtMillis != null -> {
-                        val remainingMs = (alarm.triggerAtMillis - System.currentTimeMillis()).coerceAtLeast(0L)
-                        val baseElapsed = SystemClock.elapsedRealtime() + remainingMs
-                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.VISIBLE)
-                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
-                        views.setChronometerCountDown(R.id.cockpit_alarm_chronometer, true)
-                        views.setChronometer(R.id.cockpit_alarm_chronometer, baseElapsed, "Rings in %s", true)
-                    }
-                    alarm.hasAlarm -> {
-                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
-                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
-                        views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarm.countdownText)
-                    }
-                    else -> {
-                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
-                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
-                    }
-                }
+            // Keep Chronometer GONE so Android never performs 1 Hz IPC ticks; render static minute-granularity countdown.
+            views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+            if (variant.showExtendedTelemetry && alarm.hasAlarm) {
+                views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
+                views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarm.countdownText)
             } else {
-                views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
                 views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
             }
 
@@ -1265,6 +1286,15 @@ class CockpitGlanceWidget {
                         action = CockpitWidgetActions.ACTION_PINNED_NEXT,
                     ),
                 )
+                views.setOnClickPendingIntent(
+                    R.id.cockpit_widget_telemetry_gauges,
+                    CockpitWidgetActions.createBroadcastPendingIntent(
+                        context = context,
+                        appWidgetId = appWidgetId,
+                        slot = CockpitWidgetActions.SLOT_GAUGES_REFRESH,
+                        action = CockpitWidgetActions.ACTION_REFRESH_TELEMETRY,
+                    ),
+                )
             }
 
             return views
@@ -1275,10 +1305,6 @@ class CockpitGlanceWidget {
                 context.getSystemService(BatteryManager::class.java)
             }.getOrNull()
 
-            val pct = runCatching {
-                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-            }.getOrDefault(-1)
-
             val resolvedIntent = batteryIntent ?: runCatching {
                 ContextCompat.registerReceiver(
                     context.applicationContext,
@@ -1287,14 +1313,32 @@ class CockpitGlanceWidget {
                     ContextCompat.RECEIVER_NOT_EXPORTED,
                 )
             }.getOrNull()
+
+            val rawPct = runCatching {
+                batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            }.getOrDefault(-1)
+            val pct = if (rawPct in 0..100) {
+                rawPct
+            } else {
+                val level = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else -1
+            }
+
             val status = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
             val bmCharging = runCatching {
                 batteryManager?.isCharging == true
             }.getOrDefault(false)
-            val isCharging = bmCharging ||
-                status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
+            val explicitCharging = CockpitTelemetryMonitor.extractBatteryChargingFromIntent(batteryIntent)
+            val isCharging = explicitCharging ?: (
+                bmCharging ||
+                    status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            )
             val isLow = !isCharging && pct in 0..20
+            val rawTempTenths = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                ?: Int.MIN_VALUE
+            val temperatureTenthsC = rawTempTenths.takeIf { it in -400..1200 }
 
             val currentNowMicroAmps = runCatching {
                 batteryManager?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -1332,6 +1376,7 @@ class CockpitGlanceWidget {
                     isLow = isLow,
                     current = current,
                     charge = charge,
+                    temperatureTenthsC = temperatureTenthsC,
                 )
             } else {
                 BatteryHudMetric(
@@ -1343,6 +1388,7 @@ class CockpitGlanceWidget {
                     isLow = false,
                     current = current,
                     charge = charge,
+                    temperatureTenthsC = temperatureTenthsC,
                 )
             }
         }

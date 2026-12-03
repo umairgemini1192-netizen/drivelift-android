@@ -19,6 +19,14 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+enum class GaugeThresholdBand {
+    CRITICAL_LOW,
+    AMBER_WARN,
+    HEALTHY,
+    CHARGING,
+    RAM_CYAN,
+}
+
 /**
  * Shared Canvas-to-Bitmap renderer powering both the Home Screen `CockpitGlanceWidget` and the
  * 1:1 in-app Bento HUD preview in `CockpitSetupScreen`. Pre-renders smoked obsidian glass shells,
@@ -33,6 +41,50 @@ object CockpitHudBitmapRenderer {
     private const val LOW_BATTERY_THRESHOLD = 20
     private const val AMBER_BATTERY_THRESHOLD = 30
     private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
+    private const val MAX_GAUGE_CACHE_ENTRIES = 16
+
+    /** Strict Android 17 RemoteViews per-gauge dimension and byte ceiling (128x128 ARGB_8888 = 64 KiB). */
+    const val MAX_GAUGE_SIZE_PX = 128
+    const val MAX_GAUGE_BITMAP_BYTES = MAX_GAUGE_SIZE_PX * MAX_GAUGE_SIZE_PX * 4
+
+    private data class ArcGaugeCacheKey(
+        val sizePx: Int,
+        val percent: Int,
+        val thresholdBand: GaugeThresholdBand,
+        val valueText: String,
+        val subLabel: String,
+        val accentColorArgb: Int,
+        val densityTenths: Int,
+        val isCharging: Boolean,
+    )
+
+    private val gaugeCacheLock = Any()
+    private val gaugeCache = object : LinkedHashMap<ArcGaugeCacheKey, Bitmap>(
+        MAX_GAUGE_CACHE_ENTRIES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<ArcGaugeCacheKey, Bitmap>?,
+        ): Boolean = size > MAX_GAUGE_CACHE_ENTRIES
+    }
+
+    internal var arcGaugeRedrawCountForTest: Int = 0
+        private set
+
+    internal fun resetArcGaugeCacheForTest() {
+        synchronized(gaugeCacheLock) {
+            gaugeCache.clear()
+            arcGaugeRedrawCountForTest = 0
+        }
+    }
+
+    fun batteryThresholdBand(percent: Int, isCharging: Boolean = false): GaugeThresholdBand = when {
+        isCharging -> GaugeThresholdBand.CHARGING
+        percent <= LOW_BATTERY_THRESHOLD -> GaugeThresholdBand.CRITICAL_LOW
+        percent <= AMBER_BATTERY_THRESHOLD -> GaugeThresholdBand.AMBER_WARN
+        else -> GaugeThresholdBand.HEALTHY
+    }
 
     fun batteryArcColor(percent: Int, isCharging: Boolean = false): Color = when {
         isCharging -> GlassPalette.HudEmerald
@@ -61,18 +113,20 @@ object CockpitHudBitmapRenderer {
             )
         }
         val safeAvail = availBytes.coerceIn(0L, totalBytes)
-        val totalGb = totalBytes / BYTES_PER_GB
-        val freeGb = safeAvail / BYTES_PER_GB
-        val usedGb = (totalGb - freeGb).coerceAtLeast(0.0)
-        val fraction = (usedGb / totalGb).toFloat().coerceIn(0.05f, 1f)
-        val usedPercent = (usedGb / totalGb * 100.0).roundToInt().coerceIn(0, 100)
-        val totalRounded = totalGb.roundToInt().coerceAtLeast(1)
-        val valueText = "%.1f/%dG".format(Locale.US, usedGb, totalRounded)
-        val freeText = "%.1fG free".format(Locale.US, freeGb)
+        val rawTotalGb = totalBytes / BYTES_PER_GB
+        val rawFreeGb = safeAvail / BYTES_PER_GB
+        val rawUsedGb = (rawTotalGb - rawFreeGb).coerceAtLeast(0.0)
+        val totalTenths = (rawTotalGb * 10.0).roundToInt().coerceAtLeast(1)
+        val freeTenths = (rawFreeGb * 10.0).roundToInt().coerceIn(0, totalTenths)
+        val usedTenths = (totalTenths - freeTenths).coerceAtLeast(0)
+        val fraction = (rawUsedGb / rawTotalGb).toFloat().coerceIn(0.05f, 1f)
+        val usedPercent = (rawUsedGb / rawTotalGb * 100.0).roundToInt().coerceIn(0, 100)
+        val valueText = "%.1f/%.1fG".format(Locale.US, usedTenths / 10.0, totalTenths / 10.0)
+        val freeText = "%.1fG free".format(Locale.US, freeTenths / 10.0)
         return RamHudMetric(
-            freeGb = freeGb,
-            usedGb = usedGb,
-            totalGb = totalGb,
+            freeGb = rawFreeGb,
+            usedGb = rawUsedGb,
+            totalGb = rawTotalGb,
             fraction = fraction,
             valueText = valueText,
             label = "RAM",
@@ -103,8 +157,30 @@ object CockpitHudBitmapRenderer {
         density: Float = 2.5f,
         isCharging: Boolean = false,
     ): Bitmap {
-        val size = sizePx.coerceAtLeast(48)
+        val size = sizePx.coerceIn(48, MAX_GAUGE_SIZE_PX)
         val clampedFraction = fraction.coerceIn(0f, 1f)
+        val percent = (clampedFraction * 100f).roundToInt().coerceIn(0, 100)
+        val thresholdBand = if (subLabel == "RAM") {
+            GaugeThresholdBand.RAM_CYAN
+        } else {
+            batteryThresholdBand(percent, isCharging)
+        }
+        val cacheKey = ArcGaugeCacheKey(
+            sizePx = size,
+            percent = percent,
+            thresholdBand = thresholdBand,
+            valueText = valueText,
+            subLabel = subLabel,
+            accentColorArgb = accentColor.toArgb(),
+            densityTenths = (density * 10f).roundToInt(),
+            isCharging = isCharging,
+        )
+        synchronized(gaugeCacheLock) {
+            val cached = gaugeCache[cacheKey]
+            if (cached != null && !cached.isRecycled) {
+                return cached
+            }
+        }
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -243,6 +319,10 @@ object CockpitHudBitmapRenderer {
                 .coerceAtLeast(size * 0.085f)
         }
         canvas.drawText(subLabel, cx, cy + oval.height() * 0.36f, labelPaint)
+        synchronized(gaugeCacheLock) {
+            gaugeCache[cacheKey] = bitmap
+            arcGaugeRedrawCountForTest++
+        }
         return bitmap
     }
 

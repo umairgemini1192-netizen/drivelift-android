@@ -87,13 +87,25 @@ class CockpitModule(
     val quickControlsController: CockpitQuickControlsController by quickControlsLazy
 
     private val telemetryMonitorLazy = lazy {
-        CockpitTelemetryMonitor(context = app)
+        CockpitTelemetryMonitor(
+            context = app,
+            wifiSsidReader = {
+                if (quickControlsLazy.isInitialized()) {
+                    quickControlsController.state.value.wifi.ssid.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            },
+            fullWidgetPusher = {
+                CockpitGlanceWidget.updateAllWidgets(app)
+            },
+        )
     }
     val telemetryMonitor: CockpitTelemetryMonitor by telemetryMonitorLazy
 
     /** Immediately pauses all Cockpit background polling loops when the screen turns off. */
     fun onScreenOff() {
-        if (telemetryMonitorLazy.isInitialized()) {
+        if (telemetryMonitorLazy.isInitialized() && !telemetryMonitor.hasRegisteredScreenReceiver) {
             telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
         }
         if (quickControlsLazy.isInitialized()) {
@@ -103,7 +115,7 @@ class CockpitModule(
 
     /** Cleanly resumes active Cockpit polling loops when the screen wakes. */
     fun onScreenOn() {
-        if (telemetryMonitorLazy.isInitialized()) {
+        if (telemetryMonitorLazy.isInitialized() && !telemetryMonitor.hasRegisteredScreenReceiver) {
             telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
         }
         if (quickControlsLazy.isInitialized()) {
