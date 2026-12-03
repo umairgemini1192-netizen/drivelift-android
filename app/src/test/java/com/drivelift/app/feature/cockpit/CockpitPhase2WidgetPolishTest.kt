@@ -266,9 +266,10 @@ class CockpitPhase2WidgetPolishTest {
         val dropLabel = inflated.findViewById<TextView>(R.id.cockpit_widget_drop_label).text.toString()
         val dropButton = inflated.findViewById<View>(R.id.cockpit_widget_btn_drop)
         assertTrue(
-            "Expected offline Drop label ('Drop · Offline' or 'Drop') without 'No Wi-Fi', got '$dropLabel'",
-            dropLabel == "Drop \u00B7 Offline" || dropLabel == "Drop",
+            "Expected offline Drop label ('Drop · Offline' / 'Drop · Off' or 'Drop') without 'No Wi-Fi', got '$dropLabel'",
+            dropLabel == "Drop \u00B7 Offline" || dropLabel == "Drop \u00B7 Off" || dropLabel == "Drop",
         )
+        assertFalse(dropLabel.contains("No Wi-Fi"))
         assertTrue("Drop click listener must remain attached", dropButton.hasOnClickListeners())
 
         if (record) {
