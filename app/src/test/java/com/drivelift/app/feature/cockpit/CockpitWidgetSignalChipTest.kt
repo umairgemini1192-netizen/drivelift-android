@@ -280,12 +280,23 @@ class CockpitWidgetSignalChipTest {
                 }
                 if (chip.visibility == View.VISIBLE) {
                     val gauges = root.findViewById<View>(R.id.cockpit_widget_telemetry_gauges)
-                    val chipRight = leftIn(chip, root) + chip.width
+                    val chipLeft = leftIn(chip, root)
+                    val chipTop = topIn(chip, root)
+                    val chipRight = chipLeft + chip.width
+                    val chipBottom = chipTop + chip.height
+                    val gaugesLeft = leftIn(gauges, root)
+                    val gaugesTop = topIn(gauges, root)
+                    val gaugesRight = gaugesLeft + gauges.width
+                    val gaugesBottom = gaugesTop + gauges.height
                     if (chip.width <= 0 || chip.height <= 0) problems += "$label chip has no size"
                     if (chipRight > root.width) problems += "$label chip clips right"
-                    if (topIn(chip, root) + chip.height > root.height) problems += "$label chip clips bottom"
-                    if (chipRight > leftIn(gauges, root)) {
-                        problems += "$label chip runs into the rings: ${dp(chipRight)} dp > ${dp(leftIn(gauges, root))} dp"
+                    if (chipBottom > root.height) problems += "$label chip clips bottom"
+                    val overlapsGauges = chipRight > gaugesLeft &&
+                        chipLeft < gaugesRight &&
+                        chipBottom > gaugesTop &&
+                        chipTop < gaugesBottom
+                    if (overlapsGauges) {
+                        problems += "$label chip overlaps the rings: chip(${dp(chipLeft)},${dp(chipTop)}-${dp(chipRight)},${dp(chipBottom)}) rings(${dp(gaugesLeft)},${dp(gaugesTop)})"
                     }
                     for (id in intArrayOf(R.id.cockpit_widget_signal_mobile_text, R.id.cockpit_widget_signal_wifi_text)) {
                         val text = root.findViewById<TextView>(id)

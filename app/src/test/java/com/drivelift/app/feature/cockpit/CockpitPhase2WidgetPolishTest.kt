@@ -204,23 +204,92 @@ class CockpitPhase2WidgetPolishTest {
                     assertTrue("$label app label clipped bottom: $lblBottom > $slotBottom", lblBottom <= slotBottom + 1)
                 }
 
-                // Controls keep >= 48dp touch targets and fit "Island On" without ellipsis even at 1.5x.
-                for (btnId in intArrayOf(
-                    R.id.cockpit_widget_btn_drop,
-                    R.id.cockpit_widget_btn_torch,
-                    R.id.cockpit_widget_btn_island,
+                // Controls keep >= 48dp touch targets and labels fit without ellipsis or clipping even at 1.5x.
+                for ((btnId, lblId) in listOf(
+                    R.id.cockpit_widget_btn_drop to R.id.cockpit_widget_drop_label,
+                    R.id.cockpit_widget_btn_torch to R.id.cockpit_widget_torch_label,
+                    R.id.cockpit_widget_btn_island to R.id.cockpit_widget_island_label,
                 )) {
                     val btn = root.findViewById<View>(btnId)
                     assertTrue("$label control $btnId height < 48dp", btn.height >= minTouchPx)
-                }
-                val islandLabel = root.findViewById<TextView>(R.id.cockpit_widget_island_label)
-                val islandLayout = islandLabel.layout
-                if (islandLayout != null && islandLayout.lineCount > 0) {
-                    assertEquals(
-                        "$label 'Island On' should not ellipsize",
-                        0,
-                        islandLayout.getEllipsisCount(0),
+                    val tv = root.findViewById<TextView>(lblId)
+                    val tvWidth = tv.paint.measureText(tv.text.toString())
+                    assertTrue("$label control label '${tv.text}' clipped width", tv.width - tv.paddingLeft - tv.paddingRight + 1 >= tvWidth)
+                    val lfm = tv.paint.fontMetrics
+                    assertTrue(
+                        "$label control label '${tv.text}' clipped height",
+                        tv.height - tv.paddingTop - tv.paddingBottom + 1 >= (lfm.descent - lfm.ascent),
                     )
+                    val lblLayout = tv.layout
+                    if (lblLayout != null && lblLayout.lineCount > 0) {
+                        assertEquals("$label control label '${tv.text}' ellipsized", 0, lblLayout.getEllipsisCount(0))
+                    }
+                }
+                val btnPrev = root.findViewById<View>(R.id.cockpit_widget_btn_prev)
+                val btnNext = root.findViewById<View>(R.id.cockpit_widget_btn_next)
+                assertTrue("$label prev chevron < 48dp", btnPrev.width >= minTouchPx && btnPrev.height >= minTouchPx)
+                assertTrue("$label next chevron < 48dp", btnNext.width >= minTouchPx && btnNext.height >= minTouchPx)
+            }
+        }
+    }
+
+    @Test
+    fun largeFont15xHonorsSystemScalingWithoutShrinkingCriticalTextAndDocumentsSmallWidgetLimits() {
+        data class SizeSpec(val name: String, val variant: WidgetSizeVariant, val w: Float, val h: Float)
+        val sizes = listOf(
+            SizeSpec("4x2", WidgetSizeVariant.COMPACT, 276f, 140f),
+            SizeSpec("4x3", WidgetSizeVariant.NORMAL, 276f, 220f),
+            SizeSpec("5x3", WidgetSizeVariant.NORMAL, 345f, 220f),
+            SizeSpec("4x4", WidgetSizeVariant.TALL, 276f, 310f),
+            SizeSpec("expanded", WidgetSizeVariant.EXPANDED, 360f, 390f),
+        )
+        for (spec in sizes) {
+            val (root10, _) = inflateWidgetForSize(spec.variant, spec.w, spec.h, 1.0f)
+            val (root15, _) = inflateWidgetForSize(spec.variant, spec.w, spec.h, 1.5f)
+            val label = spec.name
+
+            fun assertScales(viewId: Int, minRatio: Float, fieldName: String) {
+                val tv10 = root10.findViewById<TextView>(viewId)
+                val tv15 = root15.findViewById<TextView>(viewId)
+                assertEquals("$label $fieldName should remain visible at 1.5x", View.VISIBLE, tv15.visibility)
+                val ratio = tv15.textSize / tv10.textSize
+                assertTrue(
+                    "$label $fieldName ratio $ratio < $minRatio (1.0x=${tv10.textSize}, 1.5x=${tv15.textSize})",
+                    ratio >= minRatio,
+                )
+            }
+
+            // Clock scales up with system font size across all 5 sizes (4x3 reflows 34sp -> 30sp*1.5 = 45dp = 1.32x; others full 1.50x).
+            val minClockRatio = if (spec.variant == WidgetSizeVariant.NORMAL) 1.30f else 1.45f
+            assertScales(R.id.cockpit_widget_time, minClockRatio, "clock")
+            assertScales(R.id.cockpit_widget_ampm, 1.45f, "ampm")
+            assertScales(R.id.cockpit_widget_battery_current, 1.45f, "batteryCurrent")
+            assertScales(R.id.cockpit_widget_ram_used, 1.45f, "ramUsed")
+            assertScales(R.id.cockpit_widget_drop_label, 1.45f, "dropLabel")
+            assertScales(R.id.cockpit_widget_torch_label, 1.45f, "torchLabel")
+            assertScales(R.id.cockpit_widget_island_label, 1.45f, "islandLabel")
+
+            if (spec.variant == WidgetSizeVariant.COMPACT) {
+                // Explicit 4x2 limitation: omits secondary rows at >= 1.15x so clock, controls, and dock honor 1.5x.
+                assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_date).visibility)
+                assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_status_pill).visibility)
+                assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_alarm_container).visibility)
+                assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_signal_chip).visibility)
+            } else {
+                assertScales(R.id.cockpit_widget_date, 1.45f, "date")
+                assertScales(R.id.cockpit_widget_status_text, 1.45f, "statusText")
+                assertScales(R.id.cockpit_alarm_time_text, 1.45f, "alarmTime")
+                assertScales(R.id.cockpit_widget_net_speed, 1.45f, "netSpeed")
+                assertScales(R.id.cockpit_widget_app_label_0, 1.45f, "appLabel0")
+                if (spec.variant == WidgetSizeVariant.NORMAL) {
+                    // Explicit 4x3/5x3 limitation: omits secondary charge/free & signal chip at >= 1.15x.
+                    assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_battery_charge).visibility)
+                    assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_ram_free).visibility)
+                    assertEquals(View.GONE, root15.findViewById<View>(R.id.cockpit_widget_signal_chip).visibility)
+                } else {
+                    assertScales(R.id.cockpit_widget_battery_charge, 1.45f, "batteryCharge")
+                    assertScales(R.id.cockpit_widget_ram_free, 1.45f, "ramFree")
+                    assertEquals(View.VISIBLE, root15.findViewById<View>(R.id.cockpit_widget_signal_chip).visibility)
                 }
             }
         }

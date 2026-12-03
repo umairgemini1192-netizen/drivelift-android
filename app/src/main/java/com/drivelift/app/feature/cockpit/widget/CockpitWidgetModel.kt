@@ -125,10 +125,6 @@ object CockpitWidgetModel {
         }
     }
 
-    /** Computes capped text size in dp under high system font scales (`<= maxScale`). */
-    fun cappedTextSizeDp(baseSp: Float, fontScale: Float, maxScale: Float): Float =
-        baseSp * fontScale.coerceIn(1f, maxScale)
-
     /** True when a `BatteryManager` current property value represents a valid hardware reading. */
     fun isValidCurrentSample(microAmps: Long): Boolean =
         microAmps != UNSUPPORTED_CURRENT && microAmps != UNSUPPORTED_CURRENT_INT
