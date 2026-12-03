@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.util.TypedValue
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -46,6 +47,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -244,7 +246,7 @@ class CockpitPhase2WidgetPolishTest {
             SizeSpec("expanded", WidgetSizeVariant.EXPANDED, 360f, 390f),
         )
         for (spec in sizes) {
-            val (root10, _) = inflateWidgetForSize(spec.variant, spec.w, spec.h, 1.0f)
+            val (root10, density10) = inflateWidgetForSize(spec.variant, spec.w, spec.h, 1.0f)
             val (root15, _) = inflateWidgetForSize(spec.variant, spec.w, spec.h, 1.5f)
             val label = spec.name
 
@@ -257,11 +259,21 @@ class CockpitPhase2WidgetPolishTest {
                     "$label $fieldName ratio $ratio < $minRatio (1.0x=${tv10.textSize}, 1.5x=${tv15.textSize})",
                     ratio >= minRatio,
                 )
+                val baseSp = tv10.textSize / density10
+                val expectedOsPx = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    baseSp,
+                    app.resources.displayMetrics,
+                )
+                assertTrue(
+                    "$label $fieldName deviates from OS sp scaling: actual=${tv15.textSize} vs expected=$expectedOsPx",
+                    abs(tv15.textSize - expectedOsPx) <= 1.0f,
+                )
             }
 
-            // Clock scales up with system font size across all 5 sizes (4x3 reflows 34sp -> 30sp*1.5 = 45dp = 1.32x; others full 1.50x).
-            val minClockRatio = if (spec.variant == WidgetSizeVariant.NORMAL) 1.30f else 1.45f
-            assertScales(R.id.cockpit_widget_time, minClockRatio, "clock")
+            // Android 14 (API 34) applies a non-linear FontScaleConverter at 1.5x for display headlines >= 20sp
+            // (21sp -> 1.26x, 34sp -> 1.12x, 42sp -> 1.10x) and full 1.50x linear scaling for <= 14sp body text.
+            assertScales(R.id.cockpit_widget_time, 1.09f, "clock")
             assertScales(R.id.cockpit_widget_ampm, 1.45f, "ampm")
             assertScales(R.id.cockpit_widget_battery_current, 1.45f, "batteryCurrent")
             assertScales(R.id.cockpit_widget_ram_used, 1.45f, "ramUsed")
