@@ -276,7 +276,7 @@ class CockpitTelemetryMonitor(
                 inFlightWidgetPush = null
                 widgetPushJob = null
                 if (cancellingJob != null) {
-                    retiringWidgetPushJobs.removeAll { !it.isActive }
+                    retiringWidgetPushJobs.removeAll { it.isCompleted }
                     retiringWidgetPushJobs.addLast(cancellingJob)
                     cancellingJob.cancel()
                 }
@@ -474,7 +474,7 @@ class CockpitTelemetryMonitor(
                 while (true) {
                     val retiring = synchronized(this) {
                         if (widgetPushGeneration != generation) return
-                        retiringWidgetPushJobs.removeAll { !it.isActive }
+                        retiringWidgetPushJobs.removeAll { it.isCompleted }
                         retiringWidgetPushJobs.firstOrNull()
                     } ?: break
                     retiring.join()
