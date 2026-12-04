@@ -49,7 +49,9 @@ import kotlinx.coroutines.launch
 /** Responsive size bucket for the Home Screen Master Widget (Android 12+ SizeF mapping). */
 enum class WidgetSizeVariant(
     val layoutResId: Int,
+    val largeFontLayoutResId: Int,
     val gaugeSizeDp: Float,
+    val largeFontGaugeSizeDp: Float,
     val tileHeightDp: Float,
     val showAppLabels: Boolean,
     val showExtendedTelemetry: Boolean,
@@ -59,7 +61,9 @@ enum class WidgetSizeVariant(
 ) {
     COMPACT(
         layoutResId = R.layout.cockpit_widget_compact,
+        largeFontLayoutResId = R.layout.cockpit_widget_compact_large,
         gaugeSizeDp = 30f,
+        largeFontGaugeSizeDp = 18f,
         tileHeightDp = 36f,
         showAppLabels = false,
         showExtendedTelemetry = false,
@@ -67,7 +71,9 @@ enum class WidgetSizeVariant(
     ),
     NORMAL(
         layoutResId = R.layout.cockpit_widget_master,
+        largeFontLayoutResId = R.layout.cockpit_widget_master_large,
         gaugeSizeDp = 56f,
+        largeFontGaugeSizeDp = 22f,
         tileHeightDp = 44f,
         showAppLabels = true,
         showExtendedTelemetry = true,
@@ -75,7 +81,9 @@ enum class WidgetSizeVariant(
     ),
     TALL(
         layoutResId = R.layout.cockpit_widget_tall,
+        largeFontLayoutResId = R.layout.cockpit_widget_tall_large,
         gaugeSizeDp = 60f,
+        largeFontGaugeSizeDp = 22f,
         tileHeightDp = 44f,
         showAppLabels = true,
         showExtendedTelemetry = true,
@@ -84,13 +92,37 @@ enum class WidgetSizeVariant(
     ),
     EXPANDED(
         layoutResId = R.layout.cockpit_widget_expanded,
+        largeFontLayoutResId = R.layout.cockpit_widget_expanded_large,
         gaugeSizeDp = 64f,
+        largeFontGaugeSizeDp = 42f,
         tileHeightDp = 46f,
         showAppLabels = true,
         showExtendedTelemetry = true,
         showTallNetworkRow = true,
         showSignalNumbers = true,
     ),
+    ;
+
+    fun resolveLayoutResId(fontScale: Float): Int =
+        if (fontScale >= LARGE_FONT_LAYOUT_THRESHOLD) largeFontLayoutResId else layoutResId
+
+    fun resolveGaugeSizeDp(fontScale: Float): Float =
+        if (fontScale >= LARGE_FONT_LAYOUT_THRESHOLD) largeFontGaugeSizeDp else gaugeSizeDp
+
+    /**
+     * Explicit large-text trade-off: `4x2` (`COMPACT`) never shows secondary telemetry captions;
+     * `4x3`/`5x3` (`NORMAL`) omits charge/temp and `X.XG free` from `1.15x` upward so true `sp`
+     * primary clock and live readouts fit; `4x4` and `expanded` preserve all telemetry captions.
+     */
+    fun showsSecondaryTelemetry(fontScale: Float): Boolean = when (this) {
+        COMPACT -> false
+        NORMAL -> fontScale < LARGE_FONT_LAYOUT_THRESHOLD
+        TALL, EXPANDED -> true
+    }
+
+    companion object {
+        const val LARGE_FONT_LAYOUT_THRESHOLD = 1.15f
+    }
 }
 
 data class BatteryHudMetric(
@@ -651,6 +683,7 @@ class CockpitGlanceWidget {
                 telemetry = telemetry.copy(isDesktopDropRunning = dropLive),
                 mode = dropSnapshot.mode,
             )
+            val dropLiveAddress = dropSnapshot.bindIp?.takeIf { dropLive }
             val battery = snapshotOverride?.battery ?: readBatteryMetric(context)
             val ram = snapshotOverride?.ram ?: readRamMetric(context)
             val network = networkOverride ?: cockpit.telemetryMonitor.network.value
@@ -673,6 +706,7 @@ class CockpitGlanceWidget {
                 alarm = alarm,
                 dropLive = dropLive,
                 dropAvailable = dropAvailable,
+                dropLiveAddress = dropLiveAddress,
                 torchOn = torchOn,
                 torchAvailable = torchAvailable,
                 islandOn = islandEnabled,
@@ -802,8 +836,9 @@ class CockpitGlanceWidget {
             }
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
             val resolvedSignal = signal ?: CockpitSignalReader.read(context)
+            val fontScale = context.resources.configuration.fontScale
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
-                val views = RemoteViews(context.packageName, variant.layoutResId)
+                val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
                 applyTelemetryToRemoteViews(
                     views = views,
                     context = context,
@@ -813,8 +848,9 @@ class CockpitGlanceWidget {
                     variant = variant,
                     includeBatteryGauge = includeBatteryGauge,
                     includeRamGauge = includeRamGauge,
+                    fontScale = fontScale,
                 )
-                applySignalToRemoteViews(views, context, resolvedSignal, variant)
+                applySignalToRemoteViews(views, context, resolvedSignal, variant, fontScale)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 if (alarmCountdownText != null && variant.showExtendedTelemetry) {
                     views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
@@ -853,9 +889,10 @@ class CockpitGlanceWidget {
                 todayDataLabel
             }
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
+            val fontScale = context.resources.configuration.fontScale
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
-                val views = RemoteViews(context.packageName, variant.layoutResId)
-                applyBatteryCurrentToRemoteViews(views, context, battery, variant)
+                val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
+                applyBatteryCurrentToRemoteViews(views, context, battery, variant, fontScale)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 return views
             }
@@ -883,8 +920,9 @@ class CockpitGlanceWidget {
             wifiSsid: String? = null,
         ): RemoteViews {
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
+            val fontScale = context.resources.configuration.fontScale
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
-                val views = RemoteViews(context.packageName, variant.layoutResId)
+                val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
                 applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, variant, resolvedSsid)
                 return views
             }
@@ -905,7 +943,8 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot,
             todayDataLabel: String = readCachedTodayMobileDataLabel(context),
         ): RemoteViews {
-            val views = RemoteViews(context.packageName, WidgetSizeVariant.TALL.layoutResId)
+            val fontScale = context.resources.configuration.fontScale
+            val views = RemoteViews(context.packageName, WidgetSizeVariant.TALL.resolveLayoutResId(fontScale))
             applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, WidgetSizeVariant.TALL)
             return views
         }
@@ -995,20 +1034,50 @@ class CockpitGlanceWidget {
             context: Context,
             battery: BatteryHudMetric,
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
+            fontScale: Float = context.resources.configuration.fontScale,
         ) {
             views.setTextViewText(R.id.cockpit_widget_battery_current, battery.current.text)
-            val currentColor = when (battery.current.tone) {
-                BatteryCurrentTone.CHARGING -> GlassPalette.SuccessGreen.toArgb()
-                BatteryCurrentTone.DISCHARGING -> GlassPalette.SecondaryViolet.toArgb()
-                BatteryCurrentTone.UNKNOWN -> ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
+            val batteryBand = CockpitHudBitmapRenderer.batteryThresholdBand(
+                percent = battery.percent,
+                isCharging = battery.isCharging,
+                currentMilliAmps = battery.current.milliAmps,
+                temperatureTenthsC = battery.temperatureTenthsC,
+            )
+            val currentColor = if (
+                battery.current.tone == BatteryCurrentTone.UNKNOWN &&
+                batteryBand == GaugeThresholdBand.HEALTHY
+            ) {
+                ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
+            } else {
+                CockpitHudBitmapRenderer.batteryArcColor(
+                    percent = battery.percent,
+                    isCharging = battery.isCharging,
+                    currentMilliAmps = battery.current.milliAmps,
+                    temperatureTenthsC = battery.temperatureTenthsC,
+                ).toArgb()
             }
             views.setTextColor(R.id.cockpit_widget_battery_current, currentColor)
             views.setContentDescription(R.id.cockpit_widget_battery_current, "Battery current ${battery.current.text}")
 
-            if (variant.showExtendedTelemetry) {
+            if (variant.showsSecondaryTelemetry(fontScale)) {
+                val secondaryCaption = CockpitWidgetModel.formatBatterySecondaryCaption(
+                    charge = battery.charge,
+                    temperatureTenthsC = battery.temperatureTenthsC,
+                )
+                val isThermalWarn = battery.temperatureTenthsC != null &&
+                    battery.temperatureTenthsC >= CockpitHudBitmapRenderer.THERMAL_WARNING_THRESHOLD_TENTHS_C
+                val secondaryColor = if (isThermalWarn) {
+                    GlassPalette.HudCoral.toArgb()
+                } else {
+                    ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
+                }
                 views.setViewVisibility(R.id.cockpit_widget_battery_charge, View.VISIBLE)
-                views.setTextViewText(R.id.cockpit_widget_battery_charge, battery.charge.text)
-                views.setContentDescription(R.id.cockpit_widget_battery_charge, "Battery charge ${battery.charge.text}")
+                views.setTextViewText(R.id.cockpit_widget_battery_charge, secondaryCaption)
+                views.setTextColor(R.id.cockpit_widget_battery_charge, secondaryColor)
+                views.setContentDescription(
+                    R.id.cockpit_widget_battery_charge,
+                    "Battery details $secondaryCaption",
+                )
             } else {
                 views.setViewVisibility(R.id.cockpit_widget_battery_charge, View.GONE)
             }
@@ -1023,38 +1092,88 @@ class CockpitGlanceWidget {
             variant: WidgetSizeVariant = WidgetSizeVariant.NORMAL,
             includeBatteryGauge: Boolean = true,
             includeRamGauge: Boolean = true,
+            fontScale: Float = context.resources.configuration.fontScale,
         ) {
             val bitmapDensity = density.coerceIn(1.5f, 2f)
-            val gaugePx = (variant.gaugeSizeDp * bitmapDensity).toInt()
+            val useLargeTextTelemetry = fontScale >= WidgetSizeVariant.LARGE_FONT_LAYOUT_THRESHOLD
+            val gaugePx = (variant.resolveGaugeSizeDp(fontScale) * bitmapDensity).toInt()
+            val batteryBand = CockpitHudBitmapRenderer.batteryThresholdBand(
+                percent = battery.percent,
+                isCharging = battery.isCharging,
+                currentMilliAmps = battery.current.milliAmps,
+                temperatureTenthsC = battery.temperatureTenthsC,
+            )
+            val batteryAccent = CockpitHudBitmapRenderer.batteryArcColor(
+                percent = battery.percent,
+                isCharging = battery.isCharging,
+                currentMilliAmps = battery.current.milliAmps,
+                temperatureTenthsC = battery.temperatureTenthsC,
+            )
             if (includeBatteryGauge) {
                 val batteryBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
                     sizePx = gaugePx,
                     fraction = battery.fraction,
                     valueText = battery.valueText,
                     subLabel = battery.label,
-                    accentColor = CockpitHudBitmapRenderer.batteryArcColor(battery.percent, battery.isCharging),
+                    accentColor = batteryAccent,
                     density = bitmapDensity,
                     isCharging = battery.isCharging,
+                    thresholdBand = batteryBand,
+                    showCenterText = !useLargeTextTelemetry,
                 )
                 views.setImageViewBitmap(R.id.cockpit_widget_battery_gauge, batteryBmp)
             }
             views.setContentDescription(R.id.cockpit_widget_battery_gauge, "Battery ${battery.valueText}")
-            applyBatteryCurrentToRemoteViews(views, context, battery, variant)
+            applyBatteryCurrentToRemoteViews(views, context, battery, variant, fontScale)
 
+            val ramUsedPercent = CockpitHudBitmapRenderer.ramUsedPercent(ram)
+            val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ramUsedPercent)
+            val ramAccent = CockpitHudBitmapRenderer.ramArcColor(ramUsedPercent)
             if (includeRamGauge) {
                 val ramBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
                     sizePx = gaugePx,
                     fraction = ram.fraction,
                     valueText = ram.usedPercentText,
                     subLabel = ram.label,
-                    accentColor = GlassPalette.HudElectricCyan,
+                    accentColor = ramAccent,
                     density = bitmapDensity,
+                    thresholdBand = ramBand,
+                    showCenterText = !useLargeTextTelemetry,
                 )
                 views.setImageViewBitmap(R.id.cockpit_widget_ram_gauge, ramBmp)
             }
+            if (useLargeTextTelemetry) {
+                val surfaceColor = ContextCompat.getColor(context, R.color.cockpit_on_surface)
+                val batteryPctLabel = if (variant == WidgetSizeVariant.COMPACT) {
+                    battery.valueText
+                } else {
+                    "${battery.valueText} ${battery.label}"
+                }
+                val batteryPctColor = if (batteryBand == GaugeThresholdBand.CRITICAL_LOW) {
+                    GlassPalette.HudCoral.toArgb()
+                } else {
+                    surfaceColor
+                }
+                views.setTextViewText(R.id.cockpit_widget_battery_percent_text, batteryPctLabel)
+                views.setTextColor(R.id.cockpit_widget_battery_percent_text, batteryPctColor)
+
+                val ramPctLabel = if (variant == WidgetSizeVariant.COMPACT) {
+                    ram.usedPercentText
+                } else {
+                    "${ram.usedPercentText} ${ram.label}"
+                }
+                val ramPctColor = if (ramBand == GaugeThresholdBand.RAM_HIGH) {
+                    GlassPalette.HudCoral.toArgb()
+                } else {
+                    surfaceColor
+                }
+                views.setTextViewText(R.id.cockpit_widget_ram_percent_text, ramPctLabel)
+                views.setTextColor(R.id.cockpit_widget_ram_percent_text, ramPctColor)
+            }
             views.setContentDescription(R.id.cockpit_widget_ram_gauge, "RAM ${ram.valueText}")
             views.setTextViewText(R.id.cockpit_widget_ram_used, ram.valueText)
-            if (variant.showExtendedTelemetry) {
+            views.setTextColor(R.id.cockpit_widget_ram_used, ramAccent.toArgb())
+            if (variant.showsSecondaryTelemetry(fontScale)) {
                 views.setViewVisibility(R.id.cockpit_widget_ram_free, View.VISIBLE)
                 views.setTextViewText(R.id.cockpit_widget_ram_free, ram.freeText)
             } else {
@@ -1068,6 +1187,7 @@ class CockpitGlanceWidget {
             alarm: NextAlarmUiModel,
             dropLive: Boolean,
             dropAvailable: Boolean,
+            dropLiveAddress: String? = null,
             torchOn: Boolean,
             torchAvailable: Boolean,
             islandOn: Boolean,
@@ -1083,7 +1203,7 @@ class CockpitGlanceWidget {
             signal: WidgetSignalState? = null,
             fontScale: Float = context.resources.configuration.fontScale,
         ): RemoteViews {
-            val views = RemoteViews(context.packageName, variant.layoutResId)
+            val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
             applySignalToRemoteViews(views, context, signal, variant, fontScale)
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val iconBitmapDensity = density.coerceIn(1.5f, 2f)
@@ -1091,10 +1211,12 @@ class CockpitGlanceWidget {
             views.setImageViewResource(R.id.cockpit_widget_shell_bg, R.drawable.cockpit_widget_card_bg)
 
             // Alarm pill (Row 2, or compact chip in Row 1 for 4x2)
+            val compactAlarmCopy = variant == WidgetSizeVariant.COMPACT ||
+                (fontScale >= 1.3f && variant != WidgetSizeVariant.EXPANDED)
             val alarmLabel = when {
-                !alarm.hasAlarm && variant == WidgetSizeVariant.COMPACT -> "No alarm"
+                !alarm.hasAlarm && compactAlarmCopy -> "No alarm"
                 !alarm.hasAlarm -> "No alarm set"
-                variant == WidgetSizeVariant.COMPACT -> alarm.formattedTime
+                compactAlarmCopy -> alarm.formattedTime
                 else -> "Alarm ${alarm.formattedTime}"
             }
             views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
@@ -1120,7 +1242,7 @@ class CockpitGlanceWidget {
             views.setTextColor(R.id.cockpit_widget_status_text, statusColor)
 
             // Dual telemetry gauges + readouts (Zone 2)
-            applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
+            applyTelemetryToRemoteViews(views, context, battery, ram, density, variant, fontScale = fontScale)
 
             // Row 2 network chip: Wi-Fi SSID or 5G + live speeds; mobile-data usage label hidden
             if (variant.showTallNetworkRow) {
@@ -1132,7 +1254,13 @@ class CockpitGlanceWidget {
             val primaryColor = ContextCompat.getColor(context, R.color.cockpit_on_surface)
             val disabledColor = ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
 
-            val dropTile = CockpitWidgetModel.dropTile(dropLive = dropLive, available = dropAvailable)
+            val dropTile = CockpitWidgetModel.dropTile(
+                dropLive = dropLive,
+                available = dropAvailable,
+                liveAddress = dropLiveAddress,
+                compact = variant == WidgetSizeVariant.COMPACT ||
+                    (fontScale >= 1.3f && variant != WidgetSizeVariant.EXPANDED),
+            )
             val dropFg = when {
                 !dropTile.enabled -> disabledColor
                 dropTile.active -> GlassPalette.DestructiveRed.toArgb()
@@ -1153,6 +1281,15 @@ class CockpitGlanceWidget {
             views.setInt(R.id.cockpit_widget_drop_icon, "setColorFilter", dropFg)
             views.setTextViewText(R.id.cockpit_widget_drop_label, dropTile.label)
             views.setTextColor(R.id.cockpit_widget_drop_label, dropFg)
+            views.setContentDescription(
+                R.id.cockpit_widget_btn_drop,
+                when {
+                    dropLive && !dropLiveAddress.isNullOrBlank() -> "Stop Desktop Drop on $dropLiveAddress"
+                    dropLive -> "Stop Desktop Drop"
+                    !dropAvailable -> "Desktop Drop offline, tap for status"
+                    else -> "Start Desktop Drop"
+                },
+            )
 
             val torchFg = when {
                 !torchAvailable -> disabledColor
@@ -1402,10 +1539,12 @@ class CockpitGlanceWidget {
                 lastKnownCharging != null -> lastKnownCharging
                 else -> false
             }
-            val isLow = !isCharging && pct in 0..20
+            val isLow = !isCharging && pct in 0..CockpitHudBitmapRenderer.LOW_BATTERY_THRESHOLD
             val rawTempTenths = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                 ?: Int.MIN_VALUE
-            val temperatureTenthsC = rawTempTenths.takeIf { it in -400..1200 }
+            val temperatureTenthsC = rawTempTenths.takeIf {
+                it in CockpitWidgetModel.MIN_VALID_TEMP_TENTHS_C..CockpitWidgetModel.MAX_VALID_TEMP_TENTHS_C
+            }
 
             val currentNowMicroAmps = runCatching {
                 batteryManager?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -1438,7 +1577,7 @@ class CockpitGlanceWidget {
                     percent = pct,
                     fraction = (pct / 100f).coerceIn(0.02f, 1f),
                     valueText = "$pct%",
-                    label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging),
+                    label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging, temperatureTenthsC),
                     isCharging = isCharging,
                     isLow = isLow,
                     current = current,

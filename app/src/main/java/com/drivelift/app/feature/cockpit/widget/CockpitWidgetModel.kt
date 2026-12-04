@@ -38,6 +38,8 @@ object CockpitWidgetModel {
     const val CURRENT_AVERAGE_WINDOW = 3
     const val CURRENT_DELTA_THRESHOLD_MA = 10
     const val CHARGE_DELTA_THRESHOLD_MAH = 1
+    const val MIN_VALID_TEMP_TENTHS_C = 1
+    const val MAX_VALID_TEMP_TENTHS_C = 1000
     private const val UNSUPPORTED_CURRENT = Long.MIN_VALUE
     private const val UNSUPPORTED_CURRENT_INT = Int.MIN_VALUE.toLong()
 
@@ -48,11 +50,79 @@ object CockpitWidgetModel {
         else -> WidgetStatusPill("READY", WidgetStatusTone.READY)
     }
 
-    /** While Drop is live the tile becomes the way to stop it. */
-    fun dropTile(dropLive: Boolean, available: Boolean): WidgetDropTile = when {
-        dropLive -> WidgetDropTile(label = "Stop", active = true, enabled = true)
-        !available -> WidgetDropTile(label = "No Wi-Fi", active = false, enabled = false)
+    /**
+     * Desktop Drop control tile label and state:
+     * - Active: `Stop · .c.d` when a LAN IP is active on non-compact layouts, else `Stop`.
+     * - Offline: `Drop · Offline` (or `Drop · Off` on compact 4x2) without repeating `No Wi-Fi`.
+     * - Ready: `Drop`.
+     */
+    fun dropTile(
+        dropLive: Boolean,
+        available: Boolean,
+        liveAddress: String? = null,
+        compact: Boolean = false,
+    ): WidgetDropTile = when {
+        dropLive -> {
+            val shortAddr = if (compact) null else formatCompactDropAddress(liveAddress)
+            WidgetDropTile(
+                label = if (shortAddr != null) "Stop \u00B7 $shortAddr" else "Stop",
+                active = true,
+                enabled = true,
+            )
+        }
+        !available -> WidgetDropTile(
+            label = if (compact) "Drop \u00B7 Off" else "Drop \u00B7 Offline",
+            active = false,
+            enabled = false,
+        )
         else -> WidgetDropTile(label = "Drop", active = false, enabled = true)
+    }
+
+    internal fun formatCompactDropAddress(rawAddress: String?): String? {
+        val cleaned = rawAddress?.trim()
+            ?.removePrefix("http://")
+            ?.removePrefix("https://")
+            ?.substringBefore('/')
+            ?.substringBefore(':')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val octets = cleaned.split('.')
+        if (octets.size == 4 && octets.all { it.toIntOrNull() in 0..255 }) {
+            return if (cleaned.length <= 10) cleaned else ".${octets[2]}.${octets[3]}"
+        }
+        return cleaned.takeIf { it.length <= 10 }
+    }
+
+    /**
+     * Formats battery temperature in tenths of a degree Celsius when valid (`0.1 C .. 100.0 C`).
+     * Returns `null` when missing or non-positive (`<= 0`, `null`, or `Int.MIN_VALUE`) so
+     * fabricated `0 C` or `null` values are never rendered.
+     */
+    fun formatBatteryTemperature(temperatureTenthsC: Int?): String? {
+        val valid = temperatureTenthsC?.takeIf { it in MIN_VALID_TEMP_TENTHS_C..MAX_VALID_TEMP_TENTHS_C }
+            ?: return null
+        val whole = valid / 10
+        val tenth = valid % 10
+        return if (tenth == 0) {
+            "$whole\u00B0C"
+        } else {
+            String.format(Locale.US, "%d.%d\u00B0C", whole, tenth)
+        }
+    }
+
+    /** Formats secondary battery caption combining charge counter and valid battery temperature. */
+    fun formatBatterySecondaryCaption(
+        charge: BatteryChargeReading,
+        temperatureTenthsC: Int?,
+    ): String {
+        val tempText = formatBatteryTemperature(temperatureTenthsC) ?: return charge.text
+        val mah = charge.milliAmpHours
+        return if (mah != null) {
+            String.format(Locale.US, "%.1fAh \u00B7 %s", mah / 1000.0, tempText)
+        } else {
+            tempText
+        }
     }
 
     /** True when a `BatteryManager` current property value represents a valid hardware reading. */

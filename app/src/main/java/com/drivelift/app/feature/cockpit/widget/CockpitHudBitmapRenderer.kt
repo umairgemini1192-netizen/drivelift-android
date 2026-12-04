@@ -25,6 +25,8 @@ enum class GaugeThresholdBand {
     HEALTHY,
     CHARGING,
     RAM_CYAN,
+    RAM_ELEVATED,
+    RAM_HIGH,
 }
 
 /**
@@ -38,8 +40,12 @@ object CockpitHudBitmapRenderer {
     private const val MAX_SYSTEM_WIDGET_RADIUS_DP = 28f
     private const val ARC_START_DEG = 135f
     private const val ARC_SWEEP_MAX_DEG = 270f
-    private const val LOW_BATTERY_THRESHOLD = 20
-    private const val AMBER_BATTERY_THRESHOLD = 30
+    const val CRITICAL_BATTERY_THRESHOLD = 15
+    const val LOW_BATTERY_THRESHOLD = 25
+    const val HEAVY_DISCHARGE_THRESHOLD_MA = -900
+    const val THERMAL_WARNING_THRESHOLD_TENTHS_C = 420
+    const val RAM_ELEVATED_THRESHOLD_PERCENT = 75
+    const val RAM_HIGH_THRESHOLD_PERCENT = 90
     private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
     private const val MAX_GAUGE_CACHE_ENTRIES = 16
 
@@ -56,6 +62,7 @@ object CockpitHudBitmapRenderer {
         val accentColorArgb: Int,
         val densityTenths: Int,
         val isCharging: Boolean,
+        val showCenterText: Boolean = true,
     )
 
     private val gaugeCacheLock = Any()
@@ -79,25 +86,64 @@ object CockpitHudBitmapRenderer {
         }
     }
 
-    fun batteryThresholdBand(percent: Int, isCharging: Boolean = false): GaugeThresholdBand = when {
+    fun batteryThresholdBand(
+        percent: Int,
+        isCharging: Boolean = false,
+        currentMilliAmps: Int? = null,
+        temperatureTenthsC: Int? = null,
+    ): GaugeThresholdBand = when {
+        temperatureTenthsC != null && temperatureTenthsC >= THERMAL_WARNING_THRESHOLD_TENTHS_C ->
+            GaugeThresholdBand.CRITICAL_LOW
         isCharging -> GaugeThresholdBand.CHARGING
-        percent <= LOW_BATTERY_THRESHOLD -> GaugeThresholdBand.CRITICAL_LOW
-        percent <= AMBER_BATTERY_THRESHOLD -> GaugeThresholdBand.AMBER_WARN
+        percent <= CRITICAL_BATTERY_THRESHOLD -> GaugeThresholdBand.CRITICAL_LOW
+        percent <= LOW_BATTERY_THRESHOLD ||
+            (currentMilliAmps != null && currentMilliAmps <= HEAVY_DISCHARGE_THRESHOLD_MA) ->
+            GaugeThresholdBand.AMBER_WARN
         else -> GaugeThresholdBand.HEALTHY
     }
 
-    fun batteryArcColor(percent: Int, isCharging: Boolean = false): Color = when {
-        isCharging -> GlassPalette.HudEmerald
-        percent <= LOW_BATTERY_THRESHOLD -> GlassPalette.HudRoseLow
-        percent <= AMBER_BATTERY_THRESHOLD -> GlassPalette.HudAmber
-        else -> GlassPalette.HudEmerald
+    fun batteryArcColor(
+        percent: Int,
+        isCharging: Boolean = false,
+        currentMilliAmps: Int? = null,
+        temperatureTenthsC: Int? = null,
+    ): Color = when (batteryThresholdBand(percent, isCharging, currentMilliAmps, temperatureTenthsC)) {
+        GaugeThresholdBand.CHARGING -> GlassPalette.HudEmerald
+        GaugeThresholdBand.HEALTHY -> GlassPalette.HudBatteryNormal
+        GaugeThresholdBand.AMBER_WARN -> GlassPalette.HudAmber
+        GaugeThresholdBand.CRITICAL_LOW -> GlassPalette.HudCoral
+        GaugeThresholdBand.RAM_CYAN,
+        GaugeThresholdBand.RAM_ELEVATED,
+        GaugeThresholdBand.RAM_HIGH,
+        -> GlassPalette.HudBatteryNormal
     }
 
-    fun batterySubLabel(percent: Int, isCharging: Boolean = false): String = when {
+    fun batterySubLabel(
+        percent: Int,
+        isCharging: Boolean = false,
+        temperatureTenthsC: Int? = null,
+    ): String = when {
+        temperatureTenthsC != null && temperatureTenthsC >= THERMAL_WARNING_THRESHOLD_TENTHS_C -> "HOT"
         isCharging -> "CHRG"
-        percent in 0..LOW_BATTERY_THRESHOLD -> "LOW"
+        percent in 0..CRITICAL_BATTERY_THRESHOLD -> "LOW"
         else -> "BATT"
     }
+
+    fun ramThresholdBand(usedPercent: Int): GaugeThresholdBand = when {
+        usedPercent >= RAM_HIGH_THRESHOLD_PERCENT -> GaugeThresholdBand.RAM_HIGH
+        usedPercent >= RAM_ELEVATED_THRESHOLD_PERCENT -> GaugeThresholdBand.RAM_ELEVATED
+        else -> GaugeThresholdBand.RAM_CYAN
+    }
+
+    fun ramArcColor(usedPercent: Int): Color = when (ramThresholdBand(usedPercent)) {
+        GaugeThresholdBand.RAM_HIGH -> GlassPalette.HudCoral
+        GaugeThresholdBand.RAM_ELEVATED -> GlassPalette.HudAmber
+        else -> GlassPalette.HudElectricCyan
+    }
+
+    fun ramUsedPercent(metric: RamHudMetric): Int =
+        metric.usedPercentText.removeSuffix("%").trim().toIntOrNull()
+            ?: (metric.fraction * 100f).roundToInt().coerceIn(0, 100)
 
     fun formatRamHudMetric(availBytes: Long, totalBytes: Long): RamHudMetric {
         if (totalBytes <= 0L) {
@@ -156,24 +202,27 @@ object CockpitHudBitmapRenderer {
         accentColor: Color,
         density: Float = 2.5f,
         isCharging: Boolean = false,
+        thresholdBand: GaugeThresholdBand? = null,
+        showCenterText: Boolean = true,
     ): Bitmap {
         val size = sizePx.coerceIn(48, MAX_GAUGE_SIZE_PX)
         val clampedFraction = fraction.coerceIn(0f, 1f)
         val percent = (clampedFraction * 100f).roundToInt().coerceIn(0, 100)
-        val thresholdBand = if (subLabel == "RAM") {
-            GaugeThresholdBand.RAM_CYAN
+        val resolvedBand = thresholdBand ?: if (subLabel == "RAM") {
+            ramThresholdBand(percent)
         } else {
             batteryThresholdBand(percent, isCharging)
         }
         val cacheKey = ArcGaugeCacheKey(
             sizePx = size,
             percent = percent,
-            thresholdBand = thresholdBand,
+            thresholdBand = resolvedBand,
             valueText = valueText,
             subLabel = subLabel,
             accentColorArgb = accentColor.toArgb(),
             densityTenths = (density * 10f).roundToInt(),
             isCharging = isCharging,
+            showCenterText = showCenterText,
         )
         synchronized(gaugeCacheLock) {
             val cached = gaugeCache[cacheKey]
@@ -273,52 +322,57 @@ object CockpitHudBitmapRenderer {
             canvas.drawCircle(tipX, tipY, strokePx * 0.34f, tipGlow)
         }
 
-        // Crisp lightning bolt icon inside the upper-center when charging.
-        if (isCharging) {
-            drawChargingBolt(canvas = canvas, cx = cx, cy = cy - size * 0.20f, boltHeight = size * 0.15f)
-        }
+        if (showCenterText) {
+            // Crisp lightning bolt icon inside the upper-center when charging.
+            if (isCharging) {
+                drawChargingBolt(canvas = canvas, cx = cx, cy = cy - size * 0.20f, boltHeight = size * 0.15f)
+            }
 
-        // Centered metric value (tabular figures) strictly bounded inside the inner diameter of
-        // the arc stroke so text never touches or clips against the ring.
-        val innerDiameter = (oval.width() - strokePx).coerceAtLeast(size * 0.45f)
-        val maxTextWidth = innerDiameter * 0.72f
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = GlassPalette.HudGaugeTextPrimary.toArgb()
-            textAlign = Paint.Align.CENTER
-            textSize = if (isCharging) size * 0.195f else size * 0.22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-        }
-        val measuredVal = valuePaint.measureText(valueText)
-        if (measuredVal > maxTextWidth && measuredVal > 0f) {
-            valuePaint.textSize = (valuePaint.textSize * (maxTextWidth / measuredVal))
-                .coerceAtLeast(size * 0.12f)
-        }
-        val valueFm = valuePaint.fontMetrics
-        val valueBaseline = if (isCharging) {
-            cy - (valueFm.ascent + valueFm.descent) * 0.45f + size * 0.03f
-        } else {
-            cy - (valueFm.ascent + valueFm.descent) * 0.45f - size * 0.03f
-        }
-        canvas.drawText(valueText, cx, valueBaseline, valuePaint)
+            // Centered metric value (tabular figures) strictly bounded inside the inner diameter of
+            // the arc stroke so text never touches or clips against the ring.
+            val innerDiameter = (oval.width() - strokePx).coerceAtLeast(size * 0.45f)
+            val maxTextWidth = innerDiameter * 0.72f
+            val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = GlassPalette.HudGaugeTextPrimary.toArgb()
+                textAlign = Paint.Align.CENTER
+                textSize = if (isCharging) size * 0.195f else size * 0.22f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+            }
+            val measuredVal = valuePaint.measureText(valueText)
+            if (measuredVal > maxTextWidth && measuredVal > 0f) {
+                valuePaint.textSize = (valuePaint.textSize * (maxTextWidth / measuredVal))
+                    .coerceAtLeast(size * 0.12f)
+            }
+            val valueFm = valuePaint.fontMetrics
+            val valueBaseline = if (isCharging) {
+                cy - (valueFm.ascent + valueFm.descent) * 0.45f + size * 0.03f
+            } else {
+                cy - (valueFm.ascent + valueFm.descent) * 0.45f - size * 0.03f
+            }
+            canvas.drawText(valueText, cx, valueBaseline, valuePaint)
 
-        // Compact sub-label ("CHRG", "LOW", "BATT", or "RAM") centred inside the 90-degree bottom
-        // opening of the 270-degree arc so it never touches the arc caps or clips at the bottom.
-        val labelMaxWidth = innerDiameter * 0.56f
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor.toArgb()
-            textAlign = Paint.Align.CENTER
-            textSize = size * 0.125f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-            letterSpacing = 0.03f
+            // Compact sub-label ("CHRG", "LOW", "BATT", or "RAM") centred inside the 90-degree bottom
+            // opening of the 270-degree arc so it never touches the arc caps or clips at the bottom.
+            val labelMaxWidth = innerDiameter * 0.56f
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor.toArgb()
+                textAlign = Paint.Align.CENTER
+                textSize = size * 0.125f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.03f
+            }
+            val measuredLabel = labelPaint.measureText(subLabel)
+            if (measuredLabel > labelMaxWidth && measuredLabel > 0f) {
+                labelPaint.textSize = (labelPaint.textSize * (labelMaxWidth / measuredLabel))
+                    .coerceAtLeast(size * 0.085f)
+            }
+            canvas.drawText(subLabel, cx, cy + oval.height() * 0.36f, labelPaint)
+        } else if (isCharging) {
+            // Arc-only accessible ring mode: show centered bolt while percentages render as native sp TextViews.
+            drawChargingBolt(canvas = canvas, cx = cx, cy = cy, boltHeight = size * 0.34f)
         }
-        val measuredLabel = labelPaint.measureText(subLabel)
-        if (measuredLabel > labelMaxWidth && measuredLabel > 0f) {
-            labelPaint.textSize = (labelPaint.textSize * (labelMaxWidth / measuredLabel))
-                .coerceAtLeast(size * 0.085f)
-        }
-        canvas.drawText(subLabel, cx, cy + oval.height() * 0.36f, labelPaint)
         synchronized(gaugeCacheLock) {
             gaugeCache[cacheKey] = bitmap
             arcGaugeRedrawCountForTest++

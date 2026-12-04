@@ -1031,25 +1031,40 @@ fun CockpitMasterWidgetCard(
     val pinnedPageCount = CockpitWidgetModel.pageCount(pinnedApps.size)
     val currentPinnedPage = CockpitWidgetModel.wrapPage(pinnedPage, pinnedPageCount)
     val pagedApps = CockpitWidgetModel.pageSlice(pinnedApps, currentPinnedPage)
-    val batteryGaugeBitmap = remember(batteryMetric, density) {
+    val batteryBand = CockpitHudBitmapRenderer.batteryThresholdBand(
+        percent = batteryMetric.percent,
+        isCharging = batteryMetric.isCharging,
+        currentMilliAmps = batteryMetric.current.milliAmps,
+        temperatureTenthsC = batteryMetric.temperatureTenthsC,
+    )
+    val batteryGaugeBitmap = remember(batteryMetric, batteryBand, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
             sizePx = (Tokens.Cockpit.HudGaugeSize.value * density).toInt(),
             fraction = batteryMetric.fraction,
             valueText = batteryMetric.valueText,
             subLabel = batteryMetric.label,
-            accentColor = CockpitHudBitmapRenderer.batteryArcColor(batteryMetric.percent, batteryMetric.isCharging),
+            accentColor = CockpitHudBitmapRenderer.batteryArcColor(
+                percent = batteryMetric.percent,
+                isCharging = batteryMetric.isCharging,
+                currentMilliAmps = batteryMetric.current.milliAmps,
+                temperatureTenthsC = batteryMetric.temperatureTenthsC,
+            ),
             density = density,
             isCharging = batteryMetric.isCharging,
+            thresholdBand = batteryBand,
         ).asImageBitmap()
     }
-    val ramGaugeBitmap = remember(ramMetric, density) {
+    val ramUsedPct = CockpitHudBitmapRenderer.ramUsedPercent(ramMetric)
+    val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ramUsedPct)
+    val ramGaugeBitmap = remember(ramMetric, ramBand, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
             sizePx = (Tokens.Cockpit.HudGaugeSize.value * density).toInt(),
             fraction = ramMetric.fraction,
             valueText = ramMetric.usedPercentText,
             subLabel = ramMetric.label,
-            accentColor = GlassPalette.HudElectricCyan,
+            accentColor = CockpitHudBitmapRenderer.ramArcColor(ramUsedPct),
             density = density,
+            thresholdBand = ramBand,
         ).asImageBitmap()
     }
     val dropTileBitmap = remember(telemetry.isDesktopDropRunning, dropAvailable, density) {
