@@ -313,8 +313,9 @@
 
             <LinearLayout
                 android:id="@+id/cockpit_widget_alarm_container"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1.22"
                 android:background="@drawable/cockpit_widget_well_bg"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
@@ -366,7 +367,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
-                    android:ellipsize="none"
+                    android:ellipsize="end"
                     android:fontFeatureSettings="tnum"
                     android:includeFontPadding="false"
                     android:maxLines="1"
@@ -379,11 +380,12 @@
 
             <LinearLayout
                 android:id="@+id/cockpit_widget_net_row"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
+                android:layout_weight="1"
                 android:background="@drawable/cockpit_widget_well_bg"
-                android:gravity="center_vertical"
+                android:gravity="center"
                 android:orientation="horizontal"
                 android:paddingHorizontal="7dp"
                 android:paddingVertical="4dp">
@@ -603,7 +605,7 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="52dp"
                     android:baselineAligned="false"
                     android:gravity="top"
                     android:orientation="horizontal">
@@ -618,7 +620,7 @@
                         android:paddingStart="8dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="22dp"
-                        android:paddingBottom="16dp"
+                        android:paddingBottom="22dp"
                         android:text="&#8249;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"
@@ -750,7 +752,7 @@
                         android:paddingStart="22dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="8dp"
-                        android:paddingBottom="16dp"
+                        android:paddingBottom="22dp"
                         android:text="&#8250;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"

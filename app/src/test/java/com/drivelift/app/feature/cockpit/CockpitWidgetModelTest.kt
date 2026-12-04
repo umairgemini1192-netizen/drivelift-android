@@ -35,8 +35,38 @@ class CockpitWidgetModelTest {
         assertEquals("Stop", tile.label)
         assertTrue(tile.enabled)
         val offline = CockpitWidgetModel.dropTile(dropLive = false, available = false)
-        assertEquals("No Wi-Fi", offline.label)
+        assertEquals("Drop \u00B7 Offline", offline.label)
         assertFalse(offline.enabled)
+        val offlineCompact = CockpitWidgetModel.dropTile(dropLive = false, available = false, compact = true)
+        assertEquals("Drop \u00B7 Off", offlineCompact.label)
+        assertFalse(offlineCompact.enabled)
+        val liveWithIp = CockpitWidgetModel.dropTile(
+            dropLive = true,
+            available = true,
+            liveAddress = "192.168.1.42",
+        )
+        assertEquals("Stop \u00B7 .1.42", liveWithIp.label)
+        assertTrue(liveWithIp.enabled)
+    }
+
+    @Test
+    fun batteryTemperatureFormatsValidReadingsAndOmitsInvalidOrZeroReadings() {
+        assertEquals("34\u00B0C", CockpitWidgetModel.formatBatteryTemperature(340))
+        assertEquals("34.5\u00B0C", CockpitWidgetModel.formatBatteryTemperature(345))
+        assertNull(CockpitWidgetModel.formatBatteryTemperature(null))
+        assertNull(CockpitWidgetModel.formatBatteryTemperature(0))
+        assertNull(CockpitWidgetModel.formatBatteryTemperature(-50))
+        assertNull(CockpitWidgetModel.formatBatteryTemperature(Int.MIN_VALUE))
+        assertNull(CockpitWidgetModel.formatBatteryTemperature(1500))
+
+        val charge = CockpitWidgetModel.formatBatteryCharge(4_210_000L)
+        assertEquals("4,210 mAh", CockpitWidgetModel.formatBatterySecondaryCaption(charge, null))
+        assertEquals("4,210 mAh", CockpitWidgetModel.formatBatterySecondaryCaption(charge, 0))
+        assertEquals("4.2Ah \u00B7 34\u00B0C", CockpitWidgetModel.formatBatterySecondaryCaption(charge, 340))
+        assertEquals(
+            "34.5\u00B0C",
+            CockpitWidgetModel.formatBatterySecondaryCaption(CockpitWidgetModel.unknownCharge(), 345),
+        )
     }
 
     @Test

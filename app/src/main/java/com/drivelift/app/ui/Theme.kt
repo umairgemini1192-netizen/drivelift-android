@@ -156,11 +156,15 @@ object GlassPalette {
     val HudTileRecessed = Color(0xA6101628)
     val HudDockFill = Color(0xBF070B14)
     val HudEmerald = SuccessGreen
+    val HudBatteryNormal = Color(0xFF2DD4BF)
     val HudAmber = Color(0xFFFBBF24)
     val HudCoral = DestructiveRed
     val HudRoseLow = DestructiveRed
     val HudElectricCyan = PrimaryCyan
     val HudVioletBlue = SecondaryViolet
+    val WidgetShellFillTop = Color(0xD40B1022)
+    val WidgetShellFillBottom = Color(0xEB050811)
+    val WidgetVignetteCenter = Color(0x2E040712)
     val HudTileDisabled = Color(0x590B101C)
     val HudTileDisabledBorder = Color(0x22FFFFFF)
     val HudStatusPillBg = Color(0xEB070A14)

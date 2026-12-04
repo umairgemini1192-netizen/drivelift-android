@@ -15,12 +15,13 @@
     <color name="cockpit_outline_variant">#FF373A72</color>
     <color name="cockpit_scrim">#FF000000</color>
 
-    <!-- Translucent navy/charcoal glass fills, top-left highlights, and hairline borders matching GlassWidgetStyle. -->
-    <color name="cockpit_glass_fill_top">#B80E1428</color>
-    <color name="cockpit_glass_fill_bottom">#D9050811</color>
+    <!-- Translucent navy/charcoal glass fills, center vignette, top-left highlights, and hairline borders matching GlassWidgetStyle. -->
+    <color name="cockpit_glass_fill_top">#D40B1022</color>
+    <color name="cockpit_glass_fill_bottom">#EB050811</color>
+    <color name="cockpit_glass_vignette_center">#2E040712</color>
     <color name="cockpit_glass_highlight_top_left">#28FFFFFF</color>
     <color name="cockpit_glass_card_stroke">#5CFFFFFF</color>
-    <color name="cockpit_glass_well_fill">#A6101628</color>
+    <color name="cockpit_glass_well_fill">#C20D1326</color>
     <color name="cockpit_glass_well_stroke">#33FFFFFF</color>
     <color name="cockpit_pill_cyan_fill">#FF003B4D</color>
     <color name="cockpit_pill_coral_fill">#FF5E1429</color>

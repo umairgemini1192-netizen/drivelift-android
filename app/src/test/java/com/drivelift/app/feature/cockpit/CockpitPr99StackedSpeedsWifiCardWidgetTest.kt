@@ -814,49 +814,54 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             elapsedClock = { nowMs },
         )
 
-        // Binding a widget alone (with NO Dynamic Island consumer) must start live network tracking.
-        monitor.setWidgetBound(true)
-        scope.runCurrent()
-        assertTrue("Widget bind must start telemetry ticker", monitor.isTelemetryTickerActive)
-        assertTrue("Widget bind must start speed ticker for Tall widget", monitor.isSpeedTickerActive)
-        assertEquals(IdleNetworkKind.WIFI, monitor.network.value.kind)
-        assertEquals(1, pushCount)
+        try {
+            // Binding a widget alone (with NO Dynamic Island consumer) must start live network tracking.
+            monitor.setWidgetBound(true)
+            scope.runCurrent()
+            assertTrue("Widget bind must start telemetry ticker", monitor.isTelemetryTickerActive)
+            assertTrue("Widget bind must start speed ticker for Tall widget", monitor.isSpeedTickerActive)
+            assertEquals(IdleNetworkKind.WIFI, monitor.network.value.kind)
+            assertEquals(1, pushCount)
 
-        // First speed tick establishes baseline; sustained traffic ramps up across ticks so the
-        // 2s telemetry tick observes active throughput regardless of equal-timestamp scheduling.
-        nowMs += 1_000L
-        scope.advanceTimeBy(1_000L)
-        scope.runCurrent()
-        repeat(3) {
+            // First speed tick establishes baseline; sustained traffic ramps up across ticks so the
+            // 2s telemetry tick observes active throughput regardless of equal-timestamp scheduling.
             nowMs += 1_000L
-            txBytes += 32L * 1024L
-            rxBytes += (2.4 * 1024 * 1024).toLong()
             scope.advanceTimeBy(1_000L)
             scope.runCurrent()
+            repeat(3) {
+                nowMs += 1_000L
+                txBytes += 32L * 1024L
+                rxBytes += (2.4 * 1024 * 1024).toLong()
+                scope.advanceTimeBy(1_000L)
+                scope.runCurrent()
+            }
+            assertTrue("Network snapshot must reflect live throughput", monitor.network.value.hasActiveTraffic)
+            assertTrue("Network rate change alone must push Tall widget update (pushCount=$pushCount)", pushCount >= 2)
+
+            // Verify the lightweight Tall partial RemoteViews patches network speed & today's data.
+            val container = FrameLayout(app)
+            val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, WidgetSizeVariant.TALL, nowMs = widgetPreviewNowMs())
+                .apply(app, container)
+            val partial = CockpitGlanceWidget.buildTallNetworkPartialRemoteViewsForTest(
+                context = app,
+                network = monitor.network.value,
+                todayDataLabel = "Today 512 MB",
+            )
+            partial.reapply(app, inflated)
+            val netText = inflated.findViewById<TextView>(R.id.cockpit_widget_net_speed).text.toString()
+            val dataView = inflated.findViewById<View>(R.id.cockpit_widget_today_data)
+            assertTrue("Expected live download speed in patched Tall row, got '$netText'", netText.contains("2.4M"))
+            assertEquals(View.GONE, dataView.visibility)
+
+            // Unbinding cleanly stops both telemetry and speed tickers.
+            monitor.setWidgetBound(false)
+            scope.runCurrent()
+            assertFalse(monitor.isTelemetryTickerActive)
+            assertFalse(monitor.isSpeedTickerActive)
+        } finally {
+            monitor.setWidgetBound(false)
+            scope.cancel()
         }
-        assertTrue("Network snapshot must reflect live throughput", monitor.network.value.hasActiveTraffic)
-        assertTrue("Network rate change alone must push Tall widget update (pushCount=$pushCount)", pushCount >= 2)
-
-        // Verify the lightweight Tall partial RemoteViews patches network speed & today's data.
-        val container = FrameLayout(app)
-        val inflated = CockpitGlanceWidget.buildPreviewRemoteViewsForVariant(app, WidgetSizeVariant.TALL, nowMs = widgetPreviewNowMs())
-            .apply(app, container)
-        val partial = CockpitGlanceWidget.buildTallNetworkPartialRemoteViewsForTest(
-            context = app,
-            network = monitor.network.value,
-            todayDataLabel = "Today 512 MB",
-        )
-        partial.reapply(app, inflated)
-        val netText = inflated.findViewById<TextView>(R.id.cockpit_widget_net_speed).text.toString()
-        val dataView = inflated.findViewById<View>(R.id.cockpit_widget_today_data)
-        assertTrue("Expected live download speed in patched Tall row, got '$netText'", netText.contains("2.4M"))
-        assertEquals(View.GONE, dataView.visibility)
-
-        // Unbinding cleanly stops both telemetry and speed tickers.
-        monitor.setWidgetBound(false)
-        scope.runCurrent()
-        assertFalse(monitor.isTelemetryTickerActive)
-        assertFalse(monitor.isSpeedTickerActive)
     }
 
     // ------------------------------------------------------------------ 7. PR #99 carry-over fixes

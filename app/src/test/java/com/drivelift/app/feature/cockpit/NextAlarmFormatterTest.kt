@@ -51,7 +51,7 @@ class NextAlarmFormatterTest {
         assertEquals("06:30 AM", model.formattedTime)
         assertEquals(AlarmCountdownMode.CHRONOMETER_UNDER_24H, model.countdownMode)
         assertEquals(elapsedMs + remainingMs, model.chronometerBaseElapsedMs)
-        assertEquals("Rings in 01:15:00", model.countdownText)
+        assertEquals("in 1h 15m", model.countdownText)
     }
 
     @Test
@@ -70,21 +70,25 @@ class NextAlarmFormatterTest {
         assertEquals("Sun 06:30 AM", model.formattedTime)
         assertEquals(AlarmCountdownMode.TEXT_OVER_24H, model.countdownMode)
         assertNull(model.chronometerBaseElapsedMs)
-        assertEquals("Rings in 1d 6h", model.countdownText)
+        assertEquals("in 1d 6h", model.countdownText)
     }
 
     @Test
-    fun advancingClockByOneSecondDecrementsCountdownText() {
+    fun alarmCountdownOmitsSecondsAndUpdatesOnlyAcrossMinuteBoundaries() {
         val nowZdt = ZonedDateTime.of(2026, 11, 21, 0, 0, 0, 0, zone)
         val nowMs = nowZdt.toInstant().toEpochMilli()
         val remainingMs = (6L * 3600L + 40L * 60L + 45L) * 1000L
         val triggerMs = nowMs + remainingMs
 
         val t0 = NextAlarmFormatter.formatNextAlarm(triggerMs, nowMs, 10_000L, zoneId = zone, locale = Locale.US)
-        val t1 = NextAlarmFormatter.formatNextAlarm(triggerMs, nowMs + 1_000L, 11_000L, zoneId = zone, locale = Locale.US)
+        val t1s = NextAlarmFormatter.formatNextAlarm(triggerMs, nowMs + 1_000L, 11_000L, zoneId = zone, locale = Locale.US)
+        val t1m = NextAlarmFormatter.formatNextAlarm(triggerMs, nowMs + 60_000L, 70_000L, zoneId = zone, locale = Locale.US)
+        val underOneHour = NextAlarmFormatter.formatNextAlarm(nowMs + 45L * 60_000L, nowMs, 10_000L, zoneId = zone, locale = Locale.US)
 
-        assertEquals("Rings in 06:40:45", t0.countdownText)
-        assertEquals("Rings in 06:40:44", t1.countdownText)
+        assertEquals("in 6h 40m", t0.countdownText)
+        assertEquals("in 6h 40m", t1s.countdownText)
+        assertEquals("in 6h 39m", t1m.countdownText)
+        assertEquals("in 45m", underOneHour.countdownText)
     }
 
     @Test
