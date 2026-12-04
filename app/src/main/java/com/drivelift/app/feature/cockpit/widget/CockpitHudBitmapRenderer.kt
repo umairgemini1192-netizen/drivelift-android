@@ -62,6 +62,7 @@ object CockpitHudBitmapRenderer {
         val accentColorArgb: Int,
         val densityTenths: Int,
         val isCharging: Boolean,
+        val showCenterText: Boolean = true,
     )
 
     private val gaugeCacheLock = Any()
@@ -202,6 +203,7 @@ object CockpitHudBitmapRenderer {
         density: Float = 2.5f,
         isCharging: Boolean = false,
         thresholdBand: GaugeThresholdBand? = null,
+        showCenterText: Boolean = true,
     ): Bitmap {
         val size = sizePx.coerceIn(48, MAX_GAUGE_SIZE_PX)
         val clampedFraction = fraction.coerceIn(0f, 1f)
@@ -220,6 +222,7 @@ object CockpitHudBitmapRenderer {
             accentColorArgb = accentColor.toArgb(),
             densityTenths = (density * 10f).roundToInt(),
             isCharging = isCharging,
+            showCenterText = showCenterText,
         )
         synchronized(gaugeCacheLock) {
             val cached = gaugeCache[cacheKey]
@@ -319,52 +322,57 @@ object CockpitHudBitmapRenderer {
             canvas.drawCircle(tipX, tipY, strokePx * 0.34f, tipGlow)
         }
 
-        // Crisp lightning bolt icon inside the upper-center when charging.
-        if (isCharging) {
-            drawChargingBolt(canvas = canvas, cx = cx, cy = cy - size * 0.20f, boltHeight = size * 0.15f)
-        }
+        if (showCenterText) {
+            // Crisp lightning bolt icon inside the upper-center when charging.
+            if (isCharging) {
+                drawChargingBolt(canvas = canvas, cx = cx, cy = cy - size * 0.20f, boltHeight = size * 0.15f)
+            }
 
-        // Centered metric value (tabular figures) strictly bounded inside the inner diameter of
-        // the arc stroke so text never touches or clips against the ring.
-        val innerDiameter = (oval.width() - strokePx).coerceAtLeast(size * 0.45f)
-        val maxTextWidth = innerDiameter * 0.72f
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = GlassPalette.HudGaugeTextPrimary.toArgb()
-            textAlign = Paint.Align.CENTER
-            textSize = if (isCharging) size * 0.195f else size * 0.22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-        }
-        val measuredVal = valuePaint.measureText(valueText)
-        if (measuredVal > maxTextWidth && measuredVal > 0f) {
-            valuePaint.textSize = (valuePaint.textSize * (maxTextWidth / measuredVal))
-                .coerceAtLeast(size * 0.12f)
-        }
-        val valueFm = valuePaint.fontMetrics
-        val valueBaseline = if (isCharging) {
-            cy - (valueFm.ascent + valueFm.descent) * 0.45f + size * 0.03f
-        } else {
-            cy - (valueFm.ascent + valueFm.descent) * 0.45f - size * 0.03f
-        }
-        canvas.drawText(valueText, cx, valueBaseline, valuePaint)
+            // Centered metric value (tabular figures) strictly bounded inside the inner diameter of
+            // the arc stroke so text never touches or clips against the ring.
+            val innerDiameter = (oval.width() - strokePx).coerceAtLeast(size * 0.45f)
+            val maxTextWidth = innerDiameter * 0.72f
+            val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = GlassPalette.HudGaugeTextPrimary.toArgb()
+                textAlign = Paint.Align.CENTER
+                textSize = if (isCharging) size * 0.195f else size * 0.22f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+            }
+            val measuredVal = valuePaint.measureText(valueText)
+            if (measuredVal > maxTextWidth && measuredVal > 0f) {
+                valuePaint.textSize = (valuePaint.textSize * (maxTextWidth / measuredVal))
+                    .coerceAtLeast(size * 0.12f)
+            }
+            val valueFm = valuePaint.fontMetrics
+            val valueBaseline = if (isCharging) {
+                cy - (valueFm.ascent + valueFm.descent) * 0.45f + size * 0.03f
+            } else {
+                cy - (valueFm.ascent + valueFm.descent) * 0.45f - size * 0.03f
+            }
+            canvas.drawText(valueText, cx, valueBaseline, valuePaint)
 
-        // Compact sub-label ("CHRG", "LOW", "BATT", or "RAM") centred inside the 90-degree bottom
-        // opening of the 270-degree arc so it never touches the arc caps or clips at the bottom.
-        val labelMaxWidth = innerDiameter * 0.56f
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor.toArgb()
-            textAlign = Paint.Align.CENTER
-            textSize = size * 0.125f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-            letterSpacing = 0.03f
+            // Compact sub-label ("CHRG", "LOW", "BATT", or "RAM") centred inside the 90-degree bottom
+            // opening of the 270-degree arc so it never touches the arc caps or clips at the bottom.
+            val labelMaxWidth = innerDiameter * 0.56f
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accentColor.toArgb()
+                textAlign = Paint.Align.CENTER
+                textSize = size * 0.125f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.03f
+            }
+            val measuredLabel = labelPaint.measureText(subLabel)
+            if (measuredLabel > labelMaxWidth && measuredLabel > 0f) {
+                labelPaint.textSize = (labelPaint.textSize * (labelMaxWidth / measuredLabel))
+                    .coerceAtLeast(size * 0.085f)
+            }
+            canvas.drawText(subLabel, cx, cy + oval.height() * 0.36f, labelPaint)
+        } else if (isCharging) {
+            // Arc-only accessible ring mode: show centered bolt while percentages render as native sp TextViews.
+            drawChargingBolt(canvas = canvas, cx = cx, cy = cy, boltHeight = size * 0.34f)
         }
-        val measuredLabel = labelPaint.measureText(subLabel)
-        if (measuredLabel > labelMaxWidth && measuredLabel > 0f) {
-            labelPaint.textSize = (labelPaint.textSize * (labelMaxWidth / measuredLabel))
-                .coerceAtLeast(size * 0.085f)
-        }
-        canvas.drawText(subLabel, cx, cy + oval.height() * 0.36f, labelPaint)
         synchronized(gaugeCacheLock) {
             gaugeCache[cacheKey] = bitmap
             arcGaugeRedrawCountForTest++

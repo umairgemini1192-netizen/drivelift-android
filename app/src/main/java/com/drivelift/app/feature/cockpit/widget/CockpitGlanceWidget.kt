@@ -83,7 +83,7 @@ enum class WidgetSizeVariant(
         layoutResId = R.layout.cockpit_widget_tall,
         largeFontLayoutResId = R.layout.cockpit_widget_tall_large,
         gaugeSizeDp = 60f,
-        largeFontGaugeSizeDp = 26f,
+        largeFontGaugeSizeDp = 22f,
         tileHeightDp = 44f,
         showAppLabels = true,
         showExtendedTelemetry = true,
@@ -1095,6 +1095,7 @@ class CockpitGlanceWidget {
             fontScale: Float = context.resources.configuration.fontScale,
         ) {
             val bitmapDensity = density.coerceIn(1.5f, 2f)
+            val useLargeTextTelemetry = fontScale >= WidgetSizeVariant.LARGE_FONT_LAYOUT_THRESHOLD
             val gaugePx = (variant.resolveGaugeSizeDp(fontScale) * bitmapDensity).toInt()
             val batteryBand = CockpitHudBitmapRenderer.batteryThresholdBand(
                 percent = battery.percent,
@@ -1118,6 +1119,7 @@ class CockpitGlanceWidget {
                     density = bitmapDensity,
                     isCharging = battery.isCharging,
                     thresholdBand = batteryBand,
+                    showCenterText = !useLargeTextTelemetry,
                 )
                 views.setImageViewBitmap(R.id.cockpit_widget_battery_gauge, batteryBmp)
             }
@@ -1136,8 +1138,37 @@ class CockpitGlanceWidget {
                     accentColor = ramAccent,
                     density = bitmapDensity,
                     thresholdBand = ramBand,
+                    showCenterText = !useLargeTextTelemetry,
                 )
                 views.setImageViewBitmap(R.id.cockpit_widget_ram_gauge, ramBmp)
+            }
+            if (useLargeTextTelemetry) {
+                val surfaceColor = ContextCompat.getColor(context, R.color.cockpit_on_surface)
+                val batteryPctLabel = if (variant == WidgetSizeVariant.COMPACT) {
+                    battery.valueText
+                } else {
+                    "${battery.valueText} ${battery.label}"
+                }
+                val batteryPctColor = if (batteryBand == GaugeThresholdBand.CRITICAL_LOW) {
+                    GlassPalette.HudCoral.toArgb()
+                } else {
+                    surfaceColor
+                }
+                views.setTextViewText(R.id.cockpit_widget_battery_percent_text, batteryPctLabel)
+                views.setTextColor(R.id.cockpit_widget_battery_percent_text, batteryPctColor)
+
+                val ramPctLabel = if (variant == WidgetSizeVariant.COMPACT) {
+                    ram.usedPercentText
+                } else {
+                    "${ram.usedPercentText} ${ram.label}"
+                }
+                val ramPctColor = if (ramBand == GaugeThresholdBand.RAM_HIGH) {
+                    GlassPalette.HudCoral.toArgb()
+                } else {
+                    surfaceColor
+                }
+                views.setTextViewText(R.id.cockpit_widget_ram_percent_text, ramPctLabel)
+                views.setTextColor(R.id.cockpit_widget_ram_percent_text, ramPctColor)
             }
             views.setContentDescription(R.id.cockpit_widget_ram_gauge, "RAM ${ram.valueText}")
             views.setTextViewText(R.id.cockpit_widget_ram_used, ram.valueText)

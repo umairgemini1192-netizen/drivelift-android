@@ -174,6 +174,30 @@ class CockpitPhase2WidgetPolishTest {
                         assertEquals("$label telemetry '${tv.text}' ellipsized", 0, layout.getEllipsisCount(0))
                     }
                 }
+                if (scale >= WidgetSizeVariant.LARGE_FONT_LAYOUT_THRESHOLD) {
+                    for ((id, expectedPct) in listOf(
+                        R.id.cockpit_widget_battery_percent_text to "84%",
+                        R.id.cockpit_widget_ram_percent_text to "85%",
+                    )) {
+                        val tv = root.findViewById<TextView>(id)
+                        assertNotNull("$label missing percentage view $id", tv)
+                        assertEquals("$label percentage $id must be visible at ${scale}x", View.VISIBLE, tv.visibility)
+                        assertTrue("$label expected '$expectedPct' in '${tv.text}'", tv.text.toString().contains(expectedPct))
+                        assertTrue("$label percentage '${tv.text}' clipped right", leftInRoot(tv, root) + tv.width <= root.width)
+                        assertTrue("$label percentage '${tv.text}' clipped bottom", topInRoot(tv, root) + tv.height <= root.height)
+                        val pw = tv.paint.measureText(tv.text.toString())
+                        assertTrue("$label percentage '${tv.text}' clipped width: $pw", tv.width - tv.paddingLeft - tv.paddingRight + 1 >= pw)
+                        val pfm = tv.paint.fontMetrics
+                        assertTrue(
+                            "$label percentage '${tv.text}' clipped height",
+                            tv.height - tv.paddingTop - tv.paddingBottom + 1 >= (pfm.descent - pfm.ascent),
+                        )
+                        val pLayout = tv.layout
+                        if (pLayout != null && pLayout.lineCount > 0) {
+                            assertEquals("$label percentage '${tv.text}' ellipsized", 0, pLayout.getEllipsisCount(0))
+                        }
+                    }
+                }
 
                 // Balanced Row 2 across all non-compact widget sizes.
                 if (spec.variant != WidgetSizeVariant.COMPACT) {
@@ -282,6 +306,29 @@ class CockpitPhase2WidgetPolishTest {
             assertScales(R.id.cockpit_widget_drop_label, 1.45f, "dropLabel")
             assertScales(R.id.cockpit_widget_torch_label, 1.45f, "torchLabel")
             assertScales(R.id.cockpit_widget_island_label, 1.45f, "islandLabel")
+
+            // Battery & RAM percentage labels render as readable native-sp TextViews at >= 14.0dp at 1.5x.
+            val expectedPctBaseSp = when (spec.variant) {
+                WidgetSizeVariant.COMPACT -> 9.5f
+                WidgetSizeVariant.NORMAL -> 11f
+                WidgetSizeVariant.TALL -> 11.5f
+                WidgetSizeVariant.EXPANDED -> 12f
+            }
+            val expectedPctOsPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                expectedPctBaseSp,
+                app.resources.displayMetrics,
+            )
+            for (pctId in intArrayOf(R.id.cockpit_widget_battery_percent_text, R.id.cockpit_widget_ram_percent_text)) {
+                val pctTv = root15.findViewById<TextView>(pctId)
+                assertEquals("$label $pctId must be visible at 1.5x", View.VISIBLE, pctTv.visibility)
+                val renderedDp = pctTv.textSize / density10
+                assertTrue("$label $pctId rendered ${renderedDp}dp < 14.0dp at 1.5x", renderedDp >= 14.0f)
+                assertTrue(
+                    "$label $pctId deviates from OS sp scaling: actual=${pctTv.textSize} vs expected=$expectedPctOsPx",
+                    abs(pctTv.textSize - expectedPctOsPx) <= 1.0f,
+                )
+            }
 
             if (spec.variant == WidgetSizeVariant.COMPACT) {
                 // Explicit 4x2 limitation: omits secondary rows at >= 1.15x so clock, controls, and dock honor 1.5x.

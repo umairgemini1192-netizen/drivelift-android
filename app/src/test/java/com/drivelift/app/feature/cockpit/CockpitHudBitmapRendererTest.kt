@@ -249,5 +249,24 @@ class CockpitHudBitmapRendererTest {
         )
         assertNotSame(first, lowBand)
         assertEquals(3, CockpitHudBitmapRenderer.arcGaugeRedrawCountForTest)
+
+        // Arc-only mode (showCenterText = false) caches separately and stays within byte budget.
+        val arcOnly = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
+            sizePx = 512,
+            fraction = 0.72f,
+            valueText = "72%",
+            subLabel = "BATT",
+            accentColor = CockpitHudBitmapRenderer.batteryArcColor(72, isCharging = false),
+            density = 2f,
+            isCharging = false,
+            thresholdBand = GaugeThresholdBand.HEALTHY,
+            showCenterText = false,
+        )
+        assertNotSame(first, arcOnly)
+        assertEquals(CockpitHudBitmapRenderer.MAX_GAUGE_SIZE_PX, arcOnly.width)
+        assertEquals(CockpitHudBitmapRenderer.MAX_GAUGE_SIZE_PX, arcOnly.height)
+        assertEquals(Bitmap.Config.ARGB_8888, arcOnly.config)
+        assertTrue(arcOnly.allocationByteCount <= CockpitHudBitmapRenderer.MAX_GAUGE_BITMAP_BYTES)
+        assertEquals(4, CockpitHudBitmapRenderer.arcGaugeRedrawCountForTest)
     }
 }

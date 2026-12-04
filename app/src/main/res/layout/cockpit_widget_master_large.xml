@@ -19,7 +19,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical"
         android:paddingHorizontal="8dp"
-        android:paddingVertical="3dp">
+        android:paddingVertical="2dp">
 
         <LinearLayout
             android:id="@+id/cockpit_widget_edge_spacer_top"
@@ -192,7 +192,7 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Compact full-width telemetry strip beneath clock (primary mA + RAM readouts at true sp) -->
+            <!-- Compact full-width telemetry strip beneath clock (native sp % + primary mA/RAM readouts) -->
             <LinearLayout
                 android:id="@+id/cockpit_widget_telemetry_gauges"
                 android:layout_width="match_parent"
@@ -216,34 +216,55 @@
                         android:contentDescription="Battery level"
                         android:scaleType="fitCenter" />
 
-                    <TextView
-                        android:id="@+id/cockpit_widget_battery_current"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:ellipsize="end"
-                        android:fontFeatureSettings="tnum"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:singleLine="true"
-                        android:text="-- mA"
-                        android:textColor="@color/cockpit_secondary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:layout_marginStart="4dp"
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/cockpit_widget_battery_charge"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:visibility="gone" />
+                        <TextView
+                            android:id="@+id/cockpit_widget_battery_percent_text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:text="--% BATT"
+                            android:textColor="@color/cockpit_on_surface"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_battery_current"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:text="-- mA"
+                            android:textColor="@color/cockpit_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_battery_charge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:visibility="gone" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
-                    android:layout_weight="1.06"
-                    android:gravity="center_vertical|end"
+                    android:layout_weight="1.05"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <ImageView
@@ -253,26 +274,47 @@
                         android:contentDescription="RAM usage"
                         android:scaleType="fitCenter" />
 
-                    <TextView
-                        android:id="@+id/cockpit_widget_ram_used"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:ellipsize="end"
-                        android:fontFeatureSettings="tnum"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:singleLine="true"
-                        android:text="--"
-                        android:textColor="@color/cockpit_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:layout_marginStart="4dp"
+                        android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/cockpit_widget_ram_free"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:visibility="gone" />
+                        <TextView
+                            android:id="@+id/cockpit_widget_ram_percent_text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:text="--% RAM"
+                            android:textColor="@color/cockpit_on_surface"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_ram_used"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:text="--"
+                            android:textColor="@color/cockpit_primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_ram_free"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:visibility="gone" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
