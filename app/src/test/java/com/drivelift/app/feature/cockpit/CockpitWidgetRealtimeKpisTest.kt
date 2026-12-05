@@ -510,7 +510,7 @@ class CockpitWidgetRealtimeKpisTest {
     fun alarmStatusPillDropTorchAndIslandUpdateInBackgroundWithoutTap() {
         val (manager, widgetId) = bindFakeWidget()
         val cockpit = Graph.get(context).cockpit
-        val shadowAlarm = shadowOf(context.getSystemService(AlarmManager::class.java))
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
 
         // KPI 10: Next alarm time and countdown update via CockpitAlarmSyncReceiver and clear back to No alarm set.
         val triggerMs = System.currentTimeMillis() + 75 * 60_000L
@@ -525,7 +525,10 @@ class CockpitWidgetRealtimeKpisTest {
             Intent(),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        shadowAlarm.setNextAlarmClock(AlarmManager.AlarmClockInfo(triggerMs, alarmPendingIntent))
+        alarmManager.setAlarmClock(
+            AlarmManager.AlarmClockInfo(triggerMs, alarmPendingIntent),
+            alarmPendingIntent,
+        )
         val alarmSyncViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
             context = context,
             variant = WidgetSizeVariant.NORMAL,
@@ -540,7 +543,7 @@ class CockpitWidgetRealtimeKpisTest {
         assertEquals(expectedAlarm.countdownText, textOf(alarmRoot, R.id.cockpit_alarm_static_countdown))
 
         // Clearing the alarm resets text to "No alarm set" and hides the countdown.
-        shadowAlarm.setNextAlarmClock(null)
+        alarmManager.cancel(alarmPendingIntent)
         CockpitAlarmSyncReceiver().onReceive(context, Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED))
         val clearedViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
             context = context,
