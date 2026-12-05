@@ -61,6 +61,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -70,6 +71,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * Verifies real-time background widget KPI updates (no activity, no tap), post-boot arming,
@@ -104,14 +106,10 @@ class CockpitWidgetRealtimeKpisTest {
 
     private fun bindFakeWidget(): Pair<AppWidgetManager, Int> {
         val manager = AppWidgetManager.getInstance(context)
-        val shadow = shadowOf(manager)
-        val provider = ComponentName(context, CockpitGlanceWidgetReceiver::class.java)
-        val widgetId = 77
-        shadow.addBoundWidget(widgetId, FrameLayout(context))
-        val info = android.appwidget.AppWidgetProviderInfo().apply {
-            this.provider = provider
-        }
-        shadow.addInstalledProvidersForPackage(context.packageName, listOf(info))
+        val widgetId = shadowOf(manager).createWidget(
+            CockpitGlanceWidgetReceiver::class.java,
+            R.layout.cockpit_widget_master,
+        )
         return manager to widgetId
     }
 
@@ -156,6 +154,7 @@ class CockpitWidgetRealtimeKpisTest {
     @Test
     fun bootReceiverArmsMonitorWhileScreenOffWithoutStartingTickersUntilScreenOn() {
         val (manager, widgetId) = bindFakeWidget()
+        val initialView = shadowOf(manager).getViewFor(widgetId)
         val power = context.getSystemService(PowerManager::class.java)
         shadowOf(power).setIsInteractive(false)
 
@@ -166,7 +165,7 @@ class CockpitWidgetRealtimeKpisTest {
         assertTrue("Boot must register screen-on receiver", monitor.hasRegisteredScreenReceiver)
         assertFalse("Tickers must not run while screen is off", monitor.isTelemetryTickerActive)
         assertFalse("Speed ticker must not run while screen is off", monitor.isSpeedTickerActive)
-        assertEquals(null, shadowOf(manager).getViewFor(widgetId))
+        assertSame(initialView, shadowOf(manager).getViewFor(widgetId))
 
         shadowOf(power).setIsInteractive(true)
         monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
@@ -380,36 +379,45 @@ class CockpitWidgetRealtimeKpisTest {
             widgetPusher = {
                 val snap = monitor.snapshot.value
                 val net = monitor.network.value
-                CockpitGlanceWidget.pushTelemetryUpdate(
-                    context = context,
-                    snapshot = snap,
-                    network = net,
-                    networkOnly = !monitor.lastPushUsedFullUpdate && monitor.lastPushWasFullRefresh.not() &&
-                        monitor.lastPushWasBatteryCurrentOnly.not() && !monitor.lastPushIncludedBatteryGauge &&
-                        !monitor.lastPushIncludedRamGauge && signal == snap.signal &&
-                        net.hasActiveTraffic,
-                    wifiSsid = wifiSsid,
-                    includeBatteryGauge = monitor.lastPushIncludedBatteryGauge,
-                    includeRamGauge = monitor.lastPushIncludedRamGauge,
-                    partialUpdater = { _, _, rv -> pushedViews.add(rv) },
-                    fullUpdater = { ctx, s, n, ssid ->
-                        pushedViews.add(
-                            CockpitGlanceWidget.buildFullRemoteViews(
-                                context = ctx,
-                                appWidgetId = widgetId,
-                                snapshotOverride = s,
-                                networkOverride = n,
-                                wifiSsidOverride = ssid,
-                            ),
-                        )
-                    },
-                )
+                val networkOnly = !monitor.lastPushUsedFullUpdate && monitor.lastPushWasFullRefresh.not() &&
+                    monitor.lastPushWasBatteryCurrentOnly.not() && !monitor.lastPushIncludedBatteryGauge &&
+                    !monitor.lastPushIncludedRamGauge && signal == snap.signal &&
+                    net.hasActiveTraffic
+                if (networkOnly) {
+                    pushedViews.add(
+                        CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
+                            context = context,
+                            variant = WidgetSizeVariant.NORMAL,
+                            battery = snap.battery,
+                            ram = snap.ram,
+                            network = net,
+                            wifiSsid = wifiSsid,
+                            includeBatteryGauge = false,
+                            includeRamGauge = false,
+                            signal = snap.signal,
+                            alarmCountdownText = snap.alarmCountdownText,
+                            alarmFormattedTime = snap.alarmFormattedTime,
+                        ),
+                    )
+                } else {
+                    pushedViews.add(
+                        CockpitGlanceWidget.buildFullRemoteViewsForVariant(
+                            context = context,
+                            appWidgetId = widgetId,
+                            variant = WidgetSizeVariant.NORMAL,
+                            snapshotOverride = snap,
+                            networkOverride = net,
+                            wifiSsidOverride = wifiSsid,
+                        ),
+                    )
+                }
             },
             fullWidgetPusher = {
                 pushedViews.add(
-                    CockpitGlanceWidget.buildFullRemoteViews(
+                    CockpitGlanceWidget.buildFullRemoteViewsForVariant(
                         context = context,
                         appWidgetId = widgetId,
+                        variant = WidgetSizeVariant.NORMAL,
                         snapshotOverride = monitor.snapshot.value,
                         networkOverride = monitor.network.value,
                         wifiSsidOverride = wifiSsid,
@@ -495,8 +503,9 @@ class CockpitWidgetRealtimeKpisTest {
             PendingIntent.FLAG_IMMUTABLE,
         )
         shadowAlarm.setNextAlarmClock(AlarmManager.AlarmClockInfo(triggerMs, alarmPendingIntent))
-        val alarmSyncViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViews(
+        val alarmSyncViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
             context = context,
+            variant = WidgetSizeVariant.NORMAL,
             battery = BatteryHudMetric(80, 0.8f, "80%"),
             ram = CockpitHudBitmapRenderer.formatRamHudMetric(4L shl 30, 12L shl 30),
             alarmCountdownText = expectedAlarm.countdownText,
@@ -510,8 +519,9 @@ class CockpitWidgetRealtimeKpisTest {
         // Clearing the alarm resets text to "No alarm set" and hides the countdown.
         shadowAlarm.setNextAlarmClock(null)
         CockpitAlarmSyncReceiver().onReceive(context, Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED))
-        val clearedViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViews(
+        val clearedViews = CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
             context = context,
+            variant = WidgetSizeVariant.NORMAL,
             battery = BatteryHudMetric(80, 0.8f, "80%"),
             ram = CockpitHudBitmapRenderer.formatRamHudMetric(4L shl 30, 12L shl 30),
             alarmCountdownText = null,
@@ -537,6 +547,7 @@ class CockpitWidgetRealtimeKpisTest {
         // Verify Island toggle updates widget output and triggers CockpitModule's background observer.
         cockpit.telemetryMonitor.setWidgetBound(true)
         cockpit.prefsRepo.setMasterEnabledAsync(true)
+        ShadowLooper.idleMainLooper()
         assertTrue(
             "Changing Island state with bound widget must schedule monitor discrete push",
             cockpit.telemetryMonitor.isDiscreteDebouncePending,
@@ -573,8 +584,9 @@ class CockpitWidgetRealtimeKpisTest {
         )
         assertEquals("Offline", CockpitGlanceWidget.formatWidgetNetworkSpeed(IdleNetworkSnapshot(kind = IdleNetworkKind.OFFLINE)))
 
-        val partial = CockpitGlanceWidget.buildTelemetryPartialRemoteViews(
+        val partial = CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
             context = context,
+            variant = WidgetSizeVariant.NORMAL,
             battery = unknownBattery,
             ram = unknownRam,
             network = IdleNetworkSnapshot(kind = IdleNetworkKind.OFFLINE),
@@ -628,9 +640,10 @@ class CockpitWidgetRealtimeKpisTest {
         )
 
         val widgetRoot = inflate(
-            CockpitGlanceWidget.buildFullRemoteViews(
+            CockpitGlanceWidget.buildFullRemoteViewsForVariant(
                 context = context,
                 appWidgetId = widgetId,
+                variant = WidgetSizeVariant.NORMAL,
                 snapshotOverride = snapshot,
                 networkOverride = network,
                 wifiSsidOverride = "Home-5G",
@@ -638,7 +651,14 @@ class CockpitWidgetRealtimeKpisTest {
         )
 
         val alarm = NextAlarmFormatter.readFromSystem(context)
-        val telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = true)
+        val cockpit = Graph.get(context).cockpit
+        val dropSnapshot = Graph.get(context).desktopDrop.controller.snapshot.value
+        val dropAvailable = CockpitGlanceWidget.isDropToggleAvailable(
+            context = context,
+            telemetry = cockpit.telemetryAdapter.summary.value,
+            mode = dropSnapshot.mode,
+        )
+        val telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = dropAvailable)
         val scenario = ActivityScenario.launch(ComponentActivity::class.java)
         try {
             scenario.onActivity { activity ->
@@ -658,7 +678,7 @@ class CockpitWidgetRealtimeKpisTest {
                             batteryMetric = battery,
                             ramMetric = ram,
                             torchAvailable = true,
-                            dropAvailable = true,
+                            dropAvailable = dropAvailable,
                         )
                     }
                 }

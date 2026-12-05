@@ -669,9 +669,39 @@ class CockpitGlanceWidget {
             networkOverride: IdleNetworkSnapshot? = null,
             wifiSsidOverride: String? = null,
         ): RemoteViews {
+            fun render(variant: WidgetSizeVariant) = buildFullRemoteViewsForVariant(
+                context = context,
+                appWidgetId = appWidgetId,
+                variant = variant,
+                overridePageIndex = overridePageIndex,
+                snapshotOverride = snapshotOverride,
+                networkOverride = networkOverride,
+                wifiSsidOverride = wifiSsidOverride,
+            )
+
+            return if (Build.VERSION.SDK_INT >= 31) {
+                wrapResponsiveRemoteViews(
+                    compact = render(WidgetSizeVariant.COMPACT),
+                    normal = render(WidgetSizeVariant.NORMAL),
+                    tall = render(WidgetSizeVariant.TALL),
+                    expanded = render(WidgetSizeVariant.EXPANDED),
+                )
+            } else {
+                render(WidgetSizeVariant.NORMAL)
+            }
+        }
+
+        internal fun buildFullRemoteViewsForVariant(
+            context: Context,
+            appWidgetId: Int,
+            variant: WidgetSizeVariant,
+            overridePageIndex: Int? = null,
+            snapshotOverride: TelemetryHudSnapshot? = null,
+            networkOverride: IdleNetworkSnapshot? = null,
+            wifiSsidOverride: String? = null,
+        ): RemoteViews {
             val graph = Graph.get(context)
             val cockpit = graph.cockpit
-            val prefs = cockpit.prefsRepo.state.value
             val islandEnabled = cockpit.prefsRepo.isMasterEnabledMirrored()
             val telemetry = cockpit.telemetryAdapter.summary.value
             val alarm = NextAlarmFormatter.readFromSystem(context)
@@ -703,7 +733,7 @@ class CockpitGlanceWidget {
             val pinnedPage = CockpitWidgetModel.wrapPage(rawPage, pageCount)
             val pinnedApps = CockpitWidgetModel.pageSlice(allPinned, pinnedPage)
 
-            fun render(variant: WidgetSizeVariant) = renderMasterRemoteViews(
+            return renderMasterRemoteViews(
                 context = context,
                 appWidgetId = appWidgetId,
                 alarm = alarm,
@@ -728,17 +758,6 @@ class CockpitGlanceWidget {
                 todayDataLabel = todayDataLabel,
                 signal = signal,
             )
-
-            return if (Build.VERSION.SDK_INT >= 31) {
-                wrapResponsiveRemoteViews(
-                    compact = render(WidgetSizeVariant.COMPACT),
-                    normal = render(WidgetSizeVariant.NORMAL),
-                    tall = render(WidgetSizeVariant.TALL),
-                    expanded = render(WidgetSizeVariant.EXPANDED),
-                )
-            } else {
-                render(WidgetSizeVariant.NORMAL)
-            }
         }
 
         fun buildPreviewRemoteViews(context: Context): RemoteViews = if (Build.VERSION.SDK_INT >= 31) {
@@ -833,53 +852,22 @@ class CockpitGlanceWidget {
             alarmFormattedTime: String? = null,
             applyAlarmUpdate: Boolean = false,
         ): RemoteViews {
-            val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
-            val resolvedToday = if (network != null) {
-                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
-            } else {
-                todayDataLabel
-            }
-            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
-            val resolvedSignal = signal ?: CockpitSignalReader.read(context)
-            val fontScale = context.resources.configuration.fontScale
-            fun partialFor(variant: WidgetSizeVariant): RemoteViews {
-                val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
-                applyTelemetryToRemoteViews(
-                    views = views,
+            fun partialFor(variant: WidgetSizeVariant): RemoteViews =
+                buildTelemetryPartialRemoteViewsForVariant(
                     context = context,
+                    variant = variant,
                     battery = battery,
                     ram = ram,
-                    density = density,
-                    variant = variant,
+                    network = network,
+                    todayDataLabel = todayDataLabel,
+                    wifiSsid = wifiSsid,
                     includeBatteryGauge = includeBatteryGauge,
                     includeRamGauge = includeRamGauge,
-                    fontScale = fontScale,
+                    signal = signal,
+                    alarmCountdownText = alarmCountdownText,
+                    alarmFormattedTime = alarmFormattedTime,
+                    applyAlarmUpdate = applyAlarmUpdate,
                 )
-                applySignalToRemoteViews(views, context, resolvedSignal, variant, fontScale)
-                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
-                if (applyAlarmUpdate || alarmCountdownText != null || alarmFormattedTime != null) {
-                    val compactAlarmCopy = variant == WidgetSizeVariant.COMPACT ||
-                        (fontScale >= 1.3f && variant != WidgetSizeVariant.EXPANDED)
-                    val hasAlarm = alarmCountdownText != null || alarmFormattedTime != null
-                    if (hasAlarm) {
-                        if (alarmFormattedTime != null) {
-                            val alarmLabel = if (compactAlarmCopy) alarmFormattedTime else "Alarm $alarmFormattedTime"
-                            views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
-                        }
-                        if (alarmCountdownText != null && variant.showExtendedTelemetry) {
-                            views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
-                            views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
-                            views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
-                        }
-                    } else {
-                        val noAlarmLabel = if (compactAlarmCopy) "No alarm" else "No alarm set"
-                        views.setTextViewText(R.id.cockpit_alarm_time_text, noAlarmLabel)
-                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
-                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
-                    }
-                }
-                return views
-            }
             return if (Build.VERSION.SDK_INT >= 31) {
                 wrapResponsiveRemoteViews(
                     compact = partialFor(WidgetSizeVariant.COMPACT),
@@ -890,6 +878,68 @@ class CockpitGlanceWidget {
             } else {
                 partialFor(WidgetSizeVariant.NORMAL)
             }
+        }
+
+        internal fun buildTelemetryPartialRemoteViewsForVariant(
+            context: Context,
+            variant: WidgetSizeVariant,
+            battery: BatteryHudMetric,
+            ram: RamHudMetric,
+            network: IdleNetworkSnapshot? = null,
+            todayDataLabel: String? = null,
+            wifiSsid: String? = null,
+            includeBatteryGauge: Boolean = true,
+            includeRamGauge: Boolean = true,
+            signal: WidgetSignalState? = null,
+            alarmCountdownText: String? = null,
+            alarmFormattedTime: String? = null,
+            applyAlarmUpdate: Boolean = false,
+        ): RemoteViews {
+            val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
+            val resolvedToday = if (network != null) {
+                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
+            } else {
+                todayDataLabel
+            }
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
+            val resolvedSignal = signal ?: CockpitSignalReader.read(context)
+            val fontScale = context.resources.configuration.fontScale
+            val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
+            applyTelemetryToRemoteViews(
+                views = views,
+                context = context,
+                battery = battery,
+                ram = ram,
+                density = density,
+                variant = variant,
+                includeBatteryGauge = includeBatteryGauge,
+                includeRamGauge = includeRamGauge,
+                fontScale = fontScale,
+            )
+            applySignalToRemoteViews(views, context, resolvedSignal, variant, fontScale)
+            applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
+            if (applyAlarmUpdate || alarmCountdownText != null || alarmFormattedTime != null) {
+                val compactAlarmCopy = variant == WidgetSizeVariant.COMPACT ||
+                    (fontScale >= 1.3f && variant != WidgetSizeVariant.EXPANDED)
+                val hasAlarm = alarmCountdownText != null || alarmFormattedTime != null
+                if (hasAlarm) {
+                    if (alarmFormattedTime != null) {
+                        val alarmLabel = if (compactAlarmCopy) alarmFormattedTime else "Alarm $alarmFormattedTime"
+                        views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
+                    }
+                    if (alarmCountdownText != null && variant.showExtendedTelemetry) {
+                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
+                        views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
+                    }
+                } else {
+                    val noAlarmLabel = if (compactAlarmCopy) "No alarm" else "No alarm set"
+                    views.setTextViewText(R.id.cockpit_alarm_time_text, noAlarmLabel)
+                    views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+                    views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
+                }
+            }
+            return views
         }
 
         /**
