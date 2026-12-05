@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -87,9 +88,58 @@ class CockpitModule(
     val quickControlsController: CockpitQuickControlsController by quickControlsLazy
 
     private val telemetryMonitorLazy = lazy {
-        CockpitTelemetryMonitor(context = app)
+        CockpitTelemetryMonitor(context = app).also { monitor ->
+            startWidgetStateObservers(monitor)
+        }
     }
     val telemetryMonitor: CockpitTelemetryMonitor by telemetryMonitorLazy
+
+    private fun startWidgetStateObservers(monitor: CockpitTelemetryMonitor) {
+        scope.launch {
+            torchController.state
+                .map { (it.isOn && it.available) to it.available }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (CockpitGlanceWidget.hasBoundWidgets(app) && monitor.isScreenOn.value) {
+                        refreshWidgetsAsync()
+                    }
+                }
+        }
+        scope.launch {
+            prefsRepo.state
+                .map { it.masterEnabled to it.pinnedPackages }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (CockpitGlanceWidget.hasBoundWidgets(app) && monitor.isScreenOn.value) {
+                        refreshWidgetsAsync()
+                    }
+                }
+        }
+        scope.launch {
+            monitor.network
+                .map { it.kind }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (CockpitGlanceWidget.hasBoundWidgets(app) && monitor.isScreenOn.value) {
+                        refreshWidgetsAsync()
+                    }
+                }
+        }
+        scope.launch {
+            quickControlsController.state
+                .map { it.wifi.ssid }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (CockpitGlanceWidget.hasBoundWidgets(app) && monitor.isScreenOn.value) {
+                        monitor.evaluateNow(pushWidget = true, bypassDebounce = true)
+                    }
+                }
+        }
+    }
 
     /** Immediately pauses all Cockpit background polling loops when the screen turns off. */
     fun onScreenOff() {

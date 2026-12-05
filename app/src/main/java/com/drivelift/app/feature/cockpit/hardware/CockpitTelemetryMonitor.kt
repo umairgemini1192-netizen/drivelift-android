@@ -18,6 +18,7 @@ import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.cockpit.widget.RamHudMetric
+import com.drivelift.app.feature.cockpit.widget.WidgetSignalState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,6 +71,9 @@ class CockpitTelemetryMonitor(
     },
     private val networkReader: () -> Pair<IdleNetworkKind, Int?> = { readNetworkKind(context) },
     private val elapsedClock: () -> Long = SystemClock::elapsedRealtime,
+    private val signalReader: () -> WidgetSignalState? = { CockpitSignalReader.read(context) },
+    private val wifiSsidProvider: () -> String? = { CockpitGlanceWidget.readCurrentWifiSsid(context) },
+    private val widgetFullRefresher: (suspend () -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val _snapshot = MutableStateFlow(TelemetryHudSnapshot())
@@ -101,6 +105,7 @@ class CockpitTelemetryMonitor(
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPushedSnapshot: TelemetryHudSnapshot? = null
     private var lastPushedNetworkLabel: String? = null
+    private var lastPushedSignal: WidgetSignalState? = null
     private var lastWidgetPushElapsedMs: Long = Long.MIN_VALUE
     internal var lastPushWasBatteryCurrentOnly: Boolean = false
         private set
@@ -214,6 +219,16 @@ class CockpitTelemetryMonitor(
                     evaluateNow(batteryIntent = null, pushWidget = true, bypassDebounce = true)
                     startScreenOnTicker()
                 }
+                if (widgetBound) {
+                    scope.launch {
+                        val refresher = widgetFullRefresher
+                        if (refresher != null) {
+                            refresher()
+                        } else if (widgetPusher == null) {
+                            CockpitGlanceWidget.updateAllWidgets(context)
+                        }
+                    }
+                }
             }
             Intent.ACTION_BATTERY_CHANGED -> {
                 // Suppress background widget RemoteViews/bitmap pushes while screen is off.
@@ -234,18 +249,24 @@ class CockpitTelemetryMonitor(
         val current = snapshotReader(batteryIntent).copy(isLoadingInitial = false)
         _snapshot.value = current
         val currentNet = _network.value
-        val currentNetLabel = CockpitGlanceWidget.formatWidgetNetworkSpeed(currentNet)
+        val wifiSsid = runCatching { wifiSsidProvider() }.getOrNull()
+        val currentNetLabel = CockpitGlanceWidget.formatWidgetNetworkSpeed(currentNet, wifiSsid = wifiSsid)
+        val currentSignal = runCatching { signalReader() }.getOrNull()
         val previous = lastPushedSnapshot
         val telemetryChanged = shouldPushWidgetUpdate(previous, current)
         val networkChanged = previous != null &&
             lastPushedNetworkLabel != null &&
             currentNetLabel != lastPushedNetworkLabel
-        val changed = telemetryChanged || networkChanged
+        val signalChanged = previous != null &&
+            currentSignal != null &&
+            lastPushedSignal != null &&
+            currentSignal != lastPushedSignal
+        val changed = telemetryChanged || networkChanged || signalChanged
         if (changed && pushWidget) {
             val nowMs = elapsedClock()
-            val urgent = telemetryChanged && isUrgentWidgetChange(previous, current)
-            val batteryCurrentOnly = telemetryChanged && isBatteryCurrentOnlyChange(previous, current)
-            val networkOnly = !telemetryChanged
+            val urgent = (telemetryChanged && isUrgentWidgetChange(previous, current)) || signalChanged
+            val batteryCurrentOnly = !signalChanged && telemetryChanged && isBatteryCurrentOnlyChange(previous, current)
+            val networkOnly = !telemetryChanged && !signalChanged
             val withinDebounce = lastWidgetPushElapsedMs != Long.MIN_VALUE &&
                 (nowMs - lastWidgetPushElapsedMs) in 0L until Tokens.Cockpit.WIDGET_PUSH_DEBOUNCE_MS
             if (!urgent && !bypassDebounce && withinDebounce) {
@@ -259,6 +280,9 @@ class CockpitTelemetryMonitor(
                 )
             }
             lastPushedNetworkLabel = currentNetLabel
+            if (currentSignal != null) {
+                lastPushedSignal = currentSignal
+            }
             lastPushWasBatteryCurrentOnly = batteryCurrentOnly
             lastWidgetPushElapsedMs = nowMs
             widgetPushJob?.cancel()
@@ -273,6 +297,8 @@ class CockpitTelemetryMonitor(
                         batteryCurrentOnly = batteryCurrentOnly,
                         network = currentNet,
                         networkOnly = networkOnly,
+                        wifiSsid = wifiSsid,
+                        signal = currentSignal,
                     )
                 }
             }
@@ -326,12 +352,17 @@ class CockpitTelemetryMonitor(
             lastRxBytes = rx
             lastSampleMs = now
         }
+        var speedChanged = false
         _network.update { current ->
             if (current.uploadBytesPerSec == up && current.downloadBytesPerSec == down) {
                 current
             } else {
+                speedChanged = true
                 current.copy(uploadBytesPerSec = up, downloadBytesPerSec = down)
             }
+        }
+        if (speedChanged && widgetBound && !screenPaused && isScreenInteractive()) {
+            evaluateNow(batteryIntent = null, pushWidget = true)
         }
     }
 
@@ -353,8 +384,17 @@ class CockpitTelemetryMonitor(
 
     private fun applyNetworkKind(kind: IdleNetworkKind, telephonyType: Int?) {
         val label = CockpitNetworkFormat.label(kind, telephonyType)
+        var kindChanged = false
         _network.update { current ->
-            if (current.kind == kind && current.label == label) current else current.copy(kind = kind, label = label)
+            if (current.kind == kind && current.label == label) {
+                current
+            } else {
+                kindChanged = true
+                current.copy(kind = kind, label = label)
+            }
+        }
+        if (kindChanged && widgetBound && !screenPaused && isScreenInteractive()) {
+            evaluateNow(batteryIntent = null, pushWidget = true, bypassDebounce = true)
         }
     }
 

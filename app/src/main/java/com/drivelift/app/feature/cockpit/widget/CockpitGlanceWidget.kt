@@ -464,7 +464,7 @@ class CockpitGlanceWidget {
             )
         }
 
-        private fun readCurrentWifiSsid(context: Context): String? = runCatching {
+        internal fun readCurrentWifiSsid(context: Context): String? = runCatching {
             Graph.get(context).cockpit.quickControlsController.state.value.wifi.ssid.takeIf { it.isNotBlank() }
         }.getOrNull()
 
@@ -472,7 +472,7 @@ class CockpitGlanceWidget {
          * Pushes an already-sampled [TelemetryHudSnapshot] without re-sampling the rolling current
          * averager. When [batteryCurrentOnly] is true, patches only the mA and mAh TextViews (plus
          * the Tall network row when provided) via `partiallyUpdateAppWidget()` with zero bitmap
-         * redraws. When [networkOnly] is true, patches only the Tall widget network/data row.
+         * redraws. When [networkOnly] is true, patches only the network/data row.
          */
         suspend fun pushTelemetryUpdate(
             context: Context,
@@ -481,9 +481,10 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot? = null,
             networkOnly: Boolean = false,
             wifiSsid: String? = null,
+            signal: WidgetSignalState? = null,
         ) {
             val appContext = context.applicationContext ?: context
-            if (networkOnly && (network == null || Build.VERSION.SDK_INT < 31)) return
+            if (networkOnly && network == null) return
             val manager = runCatching { AppWidgetManager.getInstance(appContext) }.getOrNull() ?: return
             val ids = runCatching {
                 manager.getAppWidgetIds(ComponentName(appContext, CockpitGlanceWidgetReceiver::class.java))
@@ -510,6 +511,7 @@ class CockpitGlanceWidget {
                     ram = snapshot.ram,
                     network = network,
                     wifiSsid = resolvedSsid,
+                    signal = signal,
                 )
             }
             runCatching { manager.partiallyUpdateAppWidget(ids, partial) }
@@ -710,6 +712,7 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot? = null,
             todayDataLabel: String? = null,
             wifiSsid: String? = null,
+            signal: WidgetSignalState? = null,
         ): RemoteViews {
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val resolvedToday = if (network != null) {
@@ -718,11 +721,11 @@ class CockpitGlanceWidget {
                 todayDataLabel
             }
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
-            val signal = CockpitSignalReader.read(context)
+            val resolvedSignal = signal ?: CockpitSignalReader.read(context)
             fun partialFor(variant: WidgetSizeVariant): RemoteViews {
                 val views = RemoteViews(context.packageName, variant.layoutResId)
                 applyTelemetryToRemoteViews(views, context, battery, ram, density, variant)
-                applySignalToRemoteViews(views, context, signal, variant)
+                applySignalToRemoteViews(views, context, resolvedSignal, variant)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
                 return views
             }
