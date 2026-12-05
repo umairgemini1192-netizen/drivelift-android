@@ -545,11 +545,12 @@ class CockpitGlanceWidget {
             wifiSsid: String? = null,
             includeBatteryGauge: Boolean = true,
             includeRamGauge: Boolean = true,
+            applyAlarmUpdate: Boolean = false,
             partialUpdater: ((AppWidgetManager, IntArray, RemoteViews) -> Unit)? = null,
             fullUpdater: ((Context, TelemetryHudSnapshot?, IdleNetworkSnapshot?, String?) -> Unit)? = null,
         ) {
             val appContext = context.applicationContext ?: context
-            if (networkOnly && (network == null || Build.VERSION.SDK_INT < 31)) return
+            if (networkOnly && network == null) return
             val manager = runCatching { AppWidgetManager.getInstance(appContext) }.getOrNull() ?: return
             val ids = runCatching {
                 manager.getAppWidgetIds(ComponentName(appContext, CockpitGlanceWidgetReceiver::class.java))
@@ -595,6 +596,8 @@ class CockpitGlanceWidget {
                     includeRamGauge = false,
                     signal = snapshot.signal,
                     alarmCountdownText = snapshot.alarmCountdownText,
+                    alarmFormattedTime = snapshot.alarmFormattedTime,
+                    applyAlarmUpdate = applyAlarmUpdate,
                 )
             }
             val partialDispatch = runCatching {
@@ -827,6 +830,8 @@ class CockpitGlanceWidget {
             includeRamGauge: Boolean = true,
             signal: WidgetSignalState? = null,
             alarmCountdownText: String? = null,
+            alarmFormattedTime: String? = null,
+            applyAlarmUpdate: Boolean = false,
         ): RemoteViews {
             val density = context.resources.displayMetrics.density.coerceIn(2f, 3f)
             val resolvedToday = if (network != null) {
@@ -852,10 +857,26 @@ class CockpitGlanceWidget {
                 )
                 applySignalToRemoteViews(views, context, resolvedSignal, variant, fontScale)
                 applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
-                if (alarmCountdownText != null && variant.showExtendedTelemetry) {
-                    views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
-                    views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
-                    views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
+                if (applyAlarmUpdate || alarmCountdownText != null || alarmFormattedTime != null) {
+                    val compactAlarmCopy = variant == WidgetSizeVariant.COMPACT ||
+                        (fontScale >= 1.3f && variant != WidgetSizeVariant.EXPANDED)
+                    val hasAlarm = alarmCountdownText != null || alarmFormattedTime != null
+                    if (hasAlarm) {
+                        if (alarmFormattedTime != null) {
+                            val alarmLabel = if (compactAlarmCopy) alarmFormattedTime else "Alarm $alarmFormattedTime"
+                            views.setTextViewText(R.id.cockpit_alarm_time_text, alarmLabel)
+                        }
+                        if (alarmCountdownText != null && variant.showExtendedTelemetry) {
+                            views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+                            views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.VISIBLE)
+                            views.setTextViewText(R.id.cockpit_alarm_static_countdown, alarmCountdownText)
+                        }
+                    } else {
+                        val noAlarmLabel = if (compactAlarmCopy) "No alarm" else "No alarm set"
+                        views.setTextViewText(R.id.cockpit_alarm_time_text, noAlarmLabel)
+                        views.setViewVisibility(R.id.cockpit_alarm_chronometer, View.GONE)
+                        views.setViewVisibility(R.id.cockpit_alarm_static_countdown, View.GONE)
+                    }
                 }
                 return views
             }

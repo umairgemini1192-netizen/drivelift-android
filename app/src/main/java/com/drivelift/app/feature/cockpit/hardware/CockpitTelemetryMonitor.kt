@@ -41,6 +41,7 @@ data class TelemetryHudSnapshot(
     val isLoadingInitial: Boolean = true,
     val signal: WidgetSignalState? = null,
     val alarmCountdownText: String? = null,
+    val alarmFormattedTime: String? = null,
 )
 
 /**
@@ -384,6 +385,7 @@ class CockpitTelemetryMonitor(
             return customReader(batteryIntent).copy(isLoadingInitial = false)
         }
         val previousCharging = _snapshot.value.takeIf { !it.isLoadingInitial }?.battery?.isCharging
+        val alarm = NextAlarmFormatter.readFromSystem(context)
         return TelemetryHudSnapshot(
             battery = CockpitGlanceWidget.readBatteryMetric(
                 context = context,
@@ -393,9 +395,8 @@ class CockpitTelemetryMonitor(
             ram = CockpitGlanceWidget.readRamMetric(context),
             isLoadingInitial = false,
             signal = CockpitSignalReader.read(context),
-            alarmCountdownText = NextAlarmFormatter.readFromSystem(context)
-                .takeIf { it.hasAlarm }
-                ?.countdownText,
+            alarmCountdownText = alarm.takeIf { it.hasAlarm }?.countdownText,
+            alarmFormattedTime = alarm.takeIf { it.hasAlarm }?.formattedTime,
         )
     }
 
@@ -570,6 +571,7 @@ class CockpitTelemetryMonitor(
                             wifiSsid = dispatch.request.wifiSsid,
                             includeBatteryGauge = false,
                             includeRamGauge = false,
+                            applyAlarmUpdate = true,
                         )
                     }
                     synchronized(this) {
@@ -672,12 +674,17 @@ class CockpitTelemetryMonitor(
             lastRxBytes = rx
             lastSampleMs = now
         }
+        var speedChanged = false
         _network.update { current ->
             if (current.uploadBytesPerSec == up && current.downloadBytesPerSec == down) {
                 current
             } else {
+                speedChanged = true
                 current.copy(uploadBytesPerSec = up, downloadBytesPerSec = down)
             }
+        }
+        if (speedChanged && widgetBound && !screenPaused && isScreenInteractive()) {
+            evaluateNow(batteryIntent = null, pushWidget = true)
         }
     }
 
@@ -958,6 +965,7 @@ class CockpitTelemetryMonitor(
             if (shouldRedrawRamGauge(previous, current)) return true
             if (signalChangedEnough(previous.signal, current.signal)) return true
             if (previous.alarmCountdownText != current.alarmCountdownText) return true
+            if (previous.alarmFormattedTime != current.alarmFormattedTime) return true
             return false
         }
 
@@ -972,6 +980,7 @@ class CockpitTelemetryMonitor(
             if (shouldRedrawBatteryGauge(previous, current)) return true
             if (shouldRedrawRamGauge(previous, current)) return true
             if (previous.alarmCountdownText != current.alarmCountdownText) return true
+            if (previous.alarmFormattedTime != current.alarmFormattedTime) return true
             return false
         }
 
