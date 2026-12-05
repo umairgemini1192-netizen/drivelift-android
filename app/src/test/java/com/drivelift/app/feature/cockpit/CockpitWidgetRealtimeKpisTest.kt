@@ -243,30 +243,51 @@ class CockpitWidgetRealtimeKpisTest {
             },
             widgetPusher = {
                 val snap = monitor.snapshot.value
-                CockpitGlanceWidget.pushTelemetryUpdate(
-                    context = context,
-                    snapshot = snap,
-                    batteryCurrentOnly = monitor.lastPushWasBatteryCurrentOnly,
-                    includeBatteryGauge = monitor.lastPushIncludedBatteryGauge,
-                    includeRamGauge = monitor.lastPushIncludedRamGauge,
-                    partialUpdater = { _, _, rv -> pushedViews.add(rv) },
-                    fullUpdater = { ctx, s, _, _ ->
+                when {
+                    monitor.lastPushWasBatteryCurrentOnly -> {
                         pushedViews.add(
-                            CockpitGlanceWidget.buildFullRemoteViews(
-                                context = ctx,
-                                appWidgetId = widgetId,
-                                snapshotOverride = s,
+                            CockpitGlanceWidget.buildBatteryCurrentPartialRemoteViewsForVariant(
+                                context = context,
+                                variant = WidgetSizeVariant.NORMAL,
+                                battery = snap.battery,
                             ),
                         )
-                    },
-                )
+                    }
+                    !monitor.lastPushIncludedBatteryGauge && !monitor.lastPushIncludedRamGauge -> {
+                        pushedViews.add(
+                            CockpitGlanceWidget.buildTelemetryPartialRemoteViewsForVariant(
+                                context = context,
+                                variant = WidgetSizeVariant.NORMAL,
+                                battery = snap.battery,
+                                ram = snap.ram,
+                                includeBatteryGauge = false,
+                                includeRamGauge = false,
+                                signal = snap.signal,
+                                alarmCountdownText = snap.alarmCountdownText,
+                                alarmFormattedTime = snap.alarmFormattedTime,
+                                applyAlarmUpdate = true,
+                            ),
+                        )
+                    }
+                    else -> {
+                        pushedViews.add(
+                            CockpitGlanceWidget.buildFullRemoteViewsForVariant(
+                                context = context,
+                                appWidgetId = widgetId,
+                                variant = WidgetSizeVariant.NORMAL,
+                                snapshotOverride = snap,
+                            ),
+                        )
+                    }
+                }
             },
             fullWidgetPusher = {
                 val snap = monitor.snapshot.value
                 pushedViews.add(
-                    CockpitGlanceWidget.buildFullRemoteViews(
+                    CockpitGlanceWidget.buildFullRemoteViewsForVariant(
                         context = context,
                         appWidgetId = widgetId,
+                        variant = WidgetSizeVariant.NORMAL,
                         snapshotOverride = snap,
                     ),
                 )
@@ -552,11 +573,15 @@ class CockpitWidgetRealtimeKpisTest {
             "Changing Island state with bound widget must schedule monitor discrete push",
             cockpit.telemetryMonitor.isDiscreteDebouncePending,
         )
-        val islandOnRoot = inflate(CockpitGlanceWidget.buildFullRemoteViews(context, widgetId))
+        val islandOnRoot = inflate(
+            CockpitGlanceWidget.buildFullRemoteViewsForVariant(context, widgetId, WidgetSizeVariant.NORMAL),
+        )
         assertEquals("Island On", textOf(islandOnRoot, R.id.cockpit_widget_island_label))
 
         cockpit.prefsRepo.setMasterEnabledAsync(false)
-        val islandOffRoot = inflate(CockpitGlanceWidget.buildFullRemoteViews(context, widgetId))
+        val islandOffRoot = inflate(
+            CockpitGlanceWidget.buildFullRemoteViewsForVariant(context, widgetId, WidgetSizeVariant.NORMAL),
+        )
         assertEquals("Island", textOf(islandOffRoot, R.id.cockpit_widget_island_label))
         assertNotNull(manager)
     }

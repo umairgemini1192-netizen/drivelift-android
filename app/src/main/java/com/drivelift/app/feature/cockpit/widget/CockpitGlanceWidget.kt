@@ -954,19 +954,15 @@ class CockpitGlanceWidget {
             todayDataLabel: String? = null,
             wifiSsid: String? = null,
         ): RemoteViews {
-            val resolvedToday = if (network != null) {
-                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
-            } else {
-                todayDataLabel
-            }
-            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
-            val fontScale = context.resources.configuration.fontScale
-            fun partialFor(variant: WidgetSizeVariant): RemoteViews {
-                val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
-                applyBatteryCurrentToRemoteViews(views, context, battery, variant, fontScale)
-                applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
-                return views
-            }
+            fun partialFor(variant: WidgetSizeVariant): RemoteViews =
+                buildBatteryCurrentPartialRemoteViewsForVariant(
+                    context = context,
+                    variant = variant,
+                    battery = battery,
+                    network = network,
+                    todayDataLabel = todayDataLabel,
+                    wifiSsid = wifiSsid,
+                )
             return if (Build.VERSION.SDK_INT >= 31) {
                 wrapResponsiveRemoteViews(
                     compact = partialFor(WidgetSizeVariant.COMPACT),
@@ -977,6 +973,27 @@ class CockpitGlanceWidget {
             } else {
                 partialFor(WidgetSizeVariant.NORMAL)
             }
+        }
+
+        internal fun buildBatteryCurrentPartialRemoteViewsForVariant(
+            context: Context,
+            variant: WidgetSizeVariant,
+            battery: BatteryHudMetric,
+            network: IdleNetworkSnapshot? = null,
+            todayDataLabel: String? = null,
+            wifiSsid: String? = null,
+        ): RemoteViews {
+            val resolvedToday = if (network != null) {
+                todayDataLabel ?: readCachedTodayMobileDataLabel(context)
+            } else {
+                todayDataLabel
+            }
+            val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
+            val fontScale = context.resources.configuration.fontScale
+            val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
+            applyBatteryCurrentToRemoteViews(views, context, battery, variant, fontScale)
+            applyTallNetworkRowToRemoteViews(views, network, resolvedToday, variant, resolvedSsid)
+            return views
         }
 
         /**
