@@ -68,6 +68,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -216,6 +217,7 @@ class CockpitWidgetRealtimeKpisTest {
             context = context,
             scope = scope,
             isScreenInteractive = { true },
+            elapsedClock = { 1_000L + testScheduler.currentTime },
             snapshotReader = { intent ->
                 CockpitTelemetryMonitor.extractBatteryChargingFromIntent(intent)?.let { charging = it }
                 val pct = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, batteryPct) ?: batteryPct
@@ -452,7 +454,7 @@ class CockpitWidgetRealtimeKpisTest {
             scope.runCurrent()
 
             // KPI 7: Live download/upload speeds update in background via sampleSpeed().
-            elapsedMs = 2_000L
+            elapsedMs = 3_000L
             txBytes += 200_000L
             rxBytes += 2_000_000L
             monitor.sampleSpeed()
@@ -636,6 +638,7 @@ class CockpitWidgetRealtimeKpisTest {
 
     @Test
     fun widgetAndCockpitScreenShowMatchingValuesForSameSourceData() {
+        RuntimeEnvironment.setQualifiers("w412dp-h915dp-420dpi")
         val (_, widgetId) = bindFakeWidget()
         val battery = BatteryHudMetric(
             percent = 76,
