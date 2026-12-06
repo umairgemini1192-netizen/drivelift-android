@@ -27,7 +27,7 @@ class CockpitAlarmSyncReceiver : BroadcastReceiver() {
             try {
                 CockpitGlanceWidget.updateAllWidgets(context.applicationContext)
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
     }

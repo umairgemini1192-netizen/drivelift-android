@@ -154,14 +154,17 @@ class CockpitWidgetRealtimeKpisTest {
 
     @Test
     fun bootReceiverArmsMonitorWhileScreenOffWithoutStartingTickersUntilScreenOn() {
-        val (manager, widgetId) = bindFakeWidget()
-        val initialView = shadowOf(manager).getViewFor(widgetId)
         val power = context.getSystemService(PowerManager::class.java)
         shadowOf(power).setIsInteractive(false)
+        val (manager, widgetId) = bindFakeWidget()
+        val initialView = shadowOf(manager).getViewFor(widgetId)
+        val monitor = Graph.get(context).cockpit.telemetryMonitor
+        // bindFakeWidget() triggers onUpdate(), so reset to unbound to simulate a fresh boot process.
+        monitor.setWidgetBound(false)
+        assertFalse(monitor.isWidgetBound)
 
         CockpitBootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
 
-        val monitor = Graph.get(context).cockpit.telemetryMonitor
         assertTrue("Boot with bound widget must arm widgetBound", monitor.isWidgetBound)
         assertTrue("Boot must register screen-on receiver", monitor.hasRegisteredScreenReceiver)
         assertFalse("Tickers must not run while screen is off", monitor.isTelemetryTickerActive)
@@ -452,6 +455,8 @@ class CockpitWidgetRealtimeKpisTest {
         try {
             monitor.setWidgetBound(true)
             scope.runCurrent()
+            // Establish initial TrafficStats baseline while elapsedMs == 1_000L.
+            monitor.sampleSpeed()
 
             // KPI 7: Live download/upload speeds update in background via sampleSpeed().
             elapsedMs = 3_000L
@@ -689,9 +694,9 @@ class CockpitWidgetRealtimeKpisTest {
             telemetry = cockpit.telemetryAdapter.summary.value,
             mode = dropSnapshot.mode,
         )
+        val torchAvailable = cockpit.torchController.state.value.available
         val telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = dropAvailable)
-        val scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        try {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     DriveLiftTheme {
@@ -708,12 +713,13 @@ class CockpitWidgetRealtimeKpisTest {
                             networkSpeedLabel = netLabel,
                             batteryMetric = battery,
                             ramMetric = ram,
-                            torchAvailable = true,
+                            torchAvailable = torchAvailable,
                             dropAvailable = dropAvailable,
                         )
                     }
                 }
             }
+            compose.waitForIdle()
             compose.onNodeWithTag("cockpit-master-widget-card").assertIsDisplayed()
             compose.onNodeWithContentDescription("Battery ${battery.valueText}").assertIsDisplayed()
             compose.onNodeWithContentDescription("RAM ${ram.valueText}").assertIsDisplayed()
@@ -730,8 +736,6 @@ class CockpitWidgetRealtimeKpisTest {
             assertEquals(ram.valueText, textOf(widgetRoot, R.id.cockpit_widget_ram_used))
             assertEquals(ram.freeText, textOf(widgetRoot, R.id.cockpit_widget_ram_free))
             assertEquals(netLabel, textOf(widgetRoot, R.id.cockpit_widget_net_speed))
-        } finally {
-            scenario.close()
         }
     }
 }

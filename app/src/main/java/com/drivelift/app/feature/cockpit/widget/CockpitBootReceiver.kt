@@ -39,7 +39,7 @@ class CockpitBootReceiver : BroadcastReceiver() {
                     try {
                         CockpitGlanceWidget.updateAllWidgets(appContext)
                     } finally {
-                        pendingResult.finish()
+                        pendingResult?.finish()
                     }
                 }
             }
