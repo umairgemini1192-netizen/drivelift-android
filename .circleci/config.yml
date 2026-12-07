@@ -103,7 +103,8 @@ jobs:
           name: Boot an Android emulator
           no_output_timeout: 15m
           command: |
-            yes | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
+            # yes exits on SIGPIPE when sdkmanager is done; keep that from failing the pipefail shell.
+            { yes || true; } | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
             echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
             nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/launch-smoke/emulator.log 2>&1 &
             adb wait-for-device
