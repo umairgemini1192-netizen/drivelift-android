@@ -120,7 +120,21 @@ jobs:
           name: Install the APK and open the app
           no_output_timeout: 10m
           command: |
-            adb install -r -g /tmp/apk/app-debug.apk
+            # Wait until the package manager answers; a freshly booted emulator drops adb for a moment.
+            for i in $(seq 1 60); do
+              if adb shell pm path android 2>/dev/null | grep -q package; then break; fi
+              sleep 5
+            done
+            # A 180 MB streamed install can knock the device offline, so push the file and install it from the device, with retries.
+            installed=0
+            for attempt in 1 2 3; do
+              adb wait-for-device
+              if adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk && adb shell pm install -r -g /data/local/tmp/app-debug.apk | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
+              echo "install attempt $attempt failed"; tail -n 30 /tmp/launch-smoke/emulator.log || true
+              adb reconnect offline || true
+              sleep 15
+            done
+            test "$installed" = "1"
             adb logcat -c
             adb shell am start -W -n "$LAUNCH_ACTIVITY" | tee /tmp/launch-smoke/am-start.txt
             if grep -qiE "Error|Exception" /tmp/launch-smoke/am-start.txt; then
