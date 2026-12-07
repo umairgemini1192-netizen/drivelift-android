@@ -106,7 +106,7 @@ jobs:
             # yes exits on SIGPIPE when sdkmanager is done; keep that from failing the pipefail shell.
             { yes || true; } | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
             echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
-            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/launch-smoke/emulator.log 2>&1 &
+            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 -no-metrics > /tmp/launch-smoke/emulator.log 2>&1 &
             adb wait-for-device
             booted=""
             for i in $(seq 1 120); do
@@ -120,17 +120,22 @@ jobs:
           name: Install the APK and open the app
           no_output_timeout: 10m
           command: |
+            echo "emulator state:"; adb devices -l; adb shell df /data | tail -n 2 || true
             # Wait until the package manager answers; a freshly booted emulator drops adb for a moment.
             for i in $(seq 1 60); do
-              if adb shell pm path android 2>/dev/null | grep -q package; then break; fi
+              if adb shell pm path android 2>/dev/null | grep -q package; then echo "package manager ready after $((i * 5))s"; break; fi
               sleep 5
             done
-            # A 180 MB streamed install can knock the device offline, so push the file and install it from the device, with retries.
+            # Push the file and install it from the device. Every step has a time limit and prints progress, so a stall shows in the log.
             installed=0
             for attempt in 1 2 3; do
+              echo "install attempt $attempt"
               adb wait-for-device
-              if adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk && adb shell pm install -r -g /data/local/tmp/app-debug.apk | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
-              echo "install attempt $attempt failed"; tail -n 30 /tmp/launch-smoke/emulator.log || true
+              if timeout 600 adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
+                echo "push done"; adb shell df /data | tail -n 1 || true
+                if timeout 600 adb shell pm install -r -g /data/local/tmp/app-debug.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
+              fi
+              echo "install attempt $attempt failed"; adb devices -l; tail -n 20 /tmp/launch-smoke/install.txt || true
               adb reconnect offline || true
               sleep 15
             done
