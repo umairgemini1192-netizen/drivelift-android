@@ -87,7 +87,7 @@ jobs:
       image: android:2024.11.1
     resource_class: large
     environment:
-      SYSTEM_IMAGE: "system-images;android-34;google_apis;x86_64"
+      SYSTEM_IMAGE: "system-images;android-30;default;x86_64"
       APP_ID: com.drivelift.app
       LAUNCH_ACTIVITY: com.drivelift.app/.ui.MainActivity
     steps:
@@ -106,7 +106,7 @@ jobs:
             # yes exits on SIGPIPE when sdkmanager is done; keep that from failing the pipefail shell.
             { yes || true; } | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
             echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
-            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -partition-size 4096 -no-metrics > /tmp/launch-smoke/emulator.log 2>&1 &
+            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 -no-metrics > /tmp/launch-smoke/emulator.log 2>&1 &
             adb wait-for-device
             booted=""
             for i in $(seq 1 120); do
@@ -120,6 +120,10 @@ jobs:
           name: Install the APK and open the app
           no_output_timeout: 10m
           command: |
+            ls -l /dev/kvm || echo "no /dev/kvm"; emulator -accel-check || true
+            # Restart the adb server once the emulator is up: a server started during boot can hold a half-open transport.
+            adb kill-server; sleep 2; adb start-server; adb wait-for-device
+            timeout 60 adb shell echo "adb shell works" || { echo "adb shell is broken"; tail -n 30 /tmp/launch-smoke/emulator.log; exit 1; }
             echo "emulator state:"; adb devices -l; adb shell df /data | tail -n 2 || true
             # Wait until the package manager answers; a freshly booted emulator drops adb for a moment.
             for i in $(seq 1 60); do
