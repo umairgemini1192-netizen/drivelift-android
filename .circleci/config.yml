@@ -100,34 +100,39 @@ jobs:
             sha256sum /tmp/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
             cat /tmp/launch-smoke/tested-apk.sha256
       - run:
-          name: Boot an Android emulator
+          name: Create the emulator
           no_output_timeout: 15m
           command: |
             # yes exits on SIGPIPE when sdkmanager is done; keep that from failing the pipefail shell.
             { yes || true; } | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
             echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
-            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 -no-metrics > /tmp/launch-smoke/emulator.log 2>&1 &
+      - run:
+          name: Run the emulator
+          background: true
+          command: emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 -no-metrics 2>&1 | tee /tmp/launch-smoke/emulator.log
+      - run:
+          name: Wait for the emulator to boot
+          no_output_timeout: 15m
+          command: |
             adb wait-for-device
             booted=""
             for i in $(seq 1 120); do
-              booted=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]')
+              booted=$(timeout 20 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]')
               if [ "$booted" = "1" ]; then echo "booted after $((i * 5))s"; break; fi
               sleep 5
             done
             test "$booted" = "1"
-            adb shell input keyevent 82 || true
+            timeout 60 adb shell echo "adb shell works" || { echo "adb shell is broken"; exit 1; }
+            timeout 20 adb shell input keyevent 82 || true
       - run:
           name: Install the APK and open the app
           no_output_timeout: 10m
           command: |
             ls -l /dev/kvm || echo "no /dev/kvm"; emulator -accel-check || true
-            # Restart the adb server once the emulator is up: a server started during boot can hold a half-open transport.
-            adb kill-server; sleep 2; adb start-server; adb wait-for-device
-            timeout 60 adb shell echo "adb shell works" || { echo "adb shell is broken"; tail -n 30 /tmp/launch-smoke/emulator.log; exit 1; }
-            echo "emulator state:"; adb devices -l; adb shell df /data | tail -n 2 || true
+            echo "emulator state:"; adb devices -l; timeout 20 adb shell df /data | tail -n 2 || true
             # Wait until the package manager answers; a freshly booted emulator drops adb for a moment.
             for i in $(seq 1 60); do
-              if adb shell pm path android 2>/dev/null | grep -q package; then echo "package manager ready after $((i * 5))s"; break; fi
+              if timeout 20 adb shell pm path android 2>/dev/null | grep -q package; then echo "package manager ready after $((i * 5))s"; break; fi
               sleep 5
             done
             # Push the file and install it from the device. Every step has a time limit and prints progress, so a stall shows in the log.
@@ -136,7 +141,7 @@ jobs:
               echo "install attempt $attempt"
               adb wait-for-device
               if timeout 600 adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
-                echo "push done"; adb shell df /data | tail -n 1 || true
+                echo "push done"; timeout 20 adb shell df /data | tail -n 1 || true
                 if timeout 600 adb shell pm install -r -g /data/local/tmp/app-debug.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
               fi
               echo "install attempt $attempt failed"; adb devices -l; tail -n 20 /tmp/launch-smoke/install.txt || true
