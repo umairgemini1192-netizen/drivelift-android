@@ -5,6 +5,17 @@ workflows:
     jobs:
       - android-build
       - android-ui-contract
+      # Installs the exact APK android-build produced on an Android emulator and opens it.
+      # Night-Shift reads its result as the mandatory post-release launch test, so it runs on main
+      # (and on branches that change this job) rather than on every pull request.
+      - android-launch-smoke:
+          requires:
+            - android-build
+          filters:
+            branches:
+              only:
+                - main
+                - /.*launch-smoke.*/
 
 jobs:
   android-build:
@@ -66,6 +77,69 @@ jobs:
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
           destination: drivelift-debug-apk/app-debug.apk
+      - persist_to_workspace:
+          root: app/build/outputs/apk/debug
+          paths:
+            - app-debug.apk
+
+  android-launch-smoke:
+    machine:
+      image: android:2024.11.1
+    resource_class: large
+    environment:
+      SYSTEM_IMAGE: "system-images;android-34;google_apis;x86_64"
+      APP_ID: com.drivelift.app
+      LAUNCH_ACTIVITY: com.drivelift.app/.ui.MainActivity
+    steps:
+      - attach_workspace:
+          at: /tmp/apk
+      - run:
+          name: Record which APK is tested
+          command: |
+            mkdir -p /tmp/launch-smoke
+            sha256sum /tmp/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
+            cat /tmp/launch-smoke/tested-apk.sha256
+      - run:
+          name: Boot an Android emulator
+          no_output_timeout: 15m
+          command: |
+            yes | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
+            echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
+            nohup emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/launch-smoke/emulator.log 2>&1 &
+            adb wait-for-device
+            booted=""
+            for i in $(seq 1 120); do
+              booted=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]')
+              if [ "$booted" = "1" ]; then echo "booted after $((i * 5))s"; break; fi
+              sleep 5
+            done
+            test "$booted" = "1"
+            adb shell input keyevent 82 || true
+      - run:
+          name: Install the APK and open the app
+          no_output_timeout: 10m
+          command: |
+            adb install -r -g /tmp/apk/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n "$LAUNCH_ACTIVITY" | tee /tmp/launch-smoke/am-start.txt
+            if grep -qiE "Error|Exception" /tmp/launch-smoke/am-start.txt; then
+              echo "the launcher activity did not start"; exit 1
+            fi
+            sleep 20
+            adb logcat -d > /tmp/launch-smoke/logcat.txt
+            adb exec-out screencap -p > /tmp/launch-smoke/after-launch.png || true
+            if grep -E "FATAL EXCEPTION|ANR in $APP_ID" /tmp/launch-smoke/logcat.txt; then
+              echo "the app crashed or froze after launch"; exit 1
+            fi
+            pid=$(adb shell pidof "$APP_ID" | tr -d '[:space:]')
+            if [ -z "$pid" ]; then
+              echo "the app is not running 20 seconds after launch"; exit 1
+            fi
+            echo "app running as pid $pid"
+            cp /tmp/launch-smoke/tested-apk.sha256 /tmp/launch-smoke/launched-apk.sha256
+      - store_artifacts:
+          path: /tmp/launch-smoke
+          destination: launch-smoke
 
   android-ui-contract:
     docker:
