@@ -52,7 +52,7 @@ jobs:
       - run:
           name: Require every screenshot
           command: |
-            expected=292
+            expected=295
             actual=$(ls app/build/outputs/screenshots/*.png 2>/dev/null | wc -l)
             echo "screenshots: $actual of $expected"
             test "$actual" -eq "$expected"
