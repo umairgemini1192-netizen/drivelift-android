@@ -256,6 +256,9 @@ Keep this list honest and update it when it changes.
   listing is made-up entries from a fake. They do not show real photographs or video frames,
   the real Drive service, animation, scrolling, or Android's own dialogs (permission, Google
   consent, removal).
+- Battery screen and island charging alert: the figures are tested only against a fake battery
+  broadcast. Current, charge counter, cycle count and charger rating differ by phone maker and
+  have not been checked on a physical phone, nor has the animation's battery cost been measured.
 - X sign-in (Save to DriveLift): the signed-in web API read and the sign-in page are tested only against
   local fixtures and a local server. They have not been checked against live X on a phone yet.
 - Glass uses `RenderEffect` blur on API 31+ with denser glass fallback on API 30; hardware GPU blur
