@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -74,10 +75,20 @@ class ImageViewerToolsTest {
         Thread.sleep(15)
     }
 
+    /**
+     * Runs state changes made with no screen up inside their own snapshot. A change written
+     * straight to the global snapshot from the test thread arms Compose's apply notifier, and
+     * Robolectric clears the message that would have reset it when the test ends, so later
+     * tests in the same sandbox would never see their own state changes recompose.
+     */
+    private fun outsideTheGlobalSnapshot(block: () -> Unit) {
+        Snapshot.withMutableSnapshot(block)
+    }
+
     // ------------------------------------------------------------------ Zoom and rotate state
 
     @Test
-    fun zoomButtonsStepThroughFitTwiceAndFourTimes() {
+    fun zoomButtonsStepThroughFitTwiceAndFourTimes() = outsideTheGlobalSnapshot {
         val state = ImageTransformState()
         val bounds = IntSize(400, 800)
         assertTrue(state.canZoomIn)
@@ -100,7 +111,7 @@ class ImageViewerToolsTest {
     }
 
     @Test
-    fun zoomOutKeepsThePanInsideTheSmallerLimits() {
+    fun zoomOutKeepsThePanInsideTheSmallerLimits() = outsideTheGlobalSnapshot {
         val state = ImageTransformState()
         val bounds = IntSize(400, 800)
         state.zoomIn()
@@ -114,7 +125,7 @@ class ImageViewerToolsTest {
     }
 
     @Test
-    fun pinchStopsAtFourTimes() {
+    fun pinchStopsAtFourTimes() = outsideTheGlobalSnapshot {
         val state = ImageTransformState()
         state.applyGesture(pan = Offset.Zero, zoom = 10f, bounds = IntSize(400, 800))
         assertEquals(MAX_IMAGE_ZOOM, state.scale, 0.001f)
@@ -123,7 +134,7 @@ class ImageViewerToolsTest {
     }
 
     @Test
-    fun rotateTurnsAQuarterEachTapAndFitsThePictureAgain() {
+    fun rotateTurnsAQuarterEachTapAndFitsThePictureAgain() = outsideTheGlobalSnapshot {
         val state = ImageTransformState()
         state.zoomIn()
         state.rotateClockwise()
