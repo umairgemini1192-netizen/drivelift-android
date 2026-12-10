@@ -174,6 +174,19 @@ object GlassPalette {
     val HudShimmerHighlight = Color(0x38FFFFFF)
     val HudGaugeTextPrimary = Color(0xFFF3F1FF)
     val HudGaugeLabelMuted = Color(0xFFBDB9DE)
+
+    // Battery screen charging liquid (owner request, 10 December 2026). Each tone runs from a lit
+    // surface colour to a deep colour at the bottom, dark enough for white figures on top.
+    val ChargeLiquidChargingTop = Color(0xD934F5A0)
+    val ChargeLiquidChargingDeep = Color(0xE60A4A44)
+    val ChargeLiquidNormalTop = Color(0xC72DD4BF)
+    val ChargeLiquidNormalDeep = Color(0xE60B2F52)
+    val ChargeLiquidLowTop = Color(0xC7FF4D6D)
+    val ChargeLiquidLowDeep = Color(0xE6450D24)
+    val ChargeLiquidHotTop = Color(0xC7FBBF24)
+    val ChargeLiquidHotDeep = Color(0xE64A2A08)
+    val ChargeBubble = Color(0x80FFFFFF)
+    val ChargeTextShadow = Color(0x99000000)
 }
 
 /**
