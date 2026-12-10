@@ -1,5 +1,11 @@
 package com.drivelift.app.feature.cockpit.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,9 +30,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -44,7 +58,10 @@ import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.overlay.toWideGamutP3
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.Tokens
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** What a transient system alert says on the collapsed island: an icon, a short title and one detail. */
 internal data class SystemAlertPresentation(
@@ -346,12 +363,16 @@ internal fun RowScope.CollapsedSystemAlertContent(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
     ) {
         if (arrangement != CollapsedAlertArrangement.STACKED_NO_ICON) {
-            Icon(
-                imageVector = presentation.icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(Tokens.IconSmall),
-            )
+            if (alert is CockpitSystemAlert.BatteryCharging) {
+                ChargingBatteryGlyph(percent = alert.percent, accent = accent)
+            } else {
+                Icon(
+                    imageVector = presentation.icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+            }
         }
         if (arrangement == CollapsedAlertArrangement.ONE_LINE) {
             title(Modifier.weight(1f, fill = false))
@@ -367,3 +388,91 @@ internal fun RowScope.CollapsedSystemAlertContent(
         detail()
     }
 }
+
+/**
+ * The charging alert's icon (owner request, 10 December 2026): a small battery that fills to the
+ * level, with a rolling liquid edge and a bolt. It takes the icon's place and size, so the pill's
+ * layout is the same as for every other alert. The edge rolls only while the alert shows and
+ * animations are on; with animations off it rests.
+ */
+@Composable
+internal fun ChargingBatteryGlyph(percent: Int, accent: Color, modifier: Modifier = Modifier) {
+    val moving = !LocalReducedMotion.current
+    val phase: State<Float> = if (moving) {
+        rememberInfiniteTransition(label = "island_charge").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = Tokens.Cockpit.CHARGE_GLYPH_WAVE_MS, easing = LinearEasing),
+            ),
+            label = "island_charge_phase",
+        )
+    } else {
+        remember { mutableFloatStateOf(GLYPH_RESTING_PHASE) }
+    }
+    val level = percent.coerceIn(0, 100) / 100f
+    val strokePx = with(LocalDensity.current) { Tokens.Cockpit.ChargeGlyphStroke.toPx() }
+    Canvas(modifier.size(Tokens.IconSmall).testTag("cockpit-charging-glyph")) {
+        val bodyLeft = size.width * 0.04f
+        val bodyRight = size.width * 0.86f
+        val bodyTop = size.height * 0.24f
+        val bodyBottom = size.height * 0.76f
+        val radius = CornerRadius(strokePx * 1.6f)
+        drawRoundRect(
+            color = accent,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyRight - bodyLeft, bodyBottom - bodyTop),
+            cornerRadius = radius,
+            style = Stroke(width = strokePx),
+        )
+        // The cap on the right end.
+        drawRoundRect(
+            color = accent,
+            topLeft = Offset(size.width * 0.89f, size.height * 0.4f),
+            size = Size(size.width * 0.08f, size.height * 0.2f),
+            cornerRadius = CornerRadius(strokePx * 0.6f),
+        )
+        // The liquid, filling left to right, its right edge rolling like a wave.
+        val inset = strokePx * 1.4f
+        val innerLeft = bodyLeft + inset
+        val innerRight = bodyRight - inset
+        val innerTop = bodyTop + inset
+        val innerBottom = bodyBottom - inset
+        val edge = innerLeft + (innerRight - innerLeft) * level
+        if (level > 0f) {
+            val amplitude = strokePx * 0.7f
+            val turn = 2f * PI.toFloat() * phase.value
+            val liquid = Path().apply {
+                moveTo(innerLeft, innerTop)
+                val steps = GLYPH_WAVE_STEPS
+                for (i in 0..steps) {
+                    val y = innerTop + (innerBottom - innerTop) * i / steps
+                    val x = (edge + sin(turn + i * 1.4f) * amplitude).coerceIn(innerLeft, innerRight)
+                    lineTo(x, y)
+                }
+                lineTo(innerLeft, innerBottom)
+                close()
+            }
+            drawPath(liquid, color = accent.copy(alpha = GLYPH_LIQUID_ALPHA))
+        }
+        // The bolt, centred on the body.
+        val cx = (bodyLeft + bodyRight) / 2f
+        val cy = (bodyTop + bodyBottom) / 2f
+        val h = (bodyBottom - bodyTop) * 0.42f
+        val w = h * 0.7f
+        val bolt = Path().apply {
+            moveTo(cx + w * 0.15f, cy - h)
+            lineTo(cx - w * 0.55f, cy + h * 0.12f)
+            lineTo(cx - w * 0.02f, cy + h * 0.12f)
+            lineTo(cx - w * 0.15f, cy + h)
+            lineTo(cx + w * 0.55f, cy - h * 0.12f)
+            lineTo(cx + w * 0.02f, cy - h * 0.12f)
+            close()
+        }
+        drawPath(bolt, color = CockpitLivePalette.White)
+    }
+}
+
+private const val GLYPH_RESTING_PHASE = 0.25f
+private const val GLYPH_LIQUID_ALPHA = 0.85f
+private const val GLYPH_WAVE_STEPS = 12

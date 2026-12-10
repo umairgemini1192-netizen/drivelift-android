@@ -261,6 +261,22 @@ object Tokens {
         const val CALL_AVATAR_PX = 128
         const val TICK_INTERVAL_MS = 1_000L
         const val AUDIO_REFRESH_MS = 1_500L
+        /** Battery screen (owner request, 10 December 2026): the charging liquid card and its figures. */
+        val BatteryHeroMinHeight = 208.dp
+        val BatteryWaveAmplitude = 7.dp
+        val BatteryBubbleMinRadius = 2.dp
+        val BatteryBubbleMaxRadius = 5.dp
+        val BatteryStatusIcon = 18.dp
+
+        /** One sweep of the charging wave; the bubbles rise once or twice per sweep. */
+        const val BATTERY_WAVE_PERIOD_MS = 2_800
+
+        /** How often the Battery screen reads the battery again while it is open. */
+        const val BATTERY_REFRESH_MS = 2_000L
+
+        /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
+        val ChargeGlyphStroke = 1.5.dp
+        const val CHARGE_GLYPH_WAVE_MS = 1_600
     }
 
     /** Consolidated tokens for Cleaner Dashboard, Sleep Mode, and Guided Island Pill. */
