@@ -51,6 +51,11 @@ data class LocalFsEntry(
     val fileType: LocalFileType,
     val mimeType: String,
     val relativeParent: String = "",
+    /**
+     * For a folder: the path of one photo or video directly inside it, shown as the folder's
+     * picture in the grid. Null when the folder holds no photo or video (or for a file).
+     */
+    val previewPath: String? = null,
 )
 
 /** One clickable segment in the folder breadcrumb trail. */
@@ -171,6 +176,16 @@ fun matchesCategory(type: LocalFileType, category: LocalFileCategory): Boolean =
     LocalFileCategory.APKS_ZIPS -> type == LocalFileType.APK || type == LocalFileType.ARCHIVE
     LocalFileCategory.PHOTOS -> type == LocalFileType.IMAGE
     LocalFileCategory.VIDEOS -> type == LocalFileType.VIDEO
+}
+
+/**
+ * Picks the child that stands for a folder in the grid: the first photo, or failing that the first
+ * video, by natural name order. [children] are (name, isFile) pairs of the folder's visible entries.
+ */
+fun folderPreviewChild(children: List<Pair<String, Boolean>>): String? {
+    val files = children.filter { it.second }.map { it.first }.sortedWith(NaturalOrder)
+    return files.firstOrNull { classifyLocalFile(it, isDirectory = false) == LocalFileType.IMAGE }
+        ?: files.firstOrNull { classifyLocalFile(it, isDirectory = false) == LocalFileType.VIDEO }
 }
 
 /**
@@ -312,11 +327,13 @@ class FileSystemLocalExplorerSource(
         val isDir = file.isDirectory
         val name = file.name
         val type = classifyLocalFile(name, isDirectory = isDir)
-        val count = if (isDir) {
-            runCatching { file.listFiles()?.count { !it.name.startsWith(".") } ?: 0 }.getOrDefault(0)
+        val visibleChildren = if (isDir) {
+            runCatching { file.listFiles()?.filter { !it.name.startsWith(".") } }.getOrNull().orEmpty()
         } else {
-            0
+            emptyList()
         }
+        val count = visibleChildren.size
+        val preview = if (isDir) folderPreviewChild(visibleChildren.map { it.name to it.isFile }) else null
         return LocalFsEntry(
             path = normalizeExplorerPath(file.absolutePath),
             name = name,
@@ -327,6 +344,7 @@ class FileSystemLocalExplorerSource(
             fileType = type,
             mimeType = if (isDir) "" else resolveLocalMimeType(name),
             relativeParent = relParent,
+            previewPath = preview?.let { normalizeExplorerPath(File(file, it).absolutePath) },
         )
     }
 

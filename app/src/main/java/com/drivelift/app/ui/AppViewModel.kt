@@ -60,6 +60,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** What the Drive browser lists and creates folders through. Replaced only in screenshot tests. */
     var driveFolders: DriveFolders = graph.drive
     val localExplorer get() = graph.localExplorer
+    val localDetails get() = graph.localDetails
     val prefs get() = graph.prefs
 
     val tab = MutableStateFlow(0)
