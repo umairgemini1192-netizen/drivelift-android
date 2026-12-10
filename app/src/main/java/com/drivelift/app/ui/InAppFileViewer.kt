@@ -593,6 +593,8 @@ private class OpenPdf(private val descriptor: ParcelFileDescriptor, private val 
             var renderer: PdfRenderer? = null
             try {
                 renderer = PdfRenderer(descriptor)
+                // Every real PDF has at least one page; none means Android could not read it.
+                if (renderer.pageCount <= 0) throw IOException("The PDF has no readable pages")
                 return OpenPdf(descriptor, renderer)
             } catch (e: Throwable) {
                 runCatching { renderer?.close() }
