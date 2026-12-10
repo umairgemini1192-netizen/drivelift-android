@@ -292,7 +292,7 @@ private data class BubbleSeed(val x: Float, val offset: Float, val radius: Float
 @Composable
 private fun ChargingLiquid(details: BatteryDetails, modifier: Modifier = Modifier) {
     val reducedMotion = LocalReducedMotion.current
-    val moving = details.isCharging && !reducedMotion
+    val moving = BatteryDetailsModel.liquidMoves(details, reducedMotion)
     val level by animateFloatAsState(
         targetValue = BatteryDetailsModel.liquidLevel(details),
         animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),

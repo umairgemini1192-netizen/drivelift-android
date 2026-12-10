@@ -287,6 +287,9 @@ object BatteryDetailsModel {
         powerWatts(details)?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
     }
 
+    /** The liquid's waves and bubbles move only while the phone charges and animations are on. */
+    fun liquidMoves(details: BatteryDetails, reducedMotion: Boolean): Boolean = details.isCharging && !reducedMotion
+
     /** How many bubbles rise in the liquid: more with more power going in, none when not charging. */
     fun bubbleCount(details: BatteryDetails): Int {
         if (!details.isCharging) return 0

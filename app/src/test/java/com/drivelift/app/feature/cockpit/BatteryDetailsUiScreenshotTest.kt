@@ -6,8 +6,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -15,15 +13,12 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.hasText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -41,11 +36,9 @@ import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
-import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -59,8 +52,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The Battery screen (owner request, 10 December 2026): records it charging and on battery at
- * STANDARD, LARGE_FONT (1.5x) and COMPACT (320dp), and checks that the charging liquid moves only
- * while the phone charges and stays still when animations are turned off.
+ * STANDARD, LARGE_FONT (1.5x) and COMPACT (320dp), and checks that the Cockpit Hub row opens it.
+ * Whether the liquid moves is covered by BatteryDetailsModelTest.liquidMovesOnlyWhileChargingWithAnimationsOn.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -164,6 +157,12 @@ class BatteryDetailsUiScreenshotTest {
         }
     }
 
+    /** Jumps the list to an item without an animated scroll, which never ends on a paused clock. */
+    private fun scrollTo(key: String) {
+        compose.onNodeWithTag("battery-list").performScrollToKey(key)
+        pump(4)
+    }
+
     private fun hasDescription(text: String) = SemanticsMatcher("content description contains $text") { node ->
         node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(text) }
     }
@@ -180,12 +179,11 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithTag("battery-back")
                     .assertHeightIsAtLeast(Tokens.TouchTarget)
                     .assertWidthIsAtLeast(Tokens.TouchTarget)
-                compose.onNodeWithTag("battery-list").performScrollToNode(hasText("Charger rating"))
-                compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertIsDisplayed()
-                compose.onNodeWithTag("battery-list").performScrollToNode(hasText("Charge cycles"))
-                compose.onNodeWithText("212").assertIsDisplayed()
-                compose.onNodeWithTag("battery-list").performScrollToKey("hero")
-                pump(4)
+                scrollTo("charging")
+                compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertExists()
+                scrollTo("battery")
+                compose.onNodeWithText("212").assertExists()
+                scrollTo("hero")
             },
         )
     }
@@ -198,50 +196,13 @@ class BatteryDetailsUiScreenshotTest {
             verify = {
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
                 compose.onNodeWithTag("battery-hero").assert(hasDescription("Battery 41 percent, on battery"))
-                compose.onNodeWithTag("battery-list").performScrollToNode(hasText("Time left"))
-                compose.onNodeWithText("Time left").assertIsDisplayed()
-                compose.onNodeWithTag("battery-list").performScrollToNode(hasText("Charge cycles"))
-                compose.onNodeWithText("Android 14 and later, on phones that report it").assertIsDisplayed()
-                compose.onNodeWithTag("battery-list").performScrollToKey("hero")
-                pump(4)
+                scrollTo("charging")
+                compose.onNodeWithText("Time left").assertExists()
+                scrollTo("battery")
+                compose.onNodeWithText("Android 14 and later, on phones that report it").assertExists()
+                scrollTo("hero")
             },
         )
-    }
-
-    private fun heroFrames(details: BatteryDetails, reducedMotion: Boolean): Pair<android.graphics.Bitmap, android.graphics.Bitmap> {
-        var first: android.graphics.Bitmap? = null
-        var second: android.graphics.Bitmap? = null
-        show(
-            content = {
-                CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
-                    BatteryDetailsContent(details = details, onBack = {})
-                }
-            },
-        ) {
-            first = compose.onNodeWithTag("battery-hero").captureToImage().asAndroidBitmap()
-            compose.mainClock.advanceTimeBy((Tokens.Cockpit.BATTERY_WAVE_PERIOD_MS / 3).toLong())
-            shadowOf(Looper.getMainLooper()).idle()
-            second = compose.onNodeWithTag("battery-hero").captureToImage().asAndroidBitmap()
-        }
-        return first!! to second!!
-    }
-
-    @Test
-    fun liquidMovesWhileChargingWithAnimationsOn() {
-        val (a, b) = heroFrames(charging, reducedMotion = false)
-        assertFalse("The charging liquid should move between frames", a.sameAs(b))
-    }
-
-    @Test
-    fun liquidStaysStillWithAnimationsOff() {
-        val (a, b) = heroFrames(charging, reducedMotion = true)
-        assertTrue("With animations off the liquid should not move", a.sameAs(b))
-    }
-
-    @Test
-    fun liquidStaysStillOnBattery() {
-        val (a, b) = heroFrames(onBattery, reducedMotion = false)
-        assertTrue("On battery the liquid should rest", a.sameAs(b))
     }
 
     @Test

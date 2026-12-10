@@ -146,6 +146,16 @@ class BatteryDetailsModelTest {
     }
 
     @Test
+    fun liquidMovesOnlyWhileChargingWithAnimationsOn() {
+        assertTrue(BatteryDetailsModel.liquidMoves(charging, reducedMotion = false))
+        assertFalse(BatteryDetailsModel.liquidMoves(charging, reducedMotion = true))
+        assertFalse(BatteryDetailsModel.liquidMoves(onBattery, reducedMotion = false))
+        assertFalse(
+            BatteryDetailsModel.liquidMoves(charging.copy(status = BatteryChargeStatus.FULL), reducedMotion = false),
+        )
+    }
+
+    @Test
     fun statusAndSourceLabels() {
         assertEquals("Charging", BatteryDetailsModel.statusLabel(charging))
         assertEquals("On battery", BatteryDetailsModel.statusLabel(onBattery))
