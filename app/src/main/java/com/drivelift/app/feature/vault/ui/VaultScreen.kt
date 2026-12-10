@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -223,7 +225,7 @@ private fun VaultGateCard(
                 ) { Text(primaryLabel) }
                 TextButton(
                     onClick = onClose,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).padding(top = Tokens.Small).testTag("vault-gate-close"),
+                    modifier = Modifier.padding(top = Tokens.Small).fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("vault-gate-close"),
                 ) { Text("Close") }
             }
         }
@@ -530,8 +532,10 @@ private fun VaultNotice(text: String, onDismiss: () -> Unit) {
 
 @Composable
 private fun VaultDialogFrame(tag: String, content: @Composable () -> Unit) {
-    GlassSurface(
-        level = GlassLevel.Hero,
+    // Dialogs sit on the solid surfaceContainer role (see Theme.kt) so the grid behind never shows through.
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = AlertDialogDefaults.shape,
         modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag(tag),
     ) {
         Column(
