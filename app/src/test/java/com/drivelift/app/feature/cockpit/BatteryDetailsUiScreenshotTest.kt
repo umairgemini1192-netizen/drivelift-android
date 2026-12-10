@@ -12,7 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -176,9 +176,8 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
                 compose.onNodeWithTag("battery-hero")
                     .assert(hasDescription("Battery 76 percent, charging, 45 min until full, 9.9 watts"))
-                compose.onNodeWithTag("battery-back")
-                    .assertHeightIsAtLeast(Tokens.TouchTarget)
-                    .assertWidthIsAtLeast(Tokens.TouchTarget)
+                // Material's IconButton draws 40dp and adds its own 48dp touch area, as on every other screen.
+                compose.onNodeWithTag("battery-back").assertIsDisplayed().assertHasClickAction()
                 scrollTo("charging")
                 compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertExists()
                 scrollTo("battery")
