@@ -1,0 +1,389 @@
+package com.drivelift.app.feature.cockpit.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryFull
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryLiquidTone
+import com.drivelift.app.ui.AppMotion
+import com.drivelift.app.ui.GlassLevel
+import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.GlassPanel
+import com.drivelift.app.ui.GlassSurface
+import com.drivelift.app.ui.LabelValueRow
+import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Battery screen, opened from Cockpit Hub (owner request, 10 December 2026): every battery figure
+ * Android reports, under a charging card whose liquid shows the level and moves while the phone
+ * charges. It reads the battery only while the screen is open and in front.
+ */
+@Composable
+fun BatteryDetailsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var details by remember(context) { mutableStateOf(BatteryDetailsReader.read(context)) }
+
+    LaunchedEffect(lifecycleOwner, context) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                details = withContext(Dispatchers.Default) { BatteryDetailsReader.read(context) }
+                delay(Tokens.Cockpit.BATTERY_REFRESH_MS)
+            }
+        }
+    }
+    BackHandler(onBack = onBack)
+    BatteryDetailsContent(details = details, onBack = onBack, modifier = modifier)
+}
+
+/** The Battery screen for given figures, without reading the phone (screenshots and tests). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BatteryDetailsContent(
+    details: BatteryDetails,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().testTag("battery-screen")) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = Color.Transparent,
+            ),
+            title = { Text("Battery") },
+            navigationIcon = {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("battery-back")) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                }
+            },
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = Tokens.ReadableWidth)
+                .testTag("battery-list"),
+            contentPadding = PaddingValues(start = Tokens.Edge, end = Tokens.Edge, bottom = Tokens.Section),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
+        ) {
+            item(key = "hero") { ChargingLiquidCard(details) }
+            item(key = "power") {
+                BatterySection("Power") {
+                    LabelValueRow(
+                        title = "Current",
+                        detail = "Into the battery while charging, out of it on battery",
+                        value = BatteryDetailsModel.currentText(details.currentMilliAmps),
+                    )
+                    LabelValueRow("Voltage", null, BatteryDetailsModel.voltageText(details.voltageMilliVolts))
+                    LabelValueRow("Power", "Current times voltage", BatteryDetailsModel.powerText(details))
+                }
+            }
+            item(key = "charging") {
+                BatterySection("Charging") {
+                    LabelValueRow("Status", null, BatteryDetailsModel.statusLabel(details))
+                    LabelValueRow("Power source", null, BatteryDetailsModel.plugLabel(details.plug))
+                    BatteryDetailsModel.chargerRatingText(details)?.let { rating ->
+                        LabelValueRow("Charger rating", "As reported by the phone", rating)
+                    }
+                    val untilFull = BatteryDetailsModel.minutesUntilFull(details)
+                    val leftOnBattery = BatteryDetailsModel.minutesLeftOnBattery(details)
+                    when {
+                        untilFull != null -> LabelValueRow(
+                            "Time until full",
+                            if (details.systemChargeTimeRemainingMs != null) "Android's estimate" else "At the current charging rate",
+                            BatteryDetailsModel.durationText(untilFull),
+                        )
+                        leftOnBattery != null -> LabelValueRow(
+                            "Time left",
+                            "At the current drain, so it changes with use",
+                            BatteryDetailsModel.durationText(leftOnBattery),
+                        )
+                    }
+                }
+            }
+            item(key = "battery") {
+                BatterySection("Battery") {
+                    LabelValueRow("Charge now", null, BatteryDetailsModel.chargeText(details.chargeMilliAmpHours))
+                    LabelValueRow(
+                        "Capacity now",
+                        "Worked out from the charge now and the percentage",
+                        BatteryDetailsModel.capacityText(details),
+                    )
+                    LabelValueRow("Temperature", null, BatteryDetailsModel.temperatureText(details.temperatureTenthsC))
+                    LabelValueRow("Health", null, BatteryDetailsModel.healthLabel(details.health))
+                    LabelValueRow(
+                        "Charge cycles",
+                        if (details.cycleCount == null) "Android 14 and later, on phones that report it" else null,
+                        BatteryDetailsModel.cycleText(details.cycleCount),
+                    )
+                    LabelValueRow("Type", null, BatteryDetailsModel.technologyText(details.technology))
+                }
+            }
+            item(key = "footnote") {
+                Text(
+                    text = "DriveLift reads these figures from Android every 2 seconds while this screen is open. " +
+                        "A figure your phone does not report shows as Not reported.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Tokens.Small),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatterySection(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = Tokens.Small).semantics { heading() },
+        )
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(vertical = Tokens.Small)) { content() }
+        }
+    }
+}
+
+/** The lead element: the battery as a liquid that fills to the percentage and moves while charging. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChargingLiquidCard(details: BatteryDetails, modifier: Modifier = Modifier) {
+    val spoken = BatteryDetailsModel.spokenSummary(details)
+    val onLiquid = TextStyle(shadow = Shadow(color = GlassPalette.ChargeTextShadow, blurRadius = 8f))
+    GlassSurface(
+        level = GlassLevel.Hero,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("battery-hero")
+            .clearAndSetSemantics { contentDescription = spoken },
+    ) {
+        Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = Tokens.Cockpit.BatteryHeroMinHeight)) {
+            ChargingLiquid(details = details, modifier = Modifier.matchParentSize().testTag("battery-liquid"))
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(Tokens.Gutter),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                        contentDescription = null,
+                        tint = if (details.isCharging) GlassPalette.SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
+                    )
+                    Spacer(Modifier.width(Tokens.Snug))
+                    Text(
+                        text = BatteryDetailsModel.statusLabel(details),
+                        style = MaterialTheme.typography.titleSmall.merge(onLiquid),
+                    )
+                }
+                Text(
+                    text = BatteryDetailsModel.percentText(details),
+                    style = MaterialTheme.typography.displayMedium.merge(onLiquid),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("battery-percent"),
+                )
+                Text(
+                    text = BatteryDetailsModel.headlineDetail(details),
+                    style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
+                    modifier = Modifier.testTag("battery-headline"),
+                )
+                Spacer(Modifier.size(Tokens.Small))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Section),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    HeroFigure("Voltage", BatteryDetailsModel.voltageText(details.voltageMilliVolts), onLiquid)
+                    HeroFigure("Power", BatteryDetailsModel.powerText(details), onLiquid)
+                    HeroFigure("Temperature", BatteryDetailsModel.temperatureText(details.temperatureTenthsC), onLiquid)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroFigure(label: String, value: String, onLiquid: TextStyle) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+        Text(value, style = MaterialTheme.typography.titleMedium.merge(onLiquid))
+    }
+}
+
+private data class BubbleSeed(val x: Float, val offset: Float, val radius: Float, val speed: Int)
+
+/**
+ * The liquid itself. While the phone charges (and animations are on) one looping value moves the
+ * two waves and lifts the bubbles; it is read only while drawing, so nothing recomposes per frame.
+ * Otherwise the liquid rests: same level, still surface, no bubbles.
+ */
+@Composable
+private fun ChargingLiquid(details: BatteryDetails, modifier: Modifier = Modifier) {
+    val reducedMotion = LocalReducedMotion.current
+    val moving = details.isCharging && !reducedMotion
+    val level by animateFloatAsState(
+        targetValue = BatteryDetailsModel.liquidLevel(details),
+        animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
+        label = "battery_liquid_level",
+    )
+    val phase: State<Float> = if (moving) {
+        rememberInfiniteTransition(label = "battery_liquid").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = Tokens.Cockpit.BATTERY_WAVE_PERIOD_MS, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "battery_liquid_phase",
+        )
+    } else {
+        remember { mutableFloatStateOf(RESTING_PHASE) }
+    }
+    val (top, deep) = liquidColors(BatteryDetailsModel.liquidTone(details))
+    val bubbleCount = if (moving) BatteryDetailsModel.bubbleCount(details) else 0
+    val seeds = remember(bubbleCount) { bubbleSeeds(bubbleCount) }
+    val density = LocalDensity.current
+    val amplitude = with(density) { Tokens.Cockpit.BatteryWaveAmplitude.toPx() }
+    val minRadius = with(density) { Tokens.Cockpit.BatteryBubbleMinRadius.toPx() }
+    val maxRadius = with(density) { Tokens.Cockpit.BatteryBubbleMaxRadius.toPx() }
+
+    Canvas(modifier) {
+        if (level <= 0f) return@Canvas
+        val p = phase.value
+        val surfaceY = size.height * (1f - level)
+        val turn = 2f * PI.toFloat() * p
+        drawPath(
+            path = wavePath(size, surfaceY - amplitude * 0.4f, amplitude * 0.8f, waves = 1.4f, shift = -turn + PI.toFloat() / 2f),
+            color = top.copy(alpha = top.alpha * BACK_WAVE_ALPHA),
+        )
+        drawPath(
+            path = wavePath(size, surfaceY, amplitude, waves = 1f, shift = turn),
+            brush = Brush.verticalGradient(
+                colors = listOf(top, deep),
+                startY = (surfaceY - amplitude).coerceAtLeast(0f),
+                endY = size.height,
+            ),
+        )
+        val rise = (size.height - surfaceY).coerceAtLeast(0f)
+        for (seed in seeds) {
+            val t = (p * seed.speed + seed.offset) % 1f
+            val y = size.height - t * rise
+            val x = seed.x * size.width + sin(turn * 2f + seed.offset * 6f) * amplitude * 0.6f
+            // Bubbles fade out as they reach the surface.
+            val fade = (1f - t).coerceIn(0f, 1f)
+            drawCircle(
+                color = GlassPalette.ChargeBubble.copy(alpha = GlassPalette.ChargeBubble.alpha * fade),
+                radius = minRadius + (maxRadius - minRadius) * seed.radius,
+                center = Offset(x, y),
+            )
+        }
+    }
+}
+
+private fun wavePath(size: Size, surfaceY: Float, amplitude: Float, waves: Float, shift: Float): Path {
+    val path = Path()
+    path.moveTo(0f, size.height)
+    val steps = WAVE_STEPS
+    for (i in 0..steps) {
+        val x = size.width * i / steps
+        val angle = 2f * PI.toFloat() * waves * (x / size.width.coerceAtLeast(1f)) + shift
+        path.lineTo(x, surfaceY + sin(angle) * amplitude)
+    }
+    path.lineTo(size.width, size.height)
+    path.close()
+    return path
+}
+
+private fun liquidColors(tone: BatteryLiquidTone): Pair<Color, Color> = when (tone) {
+    BatteryLiquidTone.CHARGING -> GlassPalette.ChargeLiquidChargingTop to GlassPalette.ChargeLiquidChargingDeep
+    BatteryLiquidTone.NORMAL -> GlassPalette.ChargeLiquidNormalTop to GlassPalette.ChargeLiquidNormalDeep
+    BatteryLiquidTone.LOW -> GlassPalette.ChargeLiquidLowTop to GlassPalette.ChargeLiquidLowDeep
+    BatteryLiquidTone.HOT -> GlassPalette.ChargeLiquidHotTop to GlassPalette.ChargeLiquidHotDeep
+}
+
+/** Fixed, evenly spread bubble positions (golden-ratio steps), so the picture is the same every time. */
+private fun bubbleSeeds(count: Int): List<BubbleSeed> = List(count) { i ->
+    BubbleSeed(
+        x = (0.12f + i * GOLDEN_STEP) % 1f * 0.84f + 0.08f,
+        offset = (i * 0.37f) % 1f,
+        radius = (i * 0.53f) % 1f,
+        speed = 1 + i % 2,
+    )
+}
+
+private const val RESTING_PHASE = 0.15f
+private const val BACK_WAVE_ALPHA = 0.45f
+private const val WAVE_STEPS = 48
+private const val GOLDEN_STEP = 0.618f

@@ -193,7 +193,12 @@ on 17 November 2026 and consolidated in PR #92: futuristic dark glass with unifi
    November 2026: full motion). Durations come from `Tokens.Motion` through `AppMotion.spec` and
    `ui/Motion.kt`, so everything snaps when the phone has animations turned off. Nothing loops or
    moves on its own: no animated backdrop, no auto-scrolling marquee SSID text, nothing that runs
-   without a change of state.
+   without a change of state. **Owner decision, 10 December 2026 (Battery screen):** the one
+   exception is the charging liquid on Cockpit Hub's Battery screen. Its waves and bubbles loop
+   only while the phone is charging and that screen is on view; on battery, when full, or with
+   animations turned off it rests at the battery level with a still surface. The loop is read only
+   while drawing (no recomposition per frame), and the figures refresh every 2 seconds only while
+   the screen is resumed.
 6. **One thing leads** on each screen: the display-size figure, title or the dot gauge on
    Transfers, or the Play/Pause control on the video player. Glow and gradient are reserved
    for the backdrop, that lead element, a selected thumbnail's electric cyan glow, and destructive
