@@ -476,6 +476,7 @@ fun DriveFileViewer(
                     }
                     ImageViewerBottomChrome(
                         imageChrome,
+                        ready = shownPages[activeFile.id] == true,
                         modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
                     ) {
                         ImageToolsBar(

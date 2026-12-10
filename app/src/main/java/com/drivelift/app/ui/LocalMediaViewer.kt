@@ -220,6 +220,7 @@ fun LocalMediaViewer(
             }
             ImageViewerBottomChrome(
                 imageChrome,
+                ready = shownPages[activeItem.id] == true,
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
             ) {
                 ImageToolsBar(

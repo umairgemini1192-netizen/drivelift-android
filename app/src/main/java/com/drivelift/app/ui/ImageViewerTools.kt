@@ -152,15 +152,20 @@ internal fun ImageViewerTopChrome(
     }
 }
 
-/** The photo tools at the bottom, sinking out of the way while the bars are hidden. */
+/**
+ * The photo tools at the bottom, sinking out of the way while the bars are hidden. They only show
+ * once [ready] (the picture itself is on screen), so a placeholder, a progress card or a notice
+ * never offers to turn or zoom.
+ */
 @Composable
 internal fun ImageViewerBottomChrome(
     state: ImageViewerChromeState,
+    ready: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     AnimatedVisibility(
-        visible = state.visible,
+        visible = state.visible && ready,
         modifier = modifier,
         enter = fadeIn(AppMotion.spec(Tokens.Motion.NAVIGATE)) +
             slideInVertically(AppMotion.spec<IntOffset>(Tokens.Motion.NAVIGATE)) { it },
