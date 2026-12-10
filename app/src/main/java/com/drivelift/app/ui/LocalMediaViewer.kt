@@ -95,10 +95,18 @@ fun LocalMediaViewer(
     var chromeVisible by remember(activeItem.id) { mutableStateOf(true) }
     // False while the video is out of full screen (framed); the close button then sits inside the frame.
     var videoFullScreen by remember(activeItem.id) { mutableStateOf(true) }
+    // A photo's top bar and tools hide after a quiet spell and come back on a tap.
+    val imageChrome = remember { ImageViewerChromeState() }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var savingTurned by remember { mutableStateOf(false) }
+    // Pages whose full picture is on screen; the bars only start their wait once it is.
+    val shownPages = remember { mutableStateMapOf<Long, Boolean>() }
 
     LaunchedEffect(pagerState.currentPage, pageItems) {
         pageItems.getOrNull(pagerState.currentPage)?.let { currentOnItemChanged?.invoke(it) }
+        imageChrome.poke()
     }
+    ImageViewerChromeEffects(imageChrome, enabled = !activeItem.isVideo && shownPages[activeItem.id] == true)
 
     val openElsewhere: () -> Unit = {
         openLocalExternally(context, activeItem)?.let { vm.messages.tryEmit(it) }
@@ -112,6 +120,7 @@ fun LocalMediaViewer(
         Modifier
             .fillMaxSize()
             .background(GlassPalette.OledBlack.copy(alpha = backdropAlpha))
+            .onSizeChanged { viewport = it }
             .testTag("local-viewer"),
     ) {
         // Taps on the empty backdrop never reach the folder grid beneath.
@@ -172,6 +181,8 @@ fun LocalMediaViewer(
                     onClose = onClose,
                     onOpenExternally = pageOpenElsewhere,
                     onDismissDragChange = { dismissDragY = it },
+                    onTap = { imageChrome.toggle() },
+                    onShownChange = { shownPages[pageItem.id] = it },
                 )
             }
         }
@@ -184,25 +195,52 @@ fun LocalMediaViewer(
                 )
             }
         } else {
-            ViewerTopBar(
-                title = activeItem.name,
-                subtitle = buildString {
-                    append("Photo on this phone")
-                    if (pageItems.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${pageItems.size}")
-                    if (activeItem.size > 0) append("  ·  ${formatBytes(context, activeItem.size)}")
-                },
-                showResetZoom = activeTransform.scale > 1.05f,
-                onResetZoom = { activeTransform.reset() },
-                onClose = onClose,
-                externalLabel = "Open in another app",
-                onOpenExternally = openElsewhere,
+            ImageViewerTopChrome(
+                imageChrome,
                 modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                onShare = shareCurrent,
-                onDelete = onDelete,
-                favorite = com.drivelift.app.data.phoneMediaKey(activeItem.id) in favoriteIds,
-                onToggleFavorite = { vm.toggleFavorite(activeItem) },
-                showTopScrim = true,
-            )
+            ) {
+                ViewerTopBar(
+                    title = activeItem.name,
+                    subtitle = buildString {
+                        append("Photo on this phone")
+                        if (pageItems.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${pageItems.size}")
+                        if (activeItem.size > 0) append("  ·  ${formatBytes(context, activeItem.size)}")
+                    },
+                    showResetZoom = activeTransform.scale > 1.05f,
+                    onResetZoom = { activeTransform.reset() },
+                    onClose = onClose,
+                    externalLabel = "Open in another app",
+                    onOpenExternally = openElsewhere,
+                    onShare = shareCurrent,
+                    onDelete = onDelete,
+                    favorite = com.drivelift.app.data.phoneMediaKey(activeItem.id) in favoriteIds,
+                    onToggleFavorite = { vm.toggleFavorite(activeItem) },
+                    showTopScrim = true,
+                )
+            }
+            ImageViewerBottomChrome(
+                imageChrome,
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
+            ) {
+                ImageToolsBar(
+                    transform = activeTransform,
+                    viewport = { viewport },
+                    saving = savingTurned,
+                    onSaveRotated = {
+                        val target = activeItem
+                        savingTurned = true
+                        saveTurnedCopy(
+                            vm = vm,
+                            context = context,
+                            name = target.name,
+                            mime = target.mime,
+                            quarterTurns = activeTransform.turns,
+                            loadBytes = { readLocalBytes(context, target, MAX_IMAGE_VIEWER_BYTES) },
+                            onDone = { savingTurned = false },
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -289,9 +327,15 @@ private fun LocalImageContent(
     onClose: () -> Unit,
     onOpenExternally: () -> Unit,
     onDismissDragChange: (Float) -> Unit = {},
+    onTap: (() -> Unit)? = null,
+    /** Told whether the full picture (not a placeholder, notice or progress) is on screen. */
+    onShownChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var state by remember(item.id) { mutableStateOf<LocalImageState>(LocalImageState.Loading) }
+    val currentOnShown by rememberUpdatedState(onShownChange)
+    val shown = state is LocalImageState.Ready
+    LaunchedEffect(shown) { currentOnShown(shown) }
     var reload by remember(item.id) { mutableIntStateOf(0) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val currentBoxSize by rememberUpdatedState(boxSize)
@@ -324,6 +368,7 @@ private fun LocalImageContent(
                 transform = transform,
                 onDismiss = onClose,
                 onDismissDragChange = onDismissDragChange,
+                onTap = onTap,
             ) { currentBoxSize }
             LocalImageState.Loading -> GlassPanel(Modifier.padding(Tokens.Edge), shape = Tokens.PanelShape) {
                 Column(Modifier.padding(Tokens.Edge), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -352,7 +397,7 @@ private class TooLargeForViewerException : IOException()
 internal const val LOCAL_VIDEO_UNREADABLE = "This video could not be read from this phone. It may have been moved or deleted."
 
 /** Reads the whole file, refusing anything over [maxBytes] so a huge file cannot exhaust memory. */
-private fun readLocalBytes(context: Context, item: MediaItem, maxBytes: Long): ByteArray {
+internal fun readLocalBytes(context: Context, item: MediaItem, maxBytes: Long): ByteArray {
     if (item.size > maxBytes) throw TooLargeForViewerException()
     val stream = context.contentResolver.openInputStream(item.uri) ?: throw IOException("No stream for ${item.name}")
     return stream.use { input ->
