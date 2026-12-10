@@ -217,7 +217,7 @@ class LocalExplorerGridTest {
         )
         val photo = reader.read(entry(File(root, "Camera/SYNTH_Beach.jpg").absolutePath, LocalFileType.IMAGE))
         assertEquals(LocalFileDetails(width = 4032, height = 3024), photo)
-        val video = reader.read(entry(File(root, "Camera/SYNTH_Trip.mp4").absolutePath, LocalFileType.VIDEO))
+        val video = reader.read(entry(File(root, "Camera/SYNTH_Arrival.mp4").absolutePath, LocalFileType.VIDEO))
         assertEquals(LocalFileDetails(width = 1080, height = 1920, durationMs = 83_000), video)
         val folder = reader.read(entry(File(root, "Camera").absolutePath, LocalFileType.FOLDER, directory = true))
         assertEquals(7, folder.folderFiles)
@@ -253,7 +253,7 @@ class LocalExplorerGridTest {
         assertEquals("/storage/emulated/0/DCIM/Camera", lines["Location"])
         assertNull(lines["Length"])
 
-        val clip = entry("/s/Movies/SYNTH_Trip.mp4", LocalFileType.VIDEO, size = 24_000, modified = FIXED_MS)
+        val clip = entry("/s/Movies/SYNTH_Arrival.mp4", LocalFileType.VIDEO, size = 24_000, modified = FIXED_MS)
         val clipLines = explorerDetailLines(app, clip, LocalFileDetails(width = 1080, height = 1920, durationMs = 83_000), utc)
             .associate { it.label to it.value }
         assertEquals("1:23", clipLines["Length"])
@@ -382,9 +382,9 @@ class LocalExplorerGridTest {
         File(camera, "SYNTH_Beach.jpg").writeBytes(ByteArray(3_100))
         File(camera, "SYNTH_Sunset.jpg").writeBytes(ByteArray(5_400))
         File(camera, "SYNTH_Garden.png").writeBytes(ByteArray(7_800))
-        File(camera, "SYNTH_Trip.mp4").writeBytes(ByteArray(24_000))
-        File(camera, "Receipt.pdf").writeBytes(ByteArray(14_200))
-        File(camera, "Notes.txt").writeBytes(ByteArray(900))
+        File(camera, "SYNTH_Arrival.mp4").writeBytes(ByteArray(24_000))
+        File(camera, "Trip_Receipt.pdf").writeBytes(ByteArray(14_200))
+        File(camera, "Trip_Notes.txt").writeBytes(ByteArray(900))
         val edited = File(camera, "Edited").apply { mkdirs() }
         File(edited, "SYNTH_Crop.png").writeBytes(ByteArray(2_600))
         val docs = File(root, "Documents").apply { mkdirs() }
