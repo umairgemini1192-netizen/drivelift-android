@@ -107,8 +107,11 @@ class LocalExplorerGridTest {
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
     }
 
+    private val fixedBase = File(System.getProperty("java.io.tmpdir"), "drivelift-explorer-grid-test")
+
     @After
     fun tearDown() {
+        fixedBase.deleteRecursively()
         Graph.get(app).localExplorer = FileSystemLocalExplorerSource()
         Graph.get(app).localDetails = LocalFileDetailsReader()
         Graph.get(app).prefs.setGridDensity(GridDensity.MEDIUM)
@@ -414,7 +417,10 @@ class LocalExplorerGridTest {
 
     /** A generated tree: a camera folder with photos, a video, a PDF and a subfolder, plus documents. */
     private fun seedTree(): File {
-        val root = tempFolder.newFolder("emulated_0_${System.nanoTime()}")
+        // A fixed place, so the path shown on screen (and in the screenshots) is the same on every run.
+        val root = File(fixedBase, "storage/emulated/0")
+        fixedBase.deleteRecursively()
+        root.mkdirs()
         val camera = File(root, "Camera").apply { mkdirs() }
         File(camera, "SYNTH_Beach.jpg").writeBytes(ByteArray(3_100))
         File(camera, "SYNTH_Sunset.jpg").writeBytes(ByteArray(5_400))
@@ -434,7 +440,7 @@ class LocalExplorerGridTest {
     /** A generated gradient picture, different for each file, standing in for Android's thumbnail. */
     private fun syntheticPicture(thumb: LocalFileThumb, edge: Int): Bitmap {
         val palette = intArrayOf(0xFF1E88E5.toInt(), 0xFFFFB300.toInt(), 0xFF43A047.toInt(), 0xFFE53935.toInt(), 0xFF8E24AA.toInt())
-        val seed = (thumb.path.hashCode() and 0x7fffffff)
+        val seed = (File(thumb.path).name.hashCode() and 0x7fffffff)
         val from = palette[seed % palette.size]
         val to = palette[(seed / palette.size + 1) % palette.size]
         val bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888)
