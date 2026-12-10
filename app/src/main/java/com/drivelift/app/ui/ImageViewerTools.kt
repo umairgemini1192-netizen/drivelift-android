@@ -103,8 +103,8 @@ private tailrec fun Context.hostActivity(): Activity? = when (this) {
 }
 
 /**
- * Hides the photo viewer's bars after a quiet spell while [enabled] (a photo, not a video, is
- * the current page), and keeps the system bars in step: hidden while the viewer's bars are
+ * Hides the photo viewer's bars after a quiet spell while [enabled] (the current page is a
+ * photo that is on screen, not a video, a placeholder or a notice), and keeps the system bars in step: hidden while the viewer's bars are
  * hidden, so the picture has the whole screen, and back as soon as they show. A swipe from an
  * edge still shows the system bars briefly. The bars never hide on their own while a
  * touch-exploration service is on, because a screen reader user could not find them again.
@@ -114,6 +114,11 @@ internal fun ImageViewerChromeEffects(state: ImageViewerChromeState, enabled: Bo
     val context = LocalContext.current
     val activity = remember(context) { context.hostActivity() }
     val screenReader = remember(context) { context.touchExplorationOn() }
+    // A page with no picture yet, or one that could not be opened, has nothing to tap to bring
+    // the bars back, so they come back by themselves there.
+    LaunchedEffect(enabled) {
+        if (!enabled) state.visible = true
+    }
     LaunchedEffect(enabled, state.visible, state.touches, screenReader) {
         if (enabled && state.visible && !screenReader && ImageViewerChromeTiming.autoHide) {
             delay(Tokens.Motion.VIEWER_CHROME_HIDE.toLong())
