@@ -105,6 +105,8 @@ internal fun explorerDetailLines(
         val bytes = details?.folderBytes
         lines += if (details == null || bytes == null) {
             ExplorerDetailLine("Total size", "Counting files")
+        } else if (!details.folderReadable) {
+            ExplorerDetailLine("Total size", "Android did not let DriveLift read this folder")
         } else {
             val files = details.folderFiles ?: 0
             val folders = details.folderFolders ?: 0

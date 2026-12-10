@@ -47,6 +47,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -161,6 +162,8 @@ class LocalExplorerGridTest {
         val top = source.listDirectory(root.absolutePath)
         val camera = top.first { it.name == "Camera" }
         assertEquals(File(root, "Camera/SYNTH_Beach.jpg").absolutePath, camera.previewPath)
+        assertEquals(File(root, "Camera/SYNTH_Beach.jpg").lastModified(), camera.previewModifiedMs)
+        assertEquals(3_100L, camera.previewSizeBytes)
         assertEquals(7, camera.itemCount)
         val docs = top.first { it.name == "Documents" }
         assertNull("A folder with no photo or video has no picture", docs.previewPath)
@@ -178,8 +181,14 @@ class LocalExplorerGridTest {
         assertEquals(LocalFileThumb("/s/DCIM/a.jpg", video = false, modifiedMs = 5, sizeBytes = 10), LocalFileThumb.of(photo))
         assertTrue(LocalFileThumb.of(video)!!.video)
         assertNull(LocalFileThumb.of(pdf))
-        val folder = entry("/s/DCIM", LocalFileType.FOLDER, directory = true, modified = 9).copy(previewPath = "/s/DCIM/b.mp4")
-        assertEquals(LocalFileThumb("/s/DCIM/b.mp4", video = true, modifiedMs = 9, sizeBytes = 0), LocalFileThumb.ofFolder(folder))
+        val folder = entry("/s/DCIM", LocalFileType.FOLDER, directory = true, modified = 9)
+            .copy(previewPath = "/s/DCIM/b.mp4", previewModifiedMs = 12, previewSizeBytes = 34)
+        // A folder's picture is keyed by the preview file itself, so editing that file refreshes it.
+        assertEquals(LocalFileThumb("/s/DCIM/b.mp4", video = true, modifiedMs = 12, sizeBytes = 34), LocalFileThumb.ofFolder(folder))
+        assertFalse(
+            LocalFileThumbFetcher.cacheKey(LocalFileThumb.ofFolder(folder)!!) ==
+                LocalFileThumbFetcher.cacheKey(LocalFileThumb.ofFolder(folder.copy(previewModifiedMs = 13))!!),
+        )
         assertNull(LocalFileThumb.ofFolder(folder.copy(previewPath = null)))
         // An edited file (new time or size) gets a new cache key, so its old picture is not reused.
         val key = LocalFileThumbFetcher.cacheKey(LocalFileThumb.of(photo)!!)
@@ -205,6 +214,30 @@ class LocalExplorerGridTest {
         val stopped = LocalFileDetailsReader.folderTotals(camera, isActive = { false })
         assertTrue(stopped.partial)
         assertEquals(0, stopped.files)
+    }
+
+    @Test
+    fun anUnreadableFolderIsReportedAsIncompleteNotEmpty() {
+        val root = seedTree()
+        val camera = File(root, "Camera")
+        val edited = File(camera, "Edited")
+        assertTrue(edited.setReadable(false, false))
+        try {
+            // Running as a user that can read everything (root) makes this case impossible to set up.
+            assumeFalse(edited.listFiles() != null)
+            val totals = LocalFileDetailsReader.folderTotals(camera)
+            assertTrue("A folder that could not be read makes the total a lower bound", totals.partial)
+            assertTrue(totals.readable)
+            // Everything readable is still counted: 6 files and the Edited folder itself.
+            assertEquals(6, totals.files)
+            assertEquals(1, totals.folders)
+
+            val inside = LocalFileDetailsReader.folderTotals(edited)
+            assertFalse("An unreadable folder is not shown as empty", inside.readable)
+            assertTrue(inside.partial)
+        } finally {
+            edited.setReadable(true, false)
+        }
     }
 
     @Test
@@ -269,6 +302,10 @@ class LocalExplorerGridTest {
         ).associate { it.label to it.value }
         assertTrue(counted["Total size"]!!.startsWith("At least "))
         assertTrue(counted["Total size"]!!.endsWith("in 1 file, 3 folders at any depth"))
+        val unreadable = explorerDetailLines(
+            app, folder, LocalFileDetails(folderBytes = 0, folderFiles = 0, folderFolders = 0, folderPartial = true, folderReadable = false), utc,
+        ).associate { it.label to it.value }
+        assertEquals("Android did not let DriveLift read this folder", unreadable["Total size"])
 
         assertNull(explorerDate(0L))
         assertEquals("28 Nov 2026", explorerDate(FIXED_MS, zone = utc))

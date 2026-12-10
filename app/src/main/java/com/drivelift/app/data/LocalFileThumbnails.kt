@@ -38,11 +38,11 @@ data class LocalFileThumb(
             else -> null
         }
 
-        /** The picture for a folder: its preview child, when it has one. */
+        /** The picture for a folder: its preview child, keyed by that child's own date and size. */
         fun ofFolder(entry: LocalFsEntry): LocalFileThumb? {
             val path = entry.previewPath ?: return null
             val video = classifyLocalFile(File(path).name, isDirectory = false) == LocalFileType.VIDEO
-            return LocalFileThumb(path, video = video, entry.lastModifiedMs, 0L)
+            return LocalFileThumb(path, video = video, entry.previewModifiedMs, entry.previewSizeBytes)
         }
     }
 }

@@ -56,6 +56,9 @@ data class LocalFsEntry(
      * picture in the grid. Null when the folder holds no photo or video (or for a file).
      */
     val previewPath: String? = null,
+    /** Date and size of [previewPath], so an edited preview picture gets a fresh thumbnail. */
+    val previewModifiedMs: Long = 0L,
+    val previewSizeBytes: Long = 0L,
 )
 
 /** One clickable segment in the folder breadcrumb trail. */
@@ -334,6 +337,7 @@ class FileSystemLocalExplorerSource(
         }
         val count = visibleChildren.size
         val preview = if (isDir) folderPreviewChild(visibleChildren.map { it.name to it.isFile }) else null
+        val previewFile = preview?.let { File(file, it) }
         return LocalFsEntry(
             path = normalizeExplorerPath(file.absolutePath),
             name = name,
@@ -344,7 +348,9 @@ class FileSystemLocalExplorerSource(
             fileType = type,
             mimeType = if (isDir) "" else resolveLocalMimeType(name),
             relativeParent = relParent,
-            previewPath = preview?.let { normalizeExplorerPath(File(file, it).absolutePath) },
+            previewPath = previewFile?.let { normalizeExplorerPath(it.absolutePath) },
+            previewModifiedMs = previewFile?.lastModified() ?: 0L,
+            previewSizeBytes = previewFile?.length()?.coerceAtLeast(0L) ?: 0L,
         )
     }
 

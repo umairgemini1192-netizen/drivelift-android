@@ -28,6 +28,8 @@ data class LocalFileDetails(
     val folderFolders: Int? = null,
     /** True when the folder was too large to count to the end; the totals are then a lower bound. */
     val folderPartial: Boolean = false,
+    /** For a folder: false when the folder itself could not be read, so nothing was counted. */
+    val folderReadable: Boolean = true,
 )
 
 /** Totals for everything inside a folder. */
@@ -36,6 +38,8 @@ data class FolderTotals(
     val files: Int,
     val folders: Int,
     val partial: Boolean,
+    /** False when [bytes] and the counts say nothing because the folder itself could not be read. */
+    val readable: Boolean = true,
 )
 
 /** What Android reports about a video or audio file. */
@@ -66,6 +70,7 @@ class LocalFileDetailsReader(
                     folderFiles = totals.files,
                     folderFolders = totals.folders,
                     folderPartial = totals.partial,
+                    folderReadable = totals.readable,
                 )
             }
             entry.fileType == LocalFileType.IMAGE -> {
@@ -92,7 +97,8 @@ class LocalFileDetailsReader(
         /**
          * Adds up every file inside [dir], at any depth, without following a folder twice (links).
          * Hidden entries count, because they take space too. Stops early, marking the result
-         * partial, after [maxEntries] entries or when [isActive] turns false.
+         * partial, after [maxEntries] entries or when [isActive] turns false. A folder that cannot be
+         * read also marks it partial (and, for [dir] itself, not readable); the rest is still counted.
          */
         fun folderTotals(
             dir: File,
@@ -105,6 +111,8 @@ class LocalFileDetailsReader(
             var seen = 0
             var partial = false
             val visited = HashSet<String>()
+            var unreadable = false
+            var rootUnreadable = false
 
             fun walk(current: File, depth: Int) {
                 if (partial) return
@@ -114,7 +122,14 @@ class LocalFileDetailsReader(
                 }
                 val canonical = runCatching { current.canonicalPath }.getOrNull() ?: current.absolutePath
                 if (!visited.add(canonical)) return
-                val children = runCatching { current.listFiles() }.getOrNull() ?: return
+                val children = runCatching { current.listFiles() }.getOrNull()
+                if (children == null) {
+                    // An unreadable folder: what was counted is a lower bound, not the total.
+                    // Counting goes on in its readable neighbours.
+                    if (depth == 0) rootUnreadable = true
+                    unreadable = true
+                    return
+                }
                 for (child in children) {
                     if (seen >= maxEntries || !isActive()) {
                         partial = true
@@ -133,7 +148,13 @@ class LocalFileDetailsReader(
             }
 
             walk(dir, 0)
-            return FolderTotals(bytes = bytes, files = files, folders = folders, partial = partial)
+            return FolderTotals(
+                bytes = bytes,
+                files = files,
+                folders = folders,
+                partial = partial || unreadable,
+                readable = !rootUnreadable,
+            )
         }
 
         /** Width and height of a picture, read from its header only (the picture is not decoded). */
