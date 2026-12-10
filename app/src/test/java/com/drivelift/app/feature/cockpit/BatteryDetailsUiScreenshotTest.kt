@@ -14,6 +14,14 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -23,6 +31,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.drivelift.app.DriveLiftApp
+import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
+import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.data.CockpitPrefsState
 import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
@@ -33,12 +43,14 @@ import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
 import com.drivelift.app.feature.cockpit.ui.BatteryDetailsContent
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
+import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -53,6 +65,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The Battery screen (owner request, 10 December 2026): records it charging and on battery at
  * STANDARD, LARGE_FONT (1.5x) and COMPACT (320dp), and checks that the Cockpit Hub row opens it.
+ * Also records the island's charging alert with its small filling battery (cockpit-island-charging).
  * Whether the liquid moves is covered by BatteryDetailsModelTest.liquidMovesOnlyWhileChargingWithAnimationsOn.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -256,5 +269,52 @@ class BatteryDetailsUiScreenshotTest {
             pump(2)
             assertTrue("Tapping the Battery row should open the Battery screen", opened)
         }
+    }
+
+    @Test
+    fun islandChargingAlertShowsTheFillingBatteryInPlaceOfTheIcon() {
+        val alerts = listOf(
+            CockpitSystemAlert.BatteryCharging(82, isFastCharging = true, estimatedFullMinutes = 40L),
+            CockpitSystemAlert.BatteryCharging(12, isFastCharging = false, estimatedFullMinutes = null),
+            CockpitSystemAlert.BatteryLow(15, isCritical = false),
+        )
+        launchAndAssert(
+            name = "cockpit-island-charging",
+            content = {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(Tokens.Edge),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Section),
+                ) {
+                    alerts.forEach { alert ->
+                        CollapsedSplitIslandRow(
+                            slotState = CockpitSlotState(transientAlert = alert),
+                            widthDeltaDp = 0,
+                            onTapPrimary = {},
+                            onTapSecondary = {},
+                            onLongPressExpand = {},
+                            onCycleNext = {},
+                            onCyclePrevious = {},
+                        )
+                    }
+                }
+            },
+            verify = {
+                val glyphs = compose.onAllNodesWithTag("cockpit-charging-glyph", useUnmergedTree = true)
+                // Only the two charging alerts get the filling battery; Battery low keeps its icon.
+                assertEquals(2, glyphs.fetchSemanticsNodes().size)
+                for (index in 0..1) {
+                    val bounds = glyphs[index].assertIsDisplayed().getBoundsInRoot()
+                    assertEquals(Tokens.IconSmall.value, (bounds.right - bounds.left).value, 0.5f)
+                    assertEquals(Tokens.IconSmall.value, (bounds.bottom - bounds.top).value, 0.5f)
+                }
+                val titles = compose.onAllNodesWithTag("cockpit-system-alert-title", useUnmergedTree = true)
+                titles[0].assert(androidx.compose.ui.test.hasText("Fast charging")).assertIsDisplayed()
+                titles[1].assert(androidx.compose.ui.test.hasText("Charging")).assertIsDisplayed()
+                val details = compose.onAllNodesWithTag("cockpit-system-alert-detail", useUnmergedTree = true)
+                details[0].assert(androidx.compose.ui.test.hasText("82%")).assertIsDisplayed()
+                details[1].assert(androidx.compose.ui.test.hasText("12%")).assertIsDisplayed()
+            },
+        )
     }
 }

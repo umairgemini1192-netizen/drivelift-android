@@ -198,7 +198,9 @@ on 17 November 2026 and consolidated in PR #92: futuristic dark glass with unifi
    only while the phone is charging and that screen is on view; on battery, when full, or with
    animations turned off it rests at the battery level with a still surface. The loop is read only
    while drawing (no recomposition per frame), and the figures refresh every 2 seconds only while
-   the screen is resumed.
+   the screen is resumed. The island's charging alert follows the same rule: its small battery
+   icon fills to the level and its liquid edge rolls for the few seconds the alert shows, and rests
+   with animations turned off.
 6. **One thing leads** on each screen: the display-size figure, title or the dot gauge on
    Transfers, or the Play/Pause control on the video player. Glow and gradient are reserved
    for the backdrop, that lead element, a selected thumbnail's electric cyan glow, and destructive

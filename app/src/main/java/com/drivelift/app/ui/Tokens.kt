@@ -273,6 +273,10 @@ object Tokens {
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+
+        /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
+        val ChargeGlyphStroke = 1.5.dp
+        const val CHARGE_GLYPH_WAVE_MS = 1_600
     }
 
     /** Consolidated tokens for Cleaner Dashboard, Sleep Mode, and Guided Island Pill. */
