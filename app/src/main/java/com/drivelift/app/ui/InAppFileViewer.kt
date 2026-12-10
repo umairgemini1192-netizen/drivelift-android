@@ -89,6 +89,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -652,9 +654,14 @@ private fun PdfPagesView(file: File, externalLabel: String, onOpenExternally: ()
 
     LaunchedEffect(file.path, reload) {
         state = PdfState.Loading
+        // Set inside the IO block, so a PDF that finishes opening after the viewer closed is
+        // still known here and can be closed. Once state holds it, the DisposableEffect owns it.
+        var opened: OpenPdf? = null
         state = try {
-            PdfState.Ready(withContext(Dispatchers.IO) { OpenPdf.open(file) })
+            withContext(Dispatchers.IO) { opened = OpenPdf.open(file) }
+            PdfState.Ready(checkNotNull(opened))
         } catch (e: CancellationException) {
+            opened?.close()
             throw e
         } catch (_: SecurityException) {
             PdfState.Error("This PDF is protected with a password, which DriveLift's viewer cannot open.")
@@ -912,7 +919,18 @@ private fun AudioFileView(file: File, displayName: String, externalLabel: String
     val context = LocalContext.current
     var reload by remember(file.path) { mutableIntStateOf(0) }
     val player = remember(file.path, reload) {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context)
+            // Takes audio focus like any media app, so a call or another player pauses this one,
+            // and unplugging headphones pauses instead of switching to the speaker.
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build().apply {
             setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(file)))
             prepare()
         }
