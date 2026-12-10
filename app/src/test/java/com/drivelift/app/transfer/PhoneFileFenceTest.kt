@@ -94,4 +94,37 @@ class PhoneFileFenceTest {
         assertEquals(listOf(b), cleanup.await().trash)
         assertEquals(setOf(b), queued.await())
     }
+
+    @Test
+    fun aCheckedTrashLeavesOutHeldKeptRemovingAndTrashingFiles() = runBlocking {
+        val fence = PhoneFileFence()
+        val reservation = fence.cleanup(keep = a, trash = listOf(b))
+        assertEquals(listOf(c), fence.beginCheckedTrash(listOf(a, b, c), { emptySet() }))
+        fence.endTrash(listOf(c))
+        assertEquals(emptyList<String>(), fence.beginCheckedTrash(listOf(c), { setOf(c) }))
+        fence.endCleanup(reservation)
+        assertEquals(listOf(a), fence.beginRemoval(listOf(a)))
+        assertEquals(listOf(b, c), fence.beginCheckedTrash(listOf(a, b, c), { emptySet() }))
+        assertEquals(setOf(b, c), fence.whileEnqueueing { it })
+    }
+
+    @Test
+    fun queuingWaitsForACheckedTrashInProgress() = runBlocking {
+        val fence = PhoneFileFence()
+        val inCheck = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val trash = async {
+            fence.beginCheckedTrash(listOf(b), {
+                inCheck.complete(Unit)
+                release.await()
+                emptySet()
+            })
+        }
+        inCheck.await()
+        // A transfer queued while the vault is checking waits, then sees the file as being trashed.
+        val queued = async { fence.whileEnqueueing { it } }
+        release.complete(Unit)
+        assertEquals(listOf(b), trash.await())
+        assertEquals(setOf(b), queued.await())
+    }
 }

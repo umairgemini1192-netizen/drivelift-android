@@ -67,6 +67,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingTrash: List<String> = emptyList()
     private var pendingNotSent = 0
 
+    /** The file the open "save a copy" picker is for. Kept here so a rotation does not lose it. */
+    var pendingExport: VaultEntry? = null
+
     fun setCanUnlock(can: Boolean) = _state.update { it.copy(canUnlock = can) }
 
     fun onUnlocked() {
@@ -85,13 +88,22 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        if (!_state.value.unlocked) return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { store.list() } }
             result.onSuccess { list ->
-                _state.update { it.copy(phase = VaultPhase.Ready, entries = list) }
+                // The vault may have locked while the list was read: a locked vault lists nothing.
+                _state.update { if (it.unlocked) it.copy(phase = VaultPhase.Ready, entries = list) else it }
             }.onFailure { e -> showProblem(e) }
         }
     }
+
+    /**
+     * Shows [private], which may name vault files, only while the vault is unlocked. Work that
+     * finishes after the vault locked shows [locked] instead, which names nothing.
+     */
+    private fun VaultUiState.withNotice(private: String?, locked: String?): VaultUiState =
+        copy(notice = if (unlocked) private else locked)
 
     fun open(entry: VaultEntry) = _state.update { if (it.unlocked) it.copy(viewing = entry) else it }
 
@@ -150,7 +162,16 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             }
             val plan = if (added.isEmpty()) null else planFor(added.map { it.first })
             originalEntries = added.mapNotNull { (original, id) -> original.mediaUri?.let { it to id } }.toMap()
-            _state.update { it.copy(notice = notice.ifBlank { null }, originals = plan) }
+            _state.update {
+                it.withNotice(
+                    private = notice.ifBlank { null },
+                    locked = when {
+                        added.isNotEmpty() -> "Encrypting finished. Unlock to see the result."
+                        failed.isNotEmpty() -> "Some files were not added. Their originals were not changed."
+                        else -> null
+                    },
+                ).copy(originals = plan)
+            }
             if (stopped == null) refresh()
         }
     }
@@ -199,15 +220,16 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val plan = _state.value.originals ?: return null
         val context = getApplication<Application>()
         val candidates = plan.eligible.mapNotNull { it.mediaUri }
-        val stillSafe = withContext(Dispatchers.IO) {
+        if (!_state.value.unlocked) return null
+        val stillInVault = withContext(Dispatchers.IO) {
             val listed = runCatching { store.list().map { it.id }.toSet() }.getOrDefault(emptySet())
-            val held = heldMediaUris(candidates)
-            candidates.filter { uri -> originalEntries[uri]?.let { it in listed } == true && uri !in held }
+            candidates.filter { uri -> originalEntries[uri]?.let { it in listed } == true }
         }
-        val sent = graph.phoneFileFence.beginTrash(stillSafe)
+        // The transfer check and the reservation happen in one step under the lock that queuing a
+        // transfer takes, so a transfer queued meanwhile can neither slip in nor be undercut.
+        val sent = graph.phoneFileFence.beginCheckedTrash(stillInVault) { uris -> heldMediaUris(uris) }
         val notSent = candidates.size - sent.size
         if (sent.isEmpty()) {
-            graph.phoneFileFence.endTrash(stillSafe)
             _state.update {
                 it.copy(originals = null, notice = "No originals were moved. They are still on this phone.")
             }
@@ -240,8 +262,32 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             graph.phoneFileFence.endTrash(sent)
             originalEntries = emptyMap()
             _state.update {
-                it.copy(originals = null, notice = trashOutcome(states, notSent).message() + ".")
+                val kept = when (notSent) {
+                    0 -> ""
+                    1 -> " 1 original was kept on the phone because it was no longer safe to remove."
+                    else -> " $notSent originals were kept on the phone because they were no longer safe to remove."
+                }
+                it.copy(originals = null, notice = trashOutcome(states, 0).message() + "." + kept)
             }
+        }
+    }
+
+    /**
+     * The "save a copy" picker answered. When the file it was for is no longer known (the app was
+     * restarted meanwhile), the empty document it just created is removed and nothing is written.
+     */
+    fun onExportTargetPicked(target: Uri?) {
+        val entry = pendingExport
+        pendingExport = null
+        if (target == null) return
+        if (entry != null && _state.value.unlocked) {
+            export(entry, target)
+            return
+        }
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(resolver, target) } }
+            _state.update { it.copy(notice = "The export was interrupted, so nothing was saved. Start it again from the file.") }
         }
     }
 
@@ -269,7 +315,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 is VaultExportResult.Exported -> "Saved a copy of ${entry.name}. It is not encrypted. The vault copy stays."
                 is VaultExportResult.Failed -> "Could not export ${entry.name}: ${result.reason}."
             }
-            _state.update { it.copy(busy = null, notice = notice) }
+            val locked = when (result) {
+                is VaultExportResult.Exported -> "The export finished. The saved copy is not encrypted."
+                is VaultExportResult.Failed -> "An export did not finish. Nothing was saved."
+            }
+            _state.update { it.withNotice(notice, locked).copy(busy = null) }
         }
     }
 
@@ -283,10 +333,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { store.delete(entry) }.getOrDefault(false) }
             _state.update {
-                it.copy(
-                    viewing = if (ok && it.viewing?.id == entry.id) null else it.viewing,
-                    notice = if (ok) "${entry.name} was deleted from the vault." else "Could not delete ${entry.name}. It is still in the vault.",
-                )
+                it.withNotice(
+                    private = if (ok) "${entry.name} was deleted from the vault." else "Could not delete ${entry.name}. It is still in the vault.",
+                    locked = if (ok) "A file was deleted from the vault." else "A file could not be deleted. It is still in the vault.",
+                ).copy(viewing = if (ok && it.viewing?.id == entry.id) null else it.viewing)
             }
             refresh()
         }

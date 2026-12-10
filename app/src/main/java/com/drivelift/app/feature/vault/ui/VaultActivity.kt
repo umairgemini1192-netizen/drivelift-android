@@ -43,7 +43,6 @@ class VaultActivity : FragmentActivity() {
 
     /** True while a picker, Android's trash dialog or Settings that the vault opened is on top. */
     private var awaitingExternal = false
-    private var pendingExport: VaultEntry? = null
 
     private lateinit var pickFiles: ActivityResultLauncher<Array<String>>
     private lateinit var createDocument: ActivityResultLauncher<VaultEntry>
@@ -63,9 +62,7 @@ class VaultActivity : FragmentActivity() {
         }
         createDocument = registerForActivityResult(CreateExportDocument()) { uri ->
             awaitingExternal = false
-            val entry = pendingExport
-            pendingExport = null
-            if (uri != null && entry != null) vm.export(entry, uri)
+            vm.onExportTargetPicked(uri)
         }
         trashRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
             awaitingExternal = false
@@ -111,7 +108,7 @@ class VaultActivity : FragmentActivity() {
                         onOpen = vm::open,
                         onCloseViewer = vm::closeViewer,
                         onExport = { entry ->
-                            pendingExport = entry
+                            vm.pendingExport = entry
                             awaitingExternal = true
                             createDocument.launch(entry)
                         },
