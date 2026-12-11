@@ -123,6 +123,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
+    // Encrypted vault: streaming AES-256-GCM (pinned; new dependency for the vault).
+    implementation("com.google.crypto.tink:tink-android:1.15.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
 
