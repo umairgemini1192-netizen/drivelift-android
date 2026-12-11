@@ -190,6 +190,12 @@
             android:taskAffinity=""
             android:theme="@style/Theme.DriveLift" />
 
+        <!-- Encrypted vault: its own window so FLAG_SECURE and the unlock apply to the vault alone. -->
+        <activity
+            android:name=".feature.vault.ui.VaultActivity"
+            android:exported="false"
+            android:theme="@style/Theme.DriveLift" />
+
         <service
             android:name=".feature.applock.tile.AppLockPauseTileService"
             android:exported="true"

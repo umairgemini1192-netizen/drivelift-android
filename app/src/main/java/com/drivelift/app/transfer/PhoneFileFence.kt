@@ -92,6 +92,24 @@ class PhoneFileFence {
         uris.filter { it !in keeping }.also { trashing += it }
     }
 
+    /**
+     * Checks and reserves a trash request in one step under the lock, like [beginCleanup]: [held]
+     * returns which of the given files a transfer holds now, and those stay on the phone. Files
+     * that are kept copies, in an open removal request or already being trashed are left out too.
+     * Release what this returns with [endTrash].
+     */
+    suspend fun beginCheckedTrash(
+        uris: List<String>,
+        held: suspend (List<String>) -> Set<String>,
+    ): List<String> = mutex.withLock {
+        val heldNow = held(uris)
+        synchronized(lock) {
+            uris.distinct()
+                .filter { it !in heldNow && it !in keeping && it !in removing && it !in trashing }
+                .also { trashing += it }
+        }
+    }
+
     /** Android answered a phone trash request (or it was never shown). */
     fun endTrash(uris: List<String>) {
         synchronized(lock) { trashing -= uris.toSet() }

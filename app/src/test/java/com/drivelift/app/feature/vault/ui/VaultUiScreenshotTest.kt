@@ -1,0 +1,340 @@
+package com.drivelift.app.feature.vault.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import com.drivelift.app.feature.vault.VaultBusy
+import com.drivelift.app.feature.vault.VaultPhase
+import com.drivelift.app.feature.vault.VaultUiState
+import com.drivelift.app.feature.vault.engine.VaultEntry
+import com.drivelift.app.feature.vault.engine.VaultKeys
+import com.drivelift.app.feature.vault.engine.VaultOriginal
+import com.drivelift.app.feature.vault.engine.VaultOriginalsPlan
+import com.drivelift.app.feature.vault.engine.VaultStore
+import com.drivelift.app.ui.DriveLiftTheme
+import com.drivelift.app.ui.Tokens
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * The encrypted vault's screens at standard, 1.5x text and 320dp width, written under
+ * `build/outputs/screenshots/v3/` so the counted baseline in `build/outputs/screenshots/` is
+ * unchanged. All pictures are generated gradients; no real photos.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34])
+class VaultUiScreenshotTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val record = System.getProperty("roborazzi.test.record") == "true"
+
+    private enum class Variant(val qualifiers: String, val fontScale: Float) {
+        STANDARD("w360dp-h780dp-xhdpi", 1f),
+        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
+        COMPACT("w320dp-h640dp-xhdpi", 1f),
+    }
+
+    private val entries = listOf(
+        entry("a1", "Passport scan.jpg", "image/jpeg", 2_400_000, thumb = true),
+        entry("a2", "Family trip.mp4", "video/mp4", 84_000_000, thumb = true),
+        entry("a3", "Bank statement.pdf", "application/pdf", 640_000),
+        entry("a4", "Voice note.m4a", "audio/mp4", 3_100_000),
+        entry("a5", "Notes.txt", "text/plain", 4_200),
+        entry("a6", "Contracts.zip", "application/zip", 12_000_000),
+    )
+
+    private fun entry(id: String, name: String, mime: String, size: Long, thumb: Boolean = false) = VaultEntry(
+        id = "item0000$id",
+        name = name,
+        mime = mime,
+        size = size,
+        sha256 = "0".repeat(64),
+        addedAtMs = 1_000L,
+        hasThumbnail = thumb,
+    )
+
+    /** A generated gradient in place of a photo. */
+    private fun gradient(seed: Int): ImageBitmap {
+        val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        val start = android.graphics.Color.HSVToColor(floatArrayOf((seed * 70f) % 360f, 0.55f, 0.85f))
+        val end = android.graphics.Color.HSVToColor(floatArrayOf((seed * 70f + 120f) % 360f, 0.65f, 0.45f))
+        val paint = Paint().apply { shader = LinearGradient(0f, 0f, 192f, 192f, start, end, Shader.TileMode.CLAMP) }
+        Canvas(bitmap).drawRect(0f, 0f, 192f, 192f, paint)
+        return bitmap.asImageBitmap()
+    }
+
+    private val thumbs: suspend (VaultEntry) -> ImageBitmap? = { e -> if (e.hasThumbnail) gradient(e.id.last().code) else null }
+
+    @Before
+    fun setUp() {
+        RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
+        RuntimeEnvironment.setFontScale(1f)
+    }
+
+    @After
+    fun tearDown() {
+        RuntimeEnvironment.setFontScale(1f)
+        RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
+        pump(6)
+    }
+
+    private fun pump(times: Int = 8) = repeat(times) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeBy(64)
+        Thread.sleep(10)
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun capture(name: String, content: @Composable () -> Unit, verify: (Variant) -> Unit) {
+        if (record) File("build/outputs/screenshots/v3").mkdirs()
+        for (variant in Variant.entries) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            pump(4)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent { DriveLiftTheme { content() } }
+                }
+                pump(10)
+                verify(variant)
+                if (record) captureScreenRoboImage("build/outputs/screenshots/v3/$name-${variant.name.lowercase()}.png")
+            }
+        }
+    }
+
+    @Test
+    fun lockedVaultAsksForUnlock() {
+        var unlocks = 0
+        capture(
+            name = "vault-locked",
+            content = { VaultScreen(VaultUiState(unlocked = false), VaultActions(onUnlock = { unlocks++ })) },
+            verify = {
+                compose.onNodeWithTag("vault-locked").assertIsDisplayed()
+                compose.onNodeWithTag("vault-gate-primary").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-gate-close").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-gate-primary").performClick()
+                pump(2)
+            },
+        )
+        assertEquals(Variant.entries.size, unlocks)
+    }
+
+    @Test
+    fun phoneWithoutScreenLockIsSentToSecuritySettings() {
+        capture(
+            name = "vault-needs-screen-lock",
+            content = { VaultScreen(VaultUiState(unlocked = false, canUnlock = false), VaultActions()) },
+            verify = {
+                compose.onNodeWithTag("vault-needs-screen-lock").assertIsDisplayed()
+                compose.onNodeWithText("Open security settings").assertIsDisplayed()
+            },
+        )
+    }
+
+    @Test
+    fun emptyVaultExplainsWhatItKeepsAndWhatIsLostOnUninstall() {
+        capture(
+            name = "vault-empty",
+            content = { VaultScreen(VaultUiState(unlocked = true, phase = VaultPhase.Ready), VaultActions()) },
+            verify = {
+                compose.onNodeWithTag("vault-empty").assertIsDisplayed()
+                compose.onNodeWithTag("vault-empty-action").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-add").assertHeightIsAtLeast(Tokens.TouchTarget)
+            },
+        )
+    }
+
+    @Test
+    fun filledVaultShowsThumbnailsDetailsAndANotice() {
+        capture(
+            name = "vault-grid",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries,
+                        notice = "2 files were encrypted into the vault and checked.",
+                    ),
+                    VaultActions(),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-grid").assertIsDisplayed()
+                compose.onNodeWithTag("vault-tile-item0000a1").assertIsDisplayed()
+                compose.onNodeWithTag("vault-notice-ok").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-close").assertHeightIsAtLeast(Tokens.TouchTarget)
+            },
+        )
+    }
+
+    @Test
+    fun encryptingShowsProgress() {
+        capture(
+            name = "vault-busy",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries.take(2),
+                        busy = VaultBusy(label = "Encrypting", done = 1, total = 4),
+                    ),
+                    VaultActions(),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = { compose.onNodeWithText("Encrypting 2 of 4").assertIsDisplayed() },
+        )
+    }
+
+    @Test
+    fun originalsAreOnlyTrashedFromAnExplicitChoice() {
+        var trashed = 0
+        var kept = 0
+        val plan = VaultOriginalsPlan(
+            eligible = listOf(VaultOriginal("Passport scan.jpg", 2_400_000, "content://media/external/images/media/1")),
+            heldByTransfer = listOf(VaultOriginal("Family trip.mp4", 84_000_000, "content://media/external/video/media/2")),
+            notPhoneMedia = listOf(VaultOriginal("Bank statement.pdf", 640_000, null)),
+        )
+        capture(
+            name = "vault-originals",
+            content = {
+                VaultScreen(
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, originals = plan),
+                    VaultActions(onTrashOriginals = { trashed++ }, onKeepOriginals = { kept++ }),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-originals").assertIsDisplayed()
+                compose.onNodeWithTag("vault-originals-held").assertIsDisplayed()
+                compose.onNodeWithTag("vault-originals-primary").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-originals-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
+            },
+        )
+        // Showing the choice never trashes anything by itself.
+        assertEquals(0, trashed)
+        assertEquals(0, kept)
+    }
+
+    @Test
+    fun noTrashButtonWhenNoOriginalCanGo() {
+        val plan = VaultOriginalsPlan(
+            eligible = emptyList(),
+            heldByTransfer = listOf(VaultOriginal("Family trip.mp4", 84_000_000, "content://media/external/video/media/2")),
+            notPhoneMedia = emptyList(),
+        )
+        capture(
+            name = "vault-originals-held",
+            content = {
+                VaultScreen(
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, originals = plan),
+                    VaultActions(),
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-originals-secondary").assertIsDisplayed()
+                assertEquals(
+                    0,
+                    compose.onAllNodesWithTagCount("vault-originals-primary"),
+                )
+            },
+        )
+    }
+
+    private fun androidx.compose.ui.test.junit4.ComposeTestRule.onAllNodesWithTagCount(tag: String): Int =
+        onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().size
+
+    @Test
+    fun deleteAsksFirstAndSaysItIsPermanent() {
+        capture(
+            name = "vault-delete",
+            content = {
+                VaultScreen(
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, confirmDelete = entries[2]),
+                    VaultActions(),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-delete").assertIsDisplayed()
+                compose.onNodeWithText("Delete for good").assertIsDisplayed()
+                compose.onNodeWithTag("vault-delete-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
+            },
+        )
+    }
+
+    @Test
+    fun viewerBarForAFileThatCannotBeShownOffersExport() {
+        val store = VaultStore(File(RuntimeEnvironment.getApplication().cacheDir, "vault-ui-test"), VaultKeys { error("not used") })
+        capture(
+            name = "vault-viewer-other",
+            content = {
+                VaultScreen(
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, viewing = entries[5]),
+                    VaultActions(),
+                    viewer = { entry, actions -> VaultViewer(store, entry, actions) },
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-viewer-bar").assertIsDisplayed()
+                compose.onNodeWithTag("vault-viewer-notice").assertIsDisplayed()
+                compose.onNodeWithTag("vault-viewer-export").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-viewer-delete").assertHeightIsAtLeast(Tokens.TouchTarget)
+            },
+        )
+    }
+
+    @Test
+    fun problemStateSaysNothingWasChanged() {
+        capture(
+            name = "vault-problem",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Problem("The vault key is on this phone but Android's key store could not open it."),
+                    ),
+                    VaultActions(),
+                )
+            },
+            verify = { compose.onNodeWithTag("vault-problem").assertIsDisplayed() },
+        )
+    }
+}
