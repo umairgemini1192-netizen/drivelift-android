@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.drivelift.app.DriveLiftApp
 import com.drivelift.app.feature.automode.ui.AutoModeSetupContent
+import com.drivelift.app.feature.automode.ui.DEVELOPER_OPTIONS_OFF_EXPLANATION
 import com.drivelift.app.feature.cleaner.ui.AutoModeProgressPill
 import com.drivelift.app.feature.cleaner.ui.CleanerDashboardContent
 import com.drivelift.app.feature.cleaner.ui.CleanerDashboardUiState
@@ -80,7 +81,7 @@ class AutoModePr100FieldFixesTest {
     }
 
     @Test
-    fun step1ShowsBothAboutPhoneAndDeveloperOptionsActionsAndObserverDrivesAdvance() {
+    fun step1SendsOwnerToBuildNumberNotTheRefusedDeveloperOptionsPageAndObserverDrivesAdvance() {
         var aboutClicks = 0
         var devOptionsClicks = 0
         var refreshClicks = 0
@@ -119,16 +120,17 @@ class AutoModePr100FieldFixesTest {
                 .assertHeightIsAtLeast(Tokens.TouchTarget)
                 .performClick()
 
-            compose.onNodeWithText("Switch on Use developer options at the top").assertExists()
-            compose.onNodeWithTag("automode-open-developer-options")
-                .assertHeightIsAtLeast(Tokens.TouchTarget)
-                .performClick()
+            // Android refuses to open Developer options while it is off ("Please enable developer
+            // options first"), so step 1 offers no button that leads there.
+            compose.onNodeWithText("Tap Build number 7 times again").assertExists()
+            compose.onNodeWithText(DEVELOPER_OPTIONS_OFF_EXPLANATION).assertExists()
+            compose.onNodeWithTag("automode-open-developer-options").assertDoesNotExist()
 
             compose.onNodeWithTag("automode-refresh-button").performClick()
             compose.waitForIdle()
 
             assertEquals(1, aboutClicks)
-            assertEquals(1, devOptionsClicks)
+            assertEquals(0, devOptionsClicks)
             assertEquals(1, refreshClicks)
         }
 

@@ -183,7 +183,11 @@ class AdbSilentExecutor(
      * Step 2: Pair with Android's Wireless debugging service on `127.0.0.1` using a 6-digit code.
      * Never logs or persists [pairingCode].
      */
-    suspend fun pairWithCode(pairingCode: String, explicitPort: Int? = null): Result<Unit> {
+    suspend fun pairWithCode(
+        pairingCode: String,
+        explicitPort: Int? = null,
+        portFromDiscovery: Boolean = false,
+    ): Result<Unit> {
         if (!systemGateway.isOnWifi()) {
             return Result.failure(IllegalStateException("Connect to Wi-Fi before pairing Wireless debugging."))
         }
@@ -199,11 +203,26 @@ class AdbSilentExecutor(
         runCatching { keyStorage.loadOrCreateKeyPair() }
             .onFailure { return Result.failure(it) }
 
-        val port = explicitPort ?: transport.discoverPairingPort(pairingDiscoveryTimeoutMs).getOrElse { err ->
-            return Result.failure(IOException(PAIRING_DISCOVERY_TIMEOUT_MESSAGE, err))
+        // Android opens a new pairing service, on a new port, every time Pair device with pairing
+        // code is opened, and stops it the moment that dialog closes. A port remembered from an
+        // earlier discovery may therefore be dead, so look again briefly before using it. A port
+        // the owner typed by hand is used exactly as typed.
+        val port = when {
+            explicitPort != null && !portFromDiscovery -> explicitPort
+            explicitPort != null -> transport
+                .discoverPairingPort(FRESH_PAIRING_DISCOVERY_TIMEOUT_MS.coerceAtMost(pairingDiscoveryTimeoutMs))
+                .getOrDefault(explicitPort)
+            else -> transport.discoverPairingPort(pairingDiscoveryTimeoutMs).getOrElse { err ->
+                return Result.failure(IOException(PAIRING_DISCOVERY_TIMEOUT_MESSAGE, err))
+            }
         }
 
-        return transport.pair(port, normalized).onSuccess {
+        val paired = transport.pair(port, normalized)
+        val failure = paired.exceptionOrNull()
+        if (failure != null && isConnectionRefused(failure)) {
+            return Result.failure(IOException(PAIRING_DIALOG_CLOSED_MESSAGE, failure))
+        }
+        return paired.onSuccess {
             preferences.isPaired = true
             preferences.isEnabled = true
         }
@@ -470,6 +489,35 @@ class AdbSilentExecutor(
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =
             "Could not find the Wireless debugging pairing service within 60 seconds. " +
                 "Turn on Wireless debugging, open Pair device with pairing code, or enter the pairing port manually."
+
+        /**
+         * Shown when the pairing port refuses the connection: Android stops its pairing service as
+         * soon as the Pair device with pairing code dialog closes, which happens when the owner
+         * switches back to DriveLift to type the code.
+         */
+        const val PAIRING_DIALOG_CLOSED_MESSAGE =
+            "Android's pairing dialog closed, so that code no longer works. Android stops pairing " +
+                "as soon as you leave the Pair device with pairing code screen. Open it again and type " +
+                "the new code into the DriveLift notification, or use split screen so the dialog stays open."
+
+        /** Short look for the current pairing port before reusing one found earlier. */
+        const val FRESH_PAIRING_DISCOVERY_TIMEOUT_MS = 4_000L
+
+        /** True when [error] or any of its causes is a refused TCP connection (ECONNREFUSED). */
+        fun isConnectionRefused(error: Throwable): Boolean {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 8) {
+                if (current is java.net.ConnectException) return true
+                val message = current.message.orEmpty()
+                if (message.contains("ECONNREFUSED") || message.contains("Connection refused", ignoreCase = true)) {
+                    return true
+                }
+                current = current.cause
+                depth++
+            }
+            return false
+        }
 
         const val DEFAULT_DISCOVERY_RETRY_DELAY_MS = 600L
         const val DEFAULT_CONNECT_DISCOVERY_ATTEMPTS = 3

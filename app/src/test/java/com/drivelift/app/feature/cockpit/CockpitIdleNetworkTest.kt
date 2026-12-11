@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -47,6 +48,16 @@ class CockpitIdleNetworkTest {
         assertEquals("999M", CockpitNetworkFormat.formatRate(999_999_999L))
         assertEquals("1.0G", CockpitNetworkFormat.formatRate(1_000_000_000L))
         assertEquals("0K", CockpitNetworkFormat.formatRate(-5L))
+
+        // Places with room show the unit: kilobytes or megabytes per second.
+        assertEquals("12KB/s", CockpitNetworkFormat.formatRatePerSecond(12_000L))
+        assertEquals("1.4MB/s", CockpitNetworkFormat.formatRatePerSecond(1_400_000L))
+        assertEquals("0KB/s", CockpitNetworkFormat.formatRatePerSecond(0L))
+        assertEquals("1.2GB/s", CockpitNetworkFormat.formatRatePerSecond(1_200_000_000L))
+        assertEquals("999KB", CockpitNetworkFormat.formatRateBytes(999_999L))
+        for (rate in listOf(0L, 999_999L, 1_400_000L, 999_999_999L, 1_200_000_000L)) {
+            assertTrue(CockpitNetworkFormat.formatRateBytes(rate).length <= 5)
+        }
     }
 
     @Test

@@ -694,6 +694,53 @@ class AdbSilentExecutorTest {
     }
 
     @Test
+    fun pairingLooksForTheCurrentDialogPortBeforeReusingOneFoundEarlier() = runBlocking {
+        // Each Pair device with pairing code dialog opens a new port; 41861 is from a dialog
+        // that has since closed, 40001 is the dialog open now.
+        val transport = FakeAdbTransport(pairingPortResult = Result.success(40001))
+        val executor = configuredExecutor(transport = transport, gateway = FakeSystemGateway(onWifi = true))
+
+        val res = executor.pairWithCode("123456", explicitPort = 41861, portFromDiscovery = true)
+
+        assertTrue(res.isSuccess)
+        assertEquals(40001, transport.lastPairedPort)
+    }
+
+    @Test
+    fun refusedPairingConnectionExplainsThatTheDialogClosed() = runBlocking {
+        val transport = FakeAdbTransport(
+            pairingPortResult = Result.failure(IOException("Timed out")),
+            pairResult = Result.failure(
+                IOException(
+                    "failed to connect to /127.0.0.1 (port 41861) from /:: (port 32842): " +
+                        "connect failed: ECONNREFUSED (Connection refused)",
+                ),
+            ),
+        )
+        val executor = configuredExecutor(transport = transport, gateway = FakeSystemGateway(onWifi = true))
+
+        val res = executor.pairWithCode("123456", explicitPort = 41861, portFromDiscovery = true)
+
+        assertTrue(res.isFailure)
+        assertEquals(41861, transport.lastPairedPort)
+        assertEquals(AdbSilentExecutor.PAIRING_DIALOG_CLOSED_MESSAGE, res.exceptionOrNull()?.message)
+        assertFalse(res.exceptionOrNull()?.message.orEmpty().contains("ECONNREFUSED"))
+        assertTrue(AdbSilentExecutor.isConnectionRefused(java.net.ConnectException("refused")))
+        assertFalse(AdbSilentExecutor.isConnectionRefused(IOException("Wireless debugging pairing was rejected.")))
+    }
+
+    @Test
+    fun typedPairingPortIsUsedExactlyAsTyped() = runBlocking {
+        val transport = FakeAdbTransport(pairingPortResult = Result.success(40001))
+        val executor = configuredExecutor(transport = transport, gateway = FakeSystemGateway(onWifi = true))
+
+        val res = executor.pairWithCode("123456", explicitPort = 39876, portFromDiscovery = false)
+
+        assertTrue(res.isSuccess)
+        assertEquals(39876, transport.lastPairedPort)
+    }
+
+    @Test
     fun restoresAdbWifiEnabledOffEvenWhenConnectTimesOut() = runBlocking {
         val transport = FakeAdbTransport(
             connectPortResult = Result.failure(IOException("mDNS timeout")),

@@ -8,12 +8,14 @@ import android.os.Environment
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.automode.AdbPairingNotifier
 import com.drivelift.app.feature.automode.AdbSilentExecutor
+import com.drivelift.app.feature.automode.AdbTransport
 import com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway
 import com.drivelift.app.feature.automode.AndroidKeystoreAdbKeyStorage
 import com.drivelift.app.feature.automode.AutoModeAvailability
 import com.drivelift.app.feature.automode.AutoModeStatusSnapshot
 import com.drivelift.app.feature.automode.AutoModeWizardState
 import com.drivelift.app.feature.automode.AutoModeWizardStateMachine
+import com.drivelift.app.feature.automode.AutoModeWizardStep
 import com.drivelift.app.feature.automode.AutoSessionOutcome
 import com.drivelift.app.feature.automode.LibAdbTransport
 import com.drivelift.app.feature.automode.NotificationAccessState
@@ -46,6 +48,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -109,6 +113,14 @@ class CleanerSleepModule(
     private var activeAutoCleanJob: Job? = null
     private var activeAutoSleepJob: Job? = null
     private var pairingDiscoveryJob: Job? = null
+
+    /**
+     * True while the Auto Mode setup screen is in the back stack (also while the owner is in
+     * Android Settings for it). Step 2 work starts on its own only then, never for owners who
+     * merely have Developer options on.
+     */
+    @Volatile
+    var autoModeSetupOpen: Boolean = false
     private val autoSleepCancelRequested = AtomicBoolean(false)
 
     init {
@@ -415,11 +427,24 @@ class CleanerSleepModule(
     fun refreshAutoModeStatus(): AutoModeStatusSnapshot {
         val status = adbSilentExecutor.inspectStatus()
         val env = adbSilentExecutor.environmentSnapshot()
+        val previousStep = _autoModeWizardState.value.step
         _autoModeWizardState.update { current ->
             autoModeWizardMachine.onEnvironmentUpdated(current, env)
         }
         _cleanerState.update { it.copy(autoModeStatus = status) }
         _sleepState.update { it.copy(autoModeStatus = status) }
+        val now = _autoModeWizardState.value
+        if (autoModeSetupOpen &&
+            previousStep == AutoModeWizardStep.ENABLE_DEVELOPER_OPTIONS &&
+            now.step == AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING &&
+            now.isOnWifi
+        ) {
+            // Step 1 usually finishes inside Android Settings (Build number), where the setup
+            // screen is not visible. Post the reply notification and start watching for the
+            // pairing dialog right away, so both are ready when the owner opens Wireless debugging.
+            postPairingNotificationIfNeeded()
+            startPairingServiceDiscovery()
+        }
         return status
     }
 
@@ -451,22 +476,75 @@ class CleanerSleepModule(
         return false
     }
 
+    /**
+     * Posts the pairing reply notification as soon as step 2 starts, without waiting for a button
+     * tap. Owners who finish step 1 inside Android Settings usually go straight on to Wireless
+     * debugging from there and never press DriveLift's button, so the reply box must already be
+     * waiting in the shade. Does nothing when notifications are blocked or it is already posted.
+     */
+    fun postPairingNotificationIfNeeded(): Boolean {
+        val current = _autoModeWizardState.value
+        if (current.step != AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING || !current.isOnWifi) return false
+        if (current.pairingNotificationPosted) return true
+        if (autoModeSystemGateway.notificationAccessState() != NotificationAccessState.ALLOWED) return false
+        return postPairingNotification()
+    }
+
+    /**
+     * Watches for Android's pairing service for as long as step 2 is open, including while the
+     * owner is in Settings. Android opens a new pairing service, on a new port, each time Pair
+     * device with pairing code opens, and stops it when the dialog closes. Each time a new one
+     * appears, DriveLift re-posts its reply notification with sound so it drops down over the
+     * dialog, and the shown port always matches the dialog that is open now.
+     */
     fun startPairingServiceDiscovery() {
         pairingDiscoveryJob?.cancel()
         val current = _autoModeWizardState.value
         if (!current.isOnWifi) return
         _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryStarted(it) }
         pairingDiscoveryJob = scope.launch {
-            val result = adbSilentExecutor.discoverPairingPortWithTimeout()
-            result.fold(
-                onSuccess = { port ->
-                    _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryFound(it, port) }
-                },
-                onFailure = { err ->
-                    val message = err.message ?: AdbSilentExecutor.PAIRING_DISCOVERY_TIMEOUT_MESSAGE
-                    _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryTimedOut(it, message) }
-                },
-            )
+            var announcedPort: Int? = null
+            while (isActive) {
+                val state = _autoModeWizardState.value
+                if (state.step != AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING || !state.isOnWifi) break
+                if (state.isWorking) {
+                    delay(PAIRING_WATCH_INTERVAL_MS)
+                    continue
+                }
+                val lookTimeout = if (state.discoveredPairingPort != null) {
+                    PAIRING_WATCH_RECHECK_TIMEOUT_MS
+                } else {
+                    AdbTransport.PAIRING_DISCOVERY_TIMEOUT_MS
+                }
+                val result = adbSilentExecutor.discoverPairingPortWithTimeout(lookTimeout)
+                result.fold(
+                    onSuccess = { port ->
+                        _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryFound(it, port) }
+                        if (port != announcedPort) {
+                            announcedPort = port
+                            if (autoModeSystemGateway.notificationAccessState() == NotificationAccessState.ALLOWED) {
+                                AdbPairingNotifier.showPairingPrompt(
+                                    app,
+                                    errorHint = AdbPairingNotifier.DIALOG_OPEN_HINT,
+                                    alert = true,
+                                )
+                                _autoModeWizardState.update { it.copy(pairingNotificationPosted = true) }
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        if (state.discoveredPairingPort != null) {
+                            // The dialog closed: go back to waiting for the next one.
+                            announcedPort = null
+                            _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryStarted(it) }
+                        } else {
+                            val message = err.message ?: AdbSilentExecutor.PAIRING_DISCOVERY_TIMEOUT_MESSAGE
+                            _autoModeWizardState.update { autoModeWizardMachine.onPairingDiscoveryTimedOut(it, message) }
+                        }
+                    },
+                )
+                delay(PAIRING_WATCH_INTERVAL_MS)
+            }
         }
     }
 
@@ -484,23 +562,33 @@ class CleanerSleepModule(
             _autoModeWizardState.update { autoModeWizardMachine.onPairingFailed(it, msg) }
             return
         }
-        val explicitPort = portValidation.getOrNull() ?: _autoModeWizardState.value.discoveredPairingPort
-        stopPairingServiceDiscovery()
+        val typedPort = portValidation.getOrNull()
+        val explicitPort = typedPort ?: _autoModeWizardState.value.discoveredPairingPort
         scope.launch {
-            performPairingAndBootstrap(rawCode, fromNotification = false, explicitPort = explicitPort)
+            performPairingAndBootstrap(
+                rawCode,
+                fromNotification = false,
+                explicitPort = explicitPort,
+                portFromDiscovery = typedPort == null,
+            )
         }
     }
 
     suspend fun handlePairingCodeFromNotification(rawCode: String) {
         val discoveredPort = _autoModeWizardState.value.discoveredPairingPort
-        stopPairingServiceDiscovery()
-        performPairingAndBootstrap(rawCode, fromNotification = true, explicitPort = discoveredPort)
+        performPairingAndBootstrap(
+            rawCode,
+            fromNotification = true,
+            explicitPort = discoveredPort,
+            portFromDiscovery = true,
+        )
     }
 
     private suspend fun performPairingAndBootstrap(
         rawCode: String,
         fromNotification: Boolean,
         explicitPort: Int? = null,
+        portFromDiscovery: Boolean = false,
     ) {
         val sanitized = autoModeWizardMachine.sanitizePairingCode(rawCode)
         if (sanitized == null) {
@@ -517,7 +605,11 @@ class CleanerSleepModule(
             AdbPairingNotifier.showProgress(app, "Pairing with local Wireless debugging...")
         }
 
-        val pairResult = adbSilentExecutor.pairWithCode(sanitized, explicitPort = explicitPort)
+        val pairResult = adbSilentExecutor.pairWithCode(
+            sanitized,
+            explicitPort = explicitPort,
+            portFromDiscovery = portFromDiscovery,
+        )
         if (pairResult.isFailure) {
             val errMsg = pairResult.exceptionOrNull()?.message
                 ?: "Pairing failed. Check the 6-digit code and try again."
@@ -982,3 +1074,9 @@ class CleanerSleepModule(
         )
     }
 }
+
+/** Pause between looks for Android's pairing service while step 2 is open. */
+private const val PAIRING_WATCH_INTERVAL_MS = 1_500L
+
+/** Short re-check that the pairing dialog found earlier is still open. */
+private const val PAIRING_WATCH_RECHECK_TIMEOUT_MS = 4_000L

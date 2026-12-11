@@ -1776,13 +1776,13 @@ private fun ExpandedActivityInfoStrip(
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
                     ) {
                         SpeedFigure(
-                            text = CockpitNetworkFormat.formatRate(upRate),
+                            text = CockpitNetworkFormat.formatRatePerSecond(upRate),
                             up = true,
                             tint = CockpitLivePalette.Cyan,
                             compact = true,
                         )
                         SpeedFigure(
-                            text = CockpitNetworkFormat.formatRate(downRate),
+                            text = CockpitNetworkFormat.formatRatePerSecond(downRate),
                             up = false,
                             tint = CockpitLivePalette.Emerald,
                             compact = true,
@@ -1906,13 +1906,13 @@ private fun ExpandedActivityInfoStrip(
                         modifier = Modifier.testTag("cockpit-expanded-net-speeds"),
                     ) {
                         SpeedFigure(
-                            text = liveNet.uploadText,
+                            text = liveNet.uploadRateText,
                             up = true,
                             tint = CockpitLivePalette.Cyan,
                             compact = true,
                         )
                         SpeedFigure(
-                            text = liveNet.downloadText,
+                            text = liveNet.downloadRateText,
                             up = false,
                             tint = CockpitLivePalette.Emerald,
                             compact = true,

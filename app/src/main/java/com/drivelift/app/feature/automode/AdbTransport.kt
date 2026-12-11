@@ -269,6 +269,9 @@ class LibAdbTransport(
             val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
                 ?: return@withContext Result.failure(IOException("Android NsdManager is unavailable."))
             val localAddresses = collectLocalIpAddresses()
+            // Discovery must always be stopped, also when a port is found, or repeated looks
+            // (the pairing watch in step 2) pile up NSD listeners until Android refuses more.
+            var releaseDiscovery: (() -> Unit)? = null
             val discoveredPort = withTimeoutOrNull(timeoutMs) {
                 suspendCancellableCoroutine<Int?> { continuation ->
                     val completed = AtomicBoolean(false)
@@ -342,18 +345,24 @@ class LibAdbTransport(
                         }
                     }
 
-                    continuation.invokeOnCancellation {
-                        cleanupDiscovery(nsdManager, discoveryListener, registeredCallbacks, resolveExecutor)
+                    val released = AtomicBoolean(false)
+                    val release = {
+                        if (released.compareAndSet(false, true)) {
+                            cleanupDiscovery(nsdManager, discoveryListener, registeredCallbacks, resolveExecutor)
+                        }
                     }
+                    releaseDiscovery = release
+                    continuation.invokeOnCancellation { release() }
 
                     runCatching {
                         nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
                     }.onFailure {
-                        cleanupDiscovery(nsdManager, discoveryListener, registeredCallbacks, resolveExecutor)
+                        release()
                         finish(null)
                     }
                 }
             }
+            releaseDiscovery?.invoke()
 
             if (discoveredPort != null && discoveredPort in 1..65535) {
                 Result.success(discoveredPort)
