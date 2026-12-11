@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.drivelift.app.data.LocalFileCategory
 import com.drivelift.app.data.LocalFileOpener
 import com.drivelift.app.data.LocalFileType
+import com.drivelift.app.data.resolveLocalMimeType
 import com.drivelift.app.data.LocalFsEntry
 import com.drivelift.app.data.buildBreadcrumbs
 import com.drivelift.app.data.localFileTypeLabel
@@ -113,6 +114,8 @@ fun LocalFileExplorerScreen(
     var entries by remember { mutableStateOf<List<LocalFsEntry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    // The file open in DriveLift's own viewer (photos, videos, PDFs, text, audio, ZIPs), if any.
+    var viewingPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val updated = explorer.hasAllFilesAccess()
@@ -133,7 +136,12 @@ fun LocalFileExplorerScreen(
         }
     }
 
-    BackHandler(enabled = canStepUp) { navigateUp() }
+    BackHandler(enabled = canStepUp && viewingPath == null) { navigateUp() }
+    viewingPath?.let { path ->
+        FullScreenOverlay {
+            LocalFileViewer(vm = vm, path = path, onClose = { viewingPath = null })
+        }
+    }
 
     LaunchedEffect(hasAccess, selectedCategory, currentPath, reload) {
         if (!hasAccess) {
@@ -335,6 +343,8 @@ fun LocalFileExplorerScreen(
                                         categoryName = LocalFileCategory.ALL.name
                                         currentPath = entry.path
                                         query = ""
+                                    } else if (localInAppKind(entry.name, entry.mimeType.ifBlank { resolveLocalMimeType(entry.name) }) != null) {
+                                        viewingPath = entry.path
                                     } else {
                                         LocalFileOpener.openEntry(context, entry)?.let { msg ->
                                             vm.messages.tryEmit(msg)
