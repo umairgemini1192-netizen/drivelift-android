@@ -1061,6 +1061,7 @@ fun CockpitMasterWidgetCard(
         isCharging = batteryMetric.isCharging,
         currentMilliAmps = batteryMetric.current.milliAmps,
         temperatureTenthsC = batteryMetric.temperatureTenthsC,
+        alerts = batteryMetric.alerts,
     )
     val batteryGaugeBitmap = remember(batteryMetric, batteryBand, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
@@ -1073,21 +1074,21 @@ fun CockpitMasterWidgetCard(
                 isCharging = batteryMetric.isCharging,
                 currentMilliAmps = batteryMetric.current.milliAmps,
                 temperatureTenthsC = batteryMetric.temperatureTenthsC,
+                alerts = batteryMetric.alerts,
             ),
             density = density,
             isCharging = batteryMetric.isCharging,
             thresholdBand = batteryBand,
         ).asImageBitmap()
     }
-    val ramUsedPct = CockpitHudBitmapRenderer.ramUsedPercent(ramMetric)
-    val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ramUsedPct)
+    val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ramMetric)
     val ramGaugeBitmap = remember(ramMetric, ramBand, density) {
         CockpitHudBitmapRenderer.renderArcGaugeBitmap(
             sizePx = (Tokens.Cockpit.HudGaugeSize.value * density).toInt(),
             fraction = ramMetric.fraction,
             valueText = ramMetric.usedPercentText,
             subLabel = ramMetric.label,
-            accentColor = CockpitHudBitmapRenderer.ramArcColor(ramUsedPct),
+            accentColor = CockpitHudBitmapRenderer.bandColor(ramBand),
             density = density,
             thresholdBand = ramBand,
         ).asImageBitmap()

@@ -24,19 +24,21 @@ class CockpitHudBitmapRendererTest {
 
     @Test
     fun batteryAndRamArcColorsFollowSemanticThresholdsAndThermalAndDischargeWarnings() {
-        // Charging overrides normal/low % to emerald unless thermally hot (>= 42.0 C).
+        // Charging is green unless the battery is hot (>= 39.0 C), which is amber even while charging.
         assertEquals(GlassPalette.HudEmerald, CockpitHudBitmapRenderer.batteryArcColor(12, isCharging = true))
-        assertEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.batteryArcColor(80, isCharging = true, temperatureTenthsC = 420))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(80, isCharging = true, temperatureTenthsC = 390))
+        assertEquals(GlassPalette.HudEmerald, CockpitHudBitmapRenderer.batteryArcColor(80, isCharging = true, temperatureTenthsC = 389))
 
-        // Normal battery (> 25%, mild discharge) uses cyan/mint; <= 25% or <= -900 mA uses amber; <= 15% or >= 42 C uses coral.
-        assertEquals(GlassPalette.HudBatteryNormal, CockpitHudBitmapRenderer.batteryArcColor(100))
-        assertEquals(GlassPalette.HudBatteryNormal, CockpitHudBitmapRenderer.batteryArcColor(26, currentMilliAmps = -500))
-        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(25))
-        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(16))
-        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(65, currentMilliAmps = -900))
-        assertEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.batteryArcColor(15))
-        assertEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.batteryArcColor(1))
-        assertEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.batteryArcColor(70, temperatureTenthsC = 425))
+        // Normal drain is neutral; amber at <= 20 %, at <= -1000 mA, or when hot. Never red.
+        assertEquals(GlassPalette.HudBatteryNeutral, CockpitHudBitmapRenderer.batteryArcColor(100))
+        assertEquals(GlassPalette.HudBatteryNeutral, CockpitHudBitmapRenderer.batteryArcColor(26, currentMilliAmps = -500))
+        assertEquals(GlassPalette.HudBatteryNeutral, CockpitHudBitmapRenderer.batteryArcColor(21))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(20))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(1))
+        assertEquals(GlassPalette.HudBatteryNeutral, CockpitHudBitmapRenderer.batteryArcColor(65, currentMilliAmps = -999))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(65, currentMilliAmps = -1000))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.batteryArcColor(70, temperatureTenthsC = 425))
+        assertNotEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.batteryArcColor(1, temperatureTenthsC = 480))
 
         // Sub-labels reflect CHRG, HOT, LOW, BATT accurately.
         assertEquals("CHRG", CockpitHudBitmapRenderer.batterySubLabel(18, isCharging = true))
@@ -44,11 +46,38 @@ class CockpitHudBitmapRendererTest {
         assertEquals("LOW", CockpitHudBitmapRenderer.batterySubLabel(15, isCharging = false))
         assertEquals("BATT", CockpitHudBitmapRenderer.batterySubLabel(25, isCharging = false))
 
-        // RAM semantic colors: < 75% cyan, 75-89% amber, >= 90% coral.
+        // RAM: cyan below 93 %, amber at >= 93 % or when Android reports low memory. Never red.
         assertEquals(GlassPalette.HudElectricCyan, CockpitHudBitmapRenderer.ramArcColor(74))
-        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.ramArcColor(75))
-        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.ramArcColor(89))
-        assertEquals(GlassPalette.HudCoral, CockpitHudBitmapRenderer.ramArcColor(90))
+        assertEquals(GlassPalette.HudElectricCyan, CockpitHudBitmapRenderer.ramArcColor(92))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.ramArcColor(93))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.ramArcColor(100))
+        assertEquals(GlassPalette.HudAmber, CockpitHudBitmapRenderer.ramArcColor(40, lowMemory = true))
+    }
+
+    @Test
+    fun batteryAlertsHoldUntilTheirClearValues() {
+        val hot = CockpitHudBitmapRenderer.batteryAlerts(50, temperatureTenthsC = 390)
+        assertTrue(hot.hot)
+        assertTrue(CockpitHudBitmapRenderer.batteryAlerts(50, temperatureTenthsC = 361, previous = hot).hot)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(50, temperatureTenthsC = 360, previous = hot).hot)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(50, temperatureTenthsC = 385).hot)
+
+        val drain = CockpitHudBitmapRenderer.batteryAlerts(50, currentMilliAmps = -1000)
+        assertTrue(drain.heavyDrain)
+        assertTrue(CockpitHudBitmapRenderer.batteryAlerts(50, currentMilliAmps = -801, previous = drain).heavyDrain)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(50, currentMilliAmps = -800, previous = drain).heavyDrain)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(50, isCharging = true, currentMilliAmps = -1200).heavyDrain)
+
+        val low = CockpitHudBitmapRenderer.batteryAlerts(20)
+        assertTrue(low.low)
+        assertTrue(CockpitHudBitmapRenderer.batteryAlerts(22, previous = low).low)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(23, previous = low).low)
+        assertEquals(false, CockpitHudBitmapRenderer.batteryAlerts(22).low)
+
+        assertTrue(CockpitHudBitmapRenderer.ramAlert(90, previous = true))
+        assertEquals(false, CockpitHudBitmapRenderer.ramAlert(88, previous = true))
+        assertEquals(false, CockpitHudBitmapRenderer.ramAlert(90, previous = false))
+        assertEquals(GaugeThresholdBand.RAM_ELEVATED, CockpitHudBitmapRenderer.ramThresholdBand(90, alert = true))
     }
 
     @Test
@@ -227,7 +256,7 @@ class CockpitHudBitmapRendererTest {
             fraction = 0.72f,
             valueText = "72%",
             subLabel = "BATT",
-            accentColor = CockpitHudBitmapRenderer.batteryArcColor(72, currentMilliAmps = -950),
+            accentColor = CockpitHudBitmapRenderer.batteryArcColor(72, currentMilliAmps = -1050),
             density = 2f,
             isCharging = false,
             thresholdBand = GaugeThresholdBand.AMBER_WARN,

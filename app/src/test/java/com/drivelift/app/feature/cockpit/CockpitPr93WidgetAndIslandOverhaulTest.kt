@@ -49,6 +49,7 @@ import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidgetReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActionReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActions
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import com.drivelift.app.ui.DriveLiftTheme
@@ -199,7 +200,7 @@ class CockpitPr93WidgetAndIslandOverhaulTest {
     @Test
     fun multiTapTorchBroadcastTogglesRepeatedlyAndPagerPersistsPageIndex() {
         val cockpit = Graph.get(app).cockpit
-        val receiver = CockpitGlanceWidgetReceiver()
+        val receiver = CockpitWidgetActionReceiver()
         val appWidgetManager = AppWidgetManager.getInstance(app)
         val widgetId = shadowOf(appWidgetManager).createWidget(
             CockpitGlanceWidgetReceiver::class.java,
@@ -208,7 +209,7 @@ class CockpitPr93WidgetAndIslandOverhaulTest {
 
         // Seed available torch state and fire rapid multi-tap broadcasts.
         cockpit.torchController.seedForTest(TorchUiState(available = true, isOn = false, brightnessLevel = 1, maxLevel = 1))
-        val torchIntent = Intent(app, CockpitGlanceWidgetReceiver::class.java).apply {
+        val torchIntent = Intent(app, CockpitWidgetActionReceiver::class.java).apply {
             action = CockpitWidgetActions.ACTION_TOGGLE_TORCH
             putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, widgetId)
         }
@@ -222,11 +223,11 @@ class CockpitPr93WidgetAndIslandOverhaulTest {
 
         val resolvedCount = cockpit.pinnedAppsRepo.resolvePinnedApps(cockpit.prefsRepo.state.value.pinnedPackages).size
         val pageCount = CockpitWidgetModel.pageCount(resolvedCount)
-        val nextIntent = Intent(app, CockpitGlanceWidgetReceiver::class.java).apply {
+        val nextIntent = Intent(app, CockpitWidgetActionReceiver::class.java).apply {
             action = CockpitWidgetActions.ACTION_PINNED_NEXT
             putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, widgetId)
         }
-        val prevIntent = Intent(app, CockpitGlanceWidgetReceiver::class.java).apply {
+        val prevIntent = Intent(app, CockpitWidgetActionReceiver::class.java).apply {
             action = CockpitWidgetActions.ACTION_PINNED_PREV
             putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, widgetId)
         }

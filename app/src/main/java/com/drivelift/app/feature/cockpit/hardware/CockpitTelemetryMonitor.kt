@@ -13,13 +13,13 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
-import com.drivelift.app.ui.Tokens
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import com.drivelift.app.feature.cockpit.widget.RamHudMetric
 import com.drivelift.app.feature.cockpit.widget.WidgetSignalState
+import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -232,7 +232,9 @@ class CockpitTelemetryMonitor(
         if (idleConsumers <= 0) return
         idleConsumers--
         if (idleConsumers > 0) return
-        stopSpeedTicker()
+        // Keep the throughput baseline briefly: an idle pill that leaves and comes straight back
+        // (a recomposition or a quick expand) then resumes with a real rate, not a blank second.
+        stopSpeedTicker(keepBaseline = true)
         unregisterNetworkCallback()
         _network.update { it.copy(uploadBytesPerSec = 0L, downloadBytesPerSec = 0L) }
         unregisterReceiversIfUnused()
@@ -630,7 +632,7 @@ class CockpitTelemetryMonitor(
 
     private fun startSpeedTicker() {
         if (idleConsumers <= 0 || screenPaused || !isScreenInteractive() || speedJob?.isActive == true) return
-        resetSpeedBaseline()
+        if (!baselineStillFresh()) resetSpeedBaseline()
         speedJob = scope.launch {
             while (isActive) {
                 delay(SPEED_TICK_INTERVAL_MS)
@@ -643,10 +645,21 @@ class CockpitTelemetryMonitor(
         }
     }
 
-    private fun stopSpeedTicker() {
+    /**
+     * Stops the 1 Hz sampler. Screen off and other full stops drop the baseline so traffic while
+     * stopped never shows as a burst; a release of the idle pill may keep it for
+     * [Tokens.Cockpit.SPEED_SAMPLER_RELEASE_GRACE_MS] so a quick return resumes smoothly.
+     */
+    private fun stopSpeedTicker(keepBaseline: Boolean = false) {
         speedJob?.cancel()
         speedJob = null
-        resetSpeedBaseline()
+        if (!keepBaseline) resetSpeedBaseline()
+    }
+
+    /** True when the last sample is recent enough to measure the next rate against. */
+    private fun baselineStillFresh(): Boolean = synchronized(speedLock) {
+        lastSampleMs > 0L && lastTxBytes >= 0L && lastRxBytes >= 0L &&
+            elapsedClock() - lastSampleMs in 0L..Tokens.Cockpit.SPEED_SAMPLER_RELEASE_GRACE_MS
     }
 
     private fun resetSpeedBaseline() {
@@ -870,11 +883,13 @@ class CockpitTelemetryMonitor(
                     isCharging = prevBatt.isCharging,
                     currentMilliAmps = prevBatt.current.milliAmps,
                     temperatureTenthsC = prevBatt.temperatureTenthsC,
+                    alerts = prevBatt.alerts,
                 ) != CockpitHudBitmapRenderer.batteryThresholdBand(
                     percent = currBatt.percent,
                     isCharging = currBatt.isCharging,
                     currentMilliAmps = currBatt.current.milliAmps,
                     temperatureTenthsC = currBatt.temperatureTenthsC,
+                    alerts = currBatt.alerts,
                 )
             ) {
                 return true
@@ -883,10 +898,12 @@ class CockpitTelemetryMonitor(
                 percent = prevBatt.percent,
                 isCharging = prevBatt.isCharging,
                 temperatureTenthsC = prevBatt.temperatureTenthsC,
+                alerts = prevBatt.alerts,
             ) != CockpitHudBitmapRenderer.batterySubLabel(
                 percent = currBatt.percent,
                 isCharging = currBatt.isCharging,
                 temperatureTenthsC = currBatt.temperatureTenthsC,
+                alerts = currBatt.alerts,
             )
         }
 
@@ -896,8 +913,8 @@ class CockpitTelemetryMonitor(
         ): Boolean {
             if (previous == null) return true
             if (previous.ram.usedPercentText != current.ram.usedPercentText) return true
-            val prevBand = CockpitHudBitmapRenderer.ramThresholdBand(CockpitHudBitmapRenderer.ramUsedPercent(previous.ram))
-            val currBand = CockpitHudBitmapRenderer.ramThresholdBand(CockpitHudBitmapRenderer.ramUsedPercent(current.ram))
+            val prevBand = CockpitHudBitmapRenderer.ramThresholdBand(previous.ram)
+            val currBand = CockpitHudBitmapRenderer.ramThresholdBand(current.ram)
             return prevBand != currBand
         }
 

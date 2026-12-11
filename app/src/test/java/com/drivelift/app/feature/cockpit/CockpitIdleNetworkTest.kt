@@ -35,19 +35,24 @@ class CockpitIdleNetworkTest {
 
     @Test
     fun ratesUseKilobytesBelowAMegabyteAndMegabytesAbove() {
+        // Decimal units: 1 KB/s = 1,000 B/s, 1 MB/s = 1,000,000 B/s.
         assertEquals("0K", CockpitNetworkFormat.formatRate(0L))
-        assertEquals("0K", CockpitNetworkFormat.formatRate(900L))
-        assertEquals("12K", CockpitNetworkFormat.formatRate(12L * 1024L))
-        assertEquals("999K", CockpitNetworkFormat.formatRate(999L * 1024L))
-        assertEquals("1.4M", CockpitNetworkFormat.formatRate((1.4 * 1024 * 1024).toLong()))
-        assertEquals("18M", CockpitNetworkFormat.formatRate(18L * 1024L * 1024L))
+        assertEquals("0K", CockpitNetworkFormat.formatRate(999L))
+        assertEquals("1K", CockpitNetworkFormat.formatRate(1_000L))
+        assertEquals("12K", CockpitNetworkFormat.formatRate(12_000L))
+        assertEquals("999K", CockpitNetworkFormat.formatRate(999_999L))
+        assertEquals("1.0M", CockpitNetworkFormat.formatRate(1_000_000L))
+        assertEquals("1.4M", CockpitNetworkFormat.formatRate(1_400_000L))
+        assertEquals("18M", CockpitNetworkFormat.formatRate(18_000_000L))
+        assertEquals("999M", CockpitNetworkFormat.formatRate(999_999_999L))
+        assertEquals("1.0G", CockpitNetworkFormat.formatRate(1_000_000_000L))
         assertEquals("0K", CockpitNetworkFormat.formatRate(-5L))
     }
 
     @Test
     fun spokenRatesSpellOutTheUnit() {
-        assertEquals("12 kilobytes per second", CockpitNetworkFormat.spokenRate(12L * 1024L))
-        assertEquals("1.4 megabytes per second", CockpitNetworkFormat.spokenRate((1.4 * 1024 * 1024).toLong()))
+        assertEquals("12 kilobytes per second", CockpitNetworkFormat.spokenRate(12_000L))
+        assertEquals("1.4 megabytes per second", CockpitNetworkFormat.spokenRate(1_400_000L))
     }
 
     @Test
@@ -79,8 +84,8 @@ class CockpitIdleNetworkTest {
         val snapshot = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         assertEquals("12K", snapshot.uploadText)
         assertEquals("1.4M", snapshot.downloadText)

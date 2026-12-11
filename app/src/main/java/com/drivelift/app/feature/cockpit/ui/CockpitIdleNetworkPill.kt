@@ -421,9 +421,9 @@ internal data class IdleWifiIndicator(
     /** Figure in the expanded info strip, for example `-65 dBm`. */
     val dbmText: String get() = "$rssiDbm dBm"
 
-    /** Spoken form, for example `Wi-Fi signal fair, -65 dBm`. */
+    /** Spoken form, for example `Wi-Fi signal fair, -65 dBm`, using the same quality as the arcs. */
     val contentDescription: String
-        get() = CockpitSignalModel.wifiDescription(WifiSignal(WifiSignalState.CONNECTED, rssiDbm))
+        get() = "Wi-Fi signal ${quality.name.lowercase()}, $rssiDbm dBm"
 }
 
 /** Pure mapping from the island's connection and the latest Wi-Fi reading to [IdleWifiIndicator]. */
@@ -437,7 +437,8 @@ internal object IdleWifiIndicatorModel {
         if (kind != IdleNetworkKind.WIFI || signal == null) return null
         if (signal.state != WifiSignalState.CONNECTED) return null
         val rssi = signal.rssi?.let { CockpitSignalModel.validWifiRssi(it) } ?: return null
-        val reading = WifiSignal(WifiSignalState.CONNECTED, rssi)
+        // Keep Android's level from the reading so the island's arcs match the widget and status bar.
+        val reading = signal.copy(rssi = rssi)
         return IdleWifiIndicator(
             arcs = CockpitSignalModel.wifiArcs(reading),
             quality = CockpitSignalModel.wifiQuality(reading),

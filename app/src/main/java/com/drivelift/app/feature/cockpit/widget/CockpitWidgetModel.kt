@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.cockpit.widget
 
+import com.drivelift.app.ui.Tokens
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -251,17 +252,22 @@ object CockpitWidgetModel {
 }
 
 /**
- * Rolling N-sample (default 3, ~6 s at 2 s sampling) battery current averager matching Ampere's
- * responsive mA output. Normalizes microamps to milliamps, prefers `BATTERY_PROPERTY_CURRENT_NOW`
- * with fallback to `BATTERY_PROPERTY_CURRENT_AVERAGE` when missing or transiently zero, and
- * immediately clears the window whenever the charging state flips so plug/unplug transitions
- * respond without lag.
+ * Rolling N-sample (default 3, about 6 s at 2 s sampling) battery current averager matching
+ * Ampere's responsive mA output. Normalizes microamps to milliamps, prefers
+ * `BATTERY_PROPERTY_CURRENT_NOW` with fallback to `BATTERY_PROPERTY_CURRENT_AVERAGE` when missing or
+ * transiently zero, and immediately clears the window whenever the charging state flips so
+ * plug/unplug transitions respond without lag. When the caller passes the sample time
+ * (`SystemClock.elapsedRealtime`), samples older than [maxSampleAgeMs] are dropped first, so a
+ * reading taken after a long pause (screen off) is never averaged with stale minutes-old values.
  */
 class BatteryCurrentRollingAverage(
     private val windowSize: Int = CockpitWidgetModel.CURRENT_AVERAGE_WINDOW,
+    private val maxSampleAgeMs: Long = Tokens.Cockpit.BATTERY_CURRENT_SAMPLE_MAX_AGE_MS,
 ) {
+    private data class Sample(val milliAmps: Long, val atElapsedMs: Long?)
+
     private val lock = Any()
-    private val samples = ArrayDeque<Long>()
+    private val samples = ArrayDeque<Sample>()
     private var lastCharging: Boolean? = null
 
     val sampleCount: Int
@@ -278,11 +284,18 @@ class BatteryCurrentRollingAverage(
         currentNowMicroAmps: Long,
         currentAverageMicroAmps: Long = Long.MIN_VALUE,
         isCharging: Boolean,
+        nowElapsedMs: Long? = null,
     ): BatteryCurrentReading = synchronized(lock) {
         if (lastCharging != null && lastCharging != isCharging) {
             samples.clear()
         }
         lastCharging = isCharging
+        if (nowElapsedMs != null) {
+            samples.removeAll { sample ->
+                sample.atElapsedMs != null &&
+                    (nowElapsedMs - sample.atElapsedMs !in 0L..maxSampleAgeMs)
+            }
+        }
 
         val chosenMicroAmps = CockpitWidgetModel.selectPreferredCurrentMicroAmps(
             currentNowMicroAmps = currentNowMicroAmps,
@@ -293,14 +306,51 @@ class BatteryCurrentRollingAverage(
             if (samples.size >= windowSize.coerceAtLeast(1)) {
                 samples.removeFirst()
             }
-            samples.addLast(normalizedMa)
+            samples.addLast(Sample(normalizedMa, nowElapsedMs))
         }
         if (samples.isEmpty()) {
             return@synchronized CockpitWidgetModel.unknownCurrent()
         }
-        val sum = samples.sum()
+        val sum = samples.sumOf { it.milliAmps }
         val count = samples.size.toLong()
         val meanMa = (sum + count / 2L) / count
         CockpitWidgetModel.formatBatteryCurrentMilliAmps(meanMa, isCharging)
+    }
+}
+
+/**
+ * Remembers which amber gauge alerts are on between readings, so each alert follows its enter
+ * and clear values in [Tokens.Cockpit] (hysteresis) instead of flickering at one line. One
+ * instance serves the whole process; the widget and the island read through it.
+ */
+class CockpitAlertLatch {
+    private val lock = Any()
+    private var battery: BatteryAlerts? = null
+    private var ram: Boolean? = null
+
+    fun battery(
+        percent: Int,
+        isCharging: Boolean,
+        currentMilliAmps: Int?,
+        temperatureTenthsC: Int?,
+    ): BatteryAlerts = synchronized(lock) {
+        CockpitHudBitmapRenderer.batteryAlerts(
+            percent = percent,
+            isCharging = isCharging,
+            currentMilliAmps = currentMilliAmps,
+            temperatureTenthsC = temperatureTenthsC,
+            previous = battery,
+        ).also { battery = it }
+    }
+
+    fun ram(usedPercent: Int, lowMemory: Boolean): Boolean = synchronized(lock) {
+        CockpitHudBitmapRenderer.ramAlert(usedPercent, lowMemory, previous = ram).also { ram = it }
+    }
+
+    fun reset() {
+        synchronized(lock) {
+            battery = null
+            ram = null
+        }
     }
 }

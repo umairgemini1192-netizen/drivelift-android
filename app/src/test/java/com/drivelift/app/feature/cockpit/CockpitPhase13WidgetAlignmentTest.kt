@@ -405,8 +405,8 @@ class CockpitPhase13WidgetAlignmentTest {
         val active5g = IdleNetworkSnapshot(
             kind = IdleNetworkKind.CELLULAR,
             label = "5G",
-            uploadBytesPerSec = 128L * 1024L,
-            downloadBytesPerSec = (2.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 128_000L,
+            downloadBytesPerSec = 2_400_000L,
         )
         val text5g = CockpitGlanceWidget.formatWidgetNetworkSpeed(active5g)
         assertTrue(text5g.contains("5G"))

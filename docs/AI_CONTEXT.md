@@ -10,6 +10,7 @@ file, the pull request you are working on, and the relevant source before planni
 
 ## Roles
 
+- **Active override (Umair, 11 December 2026):** for the cockpit PR series that starts with PR-1 (`claude/cockpit-telemetry-truth`), Claude is the only implementer (no self-audit, no reviewer subagents) and Gemini is the reviewer who posts the exact-head `VERDICT: PASS <sha>` or `VERDICT: CHANGES <sha>`. This note wins over the two roles below until Umair lifts it.
 - **Implementer: Antigravity** (temporary/active takeover from Claude). Writes code, tests and docs on a branch, opens the pull request, merges only after ChatGPT posts `VERDICT: PASS <sha>` for the exact current head and required CI checks pass, and publishes preview releases.
 - **Reviewer: ChatGPT.** Performs independent audit and review against this file and keeps the app uniform. Does not push code or merge.
 - **Owner.** Decides anything the two disagree on, and sets merge and release rules.
@@ -295,5 +296,6 @@ Keep this list honest and update it when it changes.
 - Encrypted vault: the encryption engine is tested on the JVM with an in-memory key; Android Keystore,
   BiometricPrompt with the screen-lock fallback, the media trash request, video playback through
   the decrypting data source and PDF rendering from memory have not been checked on a phone yet.
+- Cellular signal: the serving cell is chosen from registered cells (data network kind first, then 5G, then any with a real dBm), and the GSM -51 dBm ceiling is kept only for a registered cell with a level above 0. This is tested only against made-up cell readings, not against a real modem on a phone.
 - Glass uses `RenderEffect` blur on API 31+ with denser glass fallback on API 30; hardware GPU blur
   compositing has not been verified on a physical phone yet.
