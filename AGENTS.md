@@ -88,6 +88,7 @@ Standing instructions from Umair for Claude on DriveLift (`CLAUDE.md` points her
    - `_sheet-large_font.png`[cite: 1]
    - `_sheet-compact.png`[cite: 1]
    Open and visually inspect every image yourself before citing it[cite: 1].
+   CI's `ui-evidence-sheets` job makes these sheets and publishes them when CircleCI has a push token; otherwise publish its `evidence/` artifacts by hand. See `docs/UI_WORKFLOW.md`.
 2. **Update PR Description:** Fetch the latest PR body first (`gh pr view <PR> --json body`), then update the live handoff YAML (`handoff_version: 2`) and include a single `ui-review` block naming the exact head SHA[cite: 1].
    - **Strict UI Contract Gate:** The automated UI contract check rejects the words `todo`, `tbd`, and `placeholder` (case-insensitive) anywhere inside the block[cite: 1].
 3. **Emit Ready/Fixed Marker:** Post a PR comment opening with these exact two lines[cite: 1]:
