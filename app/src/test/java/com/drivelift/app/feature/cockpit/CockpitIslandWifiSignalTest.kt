@@ -94,7 +94,7 @@ class CockpitIslandWifiSignalTest {
         val fallback = Color.Magenta
         assertEquals(GlassPalette.HudEmerald, IdleWifiIndicatorModel.arcsColor(SignalQuality.GOOD, fallback))
         assertEquals(GlassPalette.HudAmber, IdleWifiIndicatorModel.arcsColor(SignalQuality.FAIR, fallback))
-        assertEquals(GlassPalette.HudRoseLow, IdleWifiIndicatorModel.arcsColor(SignalQuality.WEAK, fallback))
+        assertEquals(GlassPalette.HudSignalWeak, IdleWifiIndicatorModel.arcsColor(SignalQuality.WEAK, fallback))
         assertEquals(fallback, IdleWifiIndicatorModel.arcsColor(SignalQuality.NONE, fallback))
     }
 
@@ -158,6 +158,40 @@ class CockpitIslandWifiSignalTest {
         assertTrue(layout.showConnectionIcon)
         assertFalse(layout.showConnectionLabel)
         assertEquals(IdleSpeedDisplayMode.BOTH, layout.speedDisplayMode)
+    }
+
+    @Test
+    fun idleWideCalibrationKeepsTheArcsBesideTheFigure() {
+        // Phone test of preview.65: with a wide cutout calibration and larger text the idle pill
+        // showed the dBm number alone. The gap now gives back its side padding first.
+        val layout = pixel8Pro(delta = 60f, fontScale = 1.3f, withSpeeds = false, minLabel = figure)
+        assertTrue(layout.showConnectionIcon)
+        assertTrue(layout.showConnectionLabel)
+        assertTrue("gap ${layout.centerGapDp} enters the cutout", layout.centerGapDp >= 34f + 60f + (Tokens.Tiny.value * 2f) - 0.01f)
+        assertTrue(layout.centerGapDp < IdlePillLayoutMath.computeCenterGapDp(34f, 60f))
+        assertTrue(layout.totalContentWidthDp <= 200.01f)
+    }
+
+    @Test
+    fun idleWideCalibrationAtLargestTextStillDrawsArcsWithTheTightGap() {
+        val layout = pixel8Pro(delta = 60f, fontScale = 1.5f, withSpeeds = false, minLabel = figure)
+        assertFalse(layout.showConnectionLabel)
+        assertTrue(layout.showConnectionIcon)
+        assertTrue(IdlePillLayoutMath.arcsBesideFigureFits(layout.leftContentWidthDp, "-65", 1.5f))
+        assertTrue(layout.centerGapDp >= 34f + 60f + (Tokens.Tiny.value * 2f) - 0.01f)
+    }
+
+    @Test
+    fun idleDefaultCutoutKeepsItsFullGap() {
+        val layout = pixel8Pro(delta = 0f, fontScale = 1.0f, withSpeeds = false, minLabel = figure)
+        assertEquals(IdlePillLayoutMath.computeCenterGapDp(34f, 0f), layout.centerGapDp, 0.01f)
+    }
+
+    @Test
+    fun arcsBesideFigureNeedsTheIconTheTightGapAndTheFigure() {
+        val need = Tokens.IconSmall.value + Tokens.GridGap.value + IdlePillLayoutMath.signalFigureWidthDp("-64")
+        assertTrue(IdlePillLayoutMath.arcsBesideFigureFits(need, "-64"))
+        assertFalse(IdlePillLayoutMath.arcsBesideFigureFits(need - 1f, "-64"))
     }
 
     @Test

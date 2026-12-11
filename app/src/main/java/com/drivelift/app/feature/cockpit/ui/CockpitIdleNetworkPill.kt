@@ -185,6 +185,15 @@ internal object IdlePillLayoutMath {
     fun signalFigureAloneFits(zoneWidthDp: Float, figureText: String, fontScale: Float = 1f): Boolean =
         zoneWidthDp >= signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f)
 
+    /**
+     * True when the Wi-Fi arcs and the signal figure fit together in a zone of [zoneWidthDp] with
+     * only [Tokens.GridGap] between them, the tight spacing the island uses when the zone is too
+     * narrow for the usual [Tokens.Snug] gap. The arcs give way only when even this does not fit.
+     */
+    fun arcsBesideFigureFits(zoneWidthDp: Float, figureText: String, fontScale: Float = 1f): Boolean =
+        zoneWidthDp + 0.01f >= Tokens.IconSmall.value + Tokens.GridGap.value +
+            (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
+
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
     fun twoSpeedFiguresWidthDp(
         fontScale: Float = 1f,
@@ -338,12 +347,26 @@ internal object IdlePillLayoutMath {
         }
 
         if (activeCount == 0) {
-            val zone = maxOf(minSymmetricZone, idleLabelZone).coerceAtMost(maxSymmetricZone)
+            // The pill cannot grow past its status-bar cap, so a wide cutout (or a positive width
+            // calibration) narrows both zones. When that would drop the connection label (on Wi-Fi,
+            // the arcs beside the dBm figure), reclaim the side padding of the centre gap down to
+            // Tokens.Tiny per side first, never entering the cutout itself.
+            var idleGap = centerGap
+            var idleMaxZone = maxSymmetricZone
+            var idleMinZone = minSymmetricZone
+            if (effectiveCutout > 0f && minOf(idleLabelZone, maxSymmetricZone) < minLabelZone) {
+                val minSafeGap = (effectiveCutout + (Tokens.Tiny.value * 2f)).coerceAtMost(safeMax)
+                val deficitPerZone = minLabelZone - maxSymmetricZone + 0.01f
+                idleGap = (centerGap - (deficitPerZone * 2f)).coerceAtLeast(minSafeGap).coerceAtMost(centerGap)
+                idleMaxZone = ((safeMax - idleGap).coerceAtLeast(0f)) / 2f
+                idleMinZone = ((safeMin - idleGap) / 2f).coerceAtLeast(0f)
+            }
+            val zone = maxOf(idleMinZone, idleLabelZone).coerceAtMost(idleMaxZone)
             return IdlePillZoneLayout(
-                centerGapDp = centerGap,
+                centerGapDp = idleGap,
                 leftZoneWidthDp = zone,
                 rightZoneWidthDp = zone,
-                totalContentWidthDp = zone + centerGap + zone,
+                totalContentWidthDp = zone + idleGap + zone,
                 speedDisplayMode = IdleSpeedDisplayMode.NONE,
                 showConnectionIcon = zone >= iconOnlyWidth,
                 showConnectionLabel = zone >= minLabelZone,
@@ -573,7 +596,7 @@ internal object IdleWifiIndicatorModel {
     fun arcsColor(quality: SignalQuality, fallback: Color): Color = when (quality) {
         SignalQuality.GOOD -> GlassPalette.HudEmerald
         SignalQuality.FAIR -> GlassPalette.HudAmber
-        SignalQuality.WEAK -> GlassPalette.HudRoseLow
+        SignalQuality.WEAK -> GlassPalette.HudSignalWeak
         SignalQuality.NONE -> fallback
     }
 }
@@ -699,7 +722,12 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         layout.showConnectionLabel ||
             IdlePillLayoutMath.signalFigureAloneFits(layout.leftContentWidthDp, wifi.figureText, fontScale)
         )
-    val showIcon = layout.showConnectionIcon && (wifi == null || layout.showConnectionLabel || !showWifiFigure)
+    // The arcs stay beside the figure whenever both fit with the tight gap, so a narrow zone (a
+    // wide cutout or width calibration) no longer leaves the dBm number on its own.
+    val arcsBesideFigure = wifi != null && !layout.showConnectionLabel &&
+        IdlePillLayoutMath.arcsBesideFigureFits(layout.leftContentWidthDp, wifi.figureText, fontScale)
+    val showIcon = layout.showConnectionIcon &&
+        (wifi == null || layout.showConnectionLabel || arcsBesideFigure || !showWifiFigure)
 
     CollapsedLeftZone(layout = layout) {
         Row(
@@ -709,7 +737,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                     contentDescription = wifi?.contentDescription ?: net.label
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+            horizontalArrangement = Arrangement.spacedBy(if (arcsBesideFigure) Tokens.GridGap else Tokens.Snug),
         ) {
             if (showIcon) {
                 IdleConnectionIcon(kind = net.kind, wifi = wifi)
@@ -726,7 +754,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TABULAR_DIGITS,
                     ),
-                    // Same colour band as the arcs: green good, amber fair, rose weak.
+                    // Same colour band as the arcs: green good, amber fair, orange weak.
                     color = IdleWifiIndicatorModel.arcsColor(wifi.quality, MaterialTheme.colorScheme.onSurface),
                     maxLines = 1,
                     softWrap = false,

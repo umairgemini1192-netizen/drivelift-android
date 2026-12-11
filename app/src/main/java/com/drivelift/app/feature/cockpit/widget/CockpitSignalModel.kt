@@ -81,9 +81,12 @@ object CockpitSignalModel {
         if (signal.state == MobileSignalState.CONNECTED) signal.level.coerceIn(0, MAX_LEVEL) else 0
 
     /**
-     * Arcs drawn on the Wi-Fi icon, 0 to 3. With Android's level they scale it to three arcs
-     * (rounding up, at least one while connected); without a level they fall back to the fixed
-     * dBm bands. [wifiQuality] is derived from this, so colour and arcs always agree.
+     * Arcs drawn on the Wi-Fi icon, 0 to 3. With Android's level they scale it to three arcs,
+     * rounding to the nearest arc (at least one while connected): on the usual 0 to 4 scale, level
+     * 4 is three arcs, levels 3 and 2 are two, and levels 1 and 0 are one. Rounding up would draw
+     * level 3 as full strength too, so the arcs would not drop until the status bar showed half.
+     * Without a level they fall back to the fixed dBm bands. [wifiQuality] is derived from this,
+     * so colour and arcs always agree.
      */
     fun wifiArcs(signal: WifiSignal): Int {
         val rssi = signal.rssi
@@ -91,7 +94,7 @@ object CockpitSignalModel {
         val level = signal.level
         val max = signal.maxLevel
         if (level != null && max != null && max > 0) {
-            val scaled = (level.coerceIn(0, max) * MAX_WIFI_ARCS + max - 1) / max
+            val scaled = (level.coerceIn(0, max) * MAX_WIFI_ARCS * 2 + max) / (max * 2)
             return scaled.coerceIn(1, MAX_WIFI_ARCS)
         }
         return when {

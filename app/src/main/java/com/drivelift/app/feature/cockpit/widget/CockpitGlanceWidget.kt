@@ -1146,7 +1146,7 @@ class CockpitGlanceWidget {
         internal fun signalQualityColor(context: Context, quality: SignalQuality): Int = when (quality) {
             SignalQuality.GOOD -> GlassPalette.HudEmerald.toArgb()
             SignalQuality.FAIR -> GlassPalette.HudAmber.toArgb()
-            SignalQuality.WEAK -> GlassPalette.HudRoseLow.toArgb()
+            SignalQuality.WEAK -> GlassPalette.HudSignalWeak.toArgb()
             SignalQuality.NONE -> ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
         }
 

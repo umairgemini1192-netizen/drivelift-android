@@ -82,9 +82,15 @@ class CockpitSignalTruthTest {
     @Test
     fun wifiArcsFollowAndroidLevelScaledToThreeArcs() {
         assertEquals(3, CockpitSignalModel.wifiArcs(wifi(-80, level = 4)))
-        assertEquals(3, CockpitSignalModel.wifiArcs(wifi(-80, level = 3)))
+        // Level 3 of 4 (three status-bar bars) is no longer drawn as full strength.
+        assertEquals(2, CockpitSignalModel.wifiArcs(wifi(-80, level = 3)))
         assertEquals(2, CockpitSignalModel.wifiArcs(wifi(-50, level = 2)))
         assertEquals(1, CockpitSignalModel.wifiArcs(wifi(-50, level = 1)))
+        assertEquals(SignalQuality.FAIR, CockpitSignalModel.wifiQuality(wifi(-75, level = 3)))
+        // A three-level scale still maps one to one.
+        assertEquals(3, CockpitSignalModel.wifiArcs(wifi(-50, level = 3, max = 3)))
+        assertEquals(2, CockpitSignalModel.wifiArcs(wifi(-50, level = 2, max = 3)))
+        assertEquals(1, CockpitSignalModel.wifiArcs(wifi(-50, level = 1, max = 3)))
         // Connected never shows zero arcs.
         assertEquals(1, CockpitSignalModel.wifiArcs(wifi(-90, level = 0)))
         assertEquals(SignalQuality.GOOD, CockpitSignalModel.wifiQuality(wifi(-80, level = 4)))

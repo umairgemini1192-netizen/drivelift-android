@@ -160,6 +160,11 @@ object GlassPalette {
     val HudAmber = Color(0xFFFBBF24)
     val HudCoral = DestructiveRed
     val HudRoseLow = DestructiveRed
+    /**
+     * Weak Wi-Fi or mobile signal: orange, not red. A weak signal still works, and red stays for
+     * errors and destructive actions (owner feedback, 12 December 2026).
+     */
+    val HudSignalWeak = Color(0xFFFB923C)
     val HudElectricCyan = PrimaryCyan
     val HudVioletBlue = SecondaryViolet
     val WidgetShellFillTop = Color(0xD40B1022)

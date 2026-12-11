@@ -220,7 +220,7 @@ class CockpitWidgetSignalChipTest {
         val noneColor = CockpitGlanceWidget.signalQualityColor(ctx, com.drivelift.app.feature.cockpit.widget.SignalQuality.NONE)
         assertEquals(com.drivelift.app.ui.GlassPalette.HudEmerald.toArgb(), goodColor)
         assertEquals(com.drivelift.app.ui.GlassPalette.HudAmber.toArgb(), fairColor)
-        assertEquals(com.drivelift.app.ui.GlassPalette.HudRoseLow.toArgb(), weakColor)
+        assertEquals(com.drivelift.app.ui.GlassPalette.HudSignalWeak.toArgb(), weakColor)
         assertEquals(ctx.getColor(R.color.cockpit_on_surface_variant), noneColor)
         assertEquals(4, setOf(goodColor, fairColor, weakColor, noneColor).size)
     }
