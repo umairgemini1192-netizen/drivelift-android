@@ -15,8 +15,8 @@ android {
         applicationId = "com.drivelift.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 52
-        versionName = "1.0.0-preview.60"
+        versionCode = 54
+        versionName = "1.0.0-preview.62"
         buildConfigField(
             "String",
             "BUILD_STAMP",
@@ -123,6 +123,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
+    // Encrypted vault: streaming AES-256-GCM (pinned; new dependency for the vault).
+    implementation("com.google.crypto.tink:tink-android:1.15.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
 

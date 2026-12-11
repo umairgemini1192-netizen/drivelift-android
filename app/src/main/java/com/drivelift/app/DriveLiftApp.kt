@@ -10,6 +10,7 @@ import androidx.room.Room
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
+import com.drivelift.app.data.LocalFileThumbFetcher
 import com.drivelift.app.data.MediaThumbnailFetcher
 import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.MediaRepository
@@ -35,6 +36,9 @@ class Graph(app: Application) {
     /** Replaced in tests; production browses `/storage/emulated/0` with All-Files Access. */
     var localExplorer: com.drivelift.app.data.LocalFileExplorerSource =
         com.drivelift.app.data.FileSystemLocalExplorerSource()
+    /** Reads a phone file's or folder's details for the file browser's details sheet. Replaced in tests. */
+    var localDetails: com.drivelift.app.data.LocalFileDetailsReader =
+        com.drivelift.app.data.LocalFileDetailsReader()
     /** The last Drive folder count, kept for the next launch (issue #14). No backup: private to this phone. */
     val driveFolderStore = com.drivelift.app.data.DriveFolderStore(java.io.File(app.noBackupFilesDir, "drive-folder-counts.txt"))
     /** Keeps a user-directed Drive trash apart from verification and phone removal (issue #36). */
@@ -209,6 +213,9 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
             // has none for it.
             .components {
                 add(MediaThumbnailFetcher.Factory())
+                // Photos and videos in the phone file browser, by path, cached by path and change time.
+                add(LocalFileThumbFetcher.ThumbKeyer())
+                add(LocalFileThumbFetcher.Factory())
                 add(VideoFrameDecoder.Factory())
             }
             .crossfade(true)

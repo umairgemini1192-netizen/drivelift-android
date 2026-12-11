@@ -1,0 +1,82 @@
+package com.drivelift.app.feature.vault
+
+import android.app.Application
+import android.net.Uri
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.drivelift.app.feature.vault.engine.VaultEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** PR 137 review: nothing a locked vault shows may name a vault file, and a lost export writes nothing. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class VaultViewModelTest {
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val entry = VaultEntry(
+        id = "a1",
+        name = "Passport scan.jpg",
+        mime = "image/jpeg",
+        size = 10,
+        sha256 = "0".repeat(64),
+        addedAtMs = 0,
+        hasThumbnail = false,
+    )
+
+    private fun VaultViewModel.awaitNotice(): String {
+        repeat(200) {
+            shadowOf(Looper.getMainLooper()).idle()
+            state.value.notice?.let { return it }
+            Thread.sleep(10)
+        }
+        throw AssertionError("no notice was shown")
+    }
+
+    @Test
+    fun anExportWhoseFileWasLostWritesNothingAndNamesNothing() {
+        val vm = VaultViewModel(app)
+        vm.onExportTargetPicked(Uri.parse("content://com.example.docs/document/1"))
+        val notice = vm.awaitNotice()
+        assertTrue(notice.startsWith("The export was interrupted"))
+        assertNull(vm.state.value.busy)
+        assertNull(vm.pendingExport)
+    }
+
+    @Test
+    fun anExportPickedWhileLockedIsNotWrittenAndDoesNotNameTheFile() {
+        val vm = VaultViewModel(app)
+        vm.pendingExport = entry
+        vm.onExportTargetPicked(Uri.parse("content://com.example.docs/document/2"))
+        val notice = vm.awaitNotice()
+        assertFalse(notice.contains(entry.name))
+        assertNull(vm.state.value.busy)
+        assertNull(vm.pendingExport)
+    }
+
+    @Test
+    fun aCancelledPickerChangesNothing() {
+        val vm = VaultViewModel(app)
+        vm.pendingExport = entry
+        vm.onExportTargetPicked(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(vm.pendingExport)
+        assertNull(vm.state.value.notice)
+    }
+
+    @Test
+    fun aLockedVaultDoesNotListItsFiles() {
+        val vm = VaultViewModel(app)
+        vm.refresh()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<VaultEntry>(), vm.state.value.entries)
+        // The store is not even opened: a locked vault neither lists nor reports a problem.
+        assertEquals(VaultPhase.Loading, vm.state.value.phase)
+    }
+}

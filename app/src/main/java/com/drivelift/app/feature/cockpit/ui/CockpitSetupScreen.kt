@@ -47,8 +47,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.FlashlightOff
@@ -283,6 +286,12 @@ fun CockpitSetupScreen(
         java.text.SimpleDateFormat("EEE \u00B7 MMM d", java.util.Locale.US).format(java.util.Date(nowMs))
     }
 
+    var showBattery by rememberSaveable { mutableStateOf(false) }
+    if (showBattery) {
+        BatteryDetailsScreen(onBack = { showBattery = false }, modifier = modifier)
+        return
+    }
+
     CockpitSetupContent(
         prefs = prefs,
         telemetry = telemetry,
@@ -359,6 +368,7 @@ fun CockpitSetupScreen(
         onTapBluetooth = { cockpit.quickControlsController.openBluetoothSettings() },
         onCycleRingerMode = { cockpit.quickControlsController.cycleRingerMode() },
         onTapAlarm = { CockpitGlanceWidget.launchGoogleClockAlarms(context) },
+        onOpenBattery = { showBattery = true },
         modifier = modifier,
     )
 }
@@ -432,6 +442,7 @@ fun CockpitSetupContent(
     onToggleSystemAlerts: (Boolean) -> Unit = {},
     onToggleLedFlash: (Boolean) -> Unit = {},
     onToggleLedSuppressWhenScreenOn: (Boolean) -> Unit = {},
+    onOpenBattery: () -> Unit = {},
     showSimulatorControls: Boolean = BuildConfig.DEBUG,
 ) {
     var previewAlertChoice by rememberSaveable { mutableStateOf<CockpitPreviewAlert?>(null) }
@@ -661,6 +672,10 @@ fun CockpitSetupContent(
                         )
                     }
                 }
+            }
+
+            item(key = "battery-entry") {
+                BatteryEntryRow(battery = batteryMetric, onOpen = onOpenBattery)
             }
 
             item(key = "permissions-header") {
@@ -1799,6 +1814,45 @@ private fun HudPinnedAppDockItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Opens the Battery screen; says the level and whether the phone is charging. */
+@Composable
+private fun BatteryEntryRow(battery: BatteryHudMetric, onOpen: () -> Unit) {
+    val state = if (battery.isCharging) "charging" else "on battery"
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth().testTag("cockpit-battery-entry"),
+        onClick = onOpen,
+        onClickLabel = "Open battery details",
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = Tokens.TouchTarget)
+                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Row),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (battery.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                contentDescription = null,
+                tint = if (battery.isCharging) GlassPalette.SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(Tokens.Medium))
+            Column(Modifier.weight(1f)) {
+                Text("Battery", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = "${battery.valueText}, $state. Current, voltage, power, temperature and health.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

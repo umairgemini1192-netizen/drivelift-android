@@ -2341,14 +2341,68 @@ class ScreenshotTest {
     @Test
     fun driveUnsupportedViewer() {
         grantMedia()
+        // PDFs now open in the app, so an Office file stands in for a type with no viewer of its own.
+        val base = FakeDrive()
+        val drive = object : DriveFolders by base {
+            override suspend fun listChildren(folderId: String, foldersOnly: Boolean): List<DriveFile> =
+                base.listChildren(folderId, foldersOnly).map {
+                    if (it.id == "d1") {
+                        it.copy(
+                            name = "Packing list.docx",
+                            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        )
+                    } else {
+                        it
+                    }
+                }
+        }
         eachVariant(
             "drive-unsupported-viewer", expect = "Open in Google Drive", connected = true, tab = AppViewModel.TAB_DRIVE,
+            drive = drive,
             act = {
-                waitFor("Packing list.pdf")
-                compose.onNodeWithText("Packing list.pdf").performClick()
+                waitFor("Packing list.docx")
+                compose.onNodeWithText("Packing list.docx").performClick()
                 waitFor("Open in Google Drive")
             },
         ) { vm -> AppRoot(vm) }
+    }
+
+    /** A text file from the phone's file explorer, open in DriveLift's own text viewer. */
+    @Test
+    fun phoneTextViewer() {
+        val file = java.io.File(app.filesDir, "screens/Packing list.csv").apply {
+            parentFile?.mkdirs()
+            writeText(
+                "item,qty,packed\npassport,1,yes\ncharger,2,no\nsunscreen,1,no\n" +
+                    "notebook,1,yes\nsandals,1,no\nheadphones,1,yes\n",
+            )
+        }
+        eachVariant("phone-text-viewer", expect = "charger,2,no") { vm ->
+            LocalFileViewer(vm = vm, path = file.path, onClose = {})
+        }
+    }
+
+    /** A ZIP from the phone's file explorer: what is inside, folders first, with sizes. */
+    @Test
+    fun phoneZipViewer() {
+        val file = java.io.File(app.filesDir, "screens/Trip photos.zip").apply {
+            parentFile?.mkdirs()
+            java.util.zip.ZipOutputStream(outputStream()).use { zos ->
+                fun put(name: String, size: Int) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    if (size > 0) zos.write(ByteArray(size) { (it % 7).toByte() })
+                    zos.closeEntry()
+                }
+                put("Beach/", 0)
+                put("Beach/IMG_0001.jpg", 48_000)
+                put("Beach/IMG_0002.jpg", 51_000)
+                put("Hotel booking.txt", 900)
+                put("Itinerary.txt", 2_400)
+            }
+        }
+        eachVariant("phone-zip-viewer", expect = "Beach/IMG_0001.jpg") { vm ->
+            LocalFileViewer(vm = vm, path = file.path, onClose = {})
+        }
     }
 
     @Test
@@ -2971,7 +3025,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.60 (build 52)",
+            "build-id", expect = "DriveLift 1.0.0-preview.62 (build 54)",
             tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Nothing in transit")
