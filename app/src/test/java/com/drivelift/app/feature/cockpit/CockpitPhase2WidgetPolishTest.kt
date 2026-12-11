@@ -503,19 +503,20 @@ class CockpitPhase2WidgetPolishTest {
             scope.runCurrent()
             assertEquals(4, fullCount)
 
-            // RAM at 90% stays in the cyan band, so no full update.
+            // RAM moving to 90% redraws the gauge arc (new percent) but stays in the cyan band.
             nowMs += 3_000L
             ramUsedGb = 10.80 // 90%
             scope.advanceTimeBy(3_000L)
             scope.runCurrent()
-            assertEquals(4, fullCount)
+            assertEquals(5, fullCount)
+            assertTrue(monitor.lastPushIncludedRamGauge)
 
             // RAM crossing 93% forces full update for the amber RAM gauge.
             nowMs += 3_000L
             ramUsedGb = 11.28 // 94% (CYAN -> AMBER)
             scope.advanceTimeBy(3_000L)
             scope.runCurrent()
-            assertEquals(5, fullCount)
+            assertEquals(6, fullCount)
             assertTrue(monitor.lastPushIncludedRamGauge)
             assertTrue(monitor.lastPushUsedFullUpdate)
         } finally {
