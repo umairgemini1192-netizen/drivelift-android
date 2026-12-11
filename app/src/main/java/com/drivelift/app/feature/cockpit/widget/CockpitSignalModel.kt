@@ -50,6 +50,9 @@ object CockpitSignalModel {
 
     const val MAX_LEVEL = 4
 
+    /** Arcs on the Wi-Fi icon when the signal is good; see [wifiArcs]. */
+    const val MAX_WIFI_ARCS = 3
+
     fun mobileQuality(signal: MobileSignal): SignalQuality = when {
         signal.state != MobileSignalState.CONNECTED -> SignalQuality.NONE
         signal.level >= 3 -> SignalQuality.GOOD
