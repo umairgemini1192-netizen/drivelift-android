@@ -73,19 +73,7 @@ class CockpitModule(
     }
 
     val torchController: CockpitTorchController by lazy {
-        CockpitTorchController(AndroidTorchHardwareBackend(app)).also { controller ->
-            // The home-screen widget reads the torch state only when it redraws. Redraw it each
-            // time the torch turns on or off from anywhere (the island's torch pill or Torch tile,
-            // the system quick settings, another app), so its Torch button says "Torch On"
-            // exactly while the torch is lit.
-            scope.launch {
-                controller.state
-                    .map { it.available to (it.isOn && it.available) }
-                    .distinctUntilChanged()
-                    .drop(1)
-                    .collect { refreshWidgetsAsync() }
-            }
-        }
+        CockpitTorchController(AndroidTorchHardwareBackend(app))
     }
 
     private val quickControlsLazy = lazy {
