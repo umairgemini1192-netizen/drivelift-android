@@ -153,6 +153,37 @@ added later. A post that needs a sign-in, when the user is not signed in, says s
 to X". A session that X refuses says so and asks the user to sign in again. Shared links to one post
 are stored under one address, so the same post added twice is "already in the list".
 
+## Encrypted vault (owner request, 10 December 2026)
+
+The Vault chip on the Phone screen opens `VaultActivity`, a window of its own with `FLAG_SECURE`
+(no screenshots, recording or Recents preview). It opens only after Android's own unlock
+(`BiometricPrompt` with Class 3 fingerprint or face, or the phone's screen lock as fallback; it does
+not use the DriveLift App Lock PIN) and locks again whenever the window leaves the screen, except
+while a picker, Android's trash dialog or Settings that the vault opened is on top. Unlock state is
+in memory only, so a restarted process starts locked. Code lives in `feature/vault/`.
+
+Files are encrypted with Tink streaming AEAD (`AES256_GCM_HKDF_1MB`, pinned `tink-android:1.15.0`)
+into `noBackupFilesDir/vault`: `vault-key.bin` (the Tink keyset, sealed with the Android Keystore
+key `drivelift-vault-key`, not tied to fingerprints or the screen lock), `index.bin` (the encrypted
+list of names, types, sizes and SHA-256), and `items/<id>.data` and `.thumb`. Associated data binds
+each file to its id and role. Files are shown by decrypting in memory as they are read (images,
+video and audio through a seekable channel, PDF through an anonymous `memfd`, text); no decrypted
+copy is written to storage. Export writes a normal, unencrypted copy to a document the user creates
+and checks its size and SHA-256.
+
+Invariants:
+- Adding a file never touches the original. An entry is listed only after the encrypted copy was
+  read back and its size and SHA-256 match what was read from the source.
+- Originals are removed only by an explicit, confirmed step after that check, through Android's
+  trash request (recoverable), leaving out files a Drive transfer holds (QUEUED, UPLOADING,
+  UPLOADED, VERIFIED) and files that are not phone media. The check against transfers and the
+  vault list is repeated right before the request, and each file's trash state is read back.
+- Deleting from the vault is permanent and always asks first.
+- An existing key file is never replaced; a new key is made only when the vault holds no files. An
+  index that cannot be read is never overwritten.
+- The vault is not backed up and does not move to a new phone. Uninstalling DriveLift, clearing its
+  storage or a factory reset deletes the vault and its key for good. The screens say so.
+
 ## Native design system
 
 One theme, one source of truth. Every screen follows these rules. The look was set by the owner
@@ -193,7 +224,14 @@ on 17 November 2026 and consolidated in PR #92: futuristic dark glass with unifi
    November 2026: full motion). Durations come from `Tokens.Motion` through `AppMotion.spec` and
    `ui/Motion.kt`, so everything snaps when the phone has animations turned off. Nothing loops or
    moves on its own: no animated backdrop, no auto-scrolling marquee SSID text, nothing that runs
-   without a change of state.
+   without a change of state. **Owner decision, 10 December 2026 (Battery screen):** the one
+   exception is the charging liquid on Cockpit Hub's Battery screen. Its waves and bubbles loop
+   only while the phone is charging and that screen is on view; on battery, when full, or with
+   animations turned off it rests at the battery level with a still surface. The loop is read only
+   while drawing (no recomposition per frame), and the figures refresh every 2 seconds only while
+   the screen is resumed. The island's charging alert follows the same rule: its small battery
+   icon fills to the level and its liquid edge rolls for the few seconds the alert shows, and rests
+   with animations turned off.
 6. **One thing leads** on each screen: the display-size figure, title or the dot gauge on
    Transfers, or the Play/Pause control on the video player. Glow and gradient are reserved
    for the backdrop, that lead element, a selected thumbnail's electric cyan glow, and destructive
@@ -249,7 +287,13 @@ Keep this list honest and update it when it changes.
   listing is made-up entries from a fake. They do not show real photographs or video frames,
   the real Drive service, animation, scrolling, or Android's own dialogs (permission, Google
   consent, removal).
+- Battery screen and island charging alert: the figures are tested only against a fake battery
+  broadcast. Current, charge counter, cycle count and charger rating differ by phone maker and
+  have not been checked on a physical phone, nor has the animation's battery cost been measured.
 - X sign-in (Save to DriveLift): the signed-in web API read and the sign-in page are tested only against
   local fixtures and a local server. They have not been checked against live X on a phone yet.
+- Encrypted vault: the encryption engine is tested on the JVM with an in-memory key; Android Keystore,
+  BiometricPrompt with the screen-lock fallback, the media trash request, video playback through
+  the decrypting data source and PDF rendering from memory have not been checked on a phone yet.
 - Glass uses `RenderEffect` blur on API 31+ with denser glass fallback on API 30; hardware GPU blur
   compositing has not been verified on a physical phone yet.

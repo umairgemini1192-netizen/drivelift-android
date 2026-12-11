@@ -4,7 +4,27 @@ workflows:
   android-ci:
     jobs:
       - android-build
-      - android-ui-contract
+      # Makes the three evidence contact sheets from the screenshots android-build recorded and,
+      # when CircleCI has a push token, publishes them to the evidence branch under the head SHA.
+      - ui-evidence-sheets:
+          requires:
+            - android-build
+      # Runs after the sheets exist, so a pull request passes on its first run without a rerun.
+      # The job name is a required status check on main: keep it.
+      - android-ui-contract:
+          requires:
+            - ui-evidence-sheets
+      # Installs the exact APK android-build produced on an Android emulator and opens it.
+      # Night-Shift reads its result as the mandatory post-release launch test, so it runs on main
+      # (and on branches that change this job) rather than on every pull request.
+      - android-launch-smoke:
+          requires:
+            - android-build
+          filters:
+            branches:
+              only:
+                - main
+                - /.*launch-smoke.*/
 
 jobs:
   android-build:
@@ -41,13 +61,17 @@ jobs:
       - run:
           name: Require every screenshot
           command: |
-            expected=292
+            expected=316
             actual=$(ls app/build/outputs/screenshots/*.png 2>/dev/null | wc -l)
             echo "screenshots: $actual of $expected"
             test "$actual" -eq "$expected"
       - store_artifacts:
           path: app/build/outputs/screenshots
           destination: screenshots
+      - persist_to_workspace:
+          root: app/build/outputs
+          paths:
+            - screenshots
       - store_artifacts:
           path: app/build/reports/tests/testDebugUnitTest
           destination: unit-test-report
@@ -66,6 +90,119 @@ jobs:
       - store_artifacts:
           path: app/build/outputs/apk/debug/app-debug.apk
           destination: drivelift-debug-apk/app-debug.apk
+      - persist_to_workspace:
+          root: app/build/outputs/apk/debug
+          paths:
+            - app-debug.apk
+
+  android-launch-smoke:
+    machine:
+      image: android:2024.11.1
+    resource_class: large
+    environment:
+      SYSTEM_IMAGE: "system-images;android-30;default;x86_64"
+      APP_ID: com.drivelift.app
+      LAUNCH_ACTIVITY: com.drivelift.app/.ui.MainActivity
+    steps:
+      - attach_workspace:
+          at: /tmp/apk
+      - run:
+          name: Record which APK is tested
+          command: |
+            mkdir -p /tmp/launch-smoke
+            sha256sum /tmp/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
+            cat /tmp/launch-smoke/tested-apk.sha256
+      - run:
+          name: Create the emulator
+          no_output_timeout: 15m
+          command: |
+            # yes exits on SIGPIPE when sdkmanager is done; keep that from failing the pipefail shell.
+            { yes || true; } | sdkmanager --install "$SYSTEM_IMAGE" > /dev/null
+            echo no | avdmanager create avd -n smoke -k "$SYSTEM_IMAGE" --force
+      - run:
+          name: Run the emulator
+          background: true
+          command: emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 -no-metrics 2>&1 | tee /tmp/launch-smoke/emulator.log
+      - run:
+          name: Wait for the emulator to boot
+          no_output_timeout: 15m
+          command: |
+            adb wait-for-device
+            booted=""
+            for i in $(seq 1 120); do
+              booted=$(timeout 20 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]') || booted=""
+              if [ "$booted" = "1" ]; then echo "booted after $((i * 5))s"; break; fi
+              sleep 5
+            done
+            test "$booted" = "1"
+            timeout 60 adb shell echo "adb shell works" || { echo "adb shell is broken"; exit 1; }
+            timeout 20 adb shell input keyevent 82 || true
+      - run:
+          name: Install the APK and open the app
+          no_output_timeout: 10m
+          command: |
+            ls -l /dev/kvm || echo "no /dev/kvm"; emulator -accel-check || true
+            echo "emulator state:"; adb devices -l; timeout 20 adb shell df /data | tail -n 2 || true
+            # Wait until the package manager answers; a freshly booted emulator drops adb for a moment.
+            for i in $(seq 1 60); do
+              if timeout 20 adb shell pm path android 2>/dev/null | grep -q package; then echo "package manager ready after $((i * 5))s"; break; fi
+              sleep 5
+            done
+            # Push the file and install it from the device. Every step has a time limit and prints progress, so a stall shows in the log.
+            installed=0
+            for attempt in 1 2 3; do
+              echo "install attempt $attempt"
+              adb wait-for-device
+              if timeout 600 adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
+                echo "push done"; timeout 20 adb shell df /data | tail -n 1 || true
+                if timeout 600 adb shell pm install -r -g /data/local/tmp/app-debug.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
+              fi
+              echo "install attempt $attempt failed"; adb devices -l; tail -n 20 /tmp/launch-smoke/install.txt || true
+              adb reconnect offline || true
+              sleep 15
+            done
+            test "$installed" = "1"
+            adb logcat -c
+            adb shell am start -W -n "$LAUNCH_ACTIVITY" | tee /tmp/launch-smoke/am-start.txt
+            if grep -qiE "Error|Exception" /tmp/launch-smoke/am-start.txt; then
+              echo "the launcher activity did not start"; exit 1
+            fi
+            sleep 20
+            adb logcat -d > /tmp/launch-smoke/logcat.txt
+            adb exec-out screencap -p > /tmp/launch-smoke/after-launch.png || true
+            if grep -E "FATAL EXCEPTION|ANR in $APP_ID" /tmp/launch-smoke/logcat.txt; then
+              echo "the app crashed or froze after launch"; exit 1
+            fi
+            pid=$(adb shell pidof "$APP_ID" | tr -d '[:space:]')
+            if [ -z "$pid" ]; then
+              echo "the app is not running 20 seconds after launch"; exit 1
+            fi
+            echo "app running as pid $pid"
+            cp /tmp/launch-smoke/tested-apk.sha256 /tmp/launch-smoke/launched-apk.sha256
+      - store_artifacts:
+          path: /tmp/launch-smoke
+          destination: launch-smoke
+
+  ui-evidence-sheets:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: medium
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: Install Pillow
+          command: python3 -m pip install --quiet "pillow>=10.1"
+      - run:
+          name: Make the evidence contact sheets
+          command: python3 .github/gate/evidence_sheets.py /tmp/workspace/screenshots /tmp/evidence
+      - store_artifacts:
+          path: /tmp/evidence
+          destination: evidence
+      - run:
+          name: Publish the sheets to the evidence branch
+          command: python3 .github/gate/publish_evidence.py /tmp/evidence
 
   android-ui-contract:
     docker:
@@ -86,17 +223,11 @@ jobs:
           command: python3 .github/gate/glass_lint.py
       - run:
           name: Check entry points and current-head UI evidence
-          command: |
-            # Finds the pull request even when this branch was pushed before it was opened;
-            # a branch with no pull request yet fails here if it changes UI.
-            set +e
-            python3 .github/gate/circleci_pr_event.py /tmp/pr_event.json
-            status=$?
-            set -e
-            if [ "$status" -eq 0 ]; then
-              GITHUB_EVENT_PATH=/tmp/pr_event.json python3 .github/gate/ui_contract.py
-            elif [ "$status" -eq 3 ]; then
-              python3 .github/gate/ui_contract.py
-            else
-              exit "$status"
-            fi
+          # Finds the pull request even when this branch was pushed before it was opened; a branch
+          # with no pull request yet fails here if it changes UI. When only the evidence is missing
+          # or names an older head, it re-reads the evidence branch and the pull request once a
+          # minute for up to EVIDENCE_WAIT_MINUTES, then fails. The check itself is unchanged.
+          no_output_timeout: 15m
+          environment:
+            EVIDENCE_WAIT_MINUTES: "30"
+          command: python3 .github/gate/ui_contract_wait.py

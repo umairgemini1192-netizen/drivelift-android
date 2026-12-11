@@ -147,7 +147,6 @@ import com.drivelift.app.feature.cockpit.hardware.CockpitHaptics
 import com.drivelift.app.feature.cockpit.hardware.CockpitNetworkFormat
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
 import com.drivelift.app.feature.cockpit.hardware.CockpitRingerMode
-import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot
 import com.drivelift.app.feature.cockpit.hardware.TorchUiState
 import com.drivelift.app.feature.cockpit.notifications.CallAudioOutput
@@ -1833,10 +1832,9 @@ private fun ExpandedActivityInfoStrip(
                 }
             }
             else -> {
-                val connIcon = when (liveNet.kind) {
-                    IdleNetworkKind.WIFI -> Icons.Outlined.Wifi
-                    IdleNetworkKind.CELLULAR -> Icons.Outlined.SignalCellularAlt
-                    IdleNetworkKind.OFFLINE -> Icons.Outlined.WifiOff
+                val wifiSignal = rememberIslandWifiSignal()
+                val wifi = remember(liveNet.kind, wifiSignal) {
+                    IdleWifiIndicatorModel.from(liveNet.kind, wifiSignal)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1844,21 +1842,18 @@ private fun ExpandedActivityInfoStrip(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("cockpit-expanded-net-connection")
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = wifi?.contentDescription ?: liveNet.label
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
                     ) {
-                        Icon(
-                            imageVector = connIcon,
-                            contentDescription = null,
-                            tint = if (liveNet.kind == IdleNetworkKind.OFFLINE) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            modifier = Modifier.size(Tokens.IconSmall),
-                        )
+                        IdleConnectionIcon(kind = liveNet.kind, wifi = wifi)
                         Text(
-                            text = liveNet.label,
+                            text = IdleWifiIndicatorModel.expandedLabel(liveNet.label, wifi),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,

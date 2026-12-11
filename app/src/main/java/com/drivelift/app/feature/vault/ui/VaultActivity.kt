@@ -1,0 +1,189 @@
+package com.drivelift.app.feature.vault.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.drivelift.app.feature.vault.VaultModule
+import com.drivelift.app.feature.vault.VaultViewModel
+import com.drivelift.app.feature.vault.engine.VaultEntry
+import com.drivelift.app.ui.DriveLiftTheme
+import kotlinx.coroutines.launch
+
+/**
+ * The encrypted vault. A window of its own so its protections apply to the vault alone:
+ * - `FLAG_SECURE`: no screenshots, screen recording or Recents preview of anything in the vault.
+ * - Opens only after Android's own unlock (fingerprint or face at Class 3 strength, or the phone's
+ *   screen lock), and locks again whenever the window leaves the screen, except while Android's
+ *   own pickers or dialogs that the vault opened are on top.
+ * - Unlock state lives in memory only, so a restarted process always starts locked.
+ */
+class VaultActivity : FragmentActivity() {
+    private val vm: VaultViewModel by viewModels()
+    private lateinit var prompt: BiometricPrompt
+
+    /** True while a picker, Android's trash dialog or Settings that the vault opened is on top. */
+    private var awaitingExternal = false
+
+    private lateinit var pickFiles: ActivityResultLauncher<Array<String>>
+    private lateinit var createDocument: ActivityResultLauncher<VaultEntry>
+    private lateinit var trashRequest: ActivityResultLauncher<IntentSenderRequest>
+    private lateinit var securitySettings: ActivityResultLauncher<Intent>
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
+        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+
+        pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            awaitingExternal = false
+            if (uris.isNotEmpty()) vm.importUris(uris)
+        }
+        createDocument = registerForActivityResult(CreateExportDocument()) { uri ->
+            awaitingExternal = false
+            vm.onExportTargetPicked(uri)
+        }
+        trashRequest = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+            awaitingExternal = false
+            vm.onTrashAnswered()
+        }
+        securitySettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            awaitingExternal = false
+            vm.setCanUnlock(canUnlock())
+        }
+
+        prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    vm.onUnlocked()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    // Cancelled or failed: the vault stays locked and shows its Unlock button.
+                    vm.prompting = false
+                }
+            },
+        )
+
+        setContent {
+            DriveLiftTheme {
+                val state by vm.state.collectAsStateWithLifecycle()
+                val store = VaultModule.store(this)
+                VaultScreen(
+                    state = state,
+                    actions = VaultActions(
+                        onUnlock = ::authenticate,
+                        onOpenSecuritySettings = {
+                            awaitingExternal = true
+                            securitySettings.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                        },
+                        onClose = ::finish,
+                        onAdd = {
+                            awaitingExternal = true
+                            pickFiles.launch(arrayOf("*/*"))
+                        },
+                        onOpen = vm::open,
+                        onCloseViewer = vm::closeViewer,
+                        onExport = { entry ->
+                            vm.pendingExport = entry
+                            awaitingExternal = true
+                            createDocument.launch(entry)
+                        },
+                        onAskDelete = vm::askDelete,
+                        onConfirmDelete = vm::confirmDelete,
+                        onCancelDelete = vm::cancelDelete,
+                        onTrashOriginals = {
+                            lifecycleScope.launch {
+                                val sender = vm.prepareTrash() ?: return@launch
+                                awaitingExternal = true
+                                trashRequest.launch(IntentSenderRequest.Builder(sender).build())
+                            }
+                        },
+                        onKeepOriginals = vm::keepOriginals,
+                        onDismissNotice = vm::dismissNotice,
+                    ),
+                    loadThumbnail = { entry -> loadVaultThumbnail(store, entry) },
+                    viewer = { entry, chromeActions -> VaultViewer(store, entry, chromeActions) },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val can = canUnlock()
+        vm.setCanUnlock(can)
+        val state = vm.state.value
+        if (!state.unlocked && can && !vm.prompting && !vm.autoPrompted && !awaitingExternal) {
+            vm.autoPrompted = true
+            authenticate()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Android's own unlock screen (screen lock) and the vault's own pickers cover this window
+        // without leaving the vault; anything else locks it.
+        if (!isChangingConfigurations && !vm.prompting && !awaitingExternal) vm.lock()
+    }
+
+    private fun canUnlock(): Boolean =
+        BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun authenticate() {
+        if (vm.prompting || !canUnlock()) {
+            vm.setCanUnlock(canUnlock())
+            return
+        }
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock vault")
+            .setSubtitle("Use your fingerprint, face or screen lock")
+            .setAllowedAuthenticators(AUTHENTICATORS)
+            .build()
+        vm.prompting = true
+        prompt.authenticate(info)
+    }
+
+    /** Asks Android for a new document to export to, named and typed like the vault file. */
+    private class CreateExportDocument : ActivityResultContract<VaultEntry, android.net.Uri?>() {
+        override fun createIntent(context: Context, input: VaultEntry): Intent =
+            Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(input.mime.ifBlank { "application/octet-stream" })
+                .putExtra(Intent.EXTRA_TITLE, input.name)
+
+        override fun parseResult(resultCode: Int, intent: Intent?): android.net.Uri? =
+            if (resultCode == Activity.RESULT_OK) intent?.data else null
+    }
+
+    companion object {
+        private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+
+        fun launch(context: Context) {
+            context.startActivity(Intent(context, VaultActivity::class.java))
+        }
+    }
+}

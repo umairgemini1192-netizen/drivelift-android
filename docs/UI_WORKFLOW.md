@@ -65,6 +65,21 @@ commits to the implementation branch.
 
 A push makes the evidence stale: record again and update the block.
 
+CI makes the sheets. After `android-build`, the `ui-evidence-sheets` job turns the screenshots it
+recorded into `_sheet-standard.png`, `_sheet-large_font.png` and `_sheet-compact.png`. Each sheet
+shows the screenshots of that variant that differ from the latest main build, marked changed or
+new, or every screenshot when nothing differs or no main baseline is found. The job stores the
+sheets as artifacts under `evidence/` and, when CircleCI has a token that may push
+(`EVIDENCE_PUSH_TOKEN`), publishes them to `evidence/<head sha>/`. It never replaces sheets that
+are already there, so hand-made sheets stay. Without the token, download the sheets from the job's
+artifacts and publish them yourself. The links are known as soon as you push, so update the
+`ui-review` block with the new head right away.
+
+`android-ui-contract` runs after `ui-evidence-sheets`. When the only failures are about the
+evidence (missing sheets, or a block that names an older head), it re-reads the evidence branch
+and the pull request once a minute for up to 30 minutes before failing, so no rerun is needed as
+long as the evidence lands in that time. Any other failure fails at once.
+
 The **UI contract** check (`.github/gate/ui_contract.py`) validates that the block exists, is
 complete, and names the current head. Each screenshot link must be an image (`.png`, `.jpg`,
 `.webp`) in the `evidence` branch folder named after the full current head SHA, for example

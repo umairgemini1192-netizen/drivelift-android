@@ -22,12 +22,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -77,9 +84,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drivelift.app.data.LocalFileCategory
 import com.drivelift.app.data.LocalFileOpener
 import com.drivelift.app.data.LocalFileType
+import com.drivelift.app.data.resolveLocalMimeType
 import com.drivelift.app.data.LocalFsEntry
 import com.drivelift.app.data.buildBreadcrumbs
 import com.drivelift.app.data.localFileTypeLabel
@@ -113,6 +122,12 @@ fun LocalFileExplorerScreen(
     var entries by remember { mutableStateOf<List<LocalFsEntry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    // Thumbnails by default, like the Drive browser; the list stays one tap away.
+    var gridView by rememberSaveable { mutableStateOf(true) }
+    var detailsFor by remember { mutableStateOf<LocalFsEntry?>(null) }
+    val gridDensity by vm.gridDensity.collectAsStateWithLifecycle()
+    // The file open in DriveLift's own viewer (photos, videos, PDFs, text, audio, ZIPs), if any.
+    var viewingPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val updated = explorer.hasAllFilesAccess()
@@ -133,7 +148,12 @@ fun LocalFileExplorerScreen(
         }
     }
 
-    BackHandler(enabled = canStepUp) { navigateUp() }
+    BackHandler(enabled = canStepUp && viewingPath == null) { navigateUp() }
+    viewingPath?.let { path ->
+        FullScreenOverlay {
+            LocalFileViewer(vm = vm, path = path, onClose = { viewingPath = null })
+        }
+    }
 
     LaunchedEffect(hasAccess, selectedCategory, currentPath, reload) {
         if (!hasAccess) {
@@ -158,6 +178,20 @@ fun LocalFileExplorerScreen(
 
     val shown = remember(entries, query) {
         entries?.filter { matchesQuery(it.name, query) }
+    }
+
+    fun openEntry(entry: LocalFsEntry) {
+        if (entry.isDirectory) {
+            categoryName = LocalFileCategory.ALL.name
+            currentPath = entry.path
+            query = ""
+        } else if (localInAppKind(entry.name, entry.mimeType.ifBlank { resolveLocalMimeType(entry.name) }) != null) {
+            viewingPath = entry.path
+        } else {
+            LocalFileOpener.openEntry(context, entry)?.let { msg ->
+                vm.messages.tryEmit(msg)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().testTag("local-explorer-screen")) {
@@ -196,6 +230,20 @@ fun LocalFileExplorerScreen(
             },
             actions = {
                 if (hasAccess) {
+                    IconButton(onClick = { gridView = !gridView }, modifier = Modifier.testTag("explorer-view-toggle")) {
+                        Icon(
+                            if (gridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
+                            contentDescription = if (gridView) "Show as list" else "Show as grid",
+                        )
+                    }
+                    if (gridView) {
+                        IconButton(onClick = vm::cycleGridDensity, modifier = Modifier.size(Tokens.TouchTarget)) {
+                            Icon(
+                                Icons.Outlined.PhotoSizeSelectLarge,
+                                contentDescription = "Thumbnail size: ${gridDensity.label}",
+                            )
+                        }
+                    }
                     IconButton(onClick = { reload++ }) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Reload files")
                     }
@@ -314,6 +362,50 @@ fun LocalFileExplorerScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(Tokens.Edge),
                 )
+                gridView -> {
+                    val gridState = rememberPersistentLazyGridState(
+                        store = vm.scrollPositions,
+                        key = "tab:phone:explorer:grid:${selectedCategory.name}:$currentPath",
+                    )
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = gridDensity.driveMinCell),
+                        state = gridState,
+                        contentPadding = PaddingValues(horizontal = Tokens.Edge, vertical = Tokens.Small),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.DriveGridGap),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.DriveGridGap),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("explorer-grid")
+                            .pinchGridDensity(
+                                gridState = gridState,
+                                density = gridDensity,
+                                onDensityChange = vm::setGridDensity,
+                            ),
+                    ) {
+                        gridItems(
+                            list,
+                            key = { it.path },
+                            span = { entry ->
+                                if (entry.isDirectory && maxLineSpan >= 4) GridItemSpan(2) else GridItemSpan(1)
+                            },
+                            contentType = { entry -> if (entry.isDirectory) 0 else 1 },
+                        ) { entry ->
+                            if (entry.isDirectory) {
+                                LocalFolderGridTile(
+                                    entry = entry,
+                                    onClick = { openEntry(entry) },
+                                    onShowDetails = { detailsFor = entry },
+                                )
+                            } else {
+                                LocalFileGridCard(
+                                    entry = entry,
+                                    onClick = { openEntry(entry) },
+                                    onShowDetails = { detailsFor = entry },
+                                )
+                            }
+                        }
+                    }
+                }
                 else -> {
                     val listState = rememberPersistentLazyListState(
                         store = vm.scrollPositions,
@@ -330,23 +422,26 @@ fun LocalFileExplorerScreen(
                             LocalFileEntryRow(
                                 entry = entry,
                                 showParentPath = selectedCategory != LocalFileCategory.ALL,
-                                onClick = {
-                                    if (entry.isDirectory) {
-                                        categoryName = LocalFileCategory.ALL.name
-                                        currentPath = entry.path
-                                        query = ""
-                                    } else {
-                                        LocalFileOpener.openEntry(context, entry)?.let { msg ->
-                                            vm.messages.tryEmit(msg)
-                                        }
-                                    }
-                                },
+                                onClick = { openEntry(entry) },
+                                onShowDetails = { detailsFor = entry },
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    detailsFor?.let { entry ->
+        LocalFileDetailsSheet(
+            entry = entry,
+            reader = vm.localDetails,
+            onOpen = {
+                detailsFor = null
+                openEntry(entry)
+            },
+            onDismiss = { detailsFor = null },
+        )
     }
 }
 
@@ -474,6 +569,7 @@ private fun LocalFileEntryRow(
     entry: LocalFsEntry,
     showParentPath: Boolean,
     onClick: () -> Unit,
+    onShowDetails: () -> Unit,
 ) {
     val context = LocalContext.current
     val icon = localFileIcon(entry.fileType)
@@ -487,6 +583,8 @@ private fun LocalFileEntryRow(
             .padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
         onClick = onClick,
         onClickLabel = if (entry.isDirectory) "Open folder ${entry.name}" else "Open ${entry.name}",
+        onLongClick = onShowDetails,
+        onLongClickLabel = "Show details",
     ) {
         Row(
             modifier = Modifier
@@ -512,17 +610,21 @@ private fun LocalFileEntryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = if (entry.isDirectory) {
-                    if (entry.itemCount == 1) "1 item" else "${entry.itemCount} items"
-                } else {
-                    buildString {
+                val subtitle = buildString {
+                    if (entry.isDirectory) {
+                        append(explorerItemCount(entry.itemCount))
+                    } else {
                         append(typeLabel)
                         append("  \u00B7  ")
                         append(formatBytes(context, entry.sizeBytes))
-                        if (showParentPath && entry.relativeParent.isNotBlank()) {
-                            append("  \u00B7  ")
-                            append(entry.relativeParent)
-                        }
+                    }
+                    explorerDate(entry.lastModifiedMs)?.let { day ->
+                        append("  \u00B7  ")
+                        append(day)
+                    }
+                    if (!entry.isDirectory && showParentPath && entry.relativeParent.isNotBlank()) {
+                        append("  \u00B7  ")
+                        append(entry.relativeParent)
                     }
                 }
                 Text(
@@ -543,7 +645,7 @@ private fun LocalFileEntryRow(
     }
 }
 
-private fun localFileIcon(type: LocalFileType): ImageVector = when (type) {
+internal fun localFileIcon(type: LocalFileType): ImageVector = when (type) {
     LocalFileType.FOLDER -> Icons.Outlined.Folder
     LocalFileType.PDF -> Icons.Outlined.PictureAsPdf
     LocalFileType.SPREADSHEET -> Icons.Outlined.TableChart
@@ -558,7 +660,7 @@ private fun localFileIcon(type: LocalFileType): ImageVector = when (type) {
 }
 
 @Composable
-private fun localFileIconTint(type: LocalFileType): Color = when (type) {
+internal fun localFileIconTint(type: LocalFileType): Color = when (type) {
     LocalFileType.FOLDER, LocalFileType.DOCUMENT, LocalFileType.IMAGE -> MaterialTheme.colorScheme.primary
     LocalFileType.SPREADSHEET, LocalFileType.APK, LocalFileType.AUDIO -> MaterialTheme.colorScheme.tertiary
     LocalFileType.PRESENTATION -> GlassPalette.HudAmber
