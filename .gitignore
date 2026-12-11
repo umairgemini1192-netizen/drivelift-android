@@ -13,3 +13,4 @@ captures/
 release.keystore
 hs_err_pid*.log
 replay_pid*.log
+__pycache__/
