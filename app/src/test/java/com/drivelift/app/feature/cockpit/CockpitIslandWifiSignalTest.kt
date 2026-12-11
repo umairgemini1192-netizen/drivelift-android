@@ -1,0 +1,184 @@
+package com.drivelift.app.feature.cockpit
+
+import androidx.compose.ui.graphics.Color
+import com.drivelift.app.R
+import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
+import com.drivelift.app.feature.cockpit.ui.IdlePillLayoutMath
+import com.drivelift.app.feature.cockpit.ui.IdleSpeedDisplayMode
+import com.drivelift.app.feature.cockpit.ui.IdleWifiIndicatorModel
+import com.drivelift.app.feature.cockpit.widget.SignalQuality
+import com.drivelift.app.feature.cockpit.widget.WifiSignal
+import com.drivelift.app.feature.cockpit.widget.WifiSignalState
+import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.Tokens
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Island Wi-Fi signal: the island lights the widget's arcs, uses its colours and shows the dBm
+ * figure, and the figure never pushes the live speeds out of the collapsed pill.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CockpitIslandWifiSignalTest {
+
+    private fun connected(rssi: Int?) = WifiSignal(WifiSignalState.CONNECTED, rssi)
+
+    // ---- indicator model (same thresholds as the widget signal chip) ----
+
+    @Test
+    fun goodFairAndWeakReadingsLightThreeTwoAndOneArcs() {
+        val good = IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-55))
+        assertNotNull(good)
+        assertEquals(3, good!!.arcs)
+        assertEquals(SignalQuality.GOOD, good.quality)
+        assertEquals(-55, good.rssiDbm)
+
+        val fair = IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-65))!!
+        assertEquals(2, fair.arcs)
+        assertEquals(SignalQuality.FAIR, fair.quality)
+
+        val weak = IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-75))!!
+        assertEquals(1, weak.arcs)
+        assertEquals(SignalQuality.WEAK, weak.quality)
+    }
+
+    @Test
+    fun thresholdEdgesMatchTheWidget() {
+        assertEquals(SignalQuality.GOOD, IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-60))!!.quality)
+        assertEquals(SignalQuality.FAIR, IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-61))!!.quality)
+        assertEquals(SignalQuality.FAIR, IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-70))!!.quality)
+        assertEquals(SignalQuality.WEAK, IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-71))!!.quality)
+    }
+
+    @Test
+    fun noIndicatorWithoutAValidWifiReading() {
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.CELLULAR, connected(-55)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.OFFLINE, connected(-55)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, null))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(null)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-127)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(0)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, WifiSignal(WifiSignalState.NOT_CONNECTED, -55)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, WifiSignal(WifiSignalState.OFF, null)))
+        assertNull(IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, WifiSignal(WifiSignalState.UNAVAILABLE, null)))
+    }
+
+    @Test
+    fun textsShowTheFigureTheUnitAndTheSpokenForm() {
+        val fair = IdleWifiIndicatorModel.from(IdleNetworkKind.WIFI, connected(-65))!!
+        assertEquals("-65", fair.figureText)
+        assertEquals("-65 dBm", fair.dbmText)
+        assertEquals("Wi-Fi signal fair, -65 dBm", fair.contentDescription)
+        assertEquals("Wi-Fi · -65 dBm", IdleWifiIndicatorModel.expandedLabel("Wi-Fi", fair))
+        assertEquals("Wi-Fi", IdleWifiIndicatorModel.expandedLabel("Wi-Fi", null))
+        assertEquals("LTE", IdleWifiIndicatorModel.expandedLabel("LTE", null))
+    }
+
+    @Test
+    fun arcsUseTheWidgetDrawablesAndColours() {
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_0, IdleWifiIndicatorModel.arcsDrawable(0))
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_1, IdleWifiIndicatorModel.arcsDrawable(1))
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_2, IdleWifiIndicatorModel.arcsDrawable(2))
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_3, IdleWifiIndicatorModel.arcsDrawable(3))
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_3, IdleWifiIndicatorModel.arcsDrawable(9))
+        assertEquals(R.drawable.ic_cockpit_wifi_arcs_0, IdleWifiIndicatorModel.arcsDrawable(-1))
+
+        val fallback = Color.Magenta
+        assertEquals(GlassPalette.HudEmerald, IdleWifiIndicatorModel.arcsColor(SignalQuality.GOOD, fallback))
+        assertEquals(GlassPalette.HudAmber, IdleWifiIndicatorModel.arcsColor(SignalQuality.FAIR, fallback))
+        assertEquals(GlassPalette.HudRoseLow, IdleWifiIndicatorModel.arcsColor(SignalQuality.WEAK, fallback))
+        assertEquals(fallback, IdleWifiIndicatorModel.arcsColor(SignalQuality.NONE, fallback))
+    }
+
+    // ---- collapsed pill layout with the dBm figure (Pixel 8 Pro: 200dp content, 34dp cutout) ----
+
+    private fun pixel8Pro(delta: Float, fontScale: Float, withSpeeds: Boolean, minLabel: Float) =
+        IdlePillLayoutMath.compute(
+            maxContentWidthDp = 200f,
+            minContentWidthDp = 124f,
+            measuredCutoutWidthDp = 34f,
+            cutoutWidthDeltaDp = delta,
+            hasUploadTraffic = withSpeeds,
+            hasDownloadTraffic = withSpeeds,
+            uploadBytesPerSec = if (withSpeeds) 12_000L else 0L,
+            downloadBytesPerSec = if (withSpeeds) 1_400_000L else 0L,
+            fontScale = fontScale,
+            minLabelWidthDp = minLabel,
+        )
+
+    private val figure = IdlePillLayoutMath.signalFigureWidthDp("-65")
+
+    @Test
+    fun signalFigureIsNarrowerThanTheCompactWord() {
+        assertEquals(18f, figure, 0.01f)
+        assertTrue(figure < Tokens.Cockpit.IdleCompactLabelWidth.value)
+    }
+
+    @Test
+    fun figureFitsBesideTheArcsAtEveryFontScaleWithTheDefaultCutout() {
+        for (scale in listOf(1.0f, 1.3f, 1.5f)) {
+            for (withSpeeds in listOf(false, true)) {
+                val layout = pixel8Pro(delta = 0f, fontScale = scale, withSpeeds = withSpeeds, minLabel = figure)
+                assertTrue("icon at $scale speeds=$withSpeeds", layout.showConnectionIcon)
+                assertTrue("figure at $scale speeds=$withSpeeds", layout.showConnectionLabel)
+                assertTrue(layout.totalContentWidthDp <= 200.01f)
+                val expected = if (withSpeeds) IdleSpeedDisplayMode.BOTH else IdleSpeedDisplayMode.NONE
+                assertEquals(expected, layout.speedDisplayMode)
+            }
+        }
+    }
+
+    @Test
+    fun figureStillFitsOnAWiderCutoutWhereTheWordWouldBeDropped() {
+        val withFigure = pixel8Pro(delta = 60f, fontScale = 1.0f, withSpeeds = true, minLabel = figure)
+        assertTrue(withFigure.showConnectionIcon)
+        assertTrue(withFigure.showConnectionLabel)
+        assertEquals(IdleSpeedDisplayMode.BOTH, withFigure.speedDisplayMode)
+
+        val withWord = pixel8Pro(
+            delta = 60f,
+            fontScale = 1.0f,
+            withSpeeds = true,
+            minLabel = Tokens.Cockpit.IdleCompactLabelWidth.value,
+        )
+        assertFalse(withWord.showConnectionLabel)
+    }
+
+    @Test
+    fun onAWideCutoutAtLargeTextTheFigureGoesFirstAndBothSpeedsStay() {
+        val layout = pixel8Pro(delta = 60f, fontScale = 1.5f, withSpeeds = true, minLabel = figure)
+        assertTrue(layout.showConnectionIcon)
+        assertFalse(layout.showConnectionLabel)
+        assertEquals(IdleSpeedDisplayMode.BOTH, layout.speedDisplayMode)
+    }
+
+    @Test
+    fun defaultMinimumLabelWidthIsUnchanged() {
+        val explicit = pixel8Pro(
+            delta = 60f,
+            fontScale = 1.0f,
+            withSpeeds = true,
+            minLabel = Tokens.Cockpit.IdleCompactLabelWidth.value,
+        )
+        val implicit = IdlePillLayoutMath.compute(
+            maxContentWidthDp = 200f,
+            minContentWidthDp = 124f,
+            measuredCutoutWidthDp = 34f,
+            cutoutWidthDeltaDp = 60f,
+            hasUploadTraffic = true,
+            hasDownloadTraffic = true,
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
+            fontScale = 1.0f,
+        )
+        assertEquals(explicit, implicit)
+    }
+}
