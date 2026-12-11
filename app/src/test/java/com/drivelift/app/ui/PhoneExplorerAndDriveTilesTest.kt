@@ -532,8 +532,8 @@ class PhoneExplorerAndDriveTilesTest {
                 }
 
                 if (variant == Variant.STANDARD) {
-                    // Open a non-media Office file and verify Download & open + Open in Google Drive actions.
-                    compose.onNodeWithText("Quarterly_Report.pdf").performClick()
+                    // Open an Office file (no in-app viewer) and verify Download & open + Open in Google Drive actions.
+                    compose.onNodeWithText("Budget_2026.xlsx").performClick()
                     waitForTag("viewer-download-open")
                     compose.onNodeWithText("Download and open").assertIsDisplayed()
                     compose.onNodeWithText("Open in Google Drive").assertIsDisplayed()
