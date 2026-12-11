@@ -38,6 +38,11 @@ def missing_sheets(sha, existing_names):
     return [p for p in sheet_paths(sha) if p.rpartition("/")[2] not in existing_names]
 
 
+def still_missing(entries, existing_names):
+    """Tree entries whose file is not yet in the head's evidence folder."""
+    return [e for e in entries if e["path"].rpartition("/")[2] not in existing_names]
+
+
 class GitHub:
     def __init__(self, token):
         self.token = token
@@ -68,9 +73,9 @@ def changes_ui(sha):
     return any(is_ui_path(p) for p in diff.stdout.splitlines())
 
 
-def existing(gh, sha):
+def existing(gh, sha, ref=BRANCH):
     try:
-        return {entry["name"] for entry in gh.call("GET", f"/contents/{sha}?ref={BRANCH}")}
+        return {entry["name"] for entry in gh.call("GET", f"/contents/{sha}?ref={ref}")}
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return set()
@@ -85,8 +90,13 @@ def publish(gh, sha, sheets_dir, paths, attempts=5):
         blobs.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
     for attempt in range(1, attempts + 1):
         tip = gh.call("GET", f"/git/ref/heads/{BRANCH}")["object"]["sha"]
+        # Someone may have published sheets since the first look: never write over them.
+        pending = still_missing(blobs, existing(gh, sha, tip))
+        if not pending:
+            print("Sheets for this head were published meanwhile; leaving them as they are.")
+            return None
         base_tree = gh.call("GET", f"/git/commits/{tip}")["tree"]["sha"]
-        tree = gh.call("POST", "/git/trees", {"base_tree": base_tree, "tree": blobs})
+        tree = gh.call("POST", "/git/trees", {"base_tree": base_tree, "tree": pending})
         commit = gh.call("POST", "/git/commits", {
             "message": f"evidence: CI contact sheets for {sha}",
             "tree": tree["sha"], "parents": [tip]})
@@ -136,7 +146,8 @@ def main():
         if len(paths) < len(SCENARIOS):
             print("Some sheets for this head were published by hand; adding only the missing ones.")
         commit = publish(gh, sha, sheets_dir, paths)
-        print(f"Published {', '.join(paths)} in {BRANCH} commit {commit}.")
+        if commit:
+            print(f"Published the missing sheets in {BRANCH} commit {commit}.")
     except (urllib.error.URLError, OSError, KeyError) as e:
         print(f"Publishing failed: {e}. android-ui-contract will report the missing sheets.")
     return 0
