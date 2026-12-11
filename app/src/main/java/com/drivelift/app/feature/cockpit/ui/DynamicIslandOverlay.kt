@@ -97,6 +97,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -287,6 +288,7 @@ fun DynamicIslandOverlay(
     onCycleRingerMode: () -> Unit = {},
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
+    onTurnOffTorch: () -> Unit = {},
 ) {
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
@@ -338,6 +340,8 @@ fun DynamicIslandOverlay(
             onCyclePrevious = onCyclePrevious,
             onSwipeUpDismiss = onSoftDismiss,
             modifier = modifier,
+            torchOn = torchState.isOn && torchState.available,
+            onTurnOffTorch = onTurnOffTorch,
         )
         return
     }
@@ -428,6 +432,7 @@ fun DynamicIslandOverlay(
                     widthDeltaDp = widthDeltaDp,
                     minContentWidth = (minPillWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
                     maxContentWidth = (currentWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
+                    torchOn = torchState.isOn && torchState.available && slotState.transientAlert == null,
                 )
             }
         }
@@ -509,6 +514,7 @@ private fun CollapsedPillSurfaceContent(
     widthDeltaDp: Int = 0,
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
+    torchOn: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -525,6 +531,7 @@ private fun CollapsedPillSurfaceContent(
             widthDeltaDp = widthDeltaDp,
             minContentWidth = minContentWidth,
             maxContentWidth = maxContentWidth,
+            torchOn = torchOn,
         )
     }
 }
@@ -536,6 +543,8 @@ private fun CollapsedPillSurfaceContent(
  *   the idle pill when a physical cutout is present or live traffic is flowing.
  * - Whenever an activity is live AND network traffic >= 1K exists, live speeds take priority in
  *   the right zone over static text such as "LAN ready".
+ * - While the torch is on ([torchOn]) the right zone ends with the torch glyph, so every state
+ *   uses the zoned layout then.
  */
 @Composable
 private fun RowScope.CollapsedPillBody(
@@ -545,6 +554,8 @@ private fun RowScope.CollapsedPillBody(
     widthDeltaDp: Int = 0,
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
+    torchOn: Boolean = false,
+    onTorchSideChanged: (atStart: Boolean) -> Unit = {},
 ) {
     val net = rememberIdleNetworkSnapshot()
     if (primary is CockpitLiveActivity.IdleQuickDockActivity) {
@@ -554,6 +565,8 @@ private fun RowScope.CollapsedPillBody(
             minContentWidth = minContentWidth,
             maxContentWidth = maxContentWidth,
             networkSnapshot = net,
+            torchOn = torchOn,
+            onTorchSideChanged = onTorchSideChanged,
         )
         return
     }
@@ -566,7 +579,7 @@ private fun RowScope.CollapsedPillBody(
         primary is CockpitLiveActivity.ScreenRecordingActivity ||
         primary is CockpitLiveActivity.MapsNavActivity
     val showLiveSpeeds = net.hasActiveTraffic && !preservesActivityRightCluster
-    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds
+    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds || torchOn
 
     if (useCutoutZones) {
         val layout = remember(
@@ -580,6 +593,7 @@ private fun RowScope.CollapsedPillBody(
             net.uploadBytesPerSec,
             net.downloadBytesPerSec,
             fontScale,
+            torchOn,
         ) {
             IdlePillLayoutMath.compute(
                 maxContentWidthDp = maxContentWidth.value,
@@ -591,15 +605,12 @@ private fun RowScope.CollapsedPillBody(
                 uploadBytesPerSec = if (showLiveSpeeds) net.uploadBytesPerSec else 0L,
                 downloadBytesPerSec = if (showLiveSpeeds) net.downloadBytesPerSec else 0L,
                 fontScale = fontScale,
+                torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
             )
         }
 
-        Box(
-            modifier = Modifier
-                .width(layout.leftZoneWidthDp.dp)
-                .clipToBounds(),
-            contentAlignment = Alignment.CenterStart,
-        ) {
+        SideEffect { onTorchSideChanged(layout.torchAtStart) }
+        CollapsedLeftZone(layout = layout) {
             CollapsedActivityLeftCluster(
                 primary = primary,
                 accent = accent,
@@ -614,12 +625,7 @@ private fun RowScope.CollapsedPillBody(
                 .testTag("cockpit-pill-cutout-gap"),
         )
 
-        Box(
-            modifier = Modifier
-                .width(layout.rightZoneWidthDp.dp)
-                .clipToBounds(),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
+        CollapsedRightZone(layout = layout) {
             if (showLiveSpeeds) {
                 CollapsedLiveSpeedCluster(net = net, layout = layout)
             } else {
@@ -834,6 +840,8 @@ fun CollapsedSplitIslandRow(
     modifier: Modifier = Modifier,
     onSwipeUpDismiss: (String) -> Unit = {},
     cutoutWidthDp: Int = 0,
+    torchOn: Boolean = false,
+    onTurnOffTorch: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -883,6 +891,12 @@ fun CollapsedSplitIslandRow(
     val clearsStatusIcons = alert != null || primary is CockpitLiveActivity.MapsNavActivity
     val pillPadding = if (clearsStatusIcons) Tokens.Row else Tokens.Medium
     val canSwap = slotState.visibleQueue.size > 1 && alert == null
+    // A transient alert takes the whole pill, so the torch glyph and its tap target step aside
+    // until it ends.
+    val showTorch = torchOn && alert == null
+    // The torch glyph normally ends the pill; on a very wide cutout calibration it opens it
+    // instead (see IdlePillZoneLayout.torchAtStart), and the tap target follows it.
+    var torchAtStart by remember { mutableStateOf(false) }
     val canSwipeUpDismiss = primary is CockpitLiveActivity.WhatsAppAlertActivity && alert == null
     val dragOffset = remember { Animatable(0f) }
 
@@ -934,69 +948,89 @@ fun CollapsedSplitIslandRow(
         // Outer hit box meets >= 52 dp height below the cutout to clear Pixel status-bar dead zones.
         val minContentWidth = (minPillWidth - pillPadding * 2).coerceAtLeast(Tokens.NoInset)
         val maxContentWidth = (maxPillWidth - pillPadding * 2).coerceAtLeast(Tokens.NoInset)
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minHeight = Tokens.Cockpit.PillTouchTargetHeight)
-                .combinedClickable(
-                    onClickLabel = "Expand ${activityTitle(primary)}",
-                    onLongClickLabel = "Expand DriveLift Cockpit",
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onTapPrimary(primary)
-                    },
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPressExpand()
-                    },
-                )
-                .padding(bottom = Tokens.Small)
-                .testTag("cockpit-primary-pill"),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Row(
+        // While the torch is on, the end of the pill is a separate tap target that turns it off;
+        // the rest of the pill still expands the island as before.
+        Box {
+            Box(
                 modifier = Modifier
-                    .widthIn(min = minPillWidth, max = maxPillWidth)
-                    .height(Tokens.Cockpit.PillHeight)
-                    .clip(Tokens.PillShape)
-                    .background(CockpitLivePalette.Oled)
-                    .cockpitSpecularRim(
-                        shape = Tokens.PillShape,
-                        primaryAccent = primaryAccent,
-                        secondaryAccent = secondaryAccent,
-                        intensity = if (primary is CockpitLiveActivity.IdleQuickDockActivity) 0.55f else 1.0f,
-                        animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
+                    .defaultMinSize(minHeight = Tokens.Cockpit.PillTouchTargetHeight)
+                    .combinedClickable(
+                        onClickLabel = "Expand ${activityTitle(primary)}",
+                        onLongClickLabel = "Expand DriveLift Cockpit",
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTapPrimary(primary)
+                        },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressExpand()
+                        },
                     )
-                    .padding(horizontal = pillPadding),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(bottom = Tokens.Small)
+                    .testTag("cockpit-primary-pill"),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                SwapTransition(
-                    key = alert?.id ?: primary.id,
-                    direction = slotState.swapDirection,
-                    modifier = Modifier.graphicsLayer { translationX = dragOffset.value },
+                Row(
+                    modifier = Modifier
+                        .widthIn(min = minPillWidth, max = maxPillWidth)
+                        .height(Tokens.Cockpit.PillHeight)
+                        .clip(Tokens.PillShape)
+                        .background(CockpitLivePalette.Oled)
+                        .cockpitSpecularRim(
+                            shape = Tokens.PillShape,
+                            primaryAccent = primaryAccent,
+                            secondaryAccent = secondaryAccent,
+                            intensity = if (primary is CockpitLiveActivity.IdleQuickDockActivity) 0.55f else 1.0f,
+                            animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
+                        )
+                        .padding(horizontal = pillPadding),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.widthIn(min = minContentWidth, max = maxContentWidth),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    SwapTransition(
+                        key = alert?.id ?: primary.id,
+                        direction = slotState.swapDirection,
+                        modifier = Modifier.graphicsLayer { translationX = dragOffset.value },
                     ) {
-                        if (alert != null) {
-                            CollapsedSystemAlertContent(
-                                alert = alert,
-                                accent = primaryAccent,
-                                maxContentWidth = maxContentWidth,
-                            )
-                        } else {
-                            CollapsedPillBody(
-                                primary = primary,
-                                accent = primaryAccent,
-                                cutoutWidthDp = cutoutWidthDp,
-                                widthDeltaDp = widthDeltaDp,
-                                minContentWidth = minContentWidth,
-                                maxContentWidth = maxContentWidth,
-                            )
+                        Row(
+                            modifier = Modifier.widthIn(min = minContentWidth, max = maxContentWidth),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (alert != null) {
+                                CollapsedSystemAlertContent(
+                                    alert = alert,
+                                    accent = primaryAccent,
+                                    maxContentWidth = maxContentWidth,
+                                )
+                            } else {
+                                CollapsedPillBody(
+                                    primary = primary,
+                                    accent = primaryAccent,
+                                    cutoutWidthDp = cutoutWidthDp,
+                                    widthDeltaDp = widthDeltaDp,
+                                    minContentWidth = minContentWidth,
+                                    maxContentWidth = maxContentWidth,
+                                    torchOn = showTorch,
+                                    onTorchSideChanged = { torchAtStart = it },
+                                )
+                            }
                         }
                     }
                 }
+            }
+            if (showTorch) {
+                Box(
+                    modifier = Modifier
+                        .align(if (torchAtStart) Alignment.TopStart else Alignment.TopEnd)
+                        .size(width = Tokens.TouchTarget, height = Tokens.Cockpit.PillTouchTargetHeight)
+                        .clickable(
+                            onClickLabel = "Turn torch off",
+                            role = Role.Button,
+                            onClick = onTurnOffTorch,
+                        )
+                        .semantics { contentDescription = "Torch is on. Turn torch off" }
+                        .testTag("cockpit-collapsed-torch-off"),
+                )
             }
         }
 

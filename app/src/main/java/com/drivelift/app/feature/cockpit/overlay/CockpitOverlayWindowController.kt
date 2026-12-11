@@ -747,6 +747,10 @@ internal class CockpitOverlayWindowController(
                                 },
                                 callAudio = callAudio,
                                 activityActions = activityActions,
+                                onTurnOffTorch = {
+                                    CockpitHaptics.performClick(serviceContext)
+                                    cockpit.torchController.setTorch(false)
+                                },
                                 modifier = if (fullOverlayActive) {
                                     val density = serviceContext.resources.displayMetrics.density
                                     Modifier.offset {
