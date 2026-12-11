@@ -836,11 +836,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.64 (build 56)",
+            "DriveLift 1.0.0-preview.65 (build 57)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.64 (build 56 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.65 (build 57 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -2056,14 +2056,14 @@ class CockpitUiScreenshotTest {
         val wifi = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         val cellular = IdleNetworkSnapshot(
             kind = IdleNetworkKind.CELLULAR,
             label = "5G",
-            uploadBytesPerSec = 640L * 1024L,
-            downloadBytesPerSec = 18L * 1024L * 1024L,
+            uploadBytesPerSec = 640_000L,
+            downloadBytesPerSec = 18_000_000L,
         )
         val offline = IdleNetworkSnapshot(kind = IdleNetworkKind.OFFLINE, label = "Offline")
         launchAndAssert(
@@ -2113,8 +2113,8 @@ class CockpitUiScreenshotTest {
         val wifi = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         val good = WifiSignal(WifiSignalState.CONNECTED, -55)
         val fair = WifiSignal(WifiSignalState.CONNECTED, -65)
@@ -2218,8 +2218,8 @@ class CockpitUiScreenshotTest {
         val wifi = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         val fair = WifiSignal(WifiSignalState.CONNECTED, -65)
         val turnOffTaps = intArrayOf(0)
@@ -2328,14 +2328,14 @@ class CockpitUiScreenshotTest {
         val wifiTraffic = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         val dropTelemetry = syntheticTelemetry.copy(
             desktopDropUrl = "http://192.168.1.42:8080",
             desktopDropPairingCode = "74-29",
-            desktopDropUploadBytesPerSec = 24L * 1024L * 1024L,
-            desktopDropDownloadBytesPerSec = 12L * 1024L * 1024L,
+            desktopDropUploadBytesPerSec = 24_000_000L,
+            desktopDropDownloadBytesPerSec = 12_000_000L,
             desktopDropSentCount = 3,
             desktopDropReceivedCount = 2,
         )

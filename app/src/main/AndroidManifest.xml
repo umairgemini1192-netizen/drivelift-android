@@ -237,6 +237,11 @@
                 android:resource="@xml/cockpit_widget_info" />
         </receiver>
 
+        <!-- Widget buttons: reached only by DriveLift's own explicit, immutable PendingIntents. -->
+        <receiver
+            android:name=".feature.cockpit.widget.CockpitWidgetActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".feature.cockpit.widget.CockpitAlarmSyncReceiver"
             android:exported="true">
@@ -252,6 +257,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

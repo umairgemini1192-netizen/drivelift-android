@@ -1,5 +1,8 @@
 package com.drivelift.app.feature.cockpit.widget
 
+import android.telephony.TelephonyManager
+import com.drivelift.app.ui.Tokens
+
 /** Signal quality bucket shared by the mobile and Wi-Fi halves of the widget signal chip. */
 enum class SignalQuality { GOOD, FAIR, WEAK, NONE }
 
@@ -21,10 +24,16 @@ data class MobileSignal(
     val networkType: String? = null,
 )
 
-/** Wi-Fi signal: [rssi] is the received strength of the connected access point in dBm. */
+/**
+ * Wi-Fi signal: [rssi] is the received strength of the connected access point in dBm. [level] and
+ * [maxLevel] are Android's own signal level for that RSSI (WifiManager.calculateSignalLevel and
+ * getMaxSignalLevel), so the arcs match the status bar; null when Android gave no level.
+ */
 data class WifiSignal(
     val state: WifiSignalState,
     val rssi: Int? = null,
+    val level: Int? = null,
+    val maxLevel: Int? = null,
 )
 
 /** Both halves of the widget signal chip, read together on the widget's normal update. */
@@ -60,26 +69,55 @@ object CockpitSignalModel {
         else -> SignalQuality.WEAK
     }
 
-    fun wifiQuality(signal: WifiSignal): SignalQuality {
-        val rssi = signal.rssi
-        return when {
-            signal.state != WifiSignalState.CONNECTED || rssi == null -> SignalQuality.NONE
-            rssi >= WIFI_GOOD_DBM -> SignalQuality.GOOD
-            rssi >= WIFI_FAIR_DBM -> SignalQuality.FAIR
-            else -> SignalQuality.WEAK
-        }
+    fun wifiQuality(signal: WifiSignal): SignalQuality = when (wifiArcs(signal)) {
+        3 -> SignalQuality.GOOD
+        2 -> SignalQuality.FAIR
+        1 -> SignalQuality.WEAK
+        else -> SignalQuality.NONE
     }
 
     /** Bars drawn on the mobile icon: Android's level when connected, none otherwise. */
     fun mobileBars(signal: MobileSignal): Int =
         if (signal.state == MobileSignalState.CONNECTED) signal.level.coerceIn(0, MAX_LEVEL) else 0
 
-    /** Arcs drawn on the Wi-Fi icon, 0 to 3, from the same thresholds as [wifiQuality]. */
-    fun wifiArcs(signal: WifiSignal): Int = when (wifiQuality(signal)) {
-        SignalQuality.GOOD -> 3
-        SignalQuality.FAIR -> 2
-        SignalQuality.WEAK -> 1
-        SignalQuality.NONE -> 0
+    /**
+     * Arcs drawn on the Wi-Fi icon, 0 to 3. With Android's level they scale it to three arcs
+     * (rounding up, at least one while connected); without a level they fall back to the fixed
+     * dBm bands. [wifiQuality] is derived from this, so colour and arcs always agree.
+     */
+    fun wifiArcs(signal: WifiSignal): Int {
+        val rssi = signal.rssi
+        if (signal.state != WifiSignalState.CONNECTED || rssi == null) return 0
+        val level = signal.level
+        val max = signal.maxLevel
+        if (level != null && max != null && max > 0) {
+            val scaled = (level.coerceIn(0, max) * MAX_WIFI_ARCS + max - 1) / max
+            return scaled.coerceIn(1, MAX_WIFI_ARCS)
+        }
+        return when {
+            rssi >= WIFI_GOOD_DBM -> 3
+            rssi >= WIFI_FAIR_DBM -> 2
+            else -> 1
+        }
+    }
+
+    /** How far the RSSI must move past a level boundary before the shown level changes (dB). */
+    const val WIFI_LEVEL_HYSTERESIS_DB = Tokens.Cockpit.WIFI_LEVEL_HYSTERESIS_DB
+
+    /**
+     * Android's level for [rssi] with hysteresis against [previous]: the level only rises once the
+     * RSSI is [WIFI_LEVEL_HYSTERESIS_DB] past the boundary, and only falls once it is that far
+     * below, so a reading that wobbles on a boundary does not flicker the arcs. [levelOf] is
+     * Android's level function.
+     */
+    fun wifiLevelWithHysteresis(rssi: Int, previous: Int?, levelOf: (Int) -> Int): Int {
+        val raw = levelOf(rssi)
+        if (previous == null) return raw
+        return when {
+            raw > previous -> maxOf(previous, levelOf(rssi - WIFI_LEVEL_HYSTERESIS_DB))
+            raw < previous -> minOf(previous, levelOf(rssi + WIFI_LEVEL_HYSTERESIS_DB))
+            else -> raw
+        }
     }
 
     /** Text beside the mobile icon on larger sizes, for example "5G -95 dBm" or "No SIM". */
@@ -166,6 +204,76 @@ object CockpitSignalModel {
     /** Cell strength in dBm, or null when Android reports "unavailable" (Int.MAX_VALUE) or nonsense. */
     fun validCellDbm(dbm: Int): Int? = dbm.takeIf { it in -160..-20 }
 
+    /** ASU Android reports when a cell's strength is unknown. */
+    const val ASU_UNKNOWN = 99
+
+    /** GSM reports -51 dBm both for its strongest signal and, on some modems, for "no real reading". */
+    const val GSM_CEILING_DBM = -51
+
+    /**
+     * The dBm figure to show for one cell, or null when the reading is not real: an unknown ASU
+     * (99), Android's "unavailable" value, or GSM's -51 ceiling on a cell that is not registered or
+     * reports level 0. A registered GSM cell with a real level keeps -51, because then it is a
+     * genuinely strong signal.
+     */
+    fun cellDbm(cell: CellReading): Int? {
+        if (cell.asuLevel == ASU_UNKNOWN) return null
+        val dbm = validCellDbm(cell.dbm) ?: return null
+        if (cell.kind == CellKind.GSM && dbm == GSM_CEILING_DBM && (!cell.registered || cell.level <= 0)) return null
+        return dbm
+    }
+
+    /**
+     * Picks the one cell the chip describes, so its bars, dBm and network type all come from the
+     * same cell. Only registered cells count. A cell of the kind the data connection uses wins;
+     * without that, 5G wins over others, and a cell with a real dBm wins over one without.
+     */
+    fun selectServingCell(cells: List<CellReading>, dataKind: CellKind?): CellReading? {
+        val registered = cells.filter { it.registered }
+        if (registered.isEmpty()) return null
+        fun best(of: List<CellReading>): CellReading? = of.firstOrNull { cellDbm(it) != null } ?: of.firstOrNull()
+        dataKind?.let { kind -> best(registered.filter { it.kind == kind })?.let { return it } }
+        return best(registered.filter { it.kind == CellKind.NR }) ?: best(registered)
+    }
+
+    /** The mobile half of the chip for one selected cell, or "no service" when there is none. */
+    fun mobileSignalFrom(cell: CellReading?): MobileSignal =
+        if (cell == null) {
+            MobileSignal(MobileSignalState.NO_SERVICE)
+        } else {
+            MobileSignal(
+                state = MobileSignalState.CONNECTED,
+                level = cell.level.coerceIn(0, MAX_LEVEL),
+                dbm = cellDbm(cell),
+                networkType = networkTypeLabel(cell.kind),
+            )
+        }
+
+    /** Kind of cell a TelephonyManager data network type runs on, or null when unknown. */
+    fun cellKindForNetworkType(networkType: Int): CellKind? = when (networkType) {
+        TelephonyManager.NETWORK_TYPE_NR -> CellKind.NR
+        TelephonyManager.NETWORK_TYPE_LTE, TelephonyManager.NETWORK_TYPE_IWLAN -> CellKind.LTE
+        TelephonyManager.NETWORK_TYPE_UMTS,
+        TelephonyManager.NETWORK_TYPE_HSDPA,
+        TelephonyManager.NETWORK_TYPE_HSUPA,
+        TelephonyManager.NETWORK_TYPE_HSPA,
+        TelephonyManager.NETWORK_TYPE_HSPAP,
+        -> CellKind.WCDMA
+        TelephonyManager.NETWORK_TYPE_TD_SCDMA -> CellKind.TDSCDMA
+        TelephonyManager.NETWORK_TYPE_GSM,
+        TelephonyManager.NETWORK_TYPE_GPRS,
+        TelephonyManager.NETWORK_TYPE_EDGE,
+        -> CellKind.GSM
+        TelephonyManager.NETWORK_TYPE_CDMA,
+        TelephonyManager.NETWORK_TYPE_1xRTT,
+        TelephonyManager.NETWORK_TYPE_EVDO_0,
+        TelephonyManager.NETWORK_TYPE_EVDO_A,
+        TelephonyManager.NETWORK_TYPE_EVDO_B,
+        TelephonyManager.NETWORK_TYPE_EHRPD,
+        -> CellKind.CDMA
+        else -> null
+    }
+
     private fun qualityWord(quality: SignalQuality): String = when (quality) {
         SignalQuality.GOOD -> "good"
         SignalQuality.FAIR -> "fair"
@@ -182,3 +290,15 @@ object CockpitSignalModel {
 
 /** Kind of serving cell, mapped from Android's CellSignalStrength subclasses. */
 enum class CellKind { NR, LTE, WCDMA, TDSCDMA, GSM, CDMA }
+
+/**
+ * One cell as Android reports it, reduced to what the signal chip needs. [registered] is true for
+ * the cell the phone is attached to; [asuLevel] is [CockpitSignalModel.ASU_UNKNOWN] when unknown.
+ */
+data class CellReading(
+    val kind: CellKind?,
+    val registered: Boolean,
+    val level: Int,
+    val dbm: Int,
+    val asuLevel: Int = 0,
+)

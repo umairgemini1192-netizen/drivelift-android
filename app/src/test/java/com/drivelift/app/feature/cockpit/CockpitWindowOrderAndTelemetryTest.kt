@@ -27,6 +27,7 @@ import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidgetReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActionReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActions
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import com.drivelift.app.feature.cockpit.widget.MobileSignal
@@ -619,7 +620,7 @@ class CockpitWindowOrderAndTelemetryTest {
         assertFalse(otherCodes.contains(refreshCode))
 
         // Receiving ACTION_REFRESH_TELEMETRY re-binds telemetry cleanly without throwing.
-        val receiver = CockpitGlanceWidgetReceiver()
+        val receiver = CockpitWidgetActionReceiver()
         try {
             receiver.onReceive(
                 app,

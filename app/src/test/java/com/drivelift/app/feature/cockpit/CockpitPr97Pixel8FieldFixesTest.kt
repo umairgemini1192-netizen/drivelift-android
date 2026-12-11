@@ -251,8 +251,8 @@ class CockpitPr97Pixel8FieldFixesTest {
         val traffic = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -305,8 +305,8 @@ class CockpitPr97Pixel8FieldFixesTest {
         val traffic = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 12L * 1024L,
-            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
         )
         for (scale in listOf(1.0f, 1.3f, 2.0f)) {
             RuntimeEnvironment.setQualifiers("w412dp-h915dp-xhdpi")

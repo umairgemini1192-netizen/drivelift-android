@@ -256,8 +256,8 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             connectedPeerName = "Workstation",
             desktopDropUrl = "http://192.168.1.42:8080",
             desktopDropPairingCode = "74-29",
-            desktopDropUploadBytesPerSec = 12L * 1024L * 1024L,
-            desktopDropDownloadBytesPerSec = 4L * 1024L * 1024L,
+            desktopDropUploadBytesPerSec = 12_000_000L,
+            desktopDropDownloadBytesPerSec = 4_000_000L,
             desktopDropSentCount = 3,
             desktopDropReceivedCount = 2,
             statusHeadline = "Drop listening",
@@ -519,8 +519,8 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
         val liveTraffic = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 48L * 1024L,
-            downloadBytesPerSec = (2.6 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 48_000L,
+            downloadBytesPerSec = 2_600_000L,
         )
         val capDp = computeSafePillMaxWidthDp(screenWidthDp = 412, widthDeltaDp = 0, hasSatelliteBubble = false)
         // With a satellite bubble + symmetric start counterweight, total split row width stays within safe margins.
@@ -830,8 +830,8 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             scope.runCurrent()
             repeat(3) {
                 nowMs += 1_000L
-                txBytes += 32L * 1024L
-                rxBytes += (2.4 * 1024 * 1024).toLong()
+                txBytes += 32_000L
+                rxBytes += 2_400_000L
                 scope.advanceTimeBy(1_000L)
                 scope.runCurrent()
             }
@@ -871,8 +871,8 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
         val traffic = IdleNetworkSnapshot(
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
-            uploadBytesPerSec = 64L * 1024L,
-            downloadBytesPerSec = (1.8 * 1024 * 1024).toLong(),
+            uploadBytesPerSec = 64_000L,
+            downloadBytesPerSec = 1_800_000L,
         )
         val incomingCall = CockpitLiveActivity.CallActivity(
             id = "call:incoming",
@@ -1025,7 +1025,7 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             cutoutWidthDeltaDp = 0f,
             hasUploadTraffic = true,
             hasDownloadTraffic = true,
-            uploadBytesPerSec = 48L * 1024L,
+            uploadBytesPerSec = 48_000L,
             downloadBytesPerSec = 1_500_000L,
             fontScale = 1f,
         )

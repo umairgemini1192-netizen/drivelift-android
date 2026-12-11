@@ -1,7 +1,5 @@
 package com.drivelift.app.feature.cockpit.hardware
 
-import java.util.Locale
-
 /** The active connection, as the idle Dynamic Island pill names it. */
 enum class IdleNetworkKind { WIFI, CELLULAR, OFFLINE }
 
@@ -49,32 +47,30 @@ data class IdleNetworkSnapshot(
 
 /** Pure formatting and arithmetic for the idle network readout. Nothing here touches Android. */
 object CockpitNetworkFormat {
-    const val MIN_VISIBLE_RATE_BYTES_PER_SEC = 1024L
-    private const val KIB = 1024L
-    private const val MIB = 1024L * 1024L
+    /** One decimal kilobyte per second (see [CockpitUnits]); slower traffic shows as idle. */
+    const val MIN_VISIBLE_RATE_BYTES_PER_SEC = CockpitUnits.BYTES_PER_KB
     private const val TELEPHONY_NR = 20
     private const val TELEPHONY_LTE = 13
 
     /**
-     * Compact tabular rate: `0K`, `12K`, `999K`, `1.4M`, `35M`. Bytes per second, 1024 based,
-     * so the text never grows past four characters.
+     * Compact tabular rate: `0K`, `12K`, `999K`, `1.4M`, `35M`, `1.2G`. Bytes per second in decimal units
+     * ([CockpitUnits]), so the text never grows past four characters.
      */
     fun formatRate(bytesPerSec: Long): String {
-        val bytes = bytesPerSec.coerceAtLeast(0L)
-        val kib = bytes / KIB
-        if (kib < 1000L) return "${kib}K"
-        val mib = bytes.toDouble() / MIB
-        return if (mib < 10.0) String.format(Locale.US, "%.1fM", mib) else "${mib.toLong()}M"
+        val kb = CockpitUnits.wholeKilobytes(bytesPerSec)
+        if (kb < CockpitUnits.KB_DISPLAY_LIMIT) return "${kb}K"
+        if (bytesPerSec >= CockpitUnits.GB_DISPLAY_FROM) return "${CockpitUnits.gigabytesText(bytesPerSec)}G"
+        return "${CockpitUnits.megabytesText(bytesPerSec)}M"
     }
 
     /** `12 kilobytes per second` style text for screen readers. */
     fun spokenRate(bytesPerSec: Long): String {
-        val bytes = bytesPerSec.coerceAtLeast(0L)
-        val kib = bytes / KIB
-        if (kib < 1000L) return "$kib kilobytes per second"
-        val mib = bytes.toDouble() / MIB
-        val text = if (mib < 10.0) String.format(Locale.US, "%.1f", mib) else "${mib.toLong()}"
-        return "$text megabytes per second"
+        val kb = CockpitUnits.wholeKilobytes(bytesPerSec)
+        if (kb < CockpitUnits.KB_DISPLAY_LIMIT) return "$kb kilobytes per second"
+        if (bytesPerSec >= CockpitUnits.GB_DISPLAY_FROM) {
+            return "${CockpitUnits.gigabytesText(bytesPerSec)} gigabytes per second"
+        }
+        return "${CockpitUnits.megabytesText(bytesPerSec)} megabytes per second"
     }
 
     /**

@@ -4,10 +4,6 @@ import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
  * Instantly refreshes [CockpitGlanceWidget] whenever the next alarm changes, system clock jumps,
@@ -22,13 +18,6 @@ class CockpitAlarmSyncReceiver : BroadcastReceiver() {
         ) {
             return
         }
-        val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            try {
-                CockpitGlanceWidget.updateAllWidgets(context.applicationContext)
-            } finally {
-                pendingResult?.finish()
-            }
-        }
+        runCockpitReceiverWork { CockpitGlanceWidget.updateAllWidgets(context.applicationContext) }
     }
 }

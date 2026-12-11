@@ -5,14 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import com.drivelift.app.Graph
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
- * Arms the Cockpit widget telemetry monitor and Dynamic Island overlay after a device reboot
- * when at least one Cockpit widget is placed or the Dynamic Island is enabled.
+ * Arms the Cockpit widget telemetry monitor and Dynamic Island overlay after a device reboot or an
+ * app update (MY_PACKAGE_REPLACED) when at least one Cockpit widget is placed or the Dynamic
+ * Island is enabled. An app update also redraws placed widgets so they show the new build.
  *
  * When the screen is off at boot, `setWidgetBound(true)` only registers the `ACTION_SCREEN_ON` /
  * `ACTION_USER_PRESENT` receivers and network callback without starting any ticker or pushing
@@ -21,7 +18,8 @@ import kotlinx.coroutines.launch
  */
 class CockpitBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent?.action
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val appContext = context.applicationContext ?: context
         val hasWidgets = CockpitGlanceWidget.hasBoundWidgets(appContext)
         val cockpit = runCatching { Graph.get(appContext).cockpit }.getOrNull() ?: return
@@ -33,15 +31,10 @@ class CockpitBootReceiver : BroadcastReceiver() {
             val interactive = runCatching {
                 appContext.getSystemService(PowerManager::class.java)?.isInteractive == true
             }.getOrDefault(false)
-            if (interactive) {
-                val pendingResult = goAsync()
-                CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-                    try {
-                        CockpitGlanceWidget.updateAllWidgets(appContext)
-                    } finally {
-                        pendingResult?.finish()
-                    }
-                }
+            // After an app update the widget keeps the old build's views until something redraws
+            // it, so an update always redraws; after a boot only an awake screen does.
+            if (interactive || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                runCockpitReceiverWork { CockpitGlanceWidget.updateAllWidgets(appContext) }
             }
         }
 

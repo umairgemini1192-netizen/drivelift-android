@@ -8,6 +8,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -41,6 +42,7 @@ import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
 import com.drivelift.app.feature.desktopdrop.model.ConnectivityMode
 import com.drivelift.app.feature.desktopdrop.model.ServerStatus
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -138,6 +140,8 @@ data class BatteryHudMetric(
     val charge: BatteryChargeReading = CockpitWidgetModel.unknownCharge(),
     /** Battery temperature in tenths of a degree Celsius (from `BatteryManager.EXTRA_TEMPERATURE`). */
     val temperatureTenthsC: Int? = null,
+    /** Amber alerts latched by the reader; null means judge the figures above by enter values only. */
+    val alerts: BatteryAlerts? = null,
 )
 
 data class RamHudMetric(
@@ -149,6 +153,10 @@ data class RamHudMetric(
     val label: String = "RAM",
     val usedPercentText: String = "--%",
     val freeText: String = "-- free",
+    /** `ActivityManager.MemoryInfo.lowMemory` at the time of the reading. */
+    val lowMemory: Boolean = false,
+    /** RAM alert latched by the reader; null means judge [usedPercentText] by the enter value only. */
+    val alert: Boolean? = null,
 )
 
 /**
@@ -167,6 +175,22 @@ object CockpitWidgetActions {
     const val ACTION_PINNED_NEXT = "com.drivelift.app.cockpit.widget.PINNED_NEXT"
     const val ACTION_LAUNCH_APP = "com.drivelift.app.cockpit.widget.LAUNCH_APP"
     const val ACTION_REFRESH_TELEMETRY = "com.drivelift.app.cockpit.widget.REFRESH_TELEMETRY"
+
+    /** Every DriveLift widget button action; only [CockpitWidgetActionReceiver] handles these. */
+    val BUTTON_ACTIONS: Set<String> = setOf(
+        ACTION_OPEN_CLOCK,
+        ACTION_OPEN_ALARM,
+        ACTION_OPEN_DRIVELIFT,
+        ACTION_TOGGLE_DROP,
+        ACTION_TOGGLE_TORCH,
+        ACTION_TOGGLE_ISLAND,
+        ACTION_PINNED_PREV,
+        ACTION_PINNED_NEXT,
+        ACTION_LAUNCH_APP,
+        ACTION_REFRESH_TELEMETRY,
+    )
+
+    fun isButtonAction(action: String?): Boolean = action != null && action in BUTTON_ACTIONS
 
     const val EXTRA_APP_WIDGET_ID = "cockpit_app_widget_id"
     const val EXTRA_PACKAGE_NAME = "cockpit_pinned_package"
@@ -196,8 +220,9 @@ object CockpitWidgetActions {
         action: String,
         packageName: String? = null,
     ): PendingIntent {
-        val intent = Intent(context, CockpitGlanceWidgetReceiver::class.java).apply {
+        val intent = Intent(context, CockpitWidgetActionReceiver::class.java).apply {
             this.action = action
+            setPackage(context.packageName)
             data = Uri.parse("drivelift://cockpit-widget/$appWidgetId/$slot")
             putExtra(EXTRA_APP_WIDGET_ID, appWidgetId)
             if (packageName != null) {
@@ -404,9 +429,11 @@ class CockpitGlanceWidget {
             windowSize = CockpitWidgetModel.CURRENT_AVERAGE_WINDOW,
         )
         private val todayMobileDataCache = TodayMobileDataCache()
+        private val alertLatch = CockpitAlertLatch()
 
         internal fun resetBatteryCurrentAveragerForTest() {
             batteryCurrentAverager.reset()
+            alertLatch.reset()
         }
 
         internal fun invalidateTodayMobileDataCache() {
@@ -669,6 +696,9 @@ class CockpitGlanceWidget {
             networkOverride: IdleNetworkSnapshot? = null,
             wifiSsidOverride: String? = null,
         ): RemoteViews {
+            // One halo bitmap per app and size across all four sizes, so the responsive update
+            // carries each shared bitmap once and stays inside the update size budget.
+            val haloMemo = HashMap<String, Bitmap>()
             fun render(variant: WidgetSizeVariant) = buildFullRemoteViewsForVariant(
                 context = context,
                 appWidgetId = appWidgetId,
@@ -677,6 +707,7 @@ class CockpitGlanceWidget {
                 snapshotOverride = snapshotOverride,
                 networkOverride = networkOverride,
                 wifiSsidOverride = wifiSsidOverride,
+                haloMemo = haloMemo,
             )
 
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -699,6 +730,7 @@ class CockpitGlanceWidget {
             snapshotOverride: TelemetryHudSnapshot? = null,
             networkOverride: IdleNetworkSnapshot? = null,
             wifiSsidOverride: String? = null,
+            haloMemo: MutableMap<String, Bitmap>? = null,
         ): RemoteViews {
             val graph = Graph.get(context)
             val cockpit = graph.cockpit
@@ -757,6 +789,7 @@ class CockpitGlanceWidget {
                 ),
                 todayDataLabel = todayDataLabel,
                 signal = signal,
+                haloMemo = haloMemo,
             )
         }
 
@@ -809,8 +842,8 @@ class CockpitGlanceWidget {
             val previewNet = IdleNetworkSnapshot(
                 kind = IdleNetworkKind.WIFI,
                 label = "Wi-Fi",
-                uploadBytesPerSec = 12L * 1024L,
-                downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+                uploadBytesPerSec = 12_000L,
+                downloadBytesPerSec = 1_400_000L,
             )
             return renderMasterRemoteViews(
                 context = context,
@@ -1130,6 +1163,7 @@ class CockpitGlanceWidget {
                 isCharging = battery.isCharging,
                 currentMilliAmps = battery.current.milliAmps,
                 temperatureTenthsC = battery.temperatureTenthsC,
+                alerts = battery.alerts,
             )
             val currentColor = if (
                 battery.current.tone == BatteryCurrentTone.UNKNOWN &&
@@ -1142,6 +1176,7 @@ class CockpitGlanceWidget {
                     isCharging = battery.isCharging,
                     currentMilliAmps = battery.current.milliAmps,
                     temperatureTenthsC = battery.temperatureTenthsC,
+                    alerts = battery.alerts,
                 ).toArgb()
             }
             views.setTextColor(R.id.cockpit_widget_battery_current, currentColor)
@@ -1152,10 +1187,16 @@ class CockpitGlanceWidget {
                     charge = battery.charge,
                     temperatureTenthsC = battery.temperatureTenthsC,
                 )
-                val isThermalWarn = battery.temperatureTenthsC != null &&
-                    battery.temperatureTenthsC >= CockpitHudBitmapRenderer.THERMAL_WARNING_THRESHOLD_TENTHS_C
+                val isThermalWarn = (
+                    battery.alerts ?: CockpitHudBitmapRenderer.batteryAlerts(
+                        percent = battery.percent,
+                        isCharging = battery.isCharging,
+                        currentMilliAmps = battery.current.milliAmps,
+                        temperatureTenthsC = battery.temperatureTenthsC,
+                    )
+                    ).hot
                 val secondaryColor = if (isThermalWarn) {
-                    GlassPalette.HudCoral.toArgb()
+                    GlassPalette.HudAmber.toArgb()
                 } else {
                     ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
                 }
@@ -1190,12 +1231,14 @@ class CockpitGlanceWidget {
                 isCharging = battery.isCharging,
                 currentMilliAmps = battery.current.milliAmps,
                 temperatureTenthsC = battery.temperatureTenthsC,
+                alerts = battery.alerts,
             )
             val batteryAccent = CockpitHudBitmapRenderer.batteryArcColor(
                 percent = battery.percent,
                 isCharging = battery.isCharging,
                 currentMilliAmps = battery.current.milliAmps,
                 temperatureTenthsC = battery.temperatureTenthsC,
+                alerts = battery.alerts,
             )
             if (includeBatteryGauge) {
                 val batteryBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
@@ -1214,9 +1257,8 @@ class CockpitGlanceWidget {
             views.setContentDescription(R.id.cockpit_widget_battery_gauge, "Battery ${battery.valueText}")
             applyBatteryCurrentToRemoteViews(views, context, battery, variant, fontScale)
 
-            val ramUsedPercent = CockpitHudBitmapRenderer.ramUsedPercent(ram)
-            val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ramUsedPercent)
-            val ramAccent = CockpitHudBitmapRenderer.ramArcColor(ramUsedPercent)
+            val ramBand = CockpitHudBitmapRenderer.ramThresholdBand(ram)
+            val ramAccent = CockpitHudBitmapRenderer.bandColor(ramBand)
             if (includeRamGauge) {
                 val ramBmp = CockpitHudBitmapRenderer.renderArcGaugeBitmap(
                     sizePx = gaugePx,
@@ -1237,11 +1279,8 @@ class CockpitGlanceWidget {
                 } else {
                     "${battery.valueText} ${battery.label}"
                 }
-                val batteryPctColor = if (batteryBand == GaugeThresholdBand.CRITICAL_LOW) {
-                    GlassPalette.HudCoral.toArgb()
-                } else {
-                    surfaceColor
-                }
+                // Figures stay neutral; the arc carries the alert colour.
+                val batteryPctColor = surfaceColor
                 views.setTextViewText(R.id.cockpit_widget_battery_percent_text, batteryPctLabel)
                 views.setTextColor(R.id.cockpit_widget_battery_percent_text, batteryPctColor)
 
@@ -1250,17 +1289,17 @@ class CockpitGlanceWidget {
                 } else {
                     "${ram.usedPercentText} ${ram.label}"
                 }
-                val ramPctColor = if (ramBand == GaugeThresholdBand.RAM_HIGH) {
-                    GlassPalette.HudCoral.toArgb()
-                } else {
-                    surfaceColor
-                }
+                val ramPctColor = surfaceColor
                 views.setTextViewText(R.id.cockpit_widget_ram_percent_text, ramPctLabel)
                 views.setTextColor(R.id.cockpit_widget_ram_percent_text, ramPctColor)
             }
             views.setContentDescription(R.id.cockpit_widget_ram_gauge, "RAM ${ram.valueText}")
             views.setTextViewText(R.id.cockpit_widget_ram_used, ram.valueText)
-            views.setTextColor(R.id.cockpit_widget_ram_used, ramAccent.toArgb())
+            // The RAM figure stays neutral; only the arc turns amber on an alert.
+            views.setTextColor(
+                R.id.cockpit_widget_ram_used,
+                ContextCompat.getColor(context, R.color.cockpit_on_surface),
+            )
             if (variant.showsSecondaryTelemetry(fontScale)) {
                 views.setViewVisibility(R.id.cockpit_widget_ram_free, View.VISIBLE)
                 views.setTextViewText(R.id.cockpit_widget_ram_free, ram.freeText)
@@ -1290,6 +1329,7 @@ class CockpitGlanceWidget {
             todayDataLabel: String = "",
             signal: WidgetSignalState? = null,
             fontScale: Float = context.resources.configuration.fontScale,
+            haloMemo: MutableMap<String, Bitmap>? = null,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, variant.resolveLayoutResId(fontScale))
             applySignalToRemoteViews(views, context, signal, variant, fontScale)
@@ -1471,13 +1511,17 @@ class CockpitGlanceWidget {
                         views.setViewVisibility(APP_CONTAINER_IDS[slotIndex], View.GONE)
                     } else {
                         views.setViewVisibility(APP_CONTAINER_IDS[slotIndex], View.VISIBLE)
-                        val haloBmp = CockpitHudBitmapRenderer.renderAppHaloBitmap(
-                            sizePx = haloPx,
-                            appIcon = app.iconBitmap,
-                            accentColor = GlassPalette.HudElectricCyan,
-                            density = iconBitmapDensity,
-                            fallbackLabel = app.label,
-                        )
+                        val renderHalo = {
+                            CockpitHudBitmapRenderer.renderAppHaloBitmap(
+                                sizePx = haloPx,
+                                appIcon = app.iconBitmap,
+                                accentColor = GlassPalette.HudElectricCyan,
+                                density = iconBitmapDensity,
+                                fallbackLabel = app.label,
+                            )
+                        }
+                        val haloBmp = haloMemo?.getOrPut("${app.packageName}@$haloPx") { renderHalo() }
+                            ?: renderHalo()
                         views.setImageViewBitmap(APP_ICON_IDS[slotIndex], haloBmp)
                         views.setTextViewText(APP_LABEL_IDS[slotIndex], app.label)
                         views.setViewVisibility(
@@ -1627,7 +1671,6 @@ class CockpitGlanceWidget {
                 lastKnownCharging != null -> lastKnownCharging
                 else -> false
             }
-            val isLow = !isCharging && pct in 0..CockpitHudBitmapRenderer.LOW_BATTERY_THRESHOLD
             val rawTempTenths = resolvedIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
                 ?: Int.MIN_VALUE
             val temperatureTenthsC = rawTempTenths.takeIf {
@@ -1646,6 +1689,7 @@ class CockpitGlanceWidget {
                 currentNowMicroAmps = currentNowMicroAmps,
                 currentAverageMicroAmps = currentAvgMicroAmps,
                 isCharging = isCharging,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
             )
 
             val chargeCounterMicroAmpHours = runCatching {
@@ -1661,16 +1705,23 @@ class CockpitGlanceWidget {
             val charge = CockpitWidgetModel.formatBatteryCharge(chargeCounterMicroAmpHours)
 
             return if (pct in 0..100) {
+                val alerts = alertLatch.battery(
+                    percent = pct,
+                    isCharging = isCharging,
+                    currentMilliAmps = current.milliAmps,
+                    temperatureTenthsC = temperatureTenthsC,
+                )
                 BatteryHudMetric(
                     percent = pct,
                     fraction = (pct / 100f).coerceIn(0.02f, 1f),
                     valueText = "$pct%",
-                    label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging, temperatureTenthsC),
+                    label = CockpitHudBitmapRenderer.batterySubLabel(pct, isCharging, temperatureTenthsC, alerts),
                     isCharging = isCharging,
-                    isLow = isLow,
+                    isLow = alerts.low,
                     current = current,
                     charge = charge,
                     temperatureTenthsC = temperatureTenthsC,
+                    alerts = alerts,
                 )
             } else {
                 BatteryHudMetric(
@@ -1693,7 +1744,13 @@ class CockpitGlanceWidget {
             if (am != null) {
                 am.getMemoryInfo(info)
             }
-            CockpitHudBitmapRenderer.formatRamHudMetric(info.availMem, info.totalMem)
+            val metric = CockpitHudBitmapRenderer.formatRamHudMetric(info.availMem, info.totalMem)
+            if (info.totalMem <= 0L) {
+                metric
+            } else {
+                val used = CockpitHudBitmapRenderer.ramUsedPercent(metric)
+                metric.copy(lowMemory = info.lowMemory, alert = alertLatch.ram(used, info.lowMemory))
+            }
         }.getOrDefault(RamHudMetric(freeGb = 0.0, usedGb = 0.0, totalGb = 0.0, fraction = 0f, valueText = "--"))
 
         fun isDropToggleAvailable(
@@ -1731,6 +1788,30 @@ class CockpitGlanceWidget {
             }.getOrNull()
             if (showIntent != null && runCatching { showIntent.send(); true }.getOrDefault(false)) return
             runCatching { context.startActivity(fallbackSet) }
+        }
+
+        /** Largest bitmap density the widget renders gauges and app halos at. */
+        internal const val MAX_WIDGET_BITMAP_DENSITY = 2f
+
+        /**
+         * Upper bound, in bytes, of the bitmap memory one full responsive update can carry: both
+         * gauges for every size at the largest density (each capped by the renderer), plus one
+         * halo per dock slot for each distinct halo size (halos are shared across sizes).
+         * Android rejects an update whose bitmaps exceed its limit, so this must stay within
+         * [Tokens.Cockpit.WIDGET_UPDATE_MAX_BYTES].
+         */
+        internal fun worstCaseUpdateBitmapBytes(): Long {
+            fun square(px: Int): Long = px.toLong() * px * 4
+            val gauges = WidgetSizeVariant.values().sumOf { variant ->
+                val dp = maxOf(variant.gaugeSizeDp, variant.largeFontGaugeSizeDp)
+                val px = (dp * MAX_WIDGET_BITMAP_DENSITY).toInt().coerceIn(48, CockpitHudBitmapRenderer.MAX_GAUGE_SIZE_PX)
+                2 * square(px)
+            }
+            val haloSizes = WidgetSizeVariant.values()
+                .map { ((if (it.showAppLabels) 28f else 24f) * MAX_WIDGET_BITMAP_DENSITY).toInt().coerceAtLeast(32) }
+                .distinct()
+            val halos = haloSizes.sumOf { APP_CONTAINER_IDS.size * square(it) }
+            return gauges + halos
         }
 
         fun showBriefWidgetToast(context: Context, message: String) {

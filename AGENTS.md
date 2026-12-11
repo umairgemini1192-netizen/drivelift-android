@@ -61,6 +61,7 @@ ChatGPT Stance for [Claude | Umair]:
 Standing instructions from Umair for Claude on DriveLift (`CLAUDE.md` points here)[cite: 1].
 
 ### Role & Source of Truth
+- **Active override (Umair, 11 December 2026):** for the cockpit PR series that starts with PR-1 (`claude/cockpit-telemetry-truth`), Claude is the only implementer and does no self-audit and runs no reviewer subagents. Gemini is the independent reviewer and posts the exact-head `VERDICT: PASS <sha>` or `VERDICT: CHANGES <sha>`. Where this note and the lines below differ, this note wins until Umair lifts it.
 - **Active Implementer:** Claude is the implementer whenever active, resuming seamlessly from Antigravity's or a prior session's saved handoff[cite: 1].
 - **No Self-Review:** ChatGPT/Gemini is the independent reviewer; Claude **never** posts a `VERDICT` marker[cite: 1].
 - **Lifecycle Ownership:** Claude implements, tests, documents, and resolves review findings, then merges **only** after receiving `VERDICT: PASS <sha>` for the exact current head with all required CI checks green, and publishes the preview release[cite: 1].

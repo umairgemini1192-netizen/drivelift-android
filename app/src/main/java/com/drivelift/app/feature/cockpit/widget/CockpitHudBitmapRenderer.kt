@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassWidgetLevel
 import com.drivelift.app.ui.GlassWidgetStyle
+import com.drivelift.app.ui.Tokens
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -29,6 +30,13 @@ enum class GaugeThresholdBand {
     RAM_HIGH,
 }
 
+/** Amber battery alerts that are on, each latched between its enter and clear value. */
+data class BatteryAlerts(
+    val hot: Boolean = false,
+    val heavyDrain: Boolean = false,
+    val low: Boolean = false,
+)
+
 /**
  * Shared Canvas-to-Bitmap renderer powering both the Home Screen `CockpitGlanceWidget` and the
  * 1:1 in-app Bento HUD preview in `CockpitSetupScreen`. Pre-renders smoked obsidian glass shells,
@@ -40,12 +48,11 @@ object CockpitHudBitmapRenderer {
     private const val MAX_SYSTEM_WIDGET_RADIUS_DP = 28f
     private const val ARC_START_DEG = 135f
     private const val ARC_SWEEP_MAX_DEG = 270f
-    const val CRITICAL_BATTERY_THRESHOLD = 15
-    const val LOW_BATTERY_THRESHOLD = 25
-    const val HEAVY_DISCHARGE_THRESHOLD_MA = -900
-    const val THERMAL_WARNING_THRESHOLD_TENTHS_C = 420
-    const val RAM_ELEVATED_THRESHOLD_PERCENT = 75
-    const val RAM_HIGH_THRESHOLD_PERCENT = 90
+    /** Low battery turns amber at this percent (cleared at [Tokens.Cockpit.BATTERY_LOW_CLEAR_PERCENT]). */
+    const val LOW_BATTERY_THRESHOLD = Tokens.Cockpit.BATTERY_LOW_ENTER_PERCENT
+    const val HEAVY_DISCHARGE_THRESHOLD_MA = Tokens.Cockpit.BATTERY_HEAVY_DRAIN_ENTER_MA
+    const val THERMAL_WARNING_THRESHOLD_TENTHS_C = Tokens.Cockpit.BATTERY_HOT_ENTER_TENTHS_C
+    const val RAM_ALERT_THRESHOLD_PERCENT = Tokens.Cockpit.RAM_ALERT_ENTER_PERCENT
     private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
     private const val MAX_GAUGE_CACHE_ENTRIES = 16
 
@@ -86,20 +93,54 @@ object CockpitHudBitmapRenderer {
         }
     }
 
+    /**
+     * Which amber battery alerts are on. Each alert turns on at its enter value in
+     * [Tokens.Cockpit] and, when [previous] says it was already on, stays on until its clear
+     * value, so a reading that hovers at one line does not flicker. Heat is judged on its own,
+     * charging or not; heavy drain and low charge only while the battery is not charging.
+     */
+    fun batteryAlerts(
+        percent: Int,
+        isCharging: Boolean = false,
+        currentMilliAmps: Int? = null,
+        temperatureTenthsC: Int? = null,
+        previous: BatteryAlerts? = null,
+    ): BatteryAlerts {
+        val prev = previous ?: BatteryAlerts()
+        val hot = temperatureTenthsC != null && (
+            temperatureTenthsC >= Tokens.Cockpit.BATTERY_HOT_ENTER_TENTHS_C ||
+                (prev.hot && temperatureTenthsC > Tokens.Cockpit.BATTERY_HOT_CLEAR_TENTHS_C)
+            )
+        val heavyDrain = !isCharging && currentMilliAmps != null && (
+            currentMilliAmps <= Tokens.Cockpit.BATTERY_HEAVY_DRAIN_ENTER_MA ||
+                (prev.heavyDrain && currentMilliAmps < Tokens.Cockpit.BATTERY_HEAVY_DRAIN_CLEAR_MA)
+            )
+        val low = !isCharging && percent in 0..100 && (
+            percent <= Tokens.Cockpit.BATTERY_LOW_ENTER_PERCENT ||
+                (prev.low && percent < Tokens.Cockpit.BATTERY_LOW_CLEAR_PERCENT)
+            )
+        return BatteryAlerts(hot = hot, heavyDrain = heavyDrain, low = low)
+    }
+
+    /**
+     * The battery gauge band: amber for any alert (heat first, even while charging), charging
+     * otherwise while plugged in, and neutral for normal drain. [alerts] carries latched alerts
+     * from the last reading; without it only the enter values apply.
+     */
     fun batteryThresholdBand(
         percent: Int,
         isCharging: Boolean = false,
         currentMilliAmps: Int? = null,
         temperatureTenthsC: Int? = null,
-    ): GaugeThresholdBand = when {
-        temperatureTenthsC != null && temperatureTenthsC >= THERMAL_WARNING_THRESHOLD_TENTHS_C ->
-            GaugeThresholdBand.CRITICAL_LOW
-        isCharging -> GaugeThresholdBand.CHARGING
-        percent <= CRITICAL_BATTERY_THRESHOLD -> GaugeThresholdBand.CRITICAL_LOW
-        percent <= LOW_BATTERY_THRESHOLD ||
-            (currentMilliAmps != null && currentMilliAmps <= HEAVY_DISCHARGE_THRESHOLD_MA) ->
-            GaugeThresholdBand.AMBER_WARN
-        else -> GaugeThresholdBand.HEALTHY
+        alerts: BatteryAlerts? = null,
+    ): GaugeThresholdBand {
+        val a = alerts ?: batteryAlerts(percent, isCharging, currentMilliAmps, temperatureTenthsC)
+        return when {
+            a.hot -> GaugeThresholdBand.AMBER_WARN
+            isCharging -> GaugeThresholdBand.CHARGING
+            a.heavyDrain || a.low -> GaugeThresholdBand.AMBER_WARN
+            else -> GaugeThresholdBand.HEALTHY
+        }
     }
 
     fun batteryArcColor(
@@ -107,39 +148,55 @@ object CockpitHudBitmapRenderer {
         isCharging: Boolean = false,
         currentMilliAmps: Int? = null,
         temperatureTenthsC: Int? = null,
-    ): Color = when (batteryThresholdBand(percent, isCharging, currentMilliAmps, temperatureTenthsC)) {
+        alerts: BatteryAlerts? = null,
+    ): Color = bandColor(batteryThresholdBand(percent, isCharging, currentMilliAmps, temperatureTenthsC, alerts))
+
+    /** Arc colour for a band: green while charging, neutral for normal drain, amber for any alert. */
+    fun bandColor(band: GaugeThresholdBand): Color = when (band) {
         GaugeThresholdBand.CHARGING -> GlassPalette.HudEmerald
-        GaugeThresholdBand.HEALTHY -> GlassPalette.HudBatteryNormal
-        GaugeThresholdBand.AMBER_WARN -> GlassPalette.HudAmber
-        GaugeThresholdBand.CRITICAL_LOW -> GlassPalette.HudCoral
-        GaugeThresholdBand.RAM_CYAN,
+        GaugeThresholdBand.HEALTHY -> GlassPalette.HudBatteryNeutral
+        GaugeThresholdBand.AMBER_WARN,
+        GaugeThresholdBand.CRITICAL_LOW,
         GaugeThresholdBand.RAM_ELEVATED,
         GaugeThresholdBand.RAM_HIGH,
-        -> GlassPalette.HudBatteryNormal
+        -> GlassPalette.HudAmber
+        GaugeThresholdBand.RAM_CYAN -> GlassPalette.HudElectricCyan
     }
 
     fun batterySubLabel(
         percent: Int,
         isCharging: Boolean = false,
         temperatureTenthsC: Int? = null,
-    ): String = when {
-        temperatureTenthsC != null && temperatureTenthsC >= THERMAL_WARNING_THRESHOLD_TENTHS_C -> "HOT"
-        isCharging -> "CHRG"
-        percent in 0..CRITICAL_BATTERY_THRESHOLD -> "LOW"
-        else -> "BATT"
+        alerts: BatteryAlerts? = null,
+    ): String {
+        val a = alerts ?: batteryAlerts(percent, isCharging, null, temperatureTenthsC)
+        return when {
+            a.hot -> "HOT"
+            isCharging -> "CHRG"
+            a.low -> "LOW"
+            else -> "BATT"
+        }
     }
 
-    fun ramThresholdBand(usedPercent: Int): GaugeThresholdBand = when {
-        usedPercent >= RAM_HIGH_THRESHOLD_PERCENT -> GaugeThresholdBand.RAM_HIGH
-        usedPercent >= RAM_ELEVATED_THRESHOLD_PERCENT -> GaugeThresholdBand.RAM_ELEVATED
-        else -> GaugeThresholdBand.RAM_CYAN
-    }
+    /**
+     * RAM alert: on when Android reports low memory or use reaches the enter value, and, when
+     * [previous] says it was on, held until use falls to the clear value.
+     */
+    fun ramAlert(usedPercent: Int, lowMemory: Boolean = false, previous: Boolean? = null): Boolean =
+        lowMemory ||
+            usedPercent >= Tokens.Cockpit.RAM_ALERT_ENTER_PERCENT ||
+            (previous == true && usedPercent > Tokens.Cockpit.RAM_ALERT_CLEAR_PERCENT)
 
-    fun ramArcColor(usedPercent: Int): Color = when (ramThresholdBand(usedPercent)) {
-        GaugeThresholdBand.RAM_HIGH -> GlassPalette.HudCoral
-        GaugeThresholdBand.RAM_ELEVATED -> GlassPalette.HudAmber
-        else -> GlassPalette.HudElectricCyan
-    }
+    /** RAM gauge band: amber while the alert is on, cyan otherwise. Never red. */
+    fun ramThresholdBand(usedPercent: Int, lowMemory: Boolean = false, alert: Boolean? = null): GaugeThresholdBand =
+        if (alert ?: ramAlert(usedPercent, lowMemory)) GaugeThresholdBand.RAM_ELEVATED else GaugeThresholdBand.RAM_CYAN
+
+    /** Band for a whole reading, using its latched alert when the reader set one. */
+    fun ramThresholdBand(metric: RamHudMetric): GaugeThresholdBand =
+        ramThresholdBand(ramUsedPercent(metric), metric.lowMemory, metric.alert)
+
+    fun ramArcColor(usedPercent: Int, lowMemory: Boolean = false, alert: Boolean? = null): Color =
+        bandColor(ramThresholdBand(usedPercent, lowMemory, alert))
 
     fun ramUsedPercent(metric: RamHudMetric): Int =
         metric.usedPercentText.removeSuffix("%").trim().toIntOrNull()

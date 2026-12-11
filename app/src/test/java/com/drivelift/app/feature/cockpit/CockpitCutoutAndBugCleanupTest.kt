@@ -175,7 +175,7 @@ class CockpitCutoutAndBugCleanupTest {
             kind = IdleNetworkKind.WIFI,
             label = "Wi-Fi",
             uploadBytesPerSec = 0L,
-            downloadBytesPerSec = 24L * 1024L,
+            downloadBytesPerSec = 24_000L,
         )
         assertFalse(downloadOnly.hasUploadTraffic)
         assertTrue(downloadOnly.hasDownloadTraffic)

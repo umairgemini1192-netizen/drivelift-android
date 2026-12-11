@@ -174,6 +174,8 @@ object GlassPalette {
     val HudShimmerHighlight = Color(0x38FFFFFF)
     val HudGaugeTextPrimary = Color(0xFFF3F1FF)
     val HudGaugeLabelMuted = Color(0xFFBDB9DE)
+    /** Battery arc while it drains normally: neutral, so green and teal mean charging only. */
+    val HudBatteryNeutral = HudGaugeLabelMuted
 
     // Battery screen charging liquid (owner request, 10 December 2026). Each tone runs from a lit
     // surface colour to a deep colour at the bottom, dark enough for white figures on top.

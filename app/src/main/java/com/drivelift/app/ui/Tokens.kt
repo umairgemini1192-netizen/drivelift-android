@@ -267,6 +267,48 @@ object Tokens {
         const val CALL_AVATAR_PX = 128
         const val TICK_INTERVAL_MS = 1_000L
         const val AUDIO_REFRESH_MS = 1_500L
+
+        /*
+         * Alert bands for the widget and island gauges (Gemini plan, 12 December 2026). Each alert
+         * turns on at its ENTER value and turns off only at its CLEAR value, so a reading that
+         * hovers near one line does not make the colour flicker. Alerts are amber; none is red,
+         * because red is kept for destructive actions.
+         */
+        /** Heavy drain: amber at -1,000 mA or more drain, back to neutral at -800 mA or less. */
+        const val BATTERY_HEAVY_DRAIN_ENTER_MA = -1_000
+        const val BATTERY_HEAVY_DRAIN_CLEAR_MA = -800
+
+        /** Hot battery: amber at 39.0 C or more, cleared at 36.0 C or less (tenths of a degree). */
+        const val BATTERY_HOT_ENTER_TENTHS_C = 390
+        const val BATTERY_HOT_CLEAR_TENTHS_C = 360
+
+        /** Low battery while not charging: amber at 20% or less, cleared at 23% or more. */
+        const val BATTERY_LOW_ENTER_PERCENT = 20
+        const val BATTERY_LOW_CLEAR_PERCENT = 23
+
+        /** RAM: amber when Android reports low memory or use reaches 93%, cleared at 88% or less. */
+        const val RAM_ALERT_ENTER_PERCENT = 93
+        const val RAM_ALERT_CLEAR_PERCENT = 88
+
+        /** Wi-Fi colour: a level change needs the reading to pass the threshold by this much. */
+        const val WIFI_LEVEL_HYSTERESIS_DB = 3
+
+        /** Battery current samples older than this are dropped from the average. */
+        const val BATTERY_CURRENT_SAMPLE_MAX_AGE_MS = 10_000L
+
+        /**
+         * The island's speed sampler keeps its byte baseline this long after the last idle pill
+         * leaves the screen, so the expand and collapse morph (which briefly drops to no pill)
+         * does not restart the figures at zero.
+         */
+        const val SPEED_SAMPLER_RELEASE_GRACE_MS = 1_500L
+
+        /** Upper bound for one full widget update across all its bitmaps (Binder is shared). */
+        const val WIDGET_UPDATE_MAX_BYTES = 512 * 1024
+
+        /** A widget action broadcast gives up after this long, inside Android's ~10 s window. */
+        const val WIDGET_ACTION_TIMEOUT_MS = 8_000L
+
         /** Battery screen (owner request, 10 December 2026): the charging liquid card and its figures. */
         val BatteryHeroMinHeight = 208.dp
         val BatteryWaveAmplitude = 7.dp
