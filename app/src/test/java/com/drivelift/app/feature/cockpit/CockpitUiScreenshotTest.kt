@@ -2195,6 +2195,121 @@ class CockpitUiScreenshotTest {
         )
     }
 
+    @androidx.compose.runtime.Composable
+    private fun TorchPill(slot: CockpitSlotState, widthDeltaDp: Int = 0, onTurnOffTorch: () -> Unit = {}) {
+        CollapsedSplitIslandRow(
+            slotState = slot,
+            widthDeltaDp = widthDeltaDp,
+            cutoutWidthDp = 34,
+            onTapPrimary = {},
+            onTapSecondary = {},
+            onLongPressExpand = {},
+            onCycleNext = {},
+            onCyclePrevious = {},
+            torchOn = true,
+            onTurnOffTorch = onTurnOffTorch,
+        )
+    }
+
+    @Test
+    fun islandTorchPillTurnsTheTorchOffAndKeepsSpeedsAndSignal() {
+        val idle = CockpitSlotState()
+        val call = v3Slot(listOf(v3Call(CallState.ONGOING)))
+        val wifi = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 12L * 1024L,
+            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+        )
+        val fair = WifiSignal(WifiSignalState.CONNECTED, -65)
+        val turnOffTaps = intArrayOf(0)
+        launchAndAssert(
+            name = "cockpit-island-torch-pill",
+            content = {
+                V3Frame {
+                    CompositionLocalProvider(
+                        LocalIdleNetworkOverride provides wifi,
+                        LocalIslandWifiSignalOverride provides fair,
+                    ) {
+                        V3Section("Torch on, Wi-Fi -65 dBm with speeds") {
+                            TorchPill(idle, onTurnOffTorch = { turnOffTaps[0]++ })
+                        }
+                        V3Section("Torch on during a call") { TorchPill(call) }
+                        V3Section("Torch on, widest cutout calibration") { TorchPill(idle, widthDeltaDp = 60) }
+                        V3Section("Expanded, Torch tile while lit") {
+                            ExpandedCockpitCard(
+                                slotState = idle.copy(isExpanded = true),
+                                telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = true),
+                                torchState = TorchUiState(available = true, isOn = true),
+                                pinnedApps = syntheticPinned,
+                                onCollapse = {},
+                                onCycleNext = {},
+                                onCyclePrevious = {},
+                                onSoftDismiss = {},
+                                onRestoreDismissed = {},
+                                onTapActivity = {},
+                                onStopDesktopDrop = {},
+                                onOpenDriveLiftCockpit = {},
+                                onToggleInlineReply = {},
+                                onSendWhatsAppReply = { _, _ -> },
+                                onToggleTorch = {},
+                                onTorchBrightnessChange = {},
+                                onToggleTorchSos = {},
+                                onLaunchPinnedApp = {},
+                            )
+                        }
+                    }
+                }
+            },
+            verify = { variant ->
+                // Every collapsed pill shows the lit torch and a full-size target that turns it off.
+                assertEquals(
+                    3,
+                    compose.onAllNodesWithTag("cockpit-collapsed-torch", useUnmergedTree = true).fetchSemanticsNodes().size,
+                )
+                val targets = compose.onAllNodesWithTag("cockpit-collapsed-torch-off")
+                for (index in 0..2) {
+                    targets[index]
+                        .assertExists()
+                        .assertWidthIsAtLeast(Tokens.TouchTarget)
+                        .assertHeightIsAtLeast(Tokens.TouchTarget)
+                }
+                turnOffTaps[0] = 0
+                targets[0].performClick()
+                pump(2)
+                assertEquals("tapping the torch turns it off", 1, turnOffTaps[0])
+
+                // The Wi-Fi figure and both speeds stay in the pill beside the torch.
+                compose.onAllNodesWithText("-65")[0].assertIsDisplayed()
+                compose.onAllNodesWithText("12K")[0].assertIsDisplayed()
+                compose.onAllNodesWithText("1.4M")[0].assertIsDisplayed()
+
+                val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
+                val glyphs = compose.onAllNodesWithTag("cockpit-collapsed-torch", useUnmergedTree = true)
+                val first = pills[0].assertIsDisplayed().getBoundsInRoot()
+                val firstGlyph = glyphs[0].getBoundsInRoot()
+                val firstSpeed = compose.onAllNodesWithTag("cockpit-idle-speed")[0].getBoundsInRoot()
+                assertTrue("speeds end before the torch", firstSpeed.right <= firstGlyph.left)
+                assertTrue("torch stays inside the pill", firstGlyph.right <= first.right)
+                for (index in 0..2) {
+                    val pill = pills[index].getBoundsInRoot()
+                    val glyph = glyphs[index].getBoundsInRoot()
+                    assertTrue("torch $index inside the pill", glyph.left >= pill.left && glyph.right <= pill.right)
+                }
+
+                if (variant != Variant.COMPACT) {
+                    // On the widest calibration the speeds keep the right zone and the torch opens the pill.
+                    val wideGlyph = glyphs[2].getBoundsInRoot()
+                    val wideSpeed = compose.onAllNodesWithTag("cockpit-idle-speed")[1].getBoundsInRoot()
+                    assertTrue("torch opens the wide pill", wideGlyph.right <= wideSpeed.left)
+                }
+
+                // The expanded Torch tile says On while the torch is lit.
+                compose.onNodeWithTag("cockpit-torch-toggle").assertExists().assert(hasText("On"))
+            },
+        )
+    }
+
     @Test
     fun pr99IdlePillStackedSpeedsAndExpandedDesktopDropCard() {
         val idle = CockpitSlotState()

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -72,7 +73,19 @@ class CockpitModule(
     }
 
     val torchController: CockpitTorchController by lazy {
-        CockpitTorchController(AndroidTorchHardwareBackend(app))
+        CockpitTorchController(AndroidTorchHardwareBackend(app)).also { controller ->
+            // The home-screen widget reads the torch state only when it redraws. Redraw it each
+            // time the torch turns on or off from anywhere (the island's torch pill or Torch tile,
+            // the system quick settings, another app), so its Torch button says "Torch On"
+            // exactly while the torch is lit.
+            scope.launch {
+                controller.state
+                    .map { it.available to (it.isOn && it.available) }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { refreshWidgetsAsync() }
+            }
+        }
     }
 
     private val quickControlsLazy = lazy {
