@@ -401,17 +401,34 @@ fun DriveFileViewer(
         }
 
         else -> {
+            // PDFs, Docs/Sheets/Slides (as PDF), text, audio and ZIPs open in the app; other types
+            // keep the details card with Download and open and Open in Google Drive.
+            val documentKind = remember(file.id, file.mimeType, file.name) { driveInAppViewerKind(file) }
             // Draw a dedicated backdrop so the underlying Drive grid does not bleed through the viewer.
             GlassBackdrop {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().viewerPointerBarrier())
-                    FileDetailsPreview(
-                        vm = vm,
-                        file = file,
-                        kind = kind,
-                        cachedThumb = cachedThumb,
-                        onOpenExternally = onOpenExternally,
-                    )
+                    val details: @Composable () -> Unit = {
+                        FileDetailsPreview(
+                            vm = vm,
+                            file = file,
+                            kind = kind,
+                            cachedThumb = cachedThumb,
+                            onOpenExternally = onOpenExternally,
+                        )
+                    }
+                    if (documentKind != null) {
+                        DriveInAppDocument(
+                            vm = vm,
+                            file = file,
+                            kind = documentKind,
+                            onOpenExternally = onOpenExternally,
+                            onClose = onClose,
+                            tooLarge = details,
+                        )
+                    } else {
+                        details()
+                    }
                     ViewerTopBar(
                         title = file.name,
                         subtitle = buildString {
