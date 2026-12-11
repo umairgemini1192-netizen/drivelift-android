@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.cockpit.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,14 +41,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.drivelift.app.Graph
+import com.drivelift.app.R
 import com.drivelift.app.feature.cockpit.hardware.CockpitNetworkFormat
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot
+import com.drivelift.app.feature.cockpit.widget.CockpitSignalModel
+import com.drivelift.app.feature.cockpit.widget.SignalQuality
+import com.drivelift.app.feature.cockpit.widget.WifiSignal
+import com.drivelift.app.feature.cockpit.widget.WifiSignalState
 import com.drivelift.app.ui.CockpitLivePalette
+import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** Which speed figures the right zone of the collapsed idle pill displays. */
 internal enum class IdleSpeedDisplayMode {
@@ -134,6 +145,14 @@ internal object IdlePillLayoutMath {
         return twoLineHeight <= pillHeightDp
     }
 
+    /**
+     * Width in dp at font scale 1.0 of the Wi-Fi signal figure beside the arcs, for example `-65`.
+     * It uses the compact speed-figure text style, so it is measured with the same per-character
+     * width as the stacked speeds.
+     */
+    fun signalFigureWidthDp(text: String): Float =
+        text.length * Tokens.Cockpit.IdleStackedRateCharWidth.value
+
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
     fun twoSpeedFiguresWidthDp(
         fontScale: Float = 1f,
@@ -154,6 +173,12 @@ internal object IdlePillLayoutMath {
      *    label dropped first.
      * 3. Symmetric widening: both zones grow equally up to [maxContentWidthDp] (the status-bar
      *    safe cap) before dropping the text label, keeping [centerGapDp] centred over the cutout.
+     *
+     * [minLabelWidthDp] is the narrowest the text beside the icon may be drawn at font scale 1.0.
+     * It defaults to the shortened connection name; the Wi-Fi signal figure (for example `-65`)
+     * passes its own, narrower width from [signalFigureWidthDp], so it stays visible in zones
+     * where the word "Wi-Fi" would be dropped. The preferred zone width does not change, so the
+     * pill keeps the same size.
      */
     fun compute(
         maxContentWidthDp: Float,
@@ -166,6 +191,7 @@ internal object IdlePillLayoutMath {
         downloadBytesPerSec: Long = 0L,
         fontScale: Float = 1f,
         sidePaddingDp: Float = Tokens.Small.value,
+        minLabelWidthDp: Float = Tokens.Cockpit.IdleCompactLabelWidth.value,
     ): IdlePillZoneLayout {
         val safeMax = maxContentWidthDp.coerceAtLeast(0f)
         val safeMin = minContentWidthDp.coerceIn(0f, safeMax)
@@ -182,7 +208,7 @@ internal object IdlePillLayoutMath {
         val minSymmetricZone = ((safeMin - centerGap) / 2f).coerceAtLeast(0f)
 
         val iconOnlyWidth = Tokens.IconSmall.value
-        val minLabelZone = iconOnlyWidth + Tokens.Snug.value + (Tokens.Cockpit.IdleCompactLabelWidth.value * safeScale)
+        val minLabelZone = iconOnlyWidth + Tokens.Snug.value + (minLabelWidthDp.coerceAtLeast(0f) * safeScale)
         val idleLabelZone = iconOnlyWidth + Tokens.Snug.value + (Tokens.Cockpit.IdleLabelWidth.value * safeScale)
         val stackedFigureWidth = stackedSpeedFigureWidthDp(safeScale)
         val singleFigureWidth = singleSpeedFigureWidthDp(safeScale)
@@ -379,6 +405,134 @@ internal fun rememberIdleNetworkSnapshot(): IdleNetworkSnapshot {
 }
 
 /**
+ * What the island draws for a Wi-Fi connection with a signal reading: how many of the three arcs
+ * are lit, the quality bucket that colours them, and the received strength in dBm. It uses the
+ * home-screen widget signal chip's own thresholds ([CockpitSignalModel]), so the island and the
+ * widget always agree.
+ */
+internal data class IdleWifiIndicator(
+    val arcs: Int,
+    val quality: SignalQuality,
+    val rssiDbm: Int,
+) {
+    /** Figure beside the arcs in the collapsed pill, for example `-65` (no unit, to save room). */
+    val figureText: String get() = rssiDbm.toString()
+
+    /** Figure in the expanded info strip, for example `-65 dBm`. */
+    val dbmText: String get() = "$rssiDbm dBm"
+
+    /** Spoken form, for example `Wi-Fi signal fair, -65 dBm`. */
+    val contentDescription: String
+        get() = CockpitSignalModel.wifiDescription(WifiSignal(WifiSignalState.CONNECTED, rssiDbm))
+}
+
+/** Pure mapping from the island's connection and the latest Wi-Fi reading to [IdleWifiIndicator]. */
+internal object IdleWifiIndicatorModel {
+    /**
+     * The indicator while the island shows Wi-Fi and a valid signal reading exists, otherwise null.
+     * With null the island draws the plain Wi-Fi glyph and the word "Wi-Fi" as before, for
+     * example in the few seconds after joining a network and before the next reading.
+     */
+    fun from(kind: IdleNetworkKind, signal: WifiSignal?): IdleWifiIndicator? {
+        if (kind != IdleNetworkKind.WIFI || signal == null) return null
+        if (signal.state != WifiSignalState.CONNECTED) return null
+        val rssi = signal.rssi?.let { CockpitSignalModel.validWifiRssi(it) } ?: return null
+        val reading = WifiSignal(WifiSignalState.CONNECTED, rssi)
+        return IdleWifiIndicator(
+            arcs = CockpitSignalModel.wifiArcs(reading),
+            quality = CockpitSignalModel.wifiQuality(reading),
+            rssiDbm = rssi,
+        )
+    }
+
+    /** Expanded info strip label: `Wi-Fi \u00B7 -65 dBm`, or the connection name alone. */
+    fun expandedLabel(label: String, indicator: IdleWifiIndicator?): String =
+        if (indicator == null) label else "$label \u00B7 ${indicator.dbmText}"
+
+    /** The widget's Wi-Fi arcs drawable with [arcs] of three lit; unlit arcs stay dim in the drawable. */
+    @DrawableRes
+    fun arcsDrawable(arcs: Int): Int = when (arcs.coerceIn(0, CockpitSignalModel.MAX_WIFI_ARCS)) {
+        0 -> R.drawable.ic_cockpit_wifi_arcs_0
+        1 -> R.drawable.ic_cockpit_wifi_arcs_1
+        2 -> R.drawable.ic_cockpit_wifi_arcs_2
+        else -> R.drawable.ic_cockpit_wifi_arcs_3
+    }
+
+    /** Same colours as the widget signal chip: good, fair and weak; [fallback] when there is no reading. */
+    fun arcsColor(quality: SignalQuality, fallback: Color): Color = when (quality) {
+        SignalQuality.GOOD -> GlassPalette.HudEmerald
+        SignalQuality.FAIR -> GlassPalette.HudAmber
+        SignalQuality.WEAK -> GlassPalette.HudRoseLow
+        SignalQuality.NONE -> fallback
+    }
+}
+
+/**
+ * Previews and tests provide a fixed Wi-Fi reading here. While [LocalIdleNetworkOverride] is set,
+ * only this override is used (null means no reading), so a fixed preview never mixes with the
+ * live phone signal.
+ */
+val LocalIslandWifiSignalOverride = compositionLocalOf<WifiSignal?> { null }
+
+/**
+ * The latest Wi-Fi reading for the island. It adds no sampling of its own: the telemetry monitor
+ * already reads the Wi-Fi signal on its screen-on tick (every few seconds while the island service
+ * holds it, and never with the screen off) for the home-screen widget, and the island draws that
+ * same reading. Only a change of the Wi-Fi reading recomposes the caller.
+ */
+@Composable
+internal fun rememberIslandWifiSignal(): WifiSignal? {
+    val networkOverride = LocalIdleNetworkOverride.current
+    val signalOverride = LocalIslandWifiSignalOverride.current
+    val context = LocalContext.current
+    val monitor = remember(context) { runCatching { Graph.get(context).cockpit.telemetryMonitor }.getOrNull() }
+    val flow = remember(monitor) {
+        monitor?.snapshot?.map { it.signal?.wifi }?.distinctUntilChanged() ?: flowOf<WifiSignal?>(null)
+    }
+    val live by flow.collectAsState(initial = monitor?.snapshot?.value?.signal?.wifi)
+    return if (networkOverride != null || signalOverride != null) signalOverride else live
+}
+
+/**
+ * The connection icon shared by the collapsed pill and the expanded info strip. On Wi-Fi with a
+ * reading it is the widget's arcs icon, lit and coloured by signal strength; otherwise the plain
+ * Wi-Fi, mobile or offline glyph as before.
+ */
+@Composable
+internal fun IdleConnectionIcon(
+    kind: IdleNetworkKind,
+    wifi: IdleWifiIndicator?,
+    modifier: Modifier = Modifier,
+) {
+    if (wifi != null) {
+        Icon(
+            painter = painterResource(IdleWifiIndicatorModel.arcsDrawable(wifi.arcs)),
+            contentDescription = null,
+            tint = IdleWifiIndicatorModel.arcsColor(wifi.quality, MaterialTheme.colorScheme.primary),
+            modifier = modifier
+                .size(Tokens.IconSmall)
+                .testTag("cockpit-idle-wifi-arcs-${wifi.arcs}"),
+        )
+        return
+    }
+    val icon = when (kind) {
+        IdleNetworkKind.WIFI -> Icons.Outlined.Wifi
+        IdleNetworkKind.CELLULAR -> Icons.Outlined.SignalCellularAlt
+        IdleNetworkKind.OFFLINE -> Icons.Outlined.WifiOff
+    }
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = if (kind == IdleNetworkKind.OFFLINE) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        modifier = modifier.size(Tokens.IconSmall),
+    )
+}
+
+/**
  * The collapsed pill when no live activity is on screen. Splits the pill into a left zone
  * (connection icon and optional label, start-aligned with end ellipsis), a fixed empty centre gap
  * sized to the measured camera cutout + calibration delta + [Tokens.Small] padding on each side,
@@ -394,6 +548,8 @@ internal fun RowScope.CollapsedIdleNetworkContent(
     networkSnapshot: IdleNetworkSnapshot? = null,
 ) {
     val net = networkSnapshot ?: rememberIdleNetworkSnapshot()
+    val wifiSignal = rememberIslandWifiSignal()
+    val wifi = remember(net.kind, wifiSignal) { IdleWifiIndicatorModel.from(net.kind, wifiSignal) }
     val fontScale = LocalDensity.current.fontScale
     val layout = remember(
         cutoutWidthDp,
@@ -405,6 +561,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         net.uploadBytesPerSec,
         net.downloadBytesPerSec,
         fontScale,
+        wifi?.figureText,
     ) {
         IdlePillLayoutMath.compute(
             maxContentWidthDp = maxContentWidth.value,
@@ -416,18 +573,9 @@ internal fun RowScope.CollapsedIdleNetworkContent(
             uploadBytesPerSec = net.uploadBytesPerSec,
             downloadBytesPerSec = net.downloadBytesPerSec,
             fontScale = fontScale,
+            minLabelWidthDp = wifi?.let { IdlePillLayoutMath.signalFigureWidthDp(it.figureText) }
+                ?: Tokens.Cockpit.IdleCompactLabelWidth.value,
         )
-    }
-
-    val connectionIcon = when (net.kind) {
-        IdleNetworkKind.WIFI -> Icons.Outlined.Wifi
-        IdleNetworkKind.CELLULAR -> Icons.Outlined.SignalCellularAlt
-        IdleNetworkKind.OFFLINE -> Icons.Outlined.WifiOff
-    }
-    val connectionTint = if (net.kind == IdleNetworkKind.OFFLINE) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        MaterialTheme.colorScheme.primary
     }
 
     Box(
@@ -439,19 +587,34 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         Row(
             modifier = Modifier
                 .testTag("cockpit-idle-network")
-                .semantics(mergeDescendants = true) { contentDescription = net.label },
+                .semantics(mergeDescendants = true) {
+                    contentDescription = wifi?.contentDescription ?: net.label
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
         ) {
             if (layout.showConnectionIcon) {
-                Icon(
-                    imageVector = connectionIcon,
-                    contentDescription = null,
-                    tint = connectionTint,
-                    modifier = Modifier.size(Tokens.IconSmall),
-                )
+                IdleConnectionIcon(kind = net.kind, wifi = wifi)
             }
-            if (layout.showConnectionLabel) {
+            if (layout.showConnectionLabel && wifi != null) {
+                // Same compact tabular style as the stacked speed figures, so the digits do not
+                // shift as the reading changes. Clipped rather than ellipsized: the layout drops
+                // the figure whole when it does not fit, and a cut-off number would mislead.
+                Text(
+                    text = wifi.figureText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = TABULAR_DIGITS,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.testTag("cockpit-idle-wifi-dbm"),
+                )
+            } else if (layout.showConnectionLabel) {
                 Text(
                     text = net.label,
                     style = MaterialTheme.typography.labelMedium,

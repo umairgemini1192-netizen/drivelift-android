@@ -85,6 +85,7 @@ import com.drivelift.app.feature.cockpit.ui.computeSafePillMaxWidthDp
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
 import com.drivelift.app.feature.cockpit.ui.LocalCockpitNowMs
 import com.drivelift.app.feature.cockpit.ui.LocalIdleNetworkOverride
+import com.drivelift.app.feature.cockpit.ui.LocalIslandWifiSignalOverride
 import com.drivelift.app.feature.cockpit.ui.ManeuverIconContrast
 import com.drivelift.app.feature.cockpit.ui.ManeuverIconStyle
 import com.drivelift.app.feature.cockpit.ui.PermissionRow
@@ -92,6 +93,8 @@ import com.drivelift.app.feature.cockpit.ui.ExpandedCockpitCard
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
+import com.drivelift.app.feature.cockpit.widget.WifiSignal
+import com.drivelift.app.feature.cockpit.widget.WifiSignalState
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.GlassPanel
@@ -833,11 +836,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.60 (build 52)",
+            "DriveLift 1.0.0-preview.62 (build 54)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.60 (build 52 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.62 (build 54 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -2098,6 +2101,94 @@ class CockpitUiScreenshotTest {
                     val speed = compose.onAllNodesWithTag("cockpit-idle-speed")[index].assertIsDisplayed().getBoundsInRoot()
                     assertTrue("connection ends before the speeds start", net.right <= speed.left)
                     assertTrue("connection stays inside the pill", net.left >= pill.left)
+                    assertTrue("speeds stay inside the pill", speed.right <= pill.right)
+                }
+            },
+        )
+    }
+
+    @Test
+    fun islandWifiArcsColoursAndDbmMatchTheWidget() {
+        val idle = CockpitSlotState()
+        val wifi = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 12L * 1024L,
+            downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+        )
+        val good = WifiSignal(WifiSignalState.CONNECTED, -55)
+        val fair = WifiSignal(WifiSignalState.CONNECTED, -65)
+        val weak = WifiSignal(WifiSignalState.CONNECTED, -78)
+        launchAndAssert(
+            name = "cockpit-island-wifi-signal",
+            content = {
+                V3Frame {
+                    CompositionLocalProvider(LocalIdleNetworkOverride provides wifi) {
+                        V3Section("Good signal, -55 dBm") {
+                            CompositionLocalProvider(LocalIslandWifiSignalOverride provides good) { V3Pill(idle) }
+                        }
+                        V3Section("Fair signal, -65 dBm") {
+                            CompositionLocalProvider(LocalIslandWifiSignalOverride provides fair) { V3Pill(idle) }
+                        }
+                        V3Section("Weak signal, -78 dBm") {
+                            CompositionLocalProvider(LocalIslandWifiSignalOverride provides weak) { V3Pill(idle) }
+                        }
+                        V3Section("Expanded, fair signal") {
+                            CompositionLocalProvider(LocalIslandWifiSignalOverride provides fair) {
+                                ExpandedCockpitCard(
+                                    slotState = idle.copy(isExpanded = true),
+                                    telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = true),
+                                    torchState = TorchUiState(available = true),
+                                    pinnedApps = syntheticPinned,
+                                    onCollapse = {},
+                                    onCycleNext = {},
+                                    onCyclePrevious = {},
+                                    onSoftDismiss = {},
+                                    onRestoreDismissed = {},
+                                    onTapActivity = {},
+                                    onStopDesktopDrop = {},
+                                    onOpenDriveLiftCockpit = {},
+                                    onToggleInlineReply = {},
+                                    onSendWhatsAppReply = { _, _ -> },
+                                    onToggleTorch = {},
+                                    onTorchBrightnessChange = {},
+                                    onToggleTorchSos = {},
+                                    onLaunchPinnedApp = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            verify = {
+                // Each collapsed pill lights the widget's arcs for its reading and shows the figure.
+                compose.onAllNodesWithText("-55")[0].assertIsDisplayed()
+                compose.onAllNodesWithText("-65")[0].assertIsDisplayed()
+                compose.onAllNodesWithText("-78")[0].assertIsDisplayed()
+                compose.onAllNodesWithTag("cockpit-idle-wifi-arcs-3", useUnmergedTree = true)[0].assertIsDisplayed()
+                compose.onAllNodesWithTag("cockpit-idle-wifi-arcs-2", useUnmergedTree = true)[0].assertIsDisplayed()
+                compose.onAllNodesWithTag("cockpit-idle-wifi-arcs-1", useUnmergedTree = true)[0].assertIsDisplayed()
+                assertEquals(
+                    3,
+                    compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true).fetchSemanticsNodes().size,
+                )
+                // The live speeds stay in every pill beside the figure.
+                for (index in 0..2) {
+                    compose.onAllNodesWithText("12K")[index].assertIsDisplayed()
+                    compose.onAllNodesWithText("1.4M")[index].assertIsDisplayed()
+                }
+
+                // The expanded strip names the connection with its strength in dBm.
+                compose.onNodeWithText("Wi-Fi \u00B7 -65 dBm").assertExists()
+                compose.onNodeWithTag("cockpit-expanded-net-connection").assertExists()
+
+                val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
+                for (index in 0..2) {
+                    val pill = pills[index].assertIsDisplayed().getBoundsInRoot()
+                    val net = compose.onAllNodesWithTag("cockpit-idle-network")[index].assertIsDisplayed().getBoundsInRoot()
+                    val speed = compose.onAllNodesWithTag("cockpit-idle-speed")[index].assertIsDisplayed().getBoundsInRoot()
+                    assertTrue("signal ends before the speeds start", net.right <= speed.left)
+                    assertTrue("signal stays inside the pill", net.left >= pill.left)
                     assertTrue("speeds stay inside the pill", speed.right <= pill.right)
                 }
             },

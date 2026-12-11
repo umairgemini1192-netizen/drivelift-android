@@ -13,4 +13,6 @@ captures/
 release.keystore
 hs_err_pid*.log
 replay_pid*.log
+
+# Python bytecode from running the gate scripts locally
 __pycache__/
