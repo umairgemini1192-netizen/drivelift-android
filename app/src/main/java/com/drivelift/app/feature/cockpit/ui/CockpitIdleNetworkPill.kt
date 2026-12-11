@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
@@ -20,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -87,7 +90,22 @@ internal data class IdlePillZoneLayout(
     val showConnectionLabel: Boolean = true,
     val isStacked: Boolean = false,
     val useCompactSpeedStyle: Boolean = false,
-)
+    /**
+     * Width in dp kept for the torch glyph while the torch is on; zero when it is off. The glyph
+     * sits at the end of the right zone, or at the start of the left zone when [torchAtStart].
+     */
+    val torchSlotDp: Float = 0f,
+    /**
+     * True when the right zone has no room for the speeds and the torch together (a very wide
+     * cutout calibration), so the torch moves to the outer edge of the left zone instead and the
+     * connection icon or label gives way first.
+     */
+    val torchAtStart: Boolean = false,
+) {
+    /** Room in the left zone for the connection or activity, after the torch glyph if it is there. */
+    val leftContentWidthDp: Float
+        get() = if (torchAtStart) (leftZoneWidthDp - torchSlotDp).coerceAtLeast(0f) else leftZoneWidthDp
+}
 
 /**
  * Pure layout-math helper keeping the pill's left cluster and live network speeds clear of the
@@ -153,6 +171,20 @@ internal object IdlePillLayoutMath {
     fun signalFigureWidthDp(text: String): Float =
         text.length * Tokens.Cockpit.IdleStackedRateCharWidth.value
 
+    /**
+     * Width in dp kept for the torch glyph at the end of the right zone: the glyph itself plus the
+     * small gap before it. It does not grow with font scale, because the glyph does not.
+     */
+    val torchControlWidthDp: Float get() = Tokens.IconSmall.value + Tokens.Tiny.value
+
+    /**
+     * True when the Wi-Fi signal figure alone, for example `-65`, fits in a zone of [zoneWidthDp]
+     * at [fontScale]. When a zone is too narrow for the arcs and the figure together, the island
+     * keeps the figure (coloured like the arcs) and drops the arcs, so the number stays readable.
+     */
+    fun signalFigureAloneFits(zoneWidthDp: Float, figureText: String, fontScale: Float = 1f): Boolean =
+        zoneWidthDp >= signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f)
+
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
     fun twoSpeedFiguresWidthDp(
         fontScale: Float = 1f,
@@ -179,6 +211,14 @@ internal object IdlePillLayoutMath {
      * passes its own, narrower width from [signalFigureWidthDp], so it stays visible in zones
      * where the word "Wi-Fi" would be dropped. The preferred zone width does not change, so the
      * pill keeps the same size.
+     *
+     * [torchSlotDp] keeps room for the torch glyph while the torch is on. Both zones grow by that
+     * width, so the centre gap stays over the camera, and the glyph ends the right zone with the
+     * speeds laid out in what is left (degrading from stacked to single to compact as usual). The
+     * left zone's extra room can keep the connection label or signal figure visible. When even a
+     * compact speed figure would no longer fit beside the glyph, the speeds keep the whole right
+     * zone and the glyph opens the left zone instead ([IdlePillZoneLayout.torchAtStart]), ahead of
+     * the connection icon and label, which give way first.
      */
     fun compute(
         maxContentWidthDp: Float,
@@ -192,6 +232,76 @@ internal object IdlePillLayoutMath {
         fontScale: Float = 1f,
         sidePaddingDp: Float = Tokens.Small.value,
         minLabelWidthDp: Float = Tokens.Cockpit.IdleCompactLabelWidth.value,
+        torchSlotDp: Float = 0f,
+    ): IdlePillZoneLayout {
+        val reserve = torchSlotDp.coerceAtLeast(0f)
+        if (reserve <= 0f) {
+            return computeZones(
+                maxContentWidthDp, minContentWidthDp, measuredCutoutWidthDp, cutoutWidthDeltaDp,
+                hasUploadTraffic, hasDownloadTraffic, uploadBytesPerSec, downloadBytesPerSec,
+                fontScale, sidePaddingDp, minLabelWidthDp,
+            )
+        }
+        val inner = computeZones(
+            maxContentWidthDp = (maxContentWidthDp - (reserve * 2f)).coerceAtLeast(0f),
+            minContentWidthDp = (minContentWidthDp - (reserve * 2f)).coerceAtLeast(0f),
+            measuredCutoutWidthDp = measuredCutoutWidthDp,
+            cutoutWidthDeltaDp = cutoutWidthDeltaDp,
+            hasUploadTraffic = hasUploadTraffic,
+            hasDownloadTraffic = hasDownloadTraffic,
+            uploadBytesPerSec = uploadBytesPerSec,
+            downloadBytesPerSec = downloadBytesPerSec,
+            fontScale = fontScale,
+            sidePaddingDp = sidePaddingDp,
+            minLabelWidthDp = minLabelWidthDp,
+        )
+        val safeScale = fontScale.coerceAtLeast(0.5f)
+        val minLabelZone = Tokens.IconSmall.value + Tokens.Snug.value +
+            (minLabelWidthDp.coerceAtLeast(0f) * safeScale)
+        val speedsNeed = when {
+            inner.speedDisplayMode == IdleSpeedDisplayMode.NONE -> 0f
+            inner.isStacked || inner.useCompactSpeedStyle -> stackedSpeedFigureWidthDp(safeScale)
+            else -> singleSpeedFigureWidthDp(safeScale)
+        }
+        if (inner.rightZoneWidthDp + 0.01f >= speedsNeed) {
+            val left = inner.leftZoneWidthDp + reserve
+            return inner.copy(
+                leftZoneWidthDp = left,
+                rightZoneWidthDp = inner.rightZoneWidthDp + reserve,
+                totalContentWidthDp = inner.totalContentWidthDp + (reserve * 2f),
+                showConnectionIcon = left >= Tokens.IconSmall.value,
+                showConnectionLabel = left >= minLabelZone,
+                torchSlotDp = reserve,
+                torchAtStart = false,
+            )
+        }
+        // Speeds come first: give them the whole right zone and open the left zone with the torch.
+        val full = computeZones(
+            maxContentWidthDp, minContentWidthDp, measuredCutoutWidthDp, cutoutWidthDeltaDp,
+            hasUploadTraffic, hasDownloadTraffic, uploadBytesPerSec, downloadBytesPerSec,
+            fontScale, sidePaddingDp, minLabelWidthDp,
+        )
+        val leftAfterTorch = (full.leftZoneWidthDp - reserve).coerceAtLeast(0f)
+        return full.copy(
+            showConnectionIcon = leftAfterTorch >= Tokens.IconSmall.value,
+            showConnectionLabel = leftAfterTorch >= minLabelZone,
+            torchSlotDp = reserve,
+            torchAtStart = true,
+        )
+    }
+
+    private fun computeZones(
+        maxContentWidthDp: Float,
+        minContentWidthDp: Float,
+        measuredCutoutWidthDp: Float,
+        cutoutWidthDeltaDp: Float,
+        hasUploadTraffic: Boolean,
+        hasDownloadTraffic: Boolean,
+        uploadBytesPerSec: Long,
+        downloadBytesPerSec: Long,
+        fontScale: Float,
+        sidePaddingDp: Float,
+        minLabelWidthDp: Float,
     ): IdlePillZoneLayout {
         val safeMax = maxContentWidthDp.coerceAtLeast(0f)
         val safeMin = minContentWidthDp.coerceIn(0f, safeMax)
@@ -546,6 +656,8 @@ internal fun RowScope.CollapsedIdleNetworkContent(
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
     networkSnapshot: IdleNetworkSnapshot? = null,
+    torchOn: Boolean = false,
+    onTorchSideChanged: (atStart: Boolean) -> Unit = {},
 ) {
     val net = networkSnapshot ?: rememberIdleNetworkSnapshot()
     val wifiSignal = rememberIslandWifiSignal()
@@ -562,6 +674,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         net.downloadBytesPerSec,
         fontScale,
         wifi?.figureText,
+        torchOn,
     ) {
         IdlePillLayoutMath.compute(
             maxContentWidthDp = maxContentWidth.value,
@@ -575,15 +688,19 @@ internal fun RowScope.CollapsedIdleNetworkContent(
             fontScale = fontScale,
             minLabelWidthDp = wifi?.let { IdlePillLayoutMath.signalFigureWidthDp(it.figureText) }
                 ?: Tokens.Cockpit.IdleCompactLabelWidth.value,
+            torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
         )
     }
+    SideEffect { onTorchSideChanged(layout.torchAtStart) }
+    // When the zone is too narrow for the arcs and the figure together, keep the figure: its
+    // colour already tells the signal band, and the number is what the pill is for.
+    val showWifiFigure = wifi != null && (
+        layout.showConnectionLabel ||
+            IdlePillLayoutMath.signalFigureAloneFits(layout.leftContentWidthDp, wifi.figureText, fontScale)
+        )
+    val showIcon = layout.showConnectionIcon && (wifi == null || layout.showConnectionLabel || !showWifiFigure)
 
-    Box(
-        modifier = Modifier
-            .width(layout.leftZoneWidthDp.dp)
-            .clipToBounds(),
-        contentAlignment = Alignment.CenterStart,
-    ) {
+    CollapsedLeftZone(layout = layout) {
         Row(
             modifier = Modifier
                 .testTag("cockpit-idle-network")
@@ -593,10 +710,10 @@ internal fun RowScope.CollapsedIdleNetworkContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
         ) {
-            if (layout.showConnectionIcon) {
+            if (showIcon) {
                 IdleConnectionIcon(kind = net.kind, wifi = wifi)
             }
-            if (layout.showConnectionLabel && wifi != null) {
+            if (showWifiFigure && wifi != null) {
                 // Same compact tabular style as the stacked speed figures, so the digits do not
                 // shift as the reading changes. Clipped rather than ellipsized: the layout drops
                 // the figure whole when it does not fit, and a cut-off number would mislead.
@@ -608,7 +725,8 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TABULAR_DIGITS,
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    // Same colour band as the arcs: green good, amber fair, rose weak.
+                    color = IdleWifiIndicatorModel.arcsColor(wifi.quality, MaterialTheme.colorScheme.onSurface),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -634,14 +752,98 @@ internal fun RowScope.CollapsedIdleNetworkContent(
             .testTag("cockpit-idle-cutout-gap"),
     )
 
-    Box(
-        modifier = Modifier
-            .width(layout.rightZoneWidthDp.dp)
-            .clipToBounds(),
-        contentAlignment = Alignment.CenterEnd,
-    ) {
+    CollapsedRightZone(layout = layout) {
         CollapsedLiveSpeedCluster(net = net, layout = layout)
     }
+}
+
+/**
+ * The right zone of a collapsed pill. With no trailing control it is a plain end-aligned box.
+ * While the torch is on, the zone ends with the torch glyph and [content] (speeds or the
+ * activity's right cluster) is laid out in the room before it.
+ */
+@Composable
+internal fun CollapsedRightZone(
+    layout: IdlePillZoneLayout,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (layout.torchSlotDp <= 0f || layout.torchAtStart) {
+        Box(
+            modifier = Modifier
+                .width(layout.rightZoneWidthDp.dp)
+                .clipToBounds(),
+            contentAlignment = Alignment.CenterEnd,
+            content = content,
+        )
+        return
+    }
+    Row(
+        modifier = Modifier.width(layout.rightZoneWidthDp.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width((layout.rightZoneWidthDp - layout.torchSlotDp).coerceAtLeast(0f).dp)
+                .clipToBounds(),
+            contentAlignment = Alignment.CenterEnd,
+            content = content,
+        )
+        Spacer(Modifier.width(Tokens.Tiny))
+        CollapsedTorchGlyph()
+    }
+}
+
+/**
+ * The left zone of a collapsed pill. Normally a plain start-aligned box; when the torch has moved
+ * to the left zone ([IdlePillZoneLayout.torchAtStart]) the zone opens with the torch glyph and
+ * [content] (connection or activity) is laid out in the room after it.
+ */
+@Composable
+internal fun CollapsedLeftZone(
+    layout: IdlePillZoneLayout,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (layout.torchSlotDp <= 0f || !layout.torchAtStart) {
+        Box(
+            modifier = Modifier
+                .width(layout.leftZoneWidthDp.dp)
+                .clipToBounds(),
+            contentAlignment = Alignment.CenterStart,
+            content = content,
+        )
+        return
+    }
+    Row(
+        modifier = Modifier.width(layout.leftZoneWidthDp.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CollapsedTorchGlyph()
+        Spacer(Modifier.width(Tokens.Tiny))
+        Box(
+            modifier = Modifier
+                .width(layout.leftContentWidthDp.dp)
+                .clipToBounds(),
+            contentAlignment = Alignment.CenterStart,
+            content = content,
+        )
+    }
+}
+
+/**
+ * The lit torch shown at the end of the collapsed pill while the torch is on. It draws only; the
+ * tap that turns the torch off is a full-size target laid over the pill's end by the island row,
+ * which also carries the spoken label.
+ */
+@Composable
+internal fun CollapsedTorchGlyph(modifier: Modifier = Modifier) {
+    Icon(
+        imageVector = Icons.Outlined.FlashlightOn,
+        contentDescription = null,
+        tint = GlassPalette.PrimaryCyan,
+        modifier = modifier
+            .size(Tokens.IconSmall)
+            .testTag("cockpit-collapsed-torch"),
+    )
 }
 
 /**
