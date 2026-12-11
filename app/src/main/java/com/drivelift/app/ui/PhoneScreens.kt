@@ -225,6 +225,15 @@ fun PhoneScreen(
                         modifier = Modifier.testTag("phone-cat-${category.name.lowercase()}"),
                     )
                 }
+                // The encrypted vault opens in its own protected window after Android's unlock.
+                item(key = "vault") {
+                    ExplorerCategoryChip(
+                        label = "Vault",
+                        selected = false,
+                        onClick = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
+                        modifier = Modifier.testTag("phone-vault-entry"),
+                    )
+                }
             }
         }
         if (MediaAccess.isPartial(context)) {
