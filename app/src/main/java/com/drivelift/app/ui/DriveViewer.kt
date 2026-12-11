@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -180,10 +181,30 @@ internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
 
+/** The deepest zoom the photo viewer allows, by pinch or by the zoom buttons. */
+internal const val MAX_IMAGE_ZOOM = 4f
+
+/** The steps the zoom buttons move between: fitted, double and the deepest zoom. */
+internal val IMAGE_ZOOM_STEPS = floatArrayOf(1f, 2f, MAX_IMAGE_ZOOM)
+
+private const val ZOOM_EPSILON = 0.05f
+
 @Stable
 internal class ImageTransformState {
     var scale by mutableFloatStateOf(1f)
     var offset by mutableStateOf(Offset.Zero)
+
+    /**
+     * Quarter turns clockwise the picture is shown at in this viewer, counted up from 0 so each
+     * turn animates forward. The original file is never changed. [turns] is the same turn as 0 to 3.
+     */
+    var quarterTurns by mutableIntStateOf(0)
+        private set
+
+    val turns: Int get() = Math.floorMod(quarterTurns, 4)
+
+    val canZoomIn: Boolean get() = scale < MAX_IMAGE_ZOOM - ZOOM_EPSILON
+    val canZoomOut: Boolean get() = scale > 1f + ZOOM_EPSILON
 
     fun toggleDoubleTap() {
         if (scale > 1.05f) {
@@ -195,7 +216,7 @@ internal class ImageTransformState {
     }
 
     fun applyGesture(pan: Offset, zoom: Float, bounds: IntSize) {
-        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+        val nextScale = (scale * zoom).coerceIn(1f, MAX_IMAGE_ZOOM)
         val maxX = (bounds.width * (nextScale - 1f)) / 2f
         val maxY = (bounds.height * (nextScale - 1f)) / 2f
         val nextOffset = if (nextScale <= 1.01f) {
@@ -210,10 +231,52 @@ internal class ImageTransformState {
         offset = nextOffset
     }
 
+    /** One tap on Zoom in: the next step up, keeping the same spot in the middle of the screen. */
+    fun zoomIn() {
+        val next = IMAGE_ZOOM_STEPS.firstOrNull { it > scale + ZOOM_EPSILON } ?: return
+        offset = offset * (next / scale)
+        scale = next
+    }
+
+    /** One tap on Zoom out: the next step down, back to the fitted picture at the bottom. */
+    fun zoomOut(bounds: IntSize) {
+        val next = IMAGE_ZOOM_STEPS.lastOrNull { it < scale - ZOOM_EPSILON } ?: return
+        if (next <= 1f) {
+            reset()
+            return
+        }
+        // Keep the same spot in the middle, inside the smaller limits of the new zoom.
+        val target = offset * (next / scale)
+        scale = next
+        offset = Offset.Zero
+        applyGesture(pan = target, zoom = 1f, bounds = bounds)
+    }
+
+    /** One tap on Rotate: a quarter turn clockwise, fitted again to the screen. */
+    fun rotateClockwise() {
+        quarterTurns += 1
+        reset()
+    }
+
+    /** Back to the fitted picture. The turn is kept, since it is how the user wants to see it. */
     fun reset() {
         scale = 1f
         offset = Offset.Zero
     }
+}
+
+/**
+ * How much smaller (or larger) a picture of [content] pixels, fitted into [viewport], must be drawn
+ * so it still fits after [quarterTurns] quarter turns. A half or whole turn needs no change.
+ */
+internal fun rotatedFitFactor(content: IntSize, viewport: IntSize, quarterTurns: Int): Float {
+    if (Math.floorMod(quarterTurns, 2) == 0) return 1f
+    if (content.width <= 0 || content.height <= 0 || viewport.width <= 0 || viewport.height <= 0) return 1f
+    val w = viewport.width.toFloat()
+    val h = viewport.height.toFloat()
+    val upright = minOf(w / content.width, h / content.height)
+    val turned = minOf(w / content.height, h / content.width)
+    return turned / upright
 }
 
 /**
@@ -279,10 +342,18 @@ fun DriveFileViewer(
             var chromeVisible by remember(activeFile.id) { mutableStateOf(true) }
             // False while the video is out of full screen (framed); the close button then sits inside the frame.
             var videoFullScreen by remember(activeFile.id) { mutableStateOf(true) }
+            // A photo's top bar and tools hide after a quiet spell and come back on a tap.
+            val imageChrome = remember { ImageViewerChromeState() }
+            var viewport by remember { mutableStateOf(IntSize.Zero) }
+            var savingTurned by remember { mutableStateOf(false) }
+            // Pages whose full picture is on screen; the bars only start their wait once it is.
+            val shownPages = remember { mutableStateMapOf<String, Boolean>() }
 
             LaunchedEffect(pagerState.currentPage, mediaFiles) {
                 mediaFiles.getOrNull(pagerState.currentPage)?.let { currentOnFileChanged?.invoke(it) }
+                imageChrome.poke()
             }
+            ImageViewerChromeEffects(imageChrome, enabled = !activeIsVideo && shownPages[activeFile.id] == true)
 
             val openActiveExternally: () -> Unit = {
                 if (onOpenFileExternally != null) onOpenFileExternally(activeFile) else onOpenExternally()
@@ -298,6 +369,7 @@ fun DriveFileViewer(
                 Modifier
                     .fillMaxSize()
                     .background(GlassPalette.OledBlack.copy(alpha = backdropAlpha))
+                    .onSizeChanged { viewport = it }
                     .then(if (activeIsVideo) Modifier.testTag("drive-video-viewer") else Modifier),
             ) {
                 Box(Modifier.fillMaxSize().viewerPointerBarrier())
@@ -364,6 +436,8 @@ fun DriveFileViewer(
                             onClose = onClose,
                             onOpenExternally = pageOpenExternally,
                             onDismissDragChange = { dismissDragY = it },
+                            onTap = { imageChrome.toggle() },
+                            onShownChange = { shownPages[pageFile.id] = it },
                         )
                     }
                 }
@@ -376,26 +450,54 @@ fun DriveFileViewer(
                         )
                     }
                 } else {
-                    ViewerTopBar(
-                        title = activeFile.name,
-                        subtitle = buildString {
-                            append(drivePreviewTypeLabel(activeFile))
-                            if (mediaFiles.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${mediaFiles.size}")
-                            if (activeFile.size > 0) append("  ·  ${formatBytes(context, activeFile.size)}")
-                        },
-                        showResetZoom = activeTransform.scale > 1.05f,
-                        onResetZoom = { activeTransform.reset() },
-                        onClose = onClose,
-                        externalLabel = "Open in Google Drive",
-                        onOpenExternally = openActiveExternally,
+                    ImageViewerTopChrome(
+                        imageChrome,
                         modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-                        onShare = { shareDriveLink(context, activeFile)?.let { vm.messages.tryEmit(it) } },
-                        onDelete = deleteActive,
-                        deleteLabel = "Move to Google Drive's trash",
-                        favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, activeFile.id) },
-                        onToggleFavorite = { vm.toggleDriveFavorite(activeFile, location) },
-                        showTopScrim = true,
-                    )
+                    ) {
+                        ViewerTopBar(
+                            title = activeFile.name,
+                            subtitle = buildString {
+                                append(drivePreviewTypeLabel(activeFile))
+                                if (mediaFiles.size > 1) append("  ·  ${pagerState.currentPage + 1} of ${mediaFiles.size}")
+                                if (activeFile.size > 0) append("  ·  ${formatBytes(context, activeFile.size)}")
+                            },
+                            showResetZoom = activeTransform.scale > 1.05f,
+                            onResetZoom = { activeTransform.reset() },
+                            onClose = onClose,
+                            externalLabel = "Open in Google Drive",
+                            onOpenExternally = openActiveExternally,
+                            onShare = { shareDriveLink(context, activeFile)?.let { vm.messages.tryEmit(it) } },
+                            onDelete = deleteActive,
+                            deleteLabel = "Move to Google Drive's trash",
+                            favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, activeFile.id) },
+                            onToggleFavorite = { vm.toggleDriveFavorite(activeFile, location) },
+                            showTopScrim = true,
+                        )
+                    }
+                    ImageViewerBottomChrome(
+                        imageChrome,
+                        ready = shownPages[activeFile.id] == true,
+                        modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f),
+                    ) {
+                        ImageToolsBar(
+                            transform = activeTransform,
+                            viewport = { viewport },
+                            saving = savingTurned,
+                            onSaveRotated = {
+                                val target = activeFile
+                                savingTurned = true
+                                saveTurnedCopy(
+                                    vm = vm,
+                                    context = context,
+                                    name = target.name,
+                                    mime = target.mimeType,
+                                    quarterTurns = activeTransform.turns,
+                                    loadBytes = { vm.driveFolders.loadPreviewBytes(target, MAX_IMAGE_VIEWER_BYTES) },
+                                    onDone = { savingTurned = false },
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -596,7 +698,9 @@ internal fun Modifier.viewerPointerBarrier(): Modifier = pointerInput(Unit) {
 
 /**
  * A picture fitted to the screen with pinch zoom, zoomed pan, double-tap zoom, unzoomed horizontal
- * passthrough for [HorizontalPager], and vertical swipe-down to dismiss.
+ * passthrough for [HorizontalPager], and vertical swipe-down to dismiss. It is drawn at the
+ * transform's quarter turn, fitted to the screen again after each turn, and a single tap calls
+ * [onTap] (the viewer shows or hides its bars).
  */
 @Composable
 internal fun ZoomableImage(
@@ -606,8 +710,21 @@ internal fun ZoomableImage(
     transform: ImageTransformState,
     onDismiss: (() -> Unit)? = null,
     onDismissDragChange: ((Float) -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
     bounds: () -> IntSize,
 ) {
+    var layoutSize by remember { mutableStateOf(IntSize.Zero) }
+    val rotation by animateFloatAsState(
+        targetValue = transform.quarterTurns * 90f,
+        animationSpec = AppMotion.spec<Float>(Tokens.Motion.NAVIGATE),
+        label = "image-rotation",
+    )
+    val fitFactor by animateFloatAsState(
+        targetValue = rotatedFitFactor(IntSize(bitmap.width, bitmap.height), layoutSize, transform.quarterTurns),
+        animationSpec = AppMotion.spec<Float>(Tokens.Motion.NAVIGATE),
+        label = "image-rotation-fit",
+    )
+    val currentOnTap by rememberUpdatedState(onTap)
     var dismissOffsetY by remember(key) { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { Tokens.SwipeDismissThreshold.toPx() }
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -625,8 +742,12 @@ internal fun ZoomableImage(
         modifier = Modifier
             .fillMaxSize()
             .testTag("viewer-image")
+            .onSizeChanged { layoutSize = it }
             .pointerInput(key, transform) {
-                detectTapGestures(onDoubleTap = { transform.toggleDoubleTap() })
+                detectTapGestures(
+                    onTap = { currentOnTap?.invoke() },
+                    onDoubleTap = { transform.toggleDoubleTap() },
+                )
             }
             .pointerInput(key, transform, dismissThresholdPx) {
                 awaitEachGesture {
@@ -687,8 +808,9 @@ internal fun ZoomableImage(
                 }
             }
             .graphicsLayer(
-                scaleX = transform.scale * dismissScale,
-                scaleY = transform.scale * dismissScale,
+                scaleX = transform.scale * dismissScale * fitFactor,
+                scaleY = transform.scale * dismissScale * fitFactor,
+                rotationZ = rotation,
                 translationX = transform.offset.x,
                 translationY = transform.offset.y + dismissOffsetY,
             ),
@@ -705,8 +827,14 @@ private fun ImagePreviewContent(
     onClose: () -> Unit,
     onOpenExternally: () -> Unit,
     onDismissDragChange: (Float) -> Unit = {},
+    onTap: (() -> Unit)? = null,
+    /** Told whether the full picture (not a placeholder, notice or progress) is on screen. */
+    onShownChange: (Boolean) -> Unit = {},
 ) {
     var state by remember(file.id) { mutableStateOf<ImageViewerState>(ImageViewerState.Loading) }
+    val currentOnShown by rememberUpdatedState(onShownChange)
+    val shown = state is ImageViewerState.Ready
+    LaunchedEffect(shown) { currentOnShown(shown) }
     var reload by remember(file.id) { mutableIntStateOf(0) }
     var loadedBytes by remember(file.id) { mutableLongStateOf(0L) }
     var totalBytes by remember(file.id) { mutableLongStateOf(file.size) }
@@ -761,6 +889,7 @@ private fun ImagePreviewContent(
                 transform = transform,
                 onDismiss = onClose,
                 onDismissDragChange = onDismissDragChange,
+                onTap = onTap,
             ) { currentBoxSize }
         }
 
