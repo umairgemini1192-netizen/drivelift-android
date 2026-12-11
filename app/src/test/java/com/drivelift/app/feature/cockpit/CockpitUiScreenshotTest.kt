@@ -836,11 +836,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.62 (build 54)",
+            "DriveLift 1.0.0-preview.63 (build 55)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.62 (build 54 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.63 (build 55 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -1019,10 +1019,11 @@ class CockpitUiScreenshotTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun V3Pill(slot: CockpitSlotState) {
+    private fun V3Pill(slot: CockpitSlotState, cutoutWidthDp: Int = 0) {
         CollapsedSplitIslandRow(
             slotState = slot,
             widthDeltaDp = 0,
+            cutoutWidthDp = cutoutWidthDp,
             onTapPrimary = {},
             onTapSecondary = {},
             onLongPressExpand = {},
@@ -1125,7 +1126,7 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = {
-                compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).assert(hasText("02:14"))
+                assertCallTimerNotClipped("02:14")
                 val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
                 val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
                 assertTrue("timer must end before the waveform", timer.right <= waveform.left)
@@ -1152,6 +1153,58 @@ class CockpitUiScreenshotTest {
                     val gaps = buttons.zipWithNext().map { (left, right) -> (right.left - left.right).value }
                     assertTrue("gaps must be balanced: $gaps", gaps.max() - gaps.min() < 1f)
                 }
+            },
+        )
+    }
+
+    private fun assertCallTimerNotClipped(expectedText: String = "02:14") {
+        val timerFinder = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true)
+        timerFinder.assert(hasText(expectedText))
+        // Issue #110: at large text the timer must not be cut short (for example "02:").
+        val timerLayouts = mutableListOf<TextLayoutResult>()
+        val timerNode = timerFinder.fetchSemanticsNode()
+        timerNode.config[SemanticsActions.GetTextLayoutResult]
+            .action?.invoke(timerLayouts)
+        assertTrue("call timer must be laid out", timerLayouts.isNotEmpty())
+        val timerLayout = timerLayouts.first()
+        val timerDiagnostics = "fontScale=" +
+            RuntimeEnvironment.getApplication().resources.configuration.fontScale +
+            " layoutSizePx=" + timerLayout.size +
+            " paragraphWidthPx=" + timerLayout.multiParagraph.width +
+            " intrinsicWidthPx=" + timerLayout.multiParagraph.maxIntrinsicWidth +
+            " lineCount=" + timerLayout.lineCount +
+            " boundsDp=" + timerFinder.getBoundsInRoot()
+        // didOverflowWidth is always true for softWrap = false text (the paragraph width is
+        // unbounded), so compare the node's laid-out width with the text's natural width.
+        assertTrue(
+            "call timer node must be at least as wide as its text: $timerDiagnostics",
+            timerLayout.size.width >= ceil(timerLayout.multiParagraph.maxIntrinsicWidth).toInt(),
+        )
+        assertEquals("call timer must stay on one line", 1, timerLayout.lineCount)
+    }
+
+    @Test
+    fun v3OngoingCallWithPixelCutoutKeepsTimerWholeAtAllTextSizes() {
+        val slot = v3Slot(listOf(v3Call(CallState.ONGOING)))
+        launchAndAssert(
+            name = "cockpit-v3-call-ongoing-cutout",
+            directory = v3Directory,
+            content = {
+                V3Frame {
+                    V3Section("Collapsed pill with Pixel camera cutout") {
+                        V3Pill(slot, cutoutWidthDp = 34)
+                    }
+                }
+            },
+            verify = {
+                assertCallTimerNotClipped("02:14")
+                val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
+                val cutoutGap = compose.onNodeWithTag("cockpit-pill-cutout-gap", useUnmergedTree = true).getBoundsInRoot()
+                val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true)
+                    .assertIsDisplayed()
+                    .getBoundsInRoot()
+                assertTrue("timer must end before the cutout gap", timer.right <= cutoutGap.left)
+                assertTrue("waveform must sit after the cutout gap", cutoutGap.right <= waveform.left)
             },
         )
     }
@@ -1651,6 +1704,7 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithTag("cockpit-call-timer", useUnmergedTree = true)
                         .fetchSemanticsNodes().size,
                 )
+                assertCallTimerNotClipped("02:14")
                 // Over the call the satellite shows the call; afterwards it shows navigation; idle has none.
                 // At large text "Battery low" cannot fit beside a satellite, so the call bubble steps
                 // aside while the alert shows (owner decision on PR #85, option 1) and the title is in full.

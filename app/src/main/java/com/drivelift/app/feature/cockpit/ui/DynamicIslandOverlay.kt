@@ -674,33 +674,27 @@ private fun CollapsedActivityLeftCluster(
     when (primary) {
         is CockpitLiveActivity.CallActivity -> {
             val ringing = primary.state == CallState.INCOMING
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Call,
-                    contentDescription = null,
-                    tint = if (ringing) CockpitLivePalette.Answer else CockpitLivePalette.Emerald,
-                    modifier = Modifier.size(Tokens.IconSmall),
-                )
-                if (showLabel) {
-                    if (ringing) {
+            if (!ringing) {
+                // The running timer outranks the icon and the generic label-width gate (issue #110).
+                CallTimerWithIcon(primary)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Call,
+                        contentDescription = null,
+                        tint = CockpitLivePalette.Answer,
+                        modifier = Modifier.size(Tokens.IconSmall),
+                    )
+                    if (showLabel) {
                         Text(
                             text = primary.callerName,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        val now by rememberTickingNowMs()
-                        Text(
-                            text = CockpitDurationFormat.clock(now - primary.startedAtMs),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("cockpit-call-timer"),
                         )
                     }
                 }
