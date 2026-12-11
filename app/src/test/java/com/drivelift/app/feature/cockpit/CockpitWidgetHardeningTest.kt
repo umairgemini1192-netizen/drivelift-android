@@ -94,36 +94,29 @@ class CockpitWidgetHardeningTest {
 
     @Test
     fun exportedProviderIgnoresSpoofedButtonBroadcasts() {
-        val cockpit = Graph.get(app).cockpit
-        val icon = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        val apps = (0 until CockpitWidgetModel.PINNED_PER_PAGE * 2).map { i ->
-            PinnedAppInfo(packageName = "com.example.app$i", label = "App $i", iconBitmap = icon)
-        }
-        cockpit.pinnedAppsRepo.seedForTest(apps)
-        val originalPrefs = cockpit.prefsRepo.state.value
-        cockpit.prefsRepo.seedForTest(originalPrefs.copy(pinnedPackages = apps.map { it.packageName }))
+        val manager = AppWidgetManager.getInstance(app)
+        val widgetId = shadowOf(manager).createWidget(CockpitGlanceWidgetReceiver::class.java, R.layout.cockpit_widget_master)
+        // Start on page 1: any real paging step moves off it (one page wraps to 0, two pages wrap to 0),
+        // so the check does not depend on how many dock apps this test environment resolves.
+        CockpitGlanceWidget.savePage(app, widgetId, 1)
+        fun next(target: Class<*>?) = (if (target == null) Intent() else Intent(app, target))
+            .setAction(CockpitWidgetActions.ACTION_PINNED_NEXT)
+            .putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, widgetId)
         try {
-            val manager = AppWidgetManager.getInstance(app)
-            val widgetId = shadowOf(manager).createWidget(CockpitGlanceWidgetReceiver::class.java, R.layout.cockpit_widget_master)
-            CockpitGlanceWidget.savePage(app, widgetId, 0)
-            fun next(target: Class<*>?) = (if (target == null) Intent() else Intent(app, target))
-                .setAction(CockpitWidgetActions.ACTION_PINNED_NEXT)
-                .putExtra(CockpitWidgetActions.EXTRA_APP_WIDGET_ID, widgetId)
-
             // Another app broadcasting a button action at the exported provider changes nothing.
             CockpitGlanceWidgetReceiver().onReceive(app, next(CockpitGlanceWidgetReceiver::class.java))
-            assertEquals(0, CockpitGlanceWidget.readSavedPage(app, widgetId))
+            assertEquals(1, CockpitGlanceWidget.readSavedPage(app, widgetId))
 
             // The real button path, through the non-exported receiver, still pages the dock.
             CockpitWidgetActionReceiver().onReceive(app, next(CockpitWidgetActionReceiver::class.java))
-            assertEquals(1, CockpitGlanceWidget.readSavedPage(app, widgetId))
+            assertEquals(0, CockpitGlanceWidget.readSavedPage(app, widgetId))
 
             // Unknown actions are ignored without throwing.
+            CockpitGlanceWidget.savePage(app, widgetId, 1)
             CockpitWidgetActionReceiver().onReceive(app, Intent("com.example.UNKNOWN"))
             assertEquals(1, CockpitGlanceWidget.readSavedPage(app, widgetId))
-            CockpitGlanceWidget.clearWidgetState(app, widgetId)
         } finally {
-            cockpit.prefsRepo.seedForTest(originalPrefs)
+            CockpitGlanceWidget.clearWidgetState(app, widgetId)
         }
     }
 

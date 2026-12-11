@@ -4,6 +4,7 @@ import com.drivelift.app.data.TransferDao
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator
+import com.drivelift.app.feature.cockpit.hardware.CockpitUnits
 import com.drivelift.app.feature.desktopdrop.controller.DesktopDropController
 import com.drivelift.app.feature.desktopdrop.model.DesktopDropSnapshot
 import com.drivelift.app.feature.desktopdrop.model.DropTransferStatus
@@ -216,9 +217,10 @@ class DriveLiftTelemetryAdapter(
     companion object {
         fun formatCompactRate(bytesPerSec: Long): String {
             if (bytesPerSec <= 0L) return "0 KB/s"
-            val mb = bytesPerSec / (1024.0 * 1024.0)
-            return if (mb >= 1.0) "%.1f MB/s".format(mb)
-            else "${(bytesPerSec / 1024L).coerceAtLeast(1L)} KB/s"
+            // Decimal units, as in CockpitUnits: 1 KB/s = 1,000 B/s, 1 MB/s = 1,000,000 B/s.
+            val mb = bytesPerSec.toDouble() / CockpitUnits.BYTES_PER_MB
+            return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB/s", mb)
+            else "${CockpitUnits.wholeKilobytes(bytesPerSec).coerceAtLeast(1L)} KB/s"
         }
     }
 }

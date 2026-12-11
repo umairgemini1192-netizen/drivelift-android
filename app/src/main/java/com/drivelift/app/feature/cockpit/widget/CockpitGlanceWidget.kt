@@ -842,8 +842,8 @@ class CockpitGlanceWidget {
             val previewNet = IdleNetworkSnapshot(
                 kind = IdleNetworkKind.WIFI,
                 label = "Wi-Fi",
-                uploadBytesPerSec = 12L * 1024L,
-                downloadBytesPerSec = (1.4 * 1024 * 1024).toLong(),
+                uploadBytesPerSec = 12_000L,
+                downloadBytesPerSec = 1_400_000L,
             )
             return renderMasterRemoteViews(
                 context = context,

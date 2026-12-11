@@ -475,9 +475,9 @@ class CockpitPhase2WidgetPolishTest {
             assertEquals(1, partialCount)
             assertFalse(monitor.lastPushUsedFullUpdate)
 
-            // Crossing <= -900 mA heavy discharge at SAME 60% forces full update for amber battery gauge.
+            // Crossing <= -1,000 mA heavy discharge at SAME 60% forces full update for amber battery gauge.
             nowMs += 3_000L
-            currentMa = -950L
+            currentMa = -1_050L
             scope.advanceTimeBy(3_000L)
             scope.runCurrent()
             assertEquals(2, fullCount)
@@ -485,7 +485,7 @@ class CockpitPhase2WidgetPolishTest {
             assertTrue(monitor.lastPushIncludedBatteryGauge)
             assertTrue(monitor.lastPushUsedFullUpdate)
 
-            // Crossing >= 42.0 C thermal warning at SAME 60% forces full update for coral HOT gauge.
+            // Crossing >= 39.0 C thermal warning at SAME 60% forces full update for amber HOT gauge.
             nowMs += 3_000L
             currentMa = -400L
             tempTenthsC = 425
@@ -496,25 +496,26 @@ class CockpitPhase2WidgetPolishTest {
             assertTrue(monitor.lastPushIncludedBatteryGauge)
             assertTrue(monitor.lastPushUsedFullUpdate)
 
-            // Cooling back below 42.0 C recovers cleanly via full update.
+            // Cooling back to <= 36.0 C recovers cleanly via full update.
             nowMs += 3_000L
             tempTenthsC = 330
             scope.advanceTimeBy(3_000L)
             scope.runCurrent()
             assertEquals(4, fullCount)
 
-            // RAM crossing 74% -> 75% forces full update for elevated amber RAM gauge.
+            // RAM at 90% stays in the cyan band, so no full update.
             nowMs += 3_000L
-            ramUsedGb = 8.88 // ~74%
+            ramUsedGb = 10.80 // 90%
+            scope.advanceTimeBy(3_000L)
+            scope.runCurrent()
+            assertEquals(4, fullCount)
+
+            // RAM crossing 93% forces full update for the amber RAM gauge.
+            nowMs += 3_000L
+            ramUsedGb = 11.28 // 94% (CYAN -> AMBER)
             scope.advanceTimeBy(3_000L)
             scope.runCurrent()
             assertEquals(5, fullCount)
-
-            nowMs += 3_000L
-            ramUsedGb = 9.00 // 75% (CY -> AMBER)
-            scope.advanceTimeBy(3_000L)
-            scope.runCurrent()
-            assertEquals(6, fullCount)
             assertTrue(monitor.lastPushIncludedRamGauge)
             assertTrue(monitor.lastPushUsedFullUpdate)
         } finally {

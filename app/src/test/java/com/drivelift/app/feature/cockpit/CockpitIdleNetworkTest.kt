@@ -117,8 +117,8 @@ class CockpitIdleNetworkTest {
         assertEquals(0L, monitor.network.value.uploadBytesPerSec)
 
         counters.nowMs += 1_000L
-        counters.tx += 12L * 1024L
-        counters.rx += (1.4 * 1024 * 1024).toLong()
+        counters.tx += 12_000L
+        counters.rx += 1_400_000L
         monitor.sampleSpeed()
 
         assertEquals("12K", monitor.network.value.uploadText)
@@ -133,14 +133,14 @@ class CockpitIdleNetworkTest {
             monitor.acquireIdleNetwork()
             monitor.sampleSpeed()
             counters.nowMs += 1_000L
-            counters.rx += 5L * 1024L * 1024L
+            counters.rx += 5_000_000L
             monitor.sampleSpeed()
             assertEquals("5.0M", monitor.network.value.downloadText)
 
             monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
             // A gigabyte moves while the screen is off. The first reading after wake is a baseline.
             counters.nowMs += 600_000L
-            counters.rx += 1024L * 1024L * 1024L
+            counters.rx += 1_000_000_000L
             monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
             monitor.sampleSpeed()
 
@@ -163,7 +163,7 @@ class CockpitIdleNetworkTest {
 
             monitor.sampleSpeed()
             counters.nowMs += 1_000L
-            counters.tx += 64L * 1024L
+            counters.tx += 64_000L
             monitor.sampleSpeed()
             assertEquals("64K", monitor.network.value.uploadText)
 
