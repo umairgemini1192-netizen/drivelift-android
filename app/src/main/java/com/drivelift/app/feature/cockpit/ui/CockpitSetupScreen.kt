@@ -161,6 +161,7 @@ fun CockpitSetupScreen(
     val torchState by cockpit.torchController.state.collectAsStateWithLifecycle()
     val quickControls by cockpit.quickControlsController.state.collectAsStateWithLifecycle()
     val hudSnapshot by cockpit.telemetryMonitor.snapshot.collectAsStateWithLifecycle()
+    val hudNetwork by cockpit.telemetryMonitor.network.collectAsStateWithLifecycle()
     val dropSnapshot by graph.desktopDrop.controller.snapshot.collectAsStateWithLifecycle()
 
     var hasAccessibilityOverlay by remember { mutableStateOf(cockpit.hasAccessibilityOverlay()) }
@@ -209,9 +210,11 @@ fun CockpitSetupScreen(
 
     DisposableEffect(cockpit) {
         cockpit.quickControlsController.start()
+        cockpit.telemetryMonitor.acquireIdleNetwork()
         cockpit.telemetryMonitor.acquire()
         onDispose {
             cockpit.telemetryMonitor.release()
+            cockpit.telemetryMonitor.releaseIdleNetwork()
             cockpit.quickControlsController.stop()
         }
     }
@@ -272,6 +275,10 @@ fun CockpitSetupScreen(
     val pinnedApps = remember(prefs.pinnedPackages, launchableApps) {
         cockpit.pinnedAppsRepo.resolvePinnedApps(prefs.pinnedPackages)
     }
+    val networkSpeedLabel = CockpitGlanceWidget.formatWidgetNetworkSpeed(
+        snapshot = hudNetwork,
+        wifiSsid = quickControls.wifi.ssid.takeIf { it.isNotBlank() },
+    )
     val clockTimeLabel = remember(nowMs) {
         java.text.SimpleDateFormat("hh:mm a", java.util.Locale.US).format(java.util.Date(nowMs))
     }
@@ -300,6 +307,7 @@ fun CockpitSetupScreen(
         torchAvailable = torchState.available,
         dropAvailable = dropAvailable,
         quickControls = quickControls,
+        networkSpeedLabel = networkSpeedLabel,
         isInitialTelemetryLoading = false,
         hasAccessibilityOverlay = hasAccessibilityOverlay,
         accessibilityHealth = accessibilityHealth,
@@ -420,6 +428,7 @@ fun CockpitSetupContent(
     torchAvailable: Boolean = torchState.available,
     dropAvailable: Boolean = telemetry.isDropAvailable,
     quickControls: CockpitQuickControlsState = CockpitQuickControlsState(),
+    networkSpeedLabel: String = "Wi-Fi",
     isInitialTelemetryLoading: Boolean = false,
     onTorchBrightnessChange: (Int) -> Unit = {},
     onToggleTorchSos: () -> Unit = {},
@@ -877,6 +886,7 @@ fun CockpitSetupContent(
                     onToggleTorch = onToggleTorch,
                     onToggleIsland = { onToggleMaster(!prefs.masterEnabled) },
                     onTapAlarm = onTapAlarm,
+                    networkSpeedLabel = networkSpeedLabel,
                     torchAvailable = torchAvailable,
                     dropAvailable = dropAvailable,
                     isInitialTelemetryLoading = isInitialTelemetryLoading,
