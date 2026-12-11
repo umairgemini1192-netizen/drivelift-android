@@ -141,6 +141,12 @@ object Tokens {
         /** Video player controls step aside after this long without a touch, paused or playing. */
         const val VIDEO_CONTROLS_HIDE = 3_000
 
+        /**
+         * The photo viewer's top bar and tools step aside after this long without a touch on
+         * them (owner request, 10 December 2026); a tap on the picture brings them back.
+         */
+        const val VIEWER_CHROME_HIDE = 3_000
+
         /** How often the video scrubber and times are refreshed (state feedback only). */
         const val VIDEO_POSITION_REFRESH = 250
 
