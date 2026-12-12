@@ -184,7 +184,12 @@ object Tokens {
          * Wi-Fi arcs and dBm figure would otherwise give way to the live speeds (owner request,
          * 12 December 2026: arcs and signal always on show, a bigger island is fine).
          */
-        val IdleWifiStretch = 40.dp
+        val IdleWifiStretch = 52.dp
+
+        /** The upright battery drawn in the island's battery chip: body width and height, and the cap on top. */
+        val IslandBatteryGlyphWidth = 9.dp
+        val IslandBatteryGlyphHeight = 15.dp
+        val IslandBatteryGlyphCap = 2.dp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
@@ -340,6 +345,15 @@ object Tokens {
 
         /** How often the island's charging card reads the battery again while it shows. */
         const val CHARGING_ISLAND_REFRESH_MS = 1_000L
+
+        /** The island's battery chip reads the battery this often while the pill shows (owner request, 12 December 2026). */
+        const val ISLAND_BATTERY_TICK_MS = 1_000L
+
+        /** A battery card opened by tapping the battery chip closes by itself after this long. */
+        const val MANUAL_CHARGING_CARD_MS = 20_000L
+
+        /** One pulse of the amber high-drain warning on the battery chip. */
+        const val ISLAND_DRAIN_PULSE_MS = 700
     }
 
     /** Consolidated tokens for Cleaner Dashboard, Sleep Mode, and Guided Island Pill. */

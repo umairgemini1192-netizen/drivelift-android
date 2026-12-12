@@ -1,5 +1,6 @@
 package com.drivelift.app.ui
 
+import android.content.Context
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +53,10 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.EnhancedEncryption
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -158,6 +162,12 @@ fun PhoneScreen(
     val totalBytes = remember(media) { media.sumOf { it.size } }
 
     val listState = rememberPersistentLazyListState(vm.scrollPositions, "tab:phone:root")
+    val folderLayoutPrefs = remember(context) { PhoneFolderLayoutPrefs(context) }
+    var folderTiles by remember(folderLayoutPrefs) { mutableStateOf(folderLayoutPrefs.tiles) }
+    fun setFolderTiles(tiles: Boolean) {
+        folderTiles = tiles
+        folderLayoutPrefs.tiles = tiles
+    }
 
     Column(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -191,6 +201,7 @@ fun PhoneScreen(
                 onOpenStorage = onOpenStorage,
                 onOpenFavorites = onOpenFavorites,
                 onOpenAllFiles = { onOpenExplorer(LocalFileCategory.ALL) },
+                onOpenVault = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -266,6 +277,17 @@ fun PhoneScreen(
                     Text("Save link")
                 }
             }
+            val layoutButton: @Composable () -> Unit = {
+                IconButton(
+                    onClick = { setFolderTiles(!folderTiles) },
+                    modifier = Modifier.testTag("phone-folder-layout-toggle"),
+                ) {
+                    Icon(
+                        if (folderTiles) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
+                        contentDescription = if (folderTiles) "Show folders as a list" else "Show folders as tiles",
+                    )
+                }
+            }
             val whatsAppButton: @Composable () -> Unit = {
                 TextButton(
                     onClick = onOpenWhatsAppQuickSender,
@@ -292,6 +314,7 @@ fun PhoneScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         saveLinkButton()
                         whatsAppButton()
+                        layoutButton()
                     }
                 }
             } else {
@@ -308,6 +331,7 @@ fun PhoneScreen(
                     )
                     saveLinkButton()
                     whatsAppButton()
+                    layoutButton()
                 }
             }
         }
@@ -327,7 +351,30 @@ fun PhoneScreen(
                 )
             }
         }
-        items(folders, key = { it.bucketId }) { folder ->
+        if (folderTiles) {
+            val rows = folders.chunked(PHONE_FOLDER_TILE_COLUMNS)
+            items(rows, key = { row -> "tiles:" + row.first().bucketId }) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    row.forEach { folder ->
+                        FolderTile(
+                            folder = folder,
+                            favorite = com.drivelift.app.data.phoneFolderKey(folder.bucketId) in favoriteIds,
+                            onToggleFavorite = { vm.toggleFavorite(folder) },
+                            onOpen = { onOpen(folder.bucketId) },
+                            onMove = { onMoveFolder(folder.bucketId) },
+                            onSendWhatsApp = { onSendFolderToWhatsApp(folder.bucketId) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(PHONE_FOLDER_TILE_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        } else items(folders, key = { it.bucketId }) { folder ->
             FolderRow(
                 folder,
                 favorite = com.drivelift.app.data.phoneFolderKey(folder.bucketId) in favoriteIds,
@@ -494,6 +541,7 @@ private fun PhoneCommandBentoGrid(
     onOpenFavorites: () -> Unit,
     onOpenAllFiles: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenVault: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -543,26 +591,45 @@ private fun PhoneCommandBentoGrid(
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("storage-entry"),
             )
         }
+        // The encrypted vault is the big tile beside Favorites and All Files, so it is always on
+        // screen (owner request, 12 December 2026: the Vault chip at the end of the category row
+        // was out of sight, and the vault should be a bigger tile in this header area).
         Row(
             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
         ) {
             CommandBentoTile(
-                title = "Favorites",
-                subtitle = favoriteSubtitle,
-                icon = Icons.Filled.Star,
-                iconTint = MaterialTheme.colorScheme.secondary,
-                onClick = onOpenFavorites,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-favorites-tile"),
+                title = "Vault",
+                subtitle = "Encrypted files, opens with your fingerprint or screen lock",
+                icon = Icons.Outlined.EnhancedEncryption,
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = onOpenVault,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("bento-vault-tile"),
             )
-            CommandBentoTile(
-                title = "All Files",
-                subtitle = "Device storage",
-                icon = Icons.Outlined.FolderOpen,
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                onClick = onOpenAllFiles,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-explorer-tile"),
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                CommandBentoTile(
+                    title = "Favorites",
+                    subtitle = favoriteSubtitle,
+                    icon = Icons.Filled.Star,
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    onClick = onOpenFavorites,
+                    modifier = Modifier.fillMaxWidth().testTag("bento-favorites-tile"),
+                )
+                CommandBentoTile(
+                    title = "All Files",
+                    subtitle = "Device storage",
+                    icon = Icons.Outlined.FolderOpen,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    onClick = onOpenAllFiles,
+                    modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
+                )
+            }
         }
     }
 }
@@ -721,6 +788,110 @@ private fun ConnectAction(conn: DriveConn, onConnect: () -> Unit, modifier: Modi
         CircularProgressIndicator(modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
     } else {
         Button(onClick = onConnect, modifier = modifier) { Text("Connect") }
+    }
+}
+
+/** Said under Move to Vault, so the owner knows what happens to the original before tapping. */
+internal const val VAULT_MOVE_EXPLANATION =
+    "Each file is encrypted into the vault and checked first. The original stays on this phone " +
+        "until you then choose to move it to the trash."
+
+/** Folders on the Phone tab show as tiles in this many columns. */
+private const val PHONE_FOLDER_TILE_COLUMNS = 2
+
+/**
+ * Remembers whether the Phone tab shows folders as list rows or as tiles (owner request,
+ * 12 December 2026), across launches.
+ */
+internal class PhoneFolderLayoutPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    var tiles: Boolean
+        get() = prefs.getBoolean(KEY_TILES, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_TILES, value).apply()
+        }
+
+    companion object {
+        const val PREFS_NAME = "phone_folder_layout"
+        const val KEY_TILES = "folders_as_tiles"
+    }
+}
+
+/** One folder as a tile: a square cover, its name, and the item count and size. */
+@Composable
+private fun FolderTile(
+    folder: MediaFolder,
+    favorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onOpen: () -> Unit,
+    onMove: () -> Unit,
+    onSendWhatsApp: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(modifier.testTag("phone-folder-tile-${folder.bucketId}")) {
+        GlassPanel(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpen,
+            onLongClick = { menuOpen = true },
+            onLongClickLabel = "More actions for ${folder.name}",
+        ) {
+            Column(Modifier.fillMaxWidth().padding(Tokens.Small)) {
+                Box {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context).data(folder.cover).size(384).build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(Tokens.ThumbShape)
+                            .background(GlassPalette.Thumb),
+                    )
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        FavoriteStar(favorite = favorite, name = folder.name, onToggle = onToggleFavorite)
+                    }
+                }
+                Text(
+                    folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = Tokens.Small),
+                )
+                Text(
+                    "${folder.count} items  \u00B7  ${formatBytes(context, folder.bytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            DropdownMenuItem(
+                text = { Text("Send to WhatsApp") },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onSendWhatsApp()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Move folder to Drive") },
+                leadingIcon = { Icon(Icons.Outlined.CloudUpload, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onMove()
+                },
+            )
+        }
     }
 }
 
@@ -1077,6 +1248,35 @@ fun FolderScreen(
                             Spacer(Modifier.width(Tokens.Small))
                             Text("Send to WhatsApp")
                         }
+                        // Owner request, 12 December 2026: send selected files straight to the vault.
+                        OutlinedButton(
+                            onClick = {
+                                val uris = items.filter { it.id in barSelection }.map { it.uri }
+                                if (uris.isNotEmpty()) {
+                                    com.drivelift.app.feature.vault.ui.VaultActivity.launchMoving(context, uris)
+                                    vm.clearSelection()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = Tokens.Small)
+                                .defaultMinSize(minHeight = Tokens.TouchTarget)
+                                .testTag("folder-move-to-vault"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(Tokens.IconSmall),
+                            )
+                            Spacer(Modifier.width(Tokens.Small))
+                            Text("Move to Vault")
+                        }
+                        Text(
+                            VAULT_MOVE_EXPLANATION,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = Tokens.Tiny).testTag("folder-move-to-vault-note"),
+                        )
                     }
                 }
             }

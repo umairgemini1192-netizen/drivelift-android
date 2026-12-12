@@ -1,5 +1,7 @@
 package com.drivelift.app.feature.cockpit
 
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
 import android.app.Application
 import android.content.Intent
 import android.os.Build
@@ -203,8 +205,14 @@ class CockpitModule(
             context = app,
             scope = scope,
             flashController = ledFlashController,
+            onBatteryBroadcast = {
+                batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app))
+            },
         )
     }
+
+    /** Charges and recent drain kept on the phone for the island and the Battery screen. */
+    val batteryHistory: BatteryHistoryStore by lazy { BatteryHistoryStore(app) }
 
     /** The system alert the island is showing, after the user's switch and call priority are applied. */
     val activeSystemAlert: StateFlow<CockpitSystemAlert?>

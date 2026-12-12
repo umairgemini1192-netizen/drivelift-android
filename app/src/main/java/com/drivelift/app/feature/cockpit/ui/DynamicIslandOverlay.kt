@@ -138,6 +138,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
+import kotlinx.coroutines.delay
 import com.drivelift.app.feature.cockpit.activities.CallState
 import com.drivelift.app.feature.cockpit.activities.CockpitDurationFormat
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
@@ -365,6 +366,41 @@ fun DynamicIslandOverlay(
         return
     }
 
+    // Tapping the battery chip on the pill opens the same card on demand; a second tap or
+    // MANUAL_CHARGING_CARD_MS closes it.
+    var batteryCardOpenedAtMs by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(batteryCardOpenedAtMs) {
+        if (batteryCardOpenedAtMs != null) {
+            delay(Tokens.Cockpit.MANUAL_CHARGING_CARD_MS)
+            batteryCardOpenedAtMs = null
+        }
+    }
+    if (settledCollapsed && batteryCardOpenedAtMs != null) {
+        val manualAlert = remember { CockpitSystemAlert.BatteryCharging(percent = 0, isFastCharging = false, estimatedFullMinutes = null) }
+        val closeCard = { batteryCardOpenedAtMs = null }
+        val openDetails = {
+            batteryCardOpenedAtMs = null
+            onOpenBatteryDetails()
+        }
+        if (chargingCardReadsBattery) {
+            LiveChargingIslandCard(
+                alert = manualAlert,
+                onCollapse = closeCard,
+                onOpenDetails = openDetails,
+                modifier = modifier,
+            )
+        } else {
+            ChargingIslandCard(
+                alert = manualAlert,
+                details = null,
+                onCollapse = closeCard,
+                onOpenDetails = openDetails,
+                modifier = modifier,
+            )
+        }
+        return
+    }
+
     if (settledCollapsed) {
         CollapsedSplitIslandRow(
             slotState = slotState,
@@ -379,6 +415,7 @@ fun DynamicIslandOverlay(
             modifier = modifier,
             torchOn = torchState.isOn && torchState.available,
             onTurnOffTorch = onTurnOffTorch,
+            onOpenBatteryCard = { batteryCardOpenedAtMs = System.currentTimeMillis() },
         )
         return
     }
@@ -594,8 +631,15 @@ private fun RowScope.CollapsedPillBody(
     stretchMaxContentWidth: Dp = maxContentWidth,
     torchOn: Boolean = false,
     onTorchSideChanged: (atStart: Boolean) -> Unit = {},
+    onOpenBatteryCard: () -> Unit = {},
 ) {
     val net = rememberIdleNetworkSnapshot()
+    val preservesActivityRightCluster = primary is CockpitLiveActivity.CallActivity ||
+        primary is CockpitLiveActivity.ScreenRecordingActivity ||
+        primary is CockpitLiveActivity.MapsNavActivity
+    // The battery chip shows on the idle pill and beside other activities, but never beside a
+    // call, screen recording or navigation, which keep the whole pill for themselves.
+    val batteryChip = if (preservesActivityRightCluster) null else rememberIslandBatteryChip()
     if (primary is CockpitLiveActivity.IdleQuickDockActivity) {
         CollapsedIdleNetworkContent(
             cutoutWidthDp = cutoutWidthDp,
@@ -606,6 +650,8 @@ private fun RowScope.CollapsedPillBody(
             networkSnapshot = net,
             torchOn = torchOn,
             onTorchSideChanged = onTorchSideChanged,
+            batteryChip = batteryChip,
+            onBatteryChipTap = onOpenBatteryCard,
         )
         return
     }
@@ -614,11 +660,18 @@ private fun RowScope.CollapsedPillBody(
     // Live network speeds replace only static text such as "LAN ready". Live call status
     // ("Incoming" / waveform), screen-recording stop box, and navigation ETA/distance always keep
     // their activity right cluster even while VoIP/nav traffic is active.
-    val preservesActivityRightCluster = primary is CockpitLiveActivity.CallActivity ||
-        primary is CockpitLiveActivity.ScreenRecordingActivity ||
-        primary is CockpitLiveActivity.MapsNavActivity
     val showLiveSpeeds = net.hasActiveTraffic && !preservesActivityRightCluster
-    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds || torchOn
+    // Pixel 8 Pro report, 12 December 2026: with uploads pending the island shows the transfer pill,
+    // which drew only the cloud and the speeds. Wi-Fi arcs and dBm now stay beside the speeds here too.
+    val wifiSignal = rememberIslandWifiSignal()
+    val wifi = if (preservesActivityRightCluster) {
+        null
+    } else {
+        remember(net.kind, wifiSignal) { IdleWifiIndicatorModel.from(net.kind, wifiSignal) }
+    }
+    val drawsConnection = showLiveSpeeds && wifi != null
+    val useCluster = drawsConnection || batteryChip != null
+    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds || torchOn || batteryChip != null
 
     if (useCutoutZones) {
         val layout = remember(
@@ -633,8 +686,12 @@ private fun RowScope.CollapsedPillBody(
             net.downloadBytesPerSec,
             fontScale,
             torchOn,
+            wifi?.figureText,
+            drawsConnection,
+            batteryChip != null,
+            stretchMaxContentWidth,
         ) {
-            IdlePillLayoutMath.compute(
+            val base = IdlePillLayoutMath.compute(
                 maxContentWidthDp = maxContentWidth.value,
                 minContentWidthDp = minContentWidth.value,
                 measuredCutoutWidthDp = cutoutWidthDp.toFloat(),
@@ -646,15 +703,58 @@ private fun RowScope.CollapsedPillBody(
                 fontScale = fontScale,
                 torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
             )
+            if (!useCluster) {
+                base
+            } else {
+                val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+                IdlePillLayoutMath.ensureLeftRoom(
+                    layout = base,
+                    needDp = IslandLeftClusterMath.fullWidthDp(
+                        hasActivityIcon = true,
+                        figureText = if (drawsConnection) wifi?.figureText else null,
+                        hasChip = batteryChip != null,
+                        fontScale = fontScale,
+                        hasConnection = drawsConnection,
+                    ),
+                    maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                    symmetric = effectiveCutout > 0f,
+                    minCenterGapDp = if (effectiveCutout > 0f) {
+                        effectiveCutout + (Tokens.Tiny.value * 2f)
+                    } else {
+                        base.centerGapDp
+                    },
+                )
+            }
         }
 
         SideEffect { onTorchSideChanged(layout.torchAtStart) }
         CollapsedLeftZone(layout = layout) {
-            CollapsedActivityLeftCluster(
-                primary = primary,
-                accent = accent,
-                showLabel = layout.showConnectionLabel,
-            )
+            if (useCluster) {
+                IslandLeftCluster(
+                    roomDp = layout.leftContentWidthDp,
+                    net = net,
+                    wifi = if (drawsConnection) wifi else null,
+                    chip = batteryChip,
+                    onChipTap = onOpenBatteryCard,
+                    activityIcon = {
+                        Icon(
+                            imageVector = activityIcon(primary),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier
+                                .size(Tokens.IconSmall)
+                                .testTag("cockpit-pill-activity-icon"),
+                        )
+                    },
+                    showConnection = drawsConnection,
+                )
+            } else {
+                CollapsedActivityLeftCluster(
+                    primary = primary,
+                    accent = accent,
+                    showLabel = layout.showConnectionLabel,
+                )
+            }
         }
 
         Spacer(
@@ -881,6 +981,7 @@ fun CollapsedSplitIslandRow(
     cutoutWidthDp: Int = 0,
     torchOn: Boolean = false,
     onTurnOffTorch: () -> Unit = {},
+    onOpenBatteryCard: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -925,7 +1026,12 @@ fun CollapsedSplitIslandRow(
     ).dp
     // The idle pill may grow past its usual cap, still clear of the status-bar icons, so the Wi-Fi
     // arcs and dBm figure stay beside the live speeds. It only takes that room when it needs it.
-    val idleStretches = alert == null && primary is CockpitLiveActivity.IdleQuickDockActivity
+    // Other activities with live speeds (for example pending transfers) stretch the same way, so
+    // their Wi-Fi arcs and battery chip keep their place; calls, recording and navigation do not.
+    val idleStretches = alert == null &&
+        primary !is CockpitLiveActivity.CallActivity &&
+        primary !is CockpitLiveActivity.ScreenRecordingActivity &&
+        primary !is CockpitLiveActivity.MapsNavActivity
     val stretchedPillWidth = if (idleStretches) {
         computeSafePillMaxWidthDp(
             screenWidthDp = screenWidthDp,
@@ -1066,6 +1172,7 @@ fun CollapsedSplitIslandRow(
                                     stretchMaxContentWidth = stretchedContentWidth,
                                     torchOn = showTorch,
                                     onTorchSideChanged = { torchAtStart = it },
+                                    onOpenBatteryCard = onOpenBatteryCard,
                                 )
                             }
                         }

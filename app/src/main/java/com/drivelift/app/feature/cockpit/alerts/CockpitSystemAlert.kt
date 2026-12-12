@@ -93,6 +93,30 @@ sealed interface CockpitSystemAlert {
         }
     }
 
+    /**
+     * The short note when the charger comes out, with the level the charge ended at (owner
+     * request, 12 December 2026). The owner asked for about 2 s; 2.5 s is the shortest alert the
+     * island allows, so it stays readable.
+     */
+    data class BatteryUnplugged(
+        val percent: Int,
+        override val createdAtMs: Long = 0L,
+        override val expiresAtMs: Long = 0L,
+    ) : CockpitSystemAlert {
+        override val id: String = ID
+        override val priority: CockpitAlertPriority = CockpitAlertPriority.LOW
+        override val accent: CockpitAlertAccent = CockpitAlertAccent.INFO
+        override val defaultDurationMs: Long = UNPLUGGED_NOTE_DURATION_MS
+
+        override fun withTimestamps(createdAtMs: Long, expiresAtMs: Long): BatteryUnplugged =
+            copy(createdAtMs = createdAtMs, expiresAtMs = expiresAtMs)
+
+        companion object {
+            const val ID = "system_battery_unplugged"
+            const val UNPLUGGED_NOTE_DURATION_MS = 2_500L
+        }
+    }
+
     data class BatteryLow(
         val percent: Int,
         val isCritical: Boolean,

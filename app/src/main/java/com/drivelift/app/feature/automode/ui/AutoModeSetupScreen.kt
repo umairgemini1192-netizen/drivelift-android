@@ -70,7 +70,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.automode.AdbPairingNotifier
 import com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway
@@ -156,6 +159,19 @@ fun AutoModeSetupScreen(
         module.refreshAutoModeStatus()
     }
 
+    // Android does not always tell observers when Developer options changes, so step 1 also
+    // re-reads the settings every second while the screen is in front.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(state.step, lifecycleOwner) {
+        if (state.step != AutoModeWizardStep.ENABLE_DEVELOPER_OPTIONS) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(DEVELOPER_OPTIONS_POLL_MS)
+                module.refreshAutoModeStatus()
+            }
+        }
+    }
+
     DisposableEffect(context, module) {
         val observer = DeveloperOptionsObserver(
             context = context,
@@ -207,6 +223,7 @@ fun AutoModeSetupScreen(
             }
         },
         onOpenDeveloperOptions = { openDeveloperOptions() },
+        onConfirmDeveloperOptionsOn = { module.confirmDeveloperOptionsOn() },
         onOpenWifiSettings = {
             runCatching {
                 context.startActivity(AndroidAutoModeSystemGateway.createWifiSettingsIntent())
@@ -263,6 +280,7 @@ fun AutoModeSetupContent(
     onTurnOffAutoMode: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenDeveloperOptions: () -> Unit = {},
+    onConfirmDeveloperOptionsOn: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onRetryDiscovery: () -> Unit = {},
@@ -390,6 +408,9 @@ fun AutoModeSetupContent(
                         item(key = "step-1") {
                             Step1DeveloperOptionsCard(
                                 onOpenAboutPhone = onOpenAboutPhone,
+                                onOpenDeveloperOptions = onOpenDeveloperOptions,
+                                onConfirmDeveloperOptionsOn = onConfirmDeveloperOptionsOn,
+                                diagnostics = state.developerOptionsDiagnostics,
                             )
                         }
                     }
@@ -502,6 +523,9 @@ private fun AutoModeStepHeaderCard(currentStep: AutoModeWizardStep) {
 @Composable
 private fun Step1DeveloperOptionsCard(
     onOpenAboutPhone: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    onConfirmDeveloperOptionsOn: () -> Unit,
+    diagnostics: String?,
 ) {
     val wellShape = Tokens.concentricShape(Tokens.CardRadius, Tokens.Medium)
     GlassPanel(
@@ -600,6 +624,38 @@ private fun Step1DeveloperOptionsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            Text(
+                text = DEVELOPER_OPTIONS_ALREADY_ON_HINT,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onOpenDeveloperOptions,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .testTag("automode-open-developer-options"),
+            ) {
+                Text("Open Developer options")
+            }
+            OutlinedButton(
+                onClick = onConfirmDeveloperOptionsOn,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .testTag("automode-confirm-developer-options"),
+            ) {
+                Text("I've turned it on, continue")
+            }
+            if (diagnostics != null) {
+                Text(
+                    text = diagnostics,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("automode-developer-options-diagnostics"),
+                )
             }
         }
     }
@@ -1130,6 +1186,12 @@ private fun AutoModeInfoPanel(
  * the Developer options page and answers with its own "Please enable developer options first"
  * message, so DriveLift sends the owner to Build number instead of offering that page.
  */
+internal const val DEVELOPER_OPTIONS_POLL_MS = 1_000L
+
+internal const val DEVELOPER_OPTIONS_ALREADY_ON_HINT =
+    "On a Pixel, Developer options sits in Settings, System, Developer options. If it shows there " +
+        "and its top switch is on, open it from here or tap continue."
+
 internal const val DEVELOPER_OPTIONS_OFF_EXPLANATION =
     "Android says Developer options is off right now. While it is off, Android won't open that page " +
         "(it shows \"Please enable developer options first\"). Tapping Build number 7 times switches it " +

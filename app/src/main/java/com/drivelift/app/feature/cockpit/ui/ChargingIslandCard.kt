@@ -45,6 +45,11 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
+import com.drivelift.app.Graph
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.style.TextOverflow
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.Tokens
@@ -70,7 +75,31 @@ data class ChargingIslandFigures(
  * battery figures as the Battery screen; until the first reading arrives it uses the charging
  * alert's own level. A figure the phone does not report is left off the card, not shown as a dash.
  */
+/** The card's lines about past charges and time left, ready to show. */
+data class ChargingIslandHistoryLines(
+    val timeLeft: String?,
+    val lastCharge: String?,
+    val recent: List<String>,
+)
+
 object ChargingIslandCardModel {
+
+    /**
+     * Time left on battery (only while off the charger), the last charge, and up to seven recent
+     * charges, from the history kept on the phone since this build.
+     */
+    fun historyLines(history: BatteryHistoryState, card: BatteryDetails, nowMs: Long): ChargingIslandHistoryLines {
+        val timeLeft = if (BatteryHistoryModel.isOnCharger(card)) {
+            null
+        } else {
+            BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, card)?.let(BatteryHistoryModel::timeLeftText)
+        }
+        val last = BatteryHistoryModel.lastCharge(history)?.let {
+            "${BatteryHistoryModel.whenText(it.startMs, nowMs)}, ${BatteryHistoryModel.sessionSummary(it)}"
+        }
+        val recent = BatteryHistoryModel.recent(history).drop(1).map { BatteryHistoryModel.sessionLine(it, nowMs) }
+        return ChargingIslandHistoryLines(timeLeft = timeLeft, lastCharge = last, recent = recent)
+    }
 
     /** The battery the card draws: the live reading, with the alert filling in what it lacks. */
     fun cardDetails(alert: CockpitSystemAlert.BatteryCharging, details: BatteryDetails?): BatteryDetails {
@@ -132,12 +161,18 @@ fun LiveChargingIslandCard(
     var details by remember(context) {
         mutableStateOf(runCatching { BatteryDetailsReader.read(context) }.getOrNull())
     }
+    val historyFlow = remember(context) {
+        runCatching { Graph.get(context).cockpit.batteryHistory.state }.getOrNull()
+    }
+    val history = historyFlow?.collectAsState()?.value
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(context) {
         while (true) {
             delay(Tokens.Cockpit.CHARGING_ISLAND_REFRESH_MS)
             details = withContext(Dispatchers.Default) {
                 runCatching { BatteryDetailsReader.read(context) }.getOrNull()
             } ?: details
+            nowMs = System.currentTimeMillis()
         }
     }
     ChargingIslandCard(
@@ -146,6 +181,8 @@ fun LiveChargingIslandCard(
         onCollapse = onCollapse,
         onOpenDetails = onOpenDetails,
         modifier = modifier,
+        history = history,
+        nowMs = nowMs,
     )
 }
 
@@ -158,8 +195,11 @@ fun ChargingIslandCard(
     onCollapse: () -> Unit,
     onOpenDetails: () -> Unit,
     modifier: Modifier = Modifier,
+    history: BatteryHistoryState? = null,
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     val card = ChargingIslandCardModel.cardDetails(alert, details)
+    val historyLines = history?.let { ChargingIslandCardModel.historyLines(it, card, nowMs) }
     val figures = ChargingIslandCardModel.figures(alert, details)
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     val width = minOf(
@@ -251,6 +291,49 @@ fun ChargingIslandCard(
                             Text(value, style = MaterialTheme.typography.titleMedium.merge(onLiquid))
                         }
                     }
+                }
+            }
+            if (historyLines != null) {
+                Spacer(Modifier.size(Tokens.Small))
+                Column(
+                    modifier = Modifier.padding(end = Tokens.Medium).testTag("cockpit-charging-card-history"),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
+                ) {
+                    historyLines.timeLeft?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
+                            modifier = Modifier.testTag("cockpit-charging-card-time-left"),
+                        )
+                    }
+                    historyLines.lastCharge?.let {
+                        Text("Last charge", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
+                            modifier = Modifier.testTag("cockpit-charging-card-last-charge"),
+                        )
+                    }
+                    if (historyLines.recent.isNotEmpty()) {
+                        Text("Recent charges", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                        historyLines.recent.forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall.merge(onLiquid),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "See every charge on the Battery screen",
+                        style = MaterialTheme.typography.labelLarge.merge(onLiquid),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = Tokens.TouchTarget)
+                            .clickable(onClickLabel = "Open the Battery screen", onClick = onOpenDetails)
+                            .padding(vertical = Tokens.Small)
+                            .testTag("cockpit-charging-card-see-all"),
+                    )
                 }
             }
         }

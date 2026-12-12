@@ -196,4 +196,44 @@ class AutoModeWizardStateMachineTest {
         assertEquals(41234, found.discoveredPairingPort)
         assertNull(found.discoveryErrorMessage)
     }
+
+    @Test
+    fun ownerConfirmationMovesPastStep1WhenAndroidStillReadsDeveloperOptionsOff() {
+        // Pixel 8 Pro report: Build number tapped 7 times, DriveLift still said Developer options
+        // was off. The owner's "I've turned it on, continue" must never leave him stuck.
+        val envOff = AutoModeEnvironmentSnapshot(
+            isDeveloperOptionsEnabled = false,
+            isOnWifi = true,
+            hasStoredKeyPair = false,
+            isPaired = false,
+            hasWriteSecureSettings = false,
+            isBootstrapComplete = false,
+            isAutoModeEnabled = false,
+            developerOptionsDiagnostics = DeveloperOptionsReport(0, null, 0, 0).diagnosticsLine,
+        )
+        val step1 = machine.onEnvironmentUpdated(AutoModeWizardState(), envOff)
+        assertEquals(AutoModeWizardStep.ENABLE_DEVELOPER_OPTIONS, step1.step)
+        assertEquals(
+            "Android reports: Developer options off, USB debugging off, Wireless debugging off",
+            step1.developerOptionsDiagnostics,
+        )
+
+        val confirmed = machine.onEnvironmentUpdated(step1, envOff.copy(developerOptionsConfirmedByOwner = true))
+        assertEquals(AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING, confirmed.step)
+        assertTrue(confirmed.canStartPairing)
+    }
+
+    @Test
+    fun anyDebuggingSignalCountsAsDeveloperOptionsOn() {
+        assertFalse(DeveloperOptionsReport().isOn)
+        assertFalse(DeveloperOptionsReport(globalSetting = 0, usbDebugging = 0, wirelessDebugging = 0).isOn)
+        assertTrue(DeveloperOptionsReport(globalSetting = 1).isOn)
+        assertTrue(DeveloperOptionsReport(globalSetting = 0, legacySecureSetting = 1).isOn)
+        assertTrue(DeveloperOptionsReport(globalSetting = 0, usbDebugging = 1).isOn)
+        assertTrue(DeveloperOptionsReport(globalSetting = null, wirelessDebugging = 1).isOn)
+        assertEquals(
+            "Android reports: Developer options not reported, USB debugging on, Wireless debugging off",
+            DeveloperOptionsReport(globalSetting = null, usbDebugging = 1, wirelessDebugging = 0).diagnosticsLine,
+        )
+    }
 }

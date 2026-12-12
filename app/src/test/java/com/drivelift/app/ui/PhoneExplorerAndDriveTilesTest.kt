@@ -336,6 +336,15 @@ class PhoneExplorerAndDriveTilesTest {
             compose.onNodeWithTag("bento-favorites-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
             compose.onNodeWithTag("bento-explorer-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
             compose.onNodeWithTag("bento-automode-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            // The encrypted vault has its own tile in the grid, not only a chip off the screen's edge.
+            compose.onNodeWithTag("bento-vault-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            // The vault is the big tile beside Favorites and All Files (owner request, 12 December 2026).
+            val vaultBounds = compose.onNodeWithTag("bento-vault-tile").fetchSemanticsNode().boundsInRoot
+            val favoritesBounds = compose.onNodeWithTag("bento-favorites-tile").fetchSemanticsNode().boundsInRoot
+            val filesBounds = compose.onNodeWithTag("bento-explorer-tile").fetchSemanticsNode().boundsInRoot
+            assertTrue(vaultBounds.height > favoritesBounds.height * 1.5f)
+            assertTrue(vaultBounds.top <= favoritesBounds.top + 1f && vaultBounds.bottom >= filesBounds.bottom - 1f)
+            assertTrue(vaultBounds.right <= favoritesBounds.left)
 
             // Auto Mode opens directly from Phone tab bento grid.
             compose.onNodeWithTag("bento-automode-tile").performClick()

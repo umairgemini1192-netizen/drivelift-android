@@ -79,4 +79,28 @@ class VaultViewModelTest {
         // The store is not even opened: a locked vault neither lists nor reports a problem.
         assertEquals(VaultPhase.Loading, vm.state.value.phase)
     }
+
+    @Test
+    fun moveToVaultWaitsForTheUnlockAndSaysTheOriginalsStay() {
+        val vm = VaultViewModel(app)
+        val picked = listOf(
+            Uri.parse("content://media/external/images/media/1"),
+            Uri.parse("content://media/external/video/media/2"),
+        )
+        vm.queueMove(picked)
+        shadowOf(Looper.getMainLooper()).idle()
+        val notice = vm.state.value.notice.orEmpty()
+        assertTrue(notice.contains("2 files"))
+        assertTrue(notice.contains("originals stay on this phone"))
+        // Nothing is read or encrypted while the vault is locked.
+        assertNull(vm.state.value.busy)
+        assertEquals(2, vm.queuedMoveCount)
+    }
+
+    @Test
+    fun moveToVaultOfOneFileSaysTheOriginalStays() {
+        val vm = VaultViewModel(app)
+        vm.queueMove(listOf(Uri.parse("content://media/external/images/media/1")))
+        assertTrue(vm.state.value.notice.orEmpty().contains("The original stays on this phone"))
+    }
 }

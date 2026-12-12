@@ -63,6 +63,7 @@ class AdbSilentExecutorTest {
         override var storedHibernationMode: HibernationMode = HibernationMode.GUIDED_PILL,
         override var keepWirelessDebuggingOn: Boolean = false,
         override var isSessionOpen: Boolean = false,
+        override var developerOptionsConfirmedByOwner: Boolean = false,
     ) : AutoModePreferences {
         override fun clearAutoModeState() {
             isEnabled = false
@@ -831,5 +832,29 @@ class AdbSilentExecutorTest {
         assertFalse(prefs.isBootstrapComplete)
         assertEquals(HibernationMode.GUIDED_PILL, prefs.storedHibernationMode)
         assertEquals(AutoModeAvailability.SETUP_REQUIRED, executor.inspectStatus().availability)
+    }
+
+    @Test
+    fun ownerConfirmationIsSavedAndPassesStep1WhileAndroidReadsOff() {
+        val prefs = FakePreferences()
+        val gateway = FakeSystemGateway(devOptionsEnabled = false)
+        val executor = configuredExecutor(gateway = gateway, prefs = prefs)
+        val before = executor.environmentSnapshot()
+        assertFalse(before.isDeveloperOptionsEnabled)
+        assertFalse(before.developerOptionsConfirmedByOwner)
+        assertEquals(
+            AutoModeWizardStep.ENABLE_DEVELOPER_OPTIONS,
+            AutoModeWizardStateMachine().evaluateStep(before),
+        )
+
+        executor.confirmDeveloperOptionsOn()
+
+        assertTrue(prefs.developerOptionsConfirmedByOwner)
+        val after = executor.environmentSnapshot()
+        assertTrue(after.developerOptionsConfirmedByOwner)
+        assertEquals(
+            AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING,
+            AutoModeWizardStateMachine().evaluateStep(after),
+        )
     }
 }

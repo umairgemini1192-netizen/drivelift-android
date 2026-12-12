@@ -72,10 +72,34 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCanUnlock(can: Boolean) = _state.update { it.copy(canUnlock = can) }
 
+    /** Phone files sent here with "Move to Vault", encrypted as soon as the vault is unlocked. */
+    private var queuedMove: List<Uri> = emptyList()
+
+    /** How many phone files wait for the unlock to be moved in. */
+    internal val queuedMoveCount: Int get() = queuedMove.size
+
+    fun queueMove(uris: List<Uri>) {
+        queuedMove = uris
+        _state.update {
+            it.copy(
+                notice = if (uris.size == 1) {
+                    "Unlock to move 1 file into the vault. The original stays on this phone until you choose to move it to the trash."
+                } else {
+                    "Unlock to move ${uris.size} files into the vault. The originals stay on this phone until you choose to move them to the trash."
+                },
+            )
+        }
+    }
+
     fun onUnlocked() {
         prompting = false
         _state.update { it.copy(unlocked = true) }
         refresh()
+        val moving = queuedMove
+        if (moving.isNotEmpty()) {
+            queuedMove = emptyList()
+            importUris(moving)
+        }
     }
 
     /** Hides everything decrypted. Work that is encrypting files keeps going. */

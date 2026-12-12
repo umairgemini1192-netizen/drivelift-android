@@ -134,10 +134,16 @@ object CockpitWidgetModel {
      * Converts a raw `BatteryManager` microamp reading to a non-negative milliamp magnitude using
      * half-up rounding to match Ampere's mA readout.
      */
+    /** Below this raw magnitude the phone is taken to report milliamps (see [normalizeMicroAmpsToMilliAmps]). */
+    const val MILLIAMP_REPORTING_LIMIT = 10_000L
+
     fun normalizeMicroAmpsToMilliAmps(microAmps: Long): Long? {
         if (!isValidCurrentSample(microAmps)) return null
         val absUa = abs(microAmps)
         if (absUa == 0L) return 0L
+        // Some phones report the current in milliamps rather than the microamps Android documents.
+        // A screen-on phone never draws under 10 mA, so a figure that small is already milliamps.
+        if (absUa < MILLIAMP_REPORTING_LIMIT) return absUa
         return (absUa + 500L) / 1000L
     }
 
