@@ -57,6 +57,13 @@ class Graph(app: Application) {
         app,
         com.drivelift.app.feature.savelink.KeystoreSecretBox(),
     )
+    /** Instagram's web site, read for posts and reels. Replaced in tests by a local server. */
+    var igApiBase: String = "https://www.instagram.com"
+    /** The sealed Instagram session. Never sent anywhere except [igApiBase]. */
+    val igSession = com.drivelift.app.feature.savelink.IgSessionStore(
+        app,
+        com.drivelift.app.feature.savelink.KeystoreSecretBox("drivelift-ig-session"),
+    )
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }

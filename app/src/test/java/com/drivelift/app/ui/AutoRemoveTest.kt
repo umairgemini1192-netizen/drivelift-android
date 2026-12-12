@@ -1,0 +1,45 @@
+package com.drivelift.app.ui
+
+import com.drivelift.app.transfer.Notifications
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AutoRemoveTest {
+    @Test
+    fun runsOnlyWhenSwitchedOnIdleInFrontAndNew() {
+        assertTrue(shouldAutoRemove(enabled = true, resumed = true, idle = true, verified = 12, lastHandled = -1, busy = false))
+        assertFalse(shouldAutoRemove(enabled = false, resumed = true, idle = true, verified = 12, lastHandled = -1, busy = false))
+        assertFalse(shouldAutoRemove(enabled = true, resumed = false, idle = true, verified = 12, lastHandled = -1, busy = false))
+        assertFalse(shouldAutoRemove(enabled = true, resumed = true, idle = false, verified = 12, lastHandled = -1, busy = false))
+        assertFalse(shouldAutoRemove(enabled = true, resumed = true, idle = true, verified = 0, lastHandled = -1, busy = false))
+        assertFalse(shouldAutoRemove(enabled = true, resumed = true, idle = true, verified = 12, lastHandled = -1, busy = true))
+    }
+
+    @Test
+    fun aCancelledAndroidPromptIsNotShownAgainForTheSameBatch() {
+        assertFalse(shouldAutoRemove(enabled = true, resumed = true, idle = true, verified = 12, lastHandled = 12, busy = false))
+        assertTrue(shouldAutoRemove(enabled = true, resumed = true, idle = true, verified = 15, lastHandled = 12, busy = false))
+    }
+
+    @Test
+    fun warningSaysWhatHappensAndWhatStays() {
+        assertTrue(AUTO_REMOVE_WARNING.contains("without asking you first"))
+        assertTrue(AUTO_REMOVE_WARNING.contains("size and checksum"))
+        assertTrue(AUTO_REMOVE_WARNING.contains("Android still shows its own confirmation"))
+        assertTrue(autoRemoveVerifiedDescription(false).contains("Android still asks"))
+        assertTrue(autoRemoveVerifiedDescription(true).contains("no prompt"))
+    }
+
+    @Test
+    fun notificationTitleCountsTheFiles() {
+        assertEquals("1 verified file removed from this phone", Notifications.autoRemovedTitle(1))
+        assertEquals("12 verified files removed from this phone", Notifications.autoRemovedTitle(12))
+    }
+}

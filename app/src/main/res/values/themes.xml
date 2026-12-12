@@ -5,4 +5,11 @@
     <style name="Theme.DriveLift" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
+    <!-- The volume panel opened from the floating bubble: see-through, so the app below stays visible. -->
+    <style name="Theme.DriveLift.VolumePanel" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

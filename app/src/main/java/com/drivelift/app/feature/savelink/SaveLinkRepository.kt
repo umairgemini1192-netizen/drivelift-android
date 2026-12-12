@@ -68,6 +68,16 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
                     val id = XModel.postId(url) ?: continue
                     rows += DownloadEntity(source = XModel.canonical(id), name = "X post $id")
                 }
+                LinkKind.INSTAGRAM_POST -> {
+                    // /p/ and /reel/ links of one post are stored under one address. A share link is
+                    // kept as given and read when it is saved.
+                    val code = IgModel.shortcode(url)
+                    rows += if (code != null) {
+                        DownloadEntity(source = IgModel.canonical(code), name = "Instagram post $code")
+                    } else {
+                        DownloadEntity(source = url, name = "Instagram post")
+                    }
+                }
                 LinkKind.IMAGE, LinkKind.VIDEO, LinkKind.UNKNOWN_MEDIA -> rows += DownloadEntity(
                     source = url,
                     name = SaveLinkModel.fileNameFor(SaveLinkModel.bestQualityUrl(url), null),

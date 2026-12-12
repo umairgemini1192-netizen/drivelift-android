@@ -17,6 +17,9 @@ enum class LinkKind {
     /** A post on X. Saving X videos and GIFs needs the sign-in add-on, which is separate. */
     X_POST,
 
+    /** An Instagram post, reel or video (or the app's share link to one). Public posts need no sign-in. */
+    INSTAGRAM_POST,
+
     /** Not an http or https link. */
     UNSUPPORTED,
 }
@@ -61,6 +64,7 @@ object SaveLinkModel {
         val host = uri.host?.lowercase(Locale.ROOT) ?: return LinkKind.UNSUPPORTED
         val path = uri.path.orEmpty()
         if (host in xHosts && path.contains("/status/")) return LinkKind.X_POST
+        if (IgModel.isPostLink(url)) return LinkKind.INSTAGRAM_POST
         if (host == "pbs.twimg.com" && path.startsWith("/media/")) return LinkKind.IMAGE
         if (host == "video.twimg.com") return LinkKind.VIDEO
         return when (extensionOf(path)) {

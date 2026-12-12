@@ -107,6 +107,12 @@
             android:exported="false"
             android:label="Sign in to X"
             android:theme="@style/Theme.DriveLift" />
+        <!-- Instagram sign-in page for Save to DriveLift: the user signs in on Instagram's own page; only the session is kept. -->
+        <activity
+            android:name=".feature.savelink.IgSignInActivity"
+            android:exported="false"
+            android:label="Sign in to Instagram"
+            android:theme="@style/Theme.DriveLift" />
         <!-- Share-sheet target "Save to DriveLift": queues a shared picture, video or link and closes. -->
         <activity
             android:name=".feature.savelink.SaveToDriveLiftActivity"
@@ -159,6 +165,24 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="System-wide Dynamic Island overlay and live activity hub" />
         </service>
+
+        <!-- Floating volume bubble (owner request, 12 December 2026). -->
+        <service
+            android:name=".feature.volumebubble.VolumeBubbleService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating volume control bubble shown over other apps" />
+        </service>
+
+        <activity
+            android:name=".feature.volumebubble.VolumePanelActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.drivelift.app.volumepanel"
+            android:theme="@style/Theme.DriveLift.VolumePanel" />
 
         <service
             android:name=".feature.cockpit.overlay.CockpitAccessibilityService"
