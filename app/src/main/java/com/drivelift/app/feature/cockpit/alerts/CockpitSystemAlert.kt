@@ -59,13 +59,19 @@ sealed interface CockpitSystemAlert {
         override val id: String = ID
         override val priority: CockpitAlertPriority = CockpitAlertPriority.NORMAL
         override val accent: CockpitAlertAccent = CockpitAlertAccent.POSITIVE
-        override val defaultDurationMs: Long = 3000L
+        override val defaultDurationMs: Long = CHARGING_CARD_DURATION_MS
 
         override fun withTimestamps(createdAtMs: Long, expiresAtMs: Long): BatteryCharging =
             copy(createdAtMs = createdAtMs, expiresAtMs = expiresAtMs)
 
         companion object {
             const val ID = "system_battery_charging"
+
+            /**
+             * The island opens a battery card while this alert shows (owner request, 12 December
+             * 2026), so it stays at the top of the 2.5 s to 4 s range to leave time to read it.
+             */
+            const val CHARGING_CARD_DURATION_MS = 4_000L
         }
     }
 

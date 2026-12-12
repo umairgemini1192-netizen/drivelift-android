@@ -218,6 +218,16 @@ class CockpitOverlayService :
         private const val CHANNEL_ID = "cockpit_overlay"
         private const val NOTIFICATION_ID = 3001
         const val EXTRA_OPEN_COCKPIT = "open_cockpit"
+
+        /** With [EXTRA_OPEN_COCKPIT]: open the Battery screen inside Cockpit Hub. */
+        const val EXTRA_OPEN_BATTERY = "open_battery"
+
+        /** Opens DriveLift on the Battery screen, from the island's charging card. */
+        fun batteryDetailsIntent(context: android.content.Context): android.content.Intent =
+            android.content.Intent(context, com.drivelift.app.ui.MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_OPEN_COCKPIT, true)
+                .putExtra(EXTRA_OPEN_BATTERY, true)
         const val ACTION_START = "com.drivelift.app.action.COCKPIT_START"
         const val ACTION_STOP = "com.drivelift.app.action.COCKPIT_STOP"
 

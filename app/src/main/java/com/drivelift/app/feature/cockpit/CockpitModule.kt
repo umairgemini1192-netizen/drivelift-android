@@ -284,6 +284,19 @@ class CockpitModule(
         _openHubPending.value = false
     }
 
+    private val _openBatteryPending = MutableStateFlow(false)
+
+    /** The island's charging card asked for the Battery screen; Cockpit Hub opens it on arrival. */
+    val openBatteryPending: StateFlow<Boolean> = _openBatteryPending.asStateFlow()
+
+    fun requestOpenBattery() {
+        _openBatteryPending.value = true
+    }
+
+    fun consumeOpenBatteryRequest() {
+        _openBatteryPending.value = false
+    }
+
     fun setDynamicIslandEnabled(enabled: Boolean): Boolean {
         if (enabled && !hasAnyOverlayPermission()) {
             prefsRepo.setMasterEnabledAsync(false)

@@ -574,8 +574,8 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             )
             assertTrue("Speeds must sit right of cutout gap", speedBounds.left >= gapBounds.right)
             // Live speeds replace static "LAN ready" text when traffic is active.
-            compose.onNodeWithText("48K").assertIsDisplayed()
-            compose.onNodeWithText("2.6M").assertIsDisplayed()
+            compose.onNodeWithText("48K", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("2.6M", substring = true).assertIsDisplayed()
             assertEquals(0, compose.onAllNodesWithText("LAN ready").fetchSemanticsNodes().size)
         }
     }

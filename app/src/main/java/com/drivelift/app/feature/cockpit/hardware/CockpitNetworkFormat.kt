@@ -17,6 +17,12 @@ data class IdleNetworkSnapshot(
     val uploadText: String get() = CockpitNetworkFormat.formatRate(uploadBytesPerSec)
     val downloadText: String get() = CockpitNetworkFormat.formatRate(downloadBytesPerSec)
 
+    /** Upload rate with its unit, for example `12KB/s`, where there is room (expanded row, widget). */
+    val uploadRateText: String get() = CockpitNetworkFormat.formatRatePerSecond(uploadBytesPerSec)
+
+    /** Download rate with its unit, for example `1.4MB/s`. */
+    val downloadRateText: String get() = CockpitNetworkFormat.formatRatePerSecond(downloadBytesPerSec)
+
     /** True only when upload throughput would format to at least `1K` (never `0K`). */
     val hasUploadTraffic: Boolean
         get() = kind != IdleNetworkKind.OFFLINE &&
@@ -62,6 +68,18 @@ object CockpitNetworkFormat {
         if (bytesPerSec >= CockpitUnits.GB_DISPLAY_FROM) return "${CockpitUnits.gigabytesText(bytesPerSec)}G"
         return "${CockpitUnits.megabytesText(bytesPerSec)}M"
     }
+
+    /**
+     * The rate with its unit, for places with room: `0KB/s`, `12KB/s`, `1.4MB/s`, `1.2GB/s`.
+     * Bytes per second in decimal units, like [formatRate].
+     */
+    fun formatRatePerSecond(bytesPerSec: Long): String = "${formatRate(bytesPerSec)}B/s"
+
+    /**
+     * The collapsed island's form with the byte unit: `12KB`, `1.4MB`. At most five characters,
+     * so it is used only when the zone beside the camera has room (see `IdlePillLayoutMath`).
+     */
+    fun formatRateBytes(bytesPerSec: Long): String = "${formatRate(bytesPerSec)}B"
 
     /** `12 kilobytes per second` style text for screen readers. */
     fun spokenRate(bytesPerSec: Long): String {

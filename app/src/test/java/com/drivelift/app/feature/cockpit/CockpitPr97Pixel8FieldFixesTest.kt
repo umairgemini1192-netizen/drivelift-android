@@ -295,8 +295,8 @@ class CockpitPr97Pixel8FieldFixesTest {
             )
 
             // Both upload (12K) and download (1.4M) render stacked in the right zone beside the 34dp cutout.
-            compose.onNodeWithText("12K").assertIsDisplayed()
-            compose.onNodeWithText("1.4M").assertIsDisplayed()
+            compose.onNodeWithText("12K", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("1.4M", substring = true).assertIsDisplayed()
         }
     }
 
@@ -342,10 +342,10 @@ class CockpitPr97Pixel8FieldFixesTest {
                 assertTrue("Speeds must stay clear of cutout at ${scale}x", speedBounds.left >= gapBounds.right)
 
                 // Larger speed (1.4M) is ALWAYS visible across 1.0x, 1.3x, and 2.0x.
-                compose.onNodeWithText("1.4M").assertIsDisplayed()
+                compose.onNodeWithText("1.4M", substring = true).assertIsDisplayed()
                 if (scale <= 1.3f) {
                     // Upload (12K) is also visible (stacked above 1.4M) at 1.0x and 1.3x.
-                    compose.onNodeWithText("12K").assertIsDisplayed()
+                    compose.onNodeWithText("12K", substring = true).assertIsDisplayed()
                 }
             }
         }

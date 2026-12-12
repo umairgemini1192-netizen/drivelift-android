@@ -42,6 +42,7 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryPlug
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
 import com.drivelift.app.feature.cockpit.ui.BatteryDetailsContent
+import com.drivelift.app.feature.cockpit.ui.ChargingIslandCard
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
 import com.drivelift.app.feature.cockpit.widget.BatteryHudMetric
@@ -314,6 +315,79 @@ class BatteryDetailsUiScreenshotTest {
                 val details = compose.onAllNodesWithTag("cockpit-system-alert-detail", useUnmergedTree = true)
                 details[0].assert(androidx.compose.ui.test.hasText("82%")).assertIsDisplayed()
                 details[1].assert(androidx.compose.ui.test.hasText("12%")).assertIsDisplayed()
+            },
+        )
+    }
+
+    @Test
+    fun islandChargingCardShowsLiquidFiguresAndOpensBatteryDetails() {
+        var opened = 0
+        var closed = 0
+        val alert = CockpitSystemAlert.BatteryCharging(74, isFastCharging = true, estimatedFullMinutes = 50L)
+        launchAndAssert(
+            name = "cockpit-island-charging-card",
+            content = {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(top = Tokens.Edge),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Section),
+                ) {
+                    ChargingIslandCard(
+                        alert = alert,
+                        details = charging,
+                        onCollapse = { closed++ },
+                        onOpenDetails = { opened++ },
+                    )
+                    // Before the first reading: the alert's own level, and no figures it cannot know.
+                    ChargingIslandCard(
+                        alert = CockpitSystemAlert.BatteryCharging(12, isFastCharging = false, estimatedFullMinutes = null),
+                        details = null,
+                        onCollapse = {},
+                        onOpenDetails = {},
+                    )
+                }
+            },
+            verify = {
+                val root = compose.onRoot().getBoundsInRoot()
+                val cards = compose.onAllNodesWithTag("cockpit-charging-card")
+                assertEquals(2, cards.fetchSemanticsNodes().size)
+                for (index in 0..1) {
+                    val bounds = cards[index].assertIsDisplayed().getBoundsInRoot()
+                    assertTrue("card $index stays on screen", bounds.left >= root.left && bounds.right <= root.right)
+                    assertTrue(
+                        "card $index is at least the card height",
+                        (bounds.bottom - bounds.top).value >= Tokens.Cockpit.ChargingIslandMinHeight.value - 0.5f,
+                    )
+                }
+                val titles = compose.onAllNodesWithTag("cockpit-charging-card-title", useUnmergedTree = true)
+                titles[0].assert(androidx.compose.ui.test.hasText("Fast charging"))
+                titles[1].assert(androidx.compose.ui.test.hasText("Charging"))
+                val percents = compose.onAllNodesWithTag("cockpit-charging-card-percent", useUnmergedTree = true)
+                percents[0].assert(androidx.compose.ui.test.hasText("76%"))
+                percents[1].assert(androidx.compose.ui.test.hasText("12%"))
+                // Android's own estimate wins over the alert's; with neither, the line is left out.
+                val untilFull = compose.onAllNodesWithTag("cockpit-charging-card-until-full", useUnmergedTree = true)
+                assertEquals(1, untilFull.fetchSemanticsNodes().size)
+                untilFull[0].assert(androidx.compose.ui.test.hasText("45 min until full"))
+                assertEquals(
+                    1,
+                    compose.onAllNodesWithTag("cockpit-charging-card-figures", useUnmergedTree = true).fetchSemanticsNodes().size,
+                )
+                compose.onNodeWithText("4.12 V", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("9.9 W", useUnmergedTree = true).assertExists()
+
+                val opens = compose.onAllNodesWithTag("cockpit-charging-card-open")
+                opens[0].assertIsDisplayed().assertHasClickAction()
+                    .assertHeightIsAtLeast(Tokens.TouchTarget)
+                    .assert(hasDescription("Open battery details"))
+                val openedBefore = opened
+                opens[0].performClick()
+                pump(2)
+                assertEquals("The chevron opens the Battery screen", openedBefore + 1, opened)
+                val closedBefore = closed
+                cards[0].performClick()
+                pump(2)
+                assertEquals("Tapping the card closes it", closedBefore + 1, closed)
             },
         )
     }

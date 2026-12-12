@@ -1,6 +1,9 @@
 package com.drivelift.app.feature.automode.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -54,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,35 +98,11 @@ fun AutoModeSetupScreen(
     val module = remember(context) { Graph.get(context).cleanerAndSleep }
     val state by module.autoModeWizardState.collectAsStateWithLifecycle()
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        module.refreshAutoModeStatus()
-    }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        module.refreshAutoModeStatus()
-    }
-
-    DisposableEffect(context, module) {
-        val observer = DeveloperOptionsObserver(
-            context = context,
-            onChanged = { module.refreshAutoModeStatus() },
-        )
-        observer.register()
-        onDispose {
-            observer.unregister()
-            module.stopPairingServiceDiscovery()
-        }
-    }
-
-    LaunchedEffect(state.step, state.isOnWifi) {
-        if (state.step == AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING && state.isOnWifi) {
-            module.startPairingServiceDiscovery()
-        } else {
-            module.stopPairingServiceDiscovery()
-        }
-    }
+    // The pairing reply box lives in a notification, so DriveLift asks for notification
+    // permission when step 2 starts, before the owner leaves for Wireless debugging.
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var notificationsDeniedForGood by rememberSaveable { mutableStateOf(false) }
+    var openWirelessDebuggingAfterAnswer by rememberSaveable { mutableStateOf(false) }
 
     fun openDeveloperOptions() {
         runCatching {
@@ -135,8 +116,83 @@ fun AutoModeSetupScreen(
         }
     }
 
+    fun openNotificationSettings() {
+        runCatching {
+            context.startActivity(AdbPairingNotifier.createNotificationSettingsIntent(context))
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        module.refreshAutoModeStatus()
+        if (granted) {
+            notificationsDeniedForGood = false
+            module.postPairingNotificationIfNeeded()
+        } else {
+            // After two refusals Android stops showing its dialog and answers "denied" at once;
+            // from then on only the app's notification settings can turn notifications on.
+            val activity = context.findActivity()
+            notificationsDeniedForGood = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (openWirelessDebuggingAfterAnswer) {
+            openWirelessDebuggingAfterAnswer = false
+            openDeveloperOptions()
+        }
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsDeniedForGood) {
+            askedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        module.refreshAutoModeStatus()
+    }
+
+    DisposableEffect(context, module) {
+        val observer = DeveloperOptionsObserver(
+            context = context,
+            onChanged = { module.refreshAutoModeStatus() },
+        )
+        observer.register()
+        module.autoModeSetupOpen = true
+        onDispose {
+            module.autoModeSetupOpen = false
+            observer.unregister()
+            module.stopPairingServiceDiscovery()
+        }
+    }
+
+    LaunchedEffect(state.step, state.isOnWifi) {
+        if (state.step == AutoModeWizardStep.PAIR_WIRELESS_DEBUGGING && state.isOnWifi) {
+            when (module.autoModeSystemGateway.notificationAccessState()) {
+                NotificationAccessState.ALLOWED -> module.postPairingNotificationIfNeeded()
+                NotificationAccessState.NEEDS_RUNTIME_PERMISSION ->
+                    if (!askedNotificationPermission) requestNotificationPermission()
+                NotificationAccessState.BLOCKED_IN_SETTINGS -> Unit
+            }
+            module.startPairingServiceDiscovery()
+        } else {
+            module.stopPairingServiceDiscovery()
+        }
+    }
+
     AutoModeSetupContent(
-        state = state,
+        state = if (notificationsDeniedForGood &&
+            state.notificationAccess == NotificationAccessState.NEEDS_RUNTIME_PERMISSION
+        ) {
+            // Android won't show its dialog again, so offer the settings button instead.
+            state.copy(notificationAccess = NotificationAccessState.BLOCKED_IN_SETTINGS)
+        } else {
+            state
+        },
         onBack = onBack,
         onRefresh = { module.refreshAutoModeStatus() },
         onOpenAboutPhone = {
@@ -156,27 +212,18 @@ fun AutoModeSetupScreen(
                 context.startActivity(AndroidAutoModeSystemGateway.createWifiSettingsIntent())
             }
         },
-        onRequestNotificationPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                runCatching {
-                    context.startActivity(AdbPairingNotifier.createNotificationSettingsIntent(context))
-                }
-            }
-        },
-        onOpenNotificationSettings = {
-            runCatching {
-                context.startActivity(AdbPairingNotifier.createNotificationSettingsIntent(context))
-            }
-        },
+        onRequestNotificationPermission = { requestNotificationPermission() },
+        onOpenNotificationSettings = { openNotificationSettings() },
         onPostNotificationAndOpenWirelessDebugging = {
             val access = module.autoModeSystemGateway.notificationAccessState()
             if (access == NotificationAccessState.NEEDS_RUNTIME_PERMISSION &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !notificationsDeniedForGood
             ) {
-                module.postPairingNotification()
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                // Ask first, then post and leave for Wireless debugging whatever the answer, so
+                // the split-screen and in-app routes still work when notifications stay off.
+                openWirelessDebuggingAfterAnswer = true
+                requestNotificationPermission()
             } else {
                 module.postPairingNotification()
                 openDeveloperOptions()
@@ -343,7 +390,6 @@ fun AutoModeSetupContent(
                         item(key = "step-1") {
                             Step1DeveloperOptionsCard(
                                 onOpenAboutPhone = onOpenAboutPhone,
-                                onOpenDeveloperOptions = onOpenDeveloperOptions,
                             )
                         }
                     }
@@ -456,7 +502,6 @@ private fun AutoModeStepHeaderCard(currentStep: AutoModeWizardStep) {
 @Composable
 private fun Step1DeveloperOptionsCard(
     onOpenAboutPhone: () -> Unit,
-    onOpenDeveloperOptions: () -> Unit,
 ) {
     val wellShape = Tokens.concentricShape(Tokens.CardRadius, Tokens.Medium)
     GlassPanel(
@@ -540,30 +585,21 @@ private fun Step1DeveloperOptionsCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
                     Text(
-                        text = "Already a developer?",
+                        text = "Turned it on before?",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Switch on Use developer options at the top",
+                        text = "Tap Build number 7 times again",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "If Android says you are already a developer, open Developer options directly and turn on the master switch. This screen advances automatically once it is on.",
+                        text = DEVELOPER_OPTIONS_OFF_EXPLANATION,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            Button(
-                onClick = onOpenDeveloperOptions,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = Tokens.TouchTarget)
-                    .testTag("automode-open-developer-options"),
-            ) {
-                Text("Open Developer options")
             }
         }
     }
@@ -1087,4 +1123,20 @@ private fun AutoModeInfoPanel(
             )
         }
     }
+}
+
+/**
+ * Step 1 only shows while Android reports Developer options as off. Android then refuses to open
+ * the Developer options page and answers with its own "Please enable developer options first"
+ * message, so DriveLift sends the owner to Build number instead of offering that page.
+ */
+internal const val DEVELOPER_OPTIONS_OFF_EXPLANATION =
+    "Android says Developer options is off right now. While it is off, Android won't open that page " +
+        "(it shows \"Please enable developer options first\"). Tapping Build number 7 times switches it " +
+        "back on, and this screen moves on by itself."
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

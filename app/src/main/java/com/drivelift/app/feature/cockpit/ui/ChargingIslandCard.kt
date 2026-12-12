@@ -1,0 +1,258 @@
+package com.drivelift.app.feature.cockpit.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
+import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.ui.CockpitLivePalette
+import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/** What the island's charging card says, worked out without Android so every rule is unit tested. */
+data class ChargingIslandFigures(
+    val title: String,
+    val percentText: String,
+    /** "45 min until full", or null when neither Android nor the charge rate gives an estimate. */
+    val untilFullText: String?,
+    val voltageText: String?,
+    val powerText: String?,
+    val temperatureText: String?,
+    val spokenSummary: String,
+)
+
+/**
+ * Rules for the island's charging card (owner request, 12 December 2026). The card reads the same
+ * battery figures as the Battery screen; until the first reading arrives it uses the charging
+ * alert's own level. A figure the phone does not report is left off the card, not shown as a dash.
+ */
+object ChargingIslandCardModel {
+
+    /** The battery the card draws: the live reading, with the alert filling in what it lacks. */
+    fun cardDetails(alert: CockpitSystemAlert.BatteryCharging, details: BatteryDetails?): BatteryDetails {
+        val base = details ?: BatteryDetails.Unknown
+        return base.copy(
+            percent = base.percent ?: alert.percent.coerceIn(0, 100),
+            status = if (base.status == BatteryChargeStatus.UNKNOWN) BatteryChargeStatus.CHARGING else base.status,
+        )
+    }
+
+    fun figures(alert: CockpitSystemAlert.BatteryCharging, details: BatteryDetails?): ChargingIslandFigures {
+        val card = cardDetails(alert, details)
+        val title = when {
+            card.status == BatteryChargeStatus.FULL -> "Battery full"
+            !card.isCharging -> BatteryDetailsModel.statusLabel(card)
+            alert.isFastCharging -> "Fast charging"
+            else -> "Charging"
+        }
+        val untilFullMinutes = BatteryDetailsModel.minutesUntilFull(card)
+            ?: alert.estimatedFullMinutes?.takeIf { it > 0 && card.isCharging && (card.percent ?: 0) < 100 }
+        val untilFull = untilFullMinutes?.let { "${BatteryDetailsModel.durationText(it)} until full" }
+        val voltage = card.voltageMilliVolts?.let(BatteryDetailsModel::voltageText)
+        val power = BatteryDetailsModel.powerWatts(card)?.let { BatteryDetailsModel.powerText(card) }
+        val temperature = card.temperatureTenthsC
+            ?.let(BatteryDetailsModel::temperatureText)
+            ?.takeIf { it != BatteryDetailsModel.NOT_REPORTED }
+        val spoken = buildString {
+            append("Battery ")
+            append(BatteryDetailsModel.percentText(card).removeSuffix("%"))
+            append(" percent, ")
+            append(title.lowercase(Locale.US))
+            untilFull?.let { append(", ").append(it) }
+            BatteryDetailsModel.powerWatts(card)?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
+        }
+        return ChargingIslandFigures(
+            title = title,
+            percentText = BatteryDetailsModel.percentText(card),
+            untilFullText = untilFull,
+            voltageText = voltage,
+            powerText = power,
+            temperatureText = temperature,
+            spokenSummary = spoken,
+        )
+    }
+}
+
+/**
+ * The charging card on the island, reading the battery about once a second while it shows. It
+ * leaves the screen with the charging alert (a few seconds), or sooner when the owner taps it.
+ */
+@Composable
+fun LiveChargingIslandCard(
+    alert: CockpitSystemAlert.BatteryCharging,
+    onCollapse: () -> Unit,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var details by remember(context) {
+        mutableStateOf(runCatching { BatteryDetailsReader.read(context) }.getOrNull())
+    }
+    LaunchedEffect(context) {
+        while (true) {
+            delay(Tokens.Cockpit.CHARGING_ISLAND_REFRESH_MS)
+            details = withContext(Dispatchers.Default) {
+                runCatching { BatteryDetailsReader.read(context) }.getOrNull()
+            } ?: details
+        }
+    }
+    ChargingIslandCard(
+        alert = alert,
+        details = details,
+        onCollapse = onCollapse,
+        onOpenDetails = onOpenDetails,
+        modifier = modifier,
+    )
+}
+
+/** The charging card for given figures, without reading the phone (screenshots and tests). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChargingIslandCard(
+    alert: CockpitSystemAlert.BatteryCharging,
+    details: BatteryDetails?,
+    onCollapse: () -> Unit,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val card = ChargingIslandCardModel.cardDetails(alert, details)
+    val figures = ChargingIslandCardModel.figures(alert, details)
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val width = minOf(
+        Tokens.Cockpit.ExpandedMaxWidth,
+        (screenWidth - Tokens.Cockpit.MorphBackdropHorizontalPad * 2).coerceAtLeast(Tokens.Cockpit.PillMinWidth),
+    )
+    val shape = RoundedCornerShape(Tokens.Cockpit.MorphExpandedCornerRadius)
+    val onLiquid = TextStyle(
+        color = CockpitLivePalette.White,
+        shadow = Shadow(color = GlassPalette.ChargeTextShadow, blurRadius = 8f),
+    )
+    Box(
+        modifier = modifier
+            .width(width)
+            .defaultMinSize(minHeight = Tokens.Cockpit.ChargingIslandMinHeight)
+            .clip(shape)
+            .background(CockpitLivePalette.Oled)
+            .clickable(onClickLabel = "Close the battery card", onClick = onCollapse)
+            .testTag("cockpit-charging-card"),
+    ) {
+        // Same liquid as the Battery screen: level and colour from the charge, still with reduced motion.
+        ChargingLiquid(details = card, modifier = Modifier.matchParentSize().testTag("cockpit-charging-card-liquid"))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Tokens.Gutter, end = Tokens.Tiny, top = Tokens.Medium, bottom = Tokens.Medium),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clearAndSetSemantics { contentDescription = figures.spokenSummary },
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = GlassPalette.SuccessGreen,
+                            modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
+                        )
+                        Spacer(Modifier.width(Tokens.Snug))
+                        Text(
+                            text = figures.title,
+                            style = MaterialTheme.typography.titleSmall.merge(onLiquid),
+                            modifier = Modifier.testTag("cockpit-charging-card-title"),
+                        )
+                    }
+                    Text(
+                        text = figures.percentText,
+                        style = MaterialTheme.typography.displaySmall.merge(onLiquid),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("cockpit-charging-card-percent"),
+                    )
+                    figures.untilFullText?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
+                            modifier = Modifier.testTag("cockpit-charging-card-until-full"),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenDetails,
+                    modifier = Modifier.size(Tokens.TouchTarget).testTag("cockpit-charging-card-open"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = "Open battery details",
+                        tint = CockpitLivePalette.White,
+                    )
+                }
+            }
+            val shown = listOfNotNull(
+                figures.voltageText?.let { "Voltage" to it },
+                figures.powerText?.let { "Power" to it },
+                figures.temperatureText?.let { "Temperature" to it },
+            )
+            if (shown.isNotEmpty()) {
+                Spacer(Modifier.size(Tokens.Small))
+                FlowRow(
+                    modifier = Modifier.padding(end = Tokens.Medium).testTag("cockpit-charging-card-figures"),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Section),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    shown.forEach { (label, value) ->
+                        Column {
+                            Text(label, style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                            Text(value, style = MaterialTheme.typography.titleMedium.merge(onLiquid))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

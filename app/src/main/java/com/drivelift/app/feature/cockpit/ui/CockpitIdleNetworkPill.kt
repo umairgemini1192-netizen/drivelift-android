@@ -116,6 +116,21 @@ internal object IdlePillLayoutMath {
     /** Compact rate formatting (`0K`, `999K`, `1.4M`, `999M`) never exceeds 4 characters. */
     const val MAX_RATE_CHARS = 4
 
+    /** The same rate with its byte unit (`999KB`, `1.4MB`) never exceeds 5 characters. */
+    const val MAX_RATE_WITH_UNIT_CHARS = 5
+
+    /**
+     * True when a speed figure with its byte unit (`12KB`) fits in [roomDp]. The zone widths are
+     * still planned for the 4-character figure, so the unit is shown only where the zone already
+     * has the extra character's room and never pushes the label or the cutout gap.
+     */
+    fun rateUnitFits(roomDp: Float, fontScale: Float = 1f, compact: Boolean = true): Boolean {
+        val safeScale = fontScale.coerceAtLeast(0.5f)
+        val charWidth = if (compact) Tokens.Cockpit.IdleStackedRateCharWidth.value else Tokens.Cockpit.IdleRateCharWidth.value
+        val arrow = if (compact) Tokens.Cockpit.IdleStackedSpeedArrow.value else Tokens.Cockpit.IdleSpeedArrow.value
+        return roomDp + 0.01f >= (MAX_RATE_WITH_UNIT_CHARS * charWidth * safeScale) + Tokens.GridGap.value + arrow
+    }
+
     /** Computes the centre cutout gap: `max(0, measuredCutoutWidthDp + cutoutWidthDeltaDp) + 2 * sidePaddingDp`. */
     fun computeCenterGapDp(
         measuredCutoutWidthDp: Float,
@@ -184,6 +199,15 @@ internal object IdlePillLayoutMath {
      */
     fun signalFigureAloneFits(zoneWidthDp: Float, figureText: String, fontScale: Float = 1f): Boolean =
         zoneWidthDp >= signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f)
+
+    /**
+     * True when the Wi-Fi arcs and the signal figure fit together in a zone of [zoneWidthDp] with
+     * only [Tokens.GridGap] between them, the tight spacing the island uses when the zone is too
+     * narrow for the usual [Tokens.Snug] gap. The arcs give way only when even this does not fit.
+     */
+    fun arcsBesideFigureFits(zoneWidthDp: Float, figureText: String, fontScale: Float = 1f): Boolean =
+        zoneWidthDp + 0.01f >= Tokens.IconSmall.value + Tokens.GridGap.value +
+            (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
 
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
     fun twoSpeedFiguresWidthDp(
@@ -338,12 +362,26 @@ internal object IdlePillLayoutMath {
         }
 
         if (activeCount == 0) {
-            val zone = maxOf(minSymmetricZone, idleLabelZone).coerceAtMost(maxSymmetricZone)
+            // The pill cannot grow past its status-bar cap, so a wide cutout (or a positive width
+            // calibration) narrows both zones. When that would drop the connection label (on Wi-Fi,
+            // the arcs beside the dBm figure), reclaim the side padding of the centre gap down to
+            // Tokens.Tiny per side first, never entering the cutout itself.
+            var idleGap = centerGap
+            var idleMaxZone = maxSymmetricZone
+            var idleMinZone = minSymmetricZone
+            if (effectiveCutout > 0f && minOf(idleLabelZone, maxSymmetricZone) < minLabelZone) {
+                val minSafeGap = (effectiveCutout + (Tokens.Tiny.value * 2f)).coerceAtMost(safeMax)
+                val deficitPerZone = minLabelZone - maxSymmetricZone + 0.01f
+                idleGap = (centerGap - (deficitPerZone * 2f)).coerceAtLeast(minSafeGap).coerceAtMost(centerGap)
+                idleMaxZone = ((safeMax - idleGap).coerceAtLeast(0f)) / 2f
+                idleMinZone = ((safeMin - idleGap) / 2f).coerceAtLeast(0f)
+            }
+            val zone = maxOf(idleMinZone, idleLabelZone).coerceAtMost(idleMaxZone)
             return IdlePillZoneLayout(
-                centerGapDp = centerGap,
+                centerGapDp = idleGap,
                 leftZoneWidthDp = zone,
                 rightZoneWidthDp = zone,
-                totalContentWidthDp = zone + centerGap + zone,
+                totalContentWidthDp = zone + idleGap + zone,
                 speedDisplayMode = IdleSpeedDisplayMode.NONE,
                 showConnectionIcon = zone >= iconOnlyWidth,
                 showConnectionLabel = zone >= minLabelZone,
@@ -573,7 +611,7 @@ internal object IdleWifiIndicatorModel {
     fun arcsColor(quality: SignalQuality, fallback: Color): Color = when (quality) {
         SignalQuality.GOOD -> GlassPalette.HudEmerald
         SignalQuality.FAIR -> GlassPalette.HudAmber
-        SignalQuality.WEAK -> GlassPalette.HudRoseLow
+        SignalQuality.WEAK -> GlassPalette.HudSignalWeak
         SignalQuality.NONE -> fallback
     }
 }
@@ -699,7 +737,12 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         layout.showConnectionLabel ||
             IdlePillLayoutMath.signalFigureAloneFits(layout.leftContentWidthDp, wifi.figureText, fontScale)
         )
-    val showIcon = layout.showConnectionIcon && (wifi == null || layout.showConnectionLabel || !showWifiFigure)
+    // The arcs stay beside the figure whenever both fit with the tight gap, so a narrow zone (a
+    // wide cutout or width calibration) no longer leaves the dBm number on its own.
+    val arcsBesideFigure = wifi != null && !layout.showConnectionLabel &&
+        IdlePillLayoutMath.arcsBesideFigureFits(layout.leftContentWidthDp, wifi.figureText, fontScale)
+    val showIcon = layout.showConnectionIcon &&
+        (wifi == null || layout.showConnectionLabel || arcsBesideFigure || !showWifiFigure)
 
     CollapsedLeftZone(layout = layout) {
         Row(
@@ -709,7 +752,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                     contentDescription = wifi?.contentDescription ?: net.label
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+            horizontalArrangement = Arrangement.spacedBy(if (arcsBesideFigure) Tokens.GridGap else Tokens.Snug),
         ) {
             if (showIcon) {
                 IdleConnectionIcon(kind = net.kind, wifi = wifi)
@@ -726,7 +769,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TABULAR_DIGITS,
                     ),
-                    // Same colour band as the arcs: green good, amber fair, rose weak.
+                    // Same colour band as the arcs: green good, amber fair, orange weak.
                     color = IdleWifiIndicatorModel.arcsColor(wifi.quality, MaterialTheme.colorScheme.onSurface),
                     maxLines = 1,
                     softWrap = false,
@@ -867,6 +910,20 @@ internal fun CollapsedLiveSpeedCluster(
 
     if (!showUpload && !showDownload) return
 
+    val fontScale = LocalDensity.current.fontScale
+    val speedRoom = if (layout.torchSlotDp > 0f && !layout.torchAtStart) {
+        (layout.rightZoneWidthDp - layout.torchSlotDp).coerceAtLeast(0f)
+    } else {
+        layout.rightZoneWidthDp
+    }
+    val showUnit = IdlePillLayoutMath.rateUnitFits(
+        roomDp = speedRoom,
+        fontScale = fontScale,
+        compact = layout.isStacked || layout.useCompactSpeedStyle,
+    )
+    val uploadFigure = if (showUnit) CockpitNetworkFormat.formatRateBytes(net.uploadBytesPerSec) else net.uploadText
+    val downloadFigure = if (showUnit) CockpitNetworkFormat.formatRateBytes(net.downloadBytesPerSec) else net.downloadText
+
     val spokenDescription = remember(
         net.hasUploadTraffic,
         net.hasDownloadTraffic,
@@ -893,13 +950,13 @@ internal fun CollapsedLiveSpeedCluster(
             verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
         ) {
             SpeedFigure(
-                text = net.uploadText,
+                text = uploadFigure,
                 up = true,
                 tint = CockpitLivePalette.Cyan,
                 compact = true,
             )
             SpeedFigure(
-                text = net.downloadText,
+                text = downloadFigure,
                 up = false,
                 tint = CockpitLivePalette.Emerald,
                 compact = true,
@@ -915,7 +972,7 @@ internal fun CollapsedLiveSpeedCluster(
         ) {
             if (showUpload) {
                 SpeedFigure(
-                    text = net.uploadText,
+                    text = uploadFigure,
                     up = true,
                     tint = CockpitLivePalette.Cyan,
                     compact = layout.useCompactSpeedStyle,
@@ -923,7 +980,7 @@ internal fun CollapsedLiveSpeedCluster(
             }
             if (showDownload) {
                 SpeedFigure(
-                    text = net.downloadText,
+                    text = downloadFigure,
                     up = false,
                     tint = CockpitLivePalette.Emerald,
                     compact = layout.useCompactSpeedStyle,

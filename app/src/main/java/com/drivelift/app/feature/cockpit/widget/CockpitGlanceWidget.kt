@@ -325,20 +325,20 @@ class CockpitGlanceWidget {
             if (!snapshot.hasActiveTraffic) return baseLabel
             if (compact) {
                 return if (snapshot.downloadBytesPerSec >= snapshot.uploadBytesPerSec && snapshot.hasDownloadTraffic) {
-                    "$baseLabel \u2193 ${snapshot.downloadText}"
+                    "$baseLabel \u2193 ${snapshot.downloadRateText}"
                 } else {
-                    "$baseLabel \u2191 ${snapshot.uploadText}"
+                    "$baseLabel \u2191 ${snapshot.uploadRateText}"
                 }
             }
             return buildString {
                 append(baseLabel)
                 if (snapshot.hasDownloadTraffic) {
                     append(" \u2193 ")
-                    append(snapshot.downloadText)
+                    append(snapshot.downloadRateText)
                 }
                 if (snapshot.hasUploadTraffic) {
                     append(" \u2191 ")
-                    append(snapshot.uploadText)
+                    append(snapshot.uploadRateText)
                 }
             }
         }
@@ -1146,7 +1146,7 @@ class CockpitGlanceWidget {
         internal fun signalQualityColor(context: Context, quality: SignalQuality): Int = when (quality) {
             SignalQuality.GOOD -> GlassPalette.HudEmerald.toArgb()
             SignalQuality.FAIR -> GlassPalette.HudAmber.toArgb()
-            SignalQuality.WEAK -> GlassPalette.HudRoseLow.toArgb()
+            SignalQuality.WEAK -> GlassPalette.HudSignalWeak.toArgb()
             SignalQuality.NONE -> ContextCompat.getColor(context, R.color.cockpit_on_surface_variant)
         }
 

@@ -34,6 +34,10 @@ object AdbPairingNotifier {
     const val NOTIFICATION_ID = 4409
     const val ACTION_PAIRING_REPLY = "com.drivelift.app.action.ADB_PAIRING_REPLY"
     const val KEY_PAIRING_CODE = "key_adb_pairing_code"
+    /** Heads-up text posted the moment Android's pairing dialog opens, over Wireless debugging. */
+    const val DIALOG_OPEN_HINT =
+        "The pairing dialog is open. Pull down this notification and type the 6-digit code here, " +
+            "so the dialog stays open."
     const val BLOCKED_EXPLANATION =
         "Allow DriveLift notifications so the pairing reply box can appear while you are in Wireless debugging."
 
@@ -94,7 +98,11 @@ object AdbPairingNotifier {
      * Posts the inline RemoteInput pairing notification if notification access is allowed.
      * Returns true when posted, false when blocked by missing permission or disabled channel.
      */
-    fun showPairingPrompt(context: Context, errorHint: String? = null): Boolean {
+    fun showPairingPrompt(
+        context: Context,
+        errorHint: String? = null,
+        alert: Boolean = errorHint != null,
+    ): Boolean {
         if (checkNotificationAccess(context) != NotificationAccessState.ALLOWED) {
             return false
         }
@@ -130,7 +138,7 @@ object AdbPairingNotifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
-            .setOnlyAlertOnce(errorHint == null)
+            .setOnlyAlertOnce(!alert)
             .addAction(replyAction)
             .build()
 

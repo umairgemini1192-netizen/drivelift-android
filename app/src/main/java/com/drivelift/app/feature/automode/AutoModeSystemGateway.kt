@@ -98,10 +98,16 @@ class AndroidAutoModeSystemGateway(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
 
+        /** Developer options, scrolled to the Wireless debugging row where Settings supports it. */
         fun createDeveloperOptionsIntent(): Intent =
             Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(EXTRA_SETTINGS_HIGHLIGHT_KEY, WIRELESS_DEBUGGING_PREFERENCE_KEY)
             }
+
+        /** Settings extra that scrolls to and highlights one row; ignored where unsupported. */
+        const val EXTRA_SETTINGS_HIGHLIGHT_KEY = ":settings:fragment_args_key"
+        const val WIRELESS_DEBUGGING_PREFERENCE_KEY = "toggle_adb_wireless"
 
         fun createWifiSettingsIntent(): Intent =
             Intent(Settings.ACTION_WIFI_SETTINGS).apply {

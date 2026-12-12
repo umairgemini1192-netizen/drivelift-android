@@ -37,6 +37,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -836,11 +837,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.65 (build 57)",
+            "DriveLift 1.0.0-preview.66 (build 58)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.65 (build 57 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.66 (build 58 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -1532,6 +1533,16 @@ class CockpitUiScreenshotTest {
         assertFalse("$title is cut off vertically: $detailText", layout.didOverflowHeight)
     }
 
+    /**
+     * A speed figure is shown on at least [atLeast] pills. The collapsed island adds its byte unit
+     * ("12KB") only where the zone has room, so the figure is matched with or without it.
+     */
+    private fun assertSpeedDisplayed(figure: String, atLeast: Int = 1) {
+        val nodes = compose.onAllNodesWithText(figure, substring = true)
+        val shown = nodes.fetchSemanticsNodes().indices.count { nodes[it].isDisplayed() }
+        assertTrue("$figure is shown on at least $atLeast pill(s), found $shown", shown >= atLeast)
+    }
+
     private fun assertAlertDetail(index: Int, detail: String) {
         compose.onAllNodesWithTag("cockpit-system-alert-detail", useUnmergedTree = true)[index]
             .assert(hasText(detail))
@@ -1830,6 +1841,24 @@ class CockpitUiScreenshotTest {
 
             compose.onNodeWithTag("cockpit-preview-alert-charging").performClick()
             pump(18)
+            // Plugging in opens the island into the battery card (owner request, 12 December 2026).
+            compose.onNodeWithTag("cockpit-charging-card").assertIsDisplayed()
+            compose.onNodeWithTag("cockpit-charging-card-title", useUnmergedTree = true).assert(hasText("Fast charging"))
+            compose.onNodeWithTag("cockpit-charging-card-percent", useUnmergedTree = true).assert(hasText("82%"))
+            compose.onNodeWithTag("cockpit-charging-card-until-full", useUnmergedTree = true)
+                .assert(hasText("40 min until full"))
+            compose.onNodeWithTag("cockpit-charging-card-open").assertHeightIsAtLeast(Tokens.TouchTarget)
+            if (record) {
+                java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
+                compose.onRoot().captureRoboImage(
+                    "build/outputs/screenshots/$v3Directory/cockpit-v3-hub-charging-card-preview-standard.png",
+                )
+            }
+
+            // Tapping the card closes it to the small charging pill for the rest of the alert.
+            compose.onNodeWithTag("cockpit-charging-card").performClick()
+            pump(18)
+            assertEquals(0, compose.onAllNodesWithTag("cockpit-charging-card").fetchSemanticsNodes().size)
             compose.onNodeWithTag("cockpit-system-alert-title", useUnmergedTree = true).assert(hasText("Fast charging"))
             compose.onNodeWithTag("cockpit-system-alert-detail", useUnmergedTree = true).assert(hasText("82%"))
             assertAlertTitleInFull(
@@ -1837,7 +1866,6 @@ class CockpitUiScreenshotTest {
                 "Fast charging",
             )
             if (record) {
-                java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
                 compose.onRoot().captureRoboImage(
                     "build/outputs/screenshots/$v3Directory/cockpit-v3-hub-system-alert-preview-standard.png",
                 )
@@ -2086,10 +2114,10 @@ class CockpitUiScreenshotTest {
                 compose.onAllNodesWithText("Wi-Fi")[0].assertIsDisplayed()
                 compose.onAllNodesWithText("5G")[0].assertIsDisplayed()
                 compose.onAllNodesWithText("Offline")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("12K")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("1.4M")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("640K")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("18M")[0].assertIsDisplayed()
+                assertSpeedDisplayed("12K")
+                assertSpeedDisplayed("1.4M")
+                assertSpeedDisplayed("640K")
+                assertSpeedDisplayed("18M")
                 assertEquals(0, compose.onAllNodesWithText("Cockpit").fetchSemanticsNodes().size)
                 assertEquals(0, compose.onAllNodesWithText("Ready").fetchSemanticsNodes().size)
 
@@ -2174,8 +2202,8 @@ class CockpitUiScreenshotTest {
                 )
                 // The live speeds stay in every pill beside the figure.
                 for (index in 0..2) {
-                    compose.onAllNodesWithText("12K")[index].assertIsDisplayed()
-                    compose.onAllNodesWithText("1.4M")[index].assertIsDisplayed()
+                    assertSpeedDisplayed("12K", atLeast = 3)
+                    assertSpeedDisplayed("1.4M", atLeast = 3)
                 }
 
                 // The expanded strip names the connection with its strength in dBm.
@@ -2281,8 +2309,8 @@ class CockpitUiScreenshotTest {
 
                 // The Wi-Fi figure and both speeds stay in the pill beside the torch.
                 compose.onAllNodesWithText("-65")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("12K")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("1.4M")[0].assertIsDisplayed()
+                assertSpeedDisplayed("12K")
+                assertSpeedDisplayed("1.4M")
 
                 val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
                 val glyphs = compose.onAllNodesWithTag("cockpit-collapsed-torch", useUnmergedTree = true)
@@ -2395,8 +2423,8 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = {
-                compose.onAllNodesWithText("12K")[0].assertIsDisplayed()
-                compose.onAllNodesWithText("1.4M")[0].assertIsDisplayed()
+                assertSpeedDisplayed("12K")
+                assertSpeedDisplayed("1.4M")
                 compose.onNodeWithTag("cockpit-expanded-info-strip").assertExists()
                 compose.onNodeWithText("http://192.168.1.42:8080").assertExists()
                 compose.onNodeWithText("PIN 74-29").assertExists()

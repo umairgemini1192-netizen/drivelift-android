@@ -325,6 +325,15 @@ object Tokens {
         /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
         val ChargeGlyphStroke = 1.5.dp
         const val CHARGE_GLYPH_WAVE_MS = 1_600
+
+        /**
+         * Island charging card (owner request, 12 December 2026): while the charging alert shows,
+         * the island opens into a battery card with the same liquid as the Battery screen.
+         */
+        val ChargingIslandMinHeight = 132.dp
+
+        /** How often the island's charging card reads the battery again while it shows. */
+        const val CHARGING_ISLAND_REFRESH_MS = 1_000L
     }
 
     /** Consolidated tokens for Cleaner Dashboard, Sleep Mode, and Guided Island Pill. */
