@@ -51,6 +51,7 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
