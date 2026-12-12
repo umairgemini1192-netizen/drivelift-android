@@ -371,7 +371,7 @@ class BatteryDetailsUiScreenshotTest {
                 untilFull[0].assert(androidx.compose.ui.test.hasText("45 min until full"))
                 assertEquals(
                     1,
-                    compose.onAllNodesWithTag("cockpit-charging-card-figures").fetchSemanticsNodes().size,
+                    compose.onAllNodesWithTag("cockpit-charging-card-figures", useUnmergedTree = true).fetchSemanticsNodes().size,
                 )
                 compose.onNodeWithText("4.12 V", useUnmergedTree = true).assertExists()
                 compose.onNodeWithText("9.9 W", useUnmergedTree = true).assertExists()
