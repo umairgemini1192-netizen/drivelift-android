@@ -31,6 +31,14 @@ interface AutoModePreferences {
         get() = false
         set(_) {}
 
+    /**
+     * Set when the owner taps "I've turned it on, continue" on step 1. Step 1 then passes even if
+     * Android's Developer options flag reads off, so the owner is never stuck there.
+     */
+    var developerOptionsConfirmedByOwner: Boolean
+        get() = false
+        set(_) {}
+
     fun clearAutoModeState()
 }
 
@@ -78,6 +86,12 @@ class SharedPrefsAutoModePreferences(
             sp.edit().putBoolean(KEY_KEEP_WIRELESS_DEBUGGING_ON, value).apply()
         }
 
+    override var developerOptionsConfirmedByOwner: Boolean
+        get() = sp.getBoolean(KEY_DEVELOPER_OPTIONS_CONFIRMED, false)
+        set(value) {
+            sp.edit().putBoolean(KEY_DEVELOPER_OPTIONS_CONFIRMED, value).apply()
+        }
+
     override var isSessionOpen: Boolean
         get() = sp.getBoolean(KEY_SESSION_OPEN, false)
         set(value) {
@@ -92,6 +106,7 @@ class SharedPrefsAutoModePreferences(
             .putBoolean(KEY_BOOTSTRAP_COMPLETE, false)
             .putBoolean(KEY_KEEP_WIRELESS_DEBUGGING_ON, false)
             .putBoolean(KEY_SESSION_OPEN, false)
+            .putBoolean(KEY_DEVELOPER_OPTIONS_CONFIRMED, false)
             .putString(KEY_HIBERNATION_MODE, HibernationMode.GUIDED_PILL.name)
             .commit()
     }
@@ -111,6 +126,7 @@ class SharedPrefsAutoModePreferences(
         const val KEY_HIBERNATION_MODE = "hibernation_mode"
         const val KEY_KEEP_WIRELESS_DEBUGGING_ON = "auto_mode_keep_wireless_debugging_on"
         const val KEY_SESSION_OPEN = "auto_mode_session_open"
+        const val KEY_DEVELOPER_OPTIONS_CONFIRMED = "auto_mode_developer_options_confirmed"
         const val LEGACY_SHIZUKU_MODE = "SHIZUKU_SILENT"
     }
 }

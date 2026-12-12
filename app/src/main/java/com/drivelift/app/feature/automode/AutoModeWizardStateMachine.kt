@@ -30,6 +30,10 @@ data class AutoModeEnvironmentSnapshot(
     val isAutoModeEnabled: Boolean,
     val notificationAccess: NotificationAccessState = NotificationAccessState.ALLOWED,
     val keepWirelessDebuggingOn: Boolean = false,
+    /** The owner said Developer options is on ("I've turned it on, continue"). */
+    val developerOptionsConfirmedByOwner: Boolean = false,
+    /** What Android reports about Developer options, shown on step 1. */
+    val developerOptionsDiagnostics: String? = null,
 )
 
 /**
@@ -53,6 +57,7 @@ data class AutoModeWizardState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val turnOffNotice: String? = null,
+    val developerOptionsDiagnostics: String? = null,
 ) {
     val isReady: Boolean
         get() = step == AutoModeWizardStep.READY
@@ -77,7 +82,7 @@ class AutoModeWizardStateMachine {
             env.isBootstrapComplete
         if (fullyReady) return AutoModeWizardStep.READY
 
-        if (!env.isDeveloperOptionsEnabled) {
+        if (!env.isDeveloperOptionsEnabled && !env.developerOptionsConfirmedByOwner) {
             return AutoModeWizardStep.ENABLE_DEVELOPER_OPTIONS
         }
         if (!env.isPaired || !env.hasStoredKeyPair) {
@@ -110,6 +115,7 @@ class AutoModeWizardStateMachine {
             isBootstrapComplete = env.isBootstrapComplete,
             notificationAccess = env.notificationAccess,
             keepWirelessDebuggingOn = env.keepWirelessDebuggingOn,
+            developerOptionsDiagnostics = env.developerOptionsDiagnostics,
             isDiscoveringPairingService = if (stillInStep2 && env.isOnWifi) current.isDiscoveringPairingService else false,
             discoveredPairingPort = if (stillInStep2 && env.isOnWifi) current.discoveredPairingPort else null,
             discoveryErrorMessage = if (stillInStep2 && env.isOnWifi) current.discoveryErrorMessage else null,

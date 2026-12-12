@@ -120,16 +120,18 @@ class AutoModePr100FieldFixesTest {
                 .assertHeightIsAtLeast(Tokens.TouchTarget)
                 .performClick()
 
-            // Android refuses to open Developer options while it is off ("Please enable developer
-            // options first"), so step 1 offers no button that leads there.
+            // Build number stays the first step. Since PR-3 (owner, 12 December 2026: "I already tap
+            // 7 times build, it should offer me to toggle developers option") step 1 also offers a
+            // secondary way into Developer options for a phone that turned it on but still reads off.
             compose.onNodeWithText("Tap Build number 7 times again").assertExists()
             compose.onNodeWithText(DEVELOPER_OPTIONS_OFF_EXPLANATION).assertExists()
-            compose.onNodeWithTag("automode-open-developer-options").assertDoesNotExist()
+            compose.onNodeWithTag("automode-open-developer-options").assertExists()
 
             compose.onNodeWithTag("automode-refresh-button").performClick()
             compose.waitForIdle()
 
             assertEquals(1, aboutClicks)
+            // Shown, but never opened on its own: only the owner's tap opens it.
             assertEquals(0, devOptionsClicks)
             assertEquals(1, refreshClicks)
         }

@@ -448,6 +448,12 @@ class CleanerSleepModule(
         return status
     }
 
+    /** Step 1 fallback: the owner says Developer options is on, so move on to pairing. */
+    fun confirmDeveloperOptionsOn() {
+        adbSilentExecutor.confirmDeveloperOptionsOn()
+        refreshAutoModeStatus()
+    }
+
     fun setKeepWirelessDebuggingOn(enabled: Boolean) {
         adbSilentExecutor.keepWirelessDebuggingOn = enabled
         refreshAutoModeStatus()

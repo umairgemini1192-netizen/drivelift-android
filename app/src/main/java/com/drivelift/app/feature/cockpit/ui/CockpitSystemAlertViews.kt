@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.AirplanemodeActive
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryFull
+import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Headset
@@ -89,6 +90,12 @@ internal fun CockpitSystemAlert.presentation(): SystemAlertPresentation = when (
         title = "Battery full",
         detail = "$percent%",
         description = "Battery full, $percent percent",
+    )
+    is CockpitSystemAlert.BatteryUnplugged -> SystemAlertPresentation(
+        icon = Icons.Outlined.BatteryStd,
+        title = "Unplugged",
+        detail = "$percent%",
+        description = "Charger unplugged, battery $percent percent",
     )
     is CockpitSystemAlert.BatteryLow -> {
         val title = if (isCritical) "Battery critical" else "Battery low"

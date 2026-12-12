@@ -86,7 +86,12 @@ class CockpitSystemAlertReducerTest {
                 .emittedAlert,
         )
 
-        // Unplug then plug back in -> fires BatteryCharging once
+        // Unplug shows the short Unplugged note with the final level, then plug back in fires
+        // BatteryCharging once
+        val unplugged = reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 60, isCharging = false))
+            .emittedAlert as? CockpitSystemAlert.BatteryUnplugged
+        assertEquals(60, unplugged?.percent)
+        assertEquals(2_500L, unplugged?.defaultDurationMs)
         assertNull(
             reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 60, isCharging = false))
                 .emittedAlert,
@@ -136,6 +141,17 @@ class CockpitSystemAlertReducerTest {
             CockpitSystemAlertEvent.BatteryChanged(percent = 100, isCharging = true),
         ).emittedAlert as? CockpitSystemAlert.BatteryFull
         assertNotNull(full2)
+    }
+
+    @Test
+    fun unplugAtALowLevelShowsTheLowBatteryWarningInsteadOfTheUnpluggedNote() {
+        val reducer = CockpitSystemAlertReducer(clockMs = FakeClock(3_000L)::invoke)
+        assertNull(reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 30, isCharging = true)).emittedAlert)
+        reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 30, isCharging = false)).emittedAlert
+            .let { assertTrue(it is CockpitSystemAlert.BatteryUnplugged) }
+        reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 14, isCharging = true))
+        val low = reducer.reduce(CockpitSystemAlertEvent.BatteryChanged(percent = 14, isCharging = false)).emittedAlert
+        assertTrue(low is CockpitSystemAlert.BatteryLow)
     }
 
     @Test

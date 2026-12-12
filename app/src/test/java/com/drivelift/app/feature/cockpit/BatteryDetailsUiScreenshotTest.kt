@@ -38,6 +38,8 @@ import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryHealth
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
+import com.drivelift.app.feature.cockpit.hardware.ChargeSession
 import com.drivelift.app.feature.cockpit.hardware.BatteryPlug
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
@@ -388,6 +390,80 @@ class BatteryDetailsUiScreenshotTest {
                 cards[0].performClick()
                 pump(2)
                 assertEquals("Tapping the card closes it", closedBefore + 1, closed)
+            },
+        )
+    }
+
+    private val nowMs = 1_765_560_000_000L
+    private val hour = 3_600_000L
+
+    /** Three charges kept on the phone, newest first (owner request, 12 December 2026). */
+    private val history = BatteryHistoryState(
+        sessions = listOf(
+            ChargeSession(nowMs - 5 * hour, nowMs - 3 * hour - 25 * 60_000L, 23, 100, 14.2),
+            ChargeSession(nowMs - 30 * hour, nowMs - 29 * hour, 41, 88, 9.6),
+            ChargeSession(nowMs - 52 * hour, nowMs - 51 * hour - 20 * 60_000L, 18, 64, null),
+        ),
+    )
+
+    @Test
+    fun batteryScreenShowsChargeHistoryAndTheIslandWarning() {
+        var threshold = 1_800
+        launchAndAssert(
+            name = "cockpit-battery-history",
+            content = {
+                BatteryDetailsContent(
+                    details = onBattery,
+                    onBack = {},
+                    history = history,
+                    drainWarningMilliAmps = threshold,
+                    onChangeDrainWarning = { threshold = it },
+                    nowMs = nowMs,
+                )
+            },
+            verify = {
+                scrollTo("drain-warning")
+                compose.onNodeWithTag("battery-drain-warning").assertExists()
+                compose.onNodeWithTag("battery-drain-warning-value", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("1800 mA", substring = true))
+                compose.onNodeWithTag("battery-drain-warning-up").assertHasClickAction().performClick()
+                pump(2)
+                assertEquals(1_900, threshold)
+                scrollTo("history")
+                compose.onNodeWithTag("battery-charge-history").assertExists()
+                compose.onNodeWithText("23% to 100%", substring = true, useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("18% to 64%", substring = true, useUnmergedTree = true).assertExists()
+                threshold = 1_800
+            },
+        )
+    }
+
+    @Test
+    fun islandChargingCardShowsTheLastChargeAndTimeLeft() {
+        launchAndAssert(
+            name = "cockpit-island-charging-card-history",
+            content = {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(top = Tokens.Edge),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ChargingIslandCard(
+                        alert = CockpitSystemAlert.BatteryCharging(41, isFastCharging = false, estimatedFullMinutes = null),
+                        details = onBattery,
+                        onCollapse = {},
+                        onOpenDetails = {},
+                        history = history,
+                        nowMs = nowMs,
+                    )
+                }
+            },
+            verify = {
+                compose.onNodeWithTag("cockpit-charging-card-history", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("cockpit-charging-card-time-left", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("at your current use", substring = true))
+                compose.onNodeWithTag("cockpit-charging-card-last-charge", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("23% to 100%", substring = true))
+                compose.onNodeWithTag("cockpit-charging-card-see-all", useUnmergedTree = true).assertExists()
             },
         )
     }

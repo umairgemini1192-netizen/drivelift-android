@@ -19,6 +19,13 @@ import androidx.core.content.ContextCompat
  */
 interface AutoModeSystemGateway {
     fun isDeveloperOptionsEnabled(): Boolean
+
+    /**
+     * Every signal Android gives about Developer options, so step 1 can explain what it sees and
+     * pass when any of them says the switch is on.
+     */
+    fun developerOptionsReport(): DeveloperOptionsReport =
+        DeveloperOptionsReport(globalSetting = if (isDeveloperOptionsEnabled()) 1 else 0)
     fun isOnWifi(): Boolean
     fun hasWriteSecureSettings(): Boolean
     fun isAdbWifiEnabled(): Boolean
@@ -30,19 +37,53 @@ interface AutoModeSystemGateway {
 }
 
 /**
+ * What Android reports about Developer options. A null value means Android did not answer for
+ * that key. USB or Wireless debugging can only be on while Developer options is on, so either
+ * of them being on also counts.
+ */
+data class DeveloperOptionsReport(
+    val globalSetting: Int? = null,
+    val legacySecureSetting: Int? = null,
+    val usbDebugging: Int? = null,
+    val wirelessDebugging: Int? = null,
+) {
+    val isOn: Boolean
+        get() = globalSetting == 1 || legacySecureSetting == 1 || usbDebugging == 1 || wirelessDebugging == 1
+
+    /** Plain line for the setup screen, so the owner can see exactly what Android says. */
+    val diagnosticsLine: String
+        get() = "Android reports: Developer options ${word(globalSetting)}, " +
+            "USB debugging ${word(usbDebugging)}, Wireless debugging ${word(wirelessDebugging)}"
+
+    private fun word(value: Int?): String = when (value) {
+        null -> "not reported"
+        1 -> "on"
+        else -> "off"
+    }
+}
+
+/**
  * Production Android gateway reading/writing Settings.Global and ConnectivityManager safely.
  */
 class AndroidAutoModeSystemGateway(
     private val context: Context,
 ) : AutoModeSystemGateway {
 
-    override fun isDeveloperOptionsEnabled(): Boolean = runCatching {
-        Settings.Global.getInt(
-            context.contentResolver,
-            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-            0,
-        ) == 1
-    }.getOrDefault(false)
+    override fun isDeveloperOptionsEnabled(): Boolean = developerOptionsReport().isOn
+
+    override fun developerOptionsReport(): DeveloperOptionsReport {
+        val resolver = context.contentResolver
+        fun global(key: String): Int? = runCatching { Settings.Global.getInt(resolver, key) }.getOrNull()
+
+        @Suppress("DEPRECATION")
+        fun secure(key: String): Int? = runCatching { Settings.Secure.getInt(resolver, key) }.getOrNull()
+        return DeveloperOptionsReport(
+            globalSetting = global(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            legacySecureSetting = secure(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            usbDebugging = global(Settings.Global.ADB_ENABLED),
+            wirelessDebugging = global(SETTING_ADB_WIFI_ENABLED),
+        )
+    }
 
     override fun isOnWifi(): Boolean = runCatching {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -140,9 +181,19 @@ class DeveloperOptionsObserver(
 
     fun register() {
         if (registered) return
-        val uri = Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED)
+        val keys = listOf(
+            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+            Settings.Global.ADB_ENABLED,
+            AndroidAutoModeSystemGateway.SETTING_ADB_WIFI_ENABLED,
+        )
         runCatching {
-            context.contentResolver.registerContentObserver(uri, false, contentObserver)
+            keys.forEach { key ->
+                context.contentResolver.registerContentObserver(
+                    Settings.Global.getUriFor(key),
+                    false,
+                    contentObserver,
+                )
+            }
             registered = true
         }
     }

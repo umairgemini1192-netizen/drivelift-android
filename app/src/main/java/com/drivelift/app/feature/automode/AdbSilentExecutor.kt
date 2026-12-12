@@ -150,8 +150,15 @@ class AdbSilentExecutor(
         )
     }
 
-    fun environmentSnapshot(): AutoModeEnvironmentSnapshot = AutoModeEnvironmentSnapshot(
-        isDeveloperOptionsEnabled = runCatching { systemGateway.isDeveloperOptionsEnabled() }.getOrDefault(false),
+    fun environmentSnapshot(): AutoModeEnvironmentSnapshot {
+        val report = runCatching { systemGateway.developerOptionsReport() }.getOrNull()
+        return environmentSnapshot(report)
+    }
+
+    private fun environmentSnapshot(report: DeveloperOptionsReport?): AutoModeEnvironmentSnapshot = AutoModeEnvironmentSnapshot(
+        isDeveloperOptionsEnabled = report?.isOn ?: false,
+        developerOptionsConfirmedByOwner = preferences.developerOptionsConfirmedByOwner,
+        developerOptionsDiagnostics = report?.diagnosticsLine,
         isOnWifi = runCatching { systemGateway.isOnWifi() }.getOrDefault(false),
         hasStoredKeyPair = runCatching { keyStorage.hasKeyPair() }.getOrDefault(false),
         isPaired = preferences.isPaired,
@@ -162,6 +169,11 @@ class AdbSilentExecutor(
             .getOrDefault(NotificationAccessState.ALLOWED),
         keepWirelessDebuggingOn = preferences.keepWirelessDebuggingOn,
     )
+
+    /** Owner override for step 1, used when Android's Developer options flag reads off. */
+    fun confirmDeveloperOptionsOn() {
+        preferences.developerOptionsConfirmedByOwner = true
+    }
 
     /**
      * Discovers `_adb-tls-pairing._tcp` on this phone with a 60 s default timeout and returns a

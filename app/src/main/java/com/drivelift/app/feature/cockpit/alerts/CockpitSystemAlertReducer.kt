@@ -146,6 +146,12 @@ class CockpitSystemAlertReducer(
             )
         }
 
+        // Charger out: a short note with the final level, unless the level is already low, where the
+        // low-battery warning below matters more.
+        if (previousCharging == true && !event.isCharging && percent > BATTERY_LOW_THRESHOLD) {
+            return CockpitSystemAlert.BatteryUnplugged(percent = percent)
+        }
+
         // Full charge while plugged in.
         if (event.isCharging && (percent >= 100 || event.isStatusFull) && !fullBatteryFired) {
             fullBatteryFired = true

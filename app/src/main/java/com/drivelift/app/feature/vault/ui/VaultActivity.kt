@@ -73,6 +73,12 @@ class VaultActivity : FragmentActivity() {
             vm.setCanUnlock(canUnlock())
         }
 
+        if (savedInstanceState == null) {
+            @Suppress("DEPRECATION")
+            val moving = intent?.getParcelableArrayListExtra<android.net.Uri>(EXTRA_MOVE_URIS)
+            if (!moving.isNullOrEmpty()) vm.queueMove(moving)
+        }
+
         prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
@@ -182,8 +188,22 @@ class VaultActivity : FragmentActivity() {
     companion object {
         private const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
+        /** Phone files to encrypt into the vault once it is unlocked ("Move to Vault"). */
+        const val EXTRA_MOVE_URIS = "com.drivelift.app.vault.MOVE_URIS"
+
         fun launch(context: Context) {
             context.startActivity(Intent(context, VaultActivity::class.java))
+        }
+
+        /**
+         * Opens the vault to move [uris] into it. After the unlock each file is encrypted and
+         * checked; the originals stay on the phone until the owner chooses to send them to the trash.
+         */
+        fun launchMoving(context: Context, uris: List<android.net.Uri>) {
+            context.startActivity(
+                Intent(context, VaultActivity::class.java)
+                    .putParcelableArrayListExtra(EXTRA_MOVE_URIS, ArrayList(uris)),
+            )
         }
     }
 }

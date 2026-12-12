@@ -1,0 +1,449 @@
+package com.drivelift.app.feature.cockpit.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.drivelift.app.Graph
+import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
+import com.drivelift.app.ui.CockpitLivePalette
+import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.TABULAR_DIGITS
+import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.math.sin
+
+/** What the island's battery chip is showing. */
+enum class IslandBatteryChipMode {
+    /** On the charger: level and the power going in. */
+    CHARGING,
+
+    /** On the charger at 100%: green, reads Full. */
+    FULL,
+
+    /** The 5 s each minute that shows how long is left (to full, or on battery). */
+    TIME_LEFT,
+
+    /** Drawing more than the owner's threshold for over 10 s: amber, pulsing, with the mA figure. */
+    DRAIN_WARNING,
+}
+
+/** The battery chip at one moment: two short lines beside a small battery. */
+data class IslandBatteryChipState(
+    val mode: IslandBatteryChipMode,
+    val topText: String,
+    val bottomText: String,
+    /** Battery level, 0 to 1, for the fill of the small battery. */
+    val level: Float,
+    val isCharging: Boolean,
+    val spokenDescription: String,
+)
+
+/**
+ * Pure rules for the battery chip in the collapsed island (owner request, 12 December 2026):
+ * - While charging it stays on, with the level and the watts; at 100% it turns green and reads Full.
+ * - Once a minute, for 5 s, it shows the time remaining: to full on the charger, or how long the
+ *   battery should last off it.
+ * - Drawing more than the threshold (1800 mA unless changed on the Battery screen) for over 10 s on
+ *   battery makes it pulse amber with the mA figure, until the draw drops back.
+ * On battery with nothing to report it is not shown, so the pill stays as it was.
+ */
+object IslandBatteryChipModel {
+    const val TIME_MOMENT_PERIOD_MS = 60_000L
+    const val TIME_MOMENT_SHOW_MS = 5_000L
+
+    /** At most four characters per line, the same as the speed figures. */
+    const val MAX_CHARS = 4
+
+    /** The 5 s at the start of every minute. */
+    fun isTimeMoment(nowMs: Long): Boolean = Math.floorMod(nowMs, TIME_MOMENT_PERIOD_MS) < TIME_MOMENT_SHOW_MS
+
+    /** "45m", "1h05", "9h59", "12h" or "99h": always four characters or fewer. */
+    fun compactDuration(minutes: Long): String {
+        val safe = minutes.coerceIn(1L, 99L * 60L)
+        val hours = safe / 60L
+        val mins = safe % 60L
+        return when {
+            hours == 0L -> "${mins}m"
+            hours < 10L -> String.format(Locale.US, "%dh%02d", hours, mins)
+            else -> "${hours}h"
+        }
+    }
+
+    /** "7.5W", "15W" or "120W". */
+    fun wattsText(watts: Double): String = when {
+        watts < 9.95 -> String.format(Locale.US, "%.1fW", watts)
+        else -> "${watts.roundToInt().coerceAtMost(999)}W"
+    }
+
+    /** "1800" up to "9999"; above that "10A" and so on, so it stays four characters. */
+    fun milliAmpsText(milliAmps: Int): String = if (milliAmps < 10_000) milliAmps.toString() else "${milliAmps / 1000}A"
+
+    fun state(
+        details: BatteryDetails,
+        nowMs: Long,
+        minutesLeftOnBattery: Long?,
+        drainWarning: Boolean,
+    ): IslandBatteryChipState? {
+        val percent = details.percent ?: return null
+        val level = (percent / 100f).coerceIn(0f, 1f)
+        val onCharger = BatteryHistoryModel.isOnCharger(details)
+        val full = onCharger && (details.status == BatteryChargeStatus.FULL || percent >= 100)
+        if (drainWarning && !onCharger) {
+            val drain = -(details.currentMilliAmps ?: 0)
+            return IslandBatteryChipState(
+                mode = IslandBatteryChipMode.DRAIN_WARNING,
+                topText = milliAmpsText(drain),
+                bottomText = "mA",
+                level = level,
+                isCharging = false,
+                spokenDescription = "High battery drain, $drain milliamps, battery $percent percent",
+            )
+        }
+        if (isTimeMoment(nowMs) && !full) {
+            val minutes = if (onCharger) BatteryDetailsModel.minutesUntilFull(details) else minutesLeftOnBattery
+            if (minutes != null && minutes > 0) {
+                val spoken = if (onCharger) {
+                    "${BatteryDetailsModel.durationText(minutes)} until full"
+                } else {
+                    "About ${BatteryDetailsModel.durationText(minutes)} of battery left"
+                }
+                return IslandBatteryChipState(
+                    mode = IslandBatteryChipMode.TIME_LEFT,
+                    topText = compactDuration(minutes),
+                    bottomText = if (onCharger) "full" else "left",
+                    level = level,
+                    isCharging = onCharger,
+                    spokenDescription = "$spoken, battery $percent percent",
+                )
+            }
+        }
+        if (!onCharger) return null
+        if (full) {
+            return IslandBatteryChipState(
+                mode = IslandBatteryChipMode.FULL,
+                topText = "Full",
+                bottomText = "$percent%",
+                level = 1f,
+                isCharging = true,
+                spokenDescription = "Battery full",
+            )
+        }
+        val watts = if (details.isCharging) BatteryDetailsModel.powerWatts(details)?.takeIf { it > 0.05 } else null
+        return IslandBatteryChipState(
+            mode = IslandBatteryChipMode.CHARGING,
+            topText = "$percent%",
+            bottomText = watts?.let(::wattsText) ?: if (details.isCharging) "chg" else "plug",
+            level = level,
+            isCharging = details.isCharging,
+            spokenDescription = buildString {
+                append(if (details.isCharging) "Charging" else "Plugged in, not charging")
+                append(", battery $percent percent")
+                watts?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
+            },
+        )
+    }
+
+    /** Width in dp of the whole chip: the battery, a small gap and four characters. */
+    fun chipWidthDp(fontScale: Float = 1f): Float =
+        Tokens.Cockpit.IslandBatteryGlyphWidth.value + Tokens.Tiny.value +
+            (MAX_CHARS * Tokens.Cockpit.IdleStackedRateCharWidth.value * fontScale.coerceAtLeast(0.5f))
+
+    /** Width in dp when only the battery fits (the text gives way first). */
+    val glyphOnlyWidthDp: Float get() = Tokens.Cockpit.IslandBatteryGlyphWidth.value
+}
+
+/**
+ * Watches the battery current and reports a high drain once it has stayed above the threshold
+ * for [holdMs]. It clears as soon as the draw drops back, and never warns on the charger, where a
+ * fast charger normally moves far more than the threshold.
+ */
+class DrainWarningTracker(private val holdMs: Long = DEFAULT_HOLD_MS) {
+    private var overSinceMs: Long? = null
+
+    fun update(nowMs: Long, details: BatteryDetails, thresholdMilliAmps: Int): Boolean {
+        val drain = details.currentMilliAmps?.takeIf { it < 0 }?.let { -it }
+        if (BatteryHistoryModel.isOnCharger(details) || drain == null || drain <= thresholdMilliAmps) {
+            overSinceMs = null
+            return false
+        }
+        val since = overSinceMs ?: nowMs.also { overSinceMs = it }
+        return nowMs - since >= holdMs
+    }
+
+    companion object {
+        const val DEFAULT_HOLD_MS = 10_000L
+    }
+}
+
+/**
+ * Previews and tests fix the battery chip here. While set, its [state] is used as is (null means
+ * no chip), and the phone's battery is not read.
+ */
+data class IslandBatteryChipOverride(val state: IslandBatteryChipState?)
+
+val LocalIslandBatteryChipOverride = compositionLocalOf<IslandBatteryChipOverride?> { null }
+
+/**
+ * The battery chip for the island right now, read about once a second while the pill shows. It
+ * also records the reading in the charge history, so drain is tracked whenever the island is on.
+ */
+@Composable
+internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
+    val override = LocalIslandBatteryChipOverride.current
+    if (override != null) return override.state
+    // Fixed previews and screenshot tests never read the phone's battery.
+    if (LocalInspectionMode.current || LocalIdleNetworkOverride.current != null) return null
+    val context = LocalContext.current
+    val store: BatteryHistoryStore? = remember(context) {
+        runCatching { Graph.get(context).cockpit.batteryHistory }.getOrNull()
+    }
+    val history by (store?.state ?: remember { MutableStateFlow(com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState()) })
+        .collectAsState()
+    val threshold by (store?.drainWarningMilliAmps ?: remember { MutableStateFlow(BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA) })
+        .collectAsState()
+    val tracker = remember { DrainWarningTracker() }
+    var details by remember { mutableStateOf<BatteryDetails?>(null) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var warning by remember { mutableStateOf(false) }
+    LaunchedEffect(context, threshold) {
+        while (true) {
+            val read = withContext(Dispatchers.Default) { runCatching { BatteryDetailsReader.read(context) }.getOrNull() }
+            val now = System.currentTimeMillis()
+            if (read != null) {
+                details = read
+                warning = tracker.update(now, read, threshold)
+                withContext(Dispatchers.Default) { runCatching { store?.record(now, read) } }
+            }
+            nowMs = now
+            delay(Tokens.Cockpit.ISLAND_BATTERY_TICK_MS)
+        }
+    }
+    val current = details ?: return null
+    return IslandBatteryChipModel.state(
+        details = current,
+        nowMs = nowMs,
+        minutesLeftOnBattery = BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, current),
+        drainWarning = warning,
+    )
+}
+
+/** Colour of the chip: green full, amber warning, cyan charging, white otherwise. */
+internal fun islandBatteryChipTint(state: IslandBatteryChipState): Color = when (state.mode) {
+    IslandBatteryChipMode.FULL -> GlassPalette.SuccessGreen
+    IslandBatteryChipMode.DRAIN_WARNING -> GlassPalette.HudAmber
+    IslandBatteryChipMode.TIME_LEFT -> CockpitLivePalette.White
+    IslandBatteryChipMode.CHARGING -> GlassPalette.SuccessGreen
+}
+
+/**
+ * The battery chip drawn in the collapsed island: an upright battery that fills to the level, with
+ * a bolt while charging, and two short lines of text. [showText] false keeps only the battery
+ * when the pill has no room. Tapping it calls [onTap] (opens the battery card).
+ */
+@Composable
+internal fun IslandBatteryChip(
+    state: IslandBatteryChipState,
+    showText: Boolean,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val tint = islandBatteryChipTint(state)
+    val animate = !reducedMotion && (state.mode == IslandBatteryChipMode.DRAIN_WARNING || state.isCharging)
+    val transition = rememberInfiniteTransition(label = "island-battery")
+    val phase by if (animate) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(Tokens.Cockpit.ISLAND_DRAIN_PULSE_MS * 2, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "island-battery-phase",
+        )
+    } else {
+        remember { mutableStateOf(0f) }
+    }
+    val pulseAlpha = if (state.mode == IslandBatteryChipMode.DRAIN_WARNING && animate) {
+        0.55f + 0.45f * ((sin(phase * 2f * PI) + 1.0) / 2.0).toFloat()
+    } else {
+        1f
+    }
+    Row(
+        modifier = modifier
+            .graphicsLayer { alpha = pulseAlpha }
+            .clickable(onClickLabel = "Open the battery card", role = Role.Button, onClick = onTap)
+            .clearAndSetSemantics {
+                contentDescription = state.spokenDescription
+                role = Role.Button
+                onClick(label = "Open the battery card") {
+                    onTap()
+                    true
+                }
+            }
+            .testTag("cockpit-island-battery-${state.mode.name.lowercase(Locale.US)}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        IslandBatteryGlyph(
+            level = state.level,
+            tint = tint,
+            bolt = state.isCharging && state.mode != IslandBatteryChipMode.DRAIN_WARNING,
+            wavePhase = if (animate && state.mode != IslandBatteryChipMode.DRAIN_WARNING) phase else null,
+        )
+        if (showText) {
+            Column(
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
+            ) {
+                listOf(state.topText, state.bottomText).forEachIndexed { index, line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                            lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                            fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Medium,
+                            fontFeatureSettings = TABULAR_DIGITS,
+                        ),
+                        color = if (index == 0) tint else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.testTag(if (index == 0) "cockpit-island-battery-top" else "cockpit-island-battery-bottom"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A small upright battery. The fill rises to [level]; while charging its top edge moves in a slow
+ * wave ([wavePhase]), which stays still with Reduce motion on (null phase).
+ */
+@Composable
+private fun IslandBatteryGlyph(level: Float, tint: Color, bolt: Boolean, wavePhase: Float?) {
+    val outline = CockpitLivePalette.White.copy(alpha = 0.85f)
+    Canvas(
+        modifier = Modifier
+            .size(Tokens.Cockpit.IslandBatteryGlyphWidth, Tokens.Cockpit.IslandBatteryGlyphHeight)
+            .testTag("cockpit-island-battery-glyph"),
+    ) {
+        val cap = Tokens.Cockpit.IslandBatteryGlyphCap.toPx()
+        val stroke = 1.2f * density
+        val bodyTop = cap
+        val bodyHeight = size.height - cap
+        // Cap
+        drawRoundRect(
+            color = outline,
+            topLeft = Offset(size.width * 0.3f, 0f),
+            size = Size(size.width * 0.4f, cap),
+            cornerRadius = CornerRadius(cap / 2f),
+        )
+        // Fill
+        val inset = stroke * 1.5f
+        val innerHeight = bodyHeight - inset * 2
+        val fillHeight = innerHeight * level.coerceIn(0.06f, 1f)
+        val fillTop = bodyTop + inset + (innerHeight - fillHeight)
+        val path = Path().apply {
+            val left = inset
+            val right = size.width - inset
+            val bottom = bodyTop + bodyHeight - inset
+            moveTo(left, bottom)
+            lineTo(left, fillTop)
+            if (wavePhase != null && level < 0.98f) {
+                val amp = 0.9f * density
+                val steps = 6
+                for (i in 1..steps) {
+                    val x = left + (right - left) * i / steps
+                    val y = fillTop + amp * sin((i.toFloat() / steps + wavePhase) * 2f * PI).toFloat()
+                    lineTo(x, y)
+                }
+            } else {
+                lineTo(right, fillTop)
+            }
+            lineTo(right, bottom)
+            close()
+        }
+        drawPath(path, color = tint.copy(alpha = 0.9f))
+        // Body outline
+        drawRoundRect(
+            color = outline,
+            topLeft = Offset(stroke / 2f, bodyTop + stroke / 2f),
+            size = Size(size.width - stroke, bodyHeight - stroke),
+            cornerRadius = CornerRadius(2f * density),
+            style = Stroke(width = stroke),
+        )
+        if (bolt) {
+            val cx = size.width / 2f
+            val top = bodyTop + bodyHeight * 0.2f
+            val bottom = bodyTop + bodyHeight * 0.85f
+            val mid = (top + bottom) / 2f
+            val w = size.width * 0.28f
+            val boltPath = Path().apply {
+                moveTo(cx + w * 0.4f, top)
+                lineTo(cx - w, mid + 0.5f * density)
+                lineTo(cx, mid + 0.5f * density)
+                lineTo(cx - w * 0.4f, bottom)
+                lineTo(cx + w, mid - 0.5f * density)
+                lineTo(cx, mid - 0.5f * density)
+                close()
+            }
+            drawPath(boltPath, color = CockpitLivePalette.Oled)
+        }
+    }
+}
+
+@Suppress("unused")
+private fun Double.roundTo(): Long = roundToLong()

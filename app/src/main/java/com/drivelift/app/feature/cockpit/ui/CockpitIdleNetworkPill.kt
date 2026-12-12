@@ -210,6 +210,60 @@ internal object IdlePillLayoutMath {
             (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
 
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
+    /**
+     * Width in dp of the Wi-Fi arcs, the usual gap and the signal figure, for example `-65`: the
+     * room the left zone needs to show the connection with its strength.
+     */
+    fun wifiClusterWidthDp(figureText: String, fontScale: Float = 1f): Float =
+        Tokens.IconSmall.value + Tokens.Snug.value +
+            (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
+
+    /**
+     * Grows the left zone of [layout] until its content has [needDp], so the Wi-Fi arcs and figure
+     * stay beside the live speeds (owner request, 12 December 2026). The pill takes the room it
+     * needs up to [maxContentWidthDp]; on a cutout ([symmetric]) both zones grow so the gap stays
+     * over the camera, and the gap then gives back its side padding down to [minCenterGapDp]. The
+     * speeds keep at least their own zone. Returns [layout] unchanged when it already fits.
+     */
+    fun ensureLeftRoom(
+        layout: IdlePillZoneLayout,
+        needDp: Float,
+        maxContentWidthDp: Float,
+        symmetric: Boolean,
+        minCenterGapDp: Float = layout.centerGapDp,
+    ): IdlePillZoneLayout {
+        var short = needDp - layout.leftContentWidthDp
+        if (short <= 0.01f) return layout
+        var gap = layout.centerGapDp
+        var left = layout.leftZoneWidthDp
+        var right = layout.rightZoneWidthDp
+        val spare = (maxContentWidthDp - (left + gap + right)).coerceAtLeast(0f)
+        val grow = if (symmetric) minOf(short, spare / 2f) else minOf(short, spare)
+        left += grow
+        if (symmetric) right += grow
+        short -= grow
+        val floorGap = minCenterGapDp.coerceIn(0f, gap)
+        if (short > 0.01f && gap > floorGap) {
+            val give = minOf(if (symmetric) short * 2f else short, gap - floorGap)
+            gap -= give
+            if (symmetric) {
+                left += give / 2f
+                right += give / 2f
+            } else {
+                left += give
+            }
+        }
+        val leftContent = if (layout.torchAtStart) (left - layout.torchSlotDp).coerceAtLeast(0f) else left
+        return layout.copy(
+            centerGapDp = gap,
+            leftZoneWidthDp = left,
+            rightZoneWidthDp = right,
+            totalContentWidthDp = left + gap + right,
+            showConnectionIcon = leftContent >= Tokens.IconSmall.value,
+            showConnectionLabel = leftContent + 0.01f >= needDp,
+        )
+    }
+
     fun twoSpeedFiguresWidthDp(
         fontScale: Float = 1f,
         figureGapDp: Float = Tokens.Tiny.value,
@@ -694,9 +748,12 @@ internal fun RowScope.CollapsedIdleNetworkContent(
     widthDeltaDp: Int = 0,
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
+    stretchMaxContentWidth: Dp = maxContentWidth,
     networkSnapshot: IdleNetworkSnapshot? = null,
     torchOn: Boolean = false,
     onTorchSideChanged: (atStart: Boolean) -> Unit = {},
+    batteryChip: IslandBatteryChipState? = null,
+    onBatteryChipTap: () -> Unit = {},
 ) {
     val net = networkSnapshot ?: rememberIdleNetworkSnapshot()
     val wifiSignal = rememberIslandWifiSignal()
@@ -714,8 +771,10 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         fontScale,
         wifi?.figureText,
         torchOn,
+        stretchMaxContentWidth,
+        batteryChip != null,
     ) {
-        IdlePillLayoutMath.compute(
+        val base = IdlePillLayoutMath.compute(
             maxContentWidthDp = maxContentWidth.value,
             minContentWidthDp = minContentWidth.value,
             measuredCutoutWidthDp = cutoutWidthDp.toFloat(),
@@ -729,6 +788,27 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                 ?: Tokens.Cockpit.IdleCompactLabelWidth.value,
             torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
         )
+        if (wifi == null && batteryChip == null) {
+            base
+        } else {
+            // Arcs and signal stay on show beside the speeds: the pill grows to fit them.
+            val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+            IdlePillLayoutMath.ensureLeftRoom(
+                layout = base,
+                needDp = if (batteryChip == null && wifi != null) {
+                    IdlePillLayoutMath.wifiClusterWidthDp(wifi.figureText, fontScale)
+                } else {
+                    IslandLeftClusterMath.fullWidthDp(false, wifi?.figureText, batteryChip != null, fontScale)
+                },
+                maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                symmetric = effectiveCutout > 0f,
+                minCenterGapDp = if (effectiveCutout > 0f) {
+                    effectiveCutout + (Tokens.Tiny.value * 2f)
+                } else {
+                    base.centerGapDp
+                },
+            )
+        }
     }
     SideEffect { onTorchSideChanged(layout.torchAtStart) }
     // When the zone is too narrow for the arcs and the figure together, keep the figure: its
@@ -744,7 +824,17 @@ internal fun RowScope.CollapsedIdleNetworkContent(
     val showIcon = layout.showConnectionIcon &&
         (wifi == null || layout.showConnectionLabel || arcsBesideFigure || !showWifiFigure)
 
-    CollapsedLeftZone(layout = layout) {
+    if (batteryChip != null) {
+        CollapsedLeftZone(layout = layout) {
+            IslandLeftCluster(
+                roomDp = layout.leftContentWidthDp,
+                net = net,
+                wifi = wifi,
+                chip = batteryChip,
+                onChipTap = onBatteryChipTap,
+            )
+        }
+    } else CollapsedLeftZone(layout = layout) {
         Row(
             modifier = Modifier
                 .testTag("cockpit-idle-network")
@@ -1046,5 +1136,165 @@ private fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.Id
             close()
         }
         drawPath(path = path, color = tint)
+    }
+}
+
+/** How much of the battery chip the left zone shows. */
+internal enum class IslandChipFit { FULL, GLYPH, NONE }
+
+/**
+ * What the left zone of a collapsed pill draws, from most to least wanted: the Wi-Fi arcs and
+ * signal figure always come first (owner request, 12 December 2026), then the battery chip, then
+ * the activity's own icon (for example the upload cloud of pending transfers).
+ */
+internal data class IslandLeftClusterPlan(
+    val showActivityIcon: Boolean,
+    val showArcs: Boolean,
+    val tightArcs: Boolean,
+    val showFigure: Boolean,
+    val chip: IslandChipFit,
+)
+
+internal object IslandLeftClusterMath {
+    private val gap: Float get() = Tokens.Snug.value
+
+    /** Width the plan needs, with [gap] between drawn parts. */
+    fun widthDp(plan: IslandLeftClusterPlan, figureText: String?, fontScale: Float): Float {
+        val parts = mutableListOf<Float>()
+        if (plan.showActivityIcon) parts += Tokens.IconSmall.value
+        if (figureText != null) {
+            val figure = IdlePillLayoutMath.signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f)
+            when {
+                plan.showArcs && plan.showFigure -> parts += Tokens.IconSmall.value +
+                    (if (plan.tightArcs) Tokens.GridGap.value else gap) + figure
+                plan.showFigure -> parts += figure
+                plan.showArcs -> parts += Tokens.IconSmall.value
+            }
+        } else if (plan.showArcs) {
+            parts += Tokens.IconSmall.value
+        }
+        when (plan.chip) {
+            IslandChipFit.FULL -> parts += IslandBatteryChipModel.chipWidthDp(fontScale)
+            IslandChipFit.GLYPH -> parts += IslandBatteryChipModel.glyphOnlyWidthDp
+            IslandChipFit.NONE -> Unit
+        }
+        if (parts.isEmpty()) return 0f
+        return parts.sum() + gap * (parts.size - 1)
+    }
+
+    /** Room the left zone asks for so everything shows in full. */
+    fun fullWidthDp(
+        hasActivityIcon: Boolean,
+        figureText: String?,
+        hasChip: Boolean,
+        fontScale: Float,
+        hasConnection: Boolean = true,
+    ): Float =
+        widthDp(
+            IslandLeftClusterPlan(
+                showActivityIcon = hasActivityIcon,
+                showArcs = hasConnection,
+                tightArcs = false,
+                showFigure = figureText != null,
+                chip = if (hasChip) IslandChipFit.FULL else IslandChipFit.NONE,
+            ),
+            figureText,
+            fontScale,
+        )
+
+    /**
+     * The fullest plan that fits [roomDp]. Parts give way in this order: the chip's text, the
+     * activity icon, the wide gap beside the arcs, the chip's battery, the arcs, and last the figure.
+     */
+    fun plan(
+        roomDp: Float,
+        hasActivityIcon: Boolean,
+        figureText: String?,
+        hasChip: Boolean,
+        fontScale: Float = 1f,
+        hasConnection: Boolean = true,
+    ): IslandLeftClusterPlan {
+        val hasFigure = figureText != null && hasConnection
+        val arcs = hasConnection
+        val chipFull = if (hasChip) IslandChipFit.FULL else IslandChipFit.NONE
+        val chipGlyph = if (hasChip) IslandChipFit.GLYPH else IslandChipFit.NONE
+        val candidates = listOf(
+            IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipFull),
+            IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipGlyph),
+            IslandLeftClusterPlan(false, arcs, false, hasFigure, chipFull),
+            IslandLeftClusterPlan(false, arcs, false, hasFigure, chipGlyph),
+            IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, chipGlyph),
+            IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, IslandChipFit.NONE),
+            IslandLeftClusterPlan(false, false, false, hasFigure, IslandChipFit.NONE),
+            IslandLeftClusterPlan(false, arcs, false, false, IslandChipFit.NONE),
+        ).distinct()
+        return candidates.firstOrNull { widthDp(it, figureText, fontScale) <= roomDp + 0.01f }
+            ?: IslandLeftClusterPlan(false, false, false, false, IslandChipFit.NONE)
+    }
+}
+
+/**
+ * The left zone's content when the island has a Wi-Fi reading or a battery chip: an optional
+ * activity icon, the Wi-Fi arcs and dBm figure, and the battery chip, laid out by
+ * [IslandLeftClusterMath.plan] for the room the zone has.
+ */
+@Composable
+internal fun IslandLeftCluster(
+    roomDp: Float,
+    net: IdleNetworkSnapshot,
+    wifi: IdleWifiIndicator?,
+    chip: IslandBatteryChipState?,
+    onChipTap: () -> Unit,
+    activityIcon: (@Composable () -> Unit)? = null,
+    showConnection: Boolean = true,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    val plan = remember(roomDp, wifi?.figureText, chip != null, activityIcon != null, fontScale, showConnection) {
+        IslandLeftClusterMath.plan(
+            roomDp = roomDp,
+            hasActivityIcon = activityIcon != null,
+            figureText = wifi?.figureText,
+            hasChip = chip != null,
+            fontScale = fontScale,
+            hasConnection = showConnection,
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+    ) {
+        if (plan.showActivityIcon && activityIcon != null) activityIcon()
+        if (plan.showArcs || plan.showFigure) {
+            Row(
+                modifier = Modifier
+                    .testTag("cockpit-idle-network")
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = wifi?.contentDescription ?: net.label
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (plan.tightArcs) Tokens.GridGap else Tokens.Snug),
+            ) {
+                if (plan.showArcs) IdleConnectionIcon(kind = net.kind, wifi = wifi)
+                if (plan.showFigure && wifi != null) {
+                    Text(
+                        text = wifi.figureText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                            lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = TABULAR_DIGITS,
+                        ),
+                        color = IdleWifiIndicatorModel.arcsColor(wifi.quality, MaterialTheme.colorScheme.onSurface),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.testTag("cockpit-idle-wifi-dbm"),
+                    )
+                }
+            }
+        }
+        if (chip != null && plan.chip != IslandChipFit.NONE) {
+            IslandBatteryChip(state = chip, showText = plan.chip == IslandChipFit.FULL, onTap = onChipTap)
+        }
     }
 }

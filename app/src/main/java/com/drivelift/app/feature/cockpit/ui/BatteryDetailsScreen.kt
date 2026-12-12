@@ -67,6 +67,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
+import com.drivelift.app.Graph
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
 import com.drivelift.app.feature.cockpit.hardware.BatteryLiquidTone
 import com.drivelift.app.ui.AppMotion
 import com.drivelift.app.ui.GlassLevel
@@ -104,8 +111,19 @@ fun BatteryDetailsScreen(
             }
         }
     }
+    val store = remember(context) { runCatching { Graph.get(context).cockpit.batteryHistory }.getOrNull() }
+    val history = store?.state?.collectAsState()?.value
+    val drainWarning = store?.drainWarningMilliAmps?.collectAsState()?.value
+        ?: BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA
     BackHandler(onBack = onBack)
-    BatteryDetailsContent(details = details, onBack = onBack, modifier = modifier)
+    BatteryDetailsContent(
+        details = details,
+        onBack = onBack,
+        modifier = modifier,
+        history = history,
+        drainWarningMilliAmps = drainWarning,
+        onChangeDrainWarning = { store?.setDrainWarningMilliAmps(it) },
+    )
 }
 
 /** The Battery screen for given figures, without reading the phone (screenshots and tests). */
@@ -115,6 +133,10 @@ fun BatteryDetailsContent(
     details: BatteryDetails,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    history: BatteryHistoryState? = null,
+    drainWarningMilliAmps: Int = BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA,
+    onChangeDrainWarning: (Int) -> Unit = {},
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     Column(modifier = modifier.fillMaxSize().testTag("battery-screen")) {
         TopAppBar(
@@ -188,6 +210,80 @@ fun BatteryDetailsContent(
                         BatteryDetailsModel.cycleText(details.cycleCount),
                     )
                     LabelValueRow("Type", null, BatteryDetailsModel.technologyText(details.technology))
+                }
+            }
+            item(key = "drain-warning") {
+                BatterySection("Island warning") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+                            .testTag("battery-drain-warning"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Warn above", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "The island pulses amber when the phone draws more than this for 10 seconds on battery",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onChangeDrainWarning(drainWarningMilliAmps - BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                            enabled = drainWarningMilliAmps > BatteryHistoryStore.MIN_DRAIN_WARNING_MA,
+                            modifier = Modifier.testTag("battery-drain-warning-down"),
+                        ) {
+                            Icon(Icons.Outlined.Remove, contentDescription = "Lower the warning by 100 milliamps")
+                        }
+                        Text(
+                            "$drainWarningMilliAmps mA",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.testTag("battery-drain-warning-value"),
+                        )
+                        IconButton(
+                            onClick = { onChangeDrainWarning(drainWarningMilliAmps + BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                            enabled = drainWarningMilliAmps < BatteryHistoryStore.MAX_DRAIN_WARNING_MA,
+                            modifier = Modifier.testTag("battery-drain-warning-up"),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = "Raise the warning by 100 milliamps")
+                        }
+                    }
+                }
+            }
+            if (history != null) {
+                item(key = "history") {
+                    BatterySection("Charge history") {
+                        val sessions = history.sessions
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+                                .testTag("battery-charge-history"),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        ) {
+                            if (sessions.isEmpty()) {
+                                Text(
+                                    "No charges recorded yet. DriveLift records each charge from this version on.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            sessions.forEach { session ->
+                                Column {
+                                    Text(
+                                        BatteryHistoryModel.whenText(session.startMs, nowMs),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        BatteryHistoryModel.sessionSummary(session),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             item(key = "footnote") {

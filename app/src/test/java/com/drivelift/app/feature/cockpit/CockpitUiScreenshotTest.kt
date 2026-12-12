@@ -837,11 +837,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.66 (build 58)",
+            "DriveLift 1.0.0-preview.67 (build 59)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.66 (build 58 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.67 (build 59 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -2219,6 +2219,59 @@ class CockpitUiScreenshotTest {
                     assertTrue("signal stays inside the pill", net.left >= pill.left)
                     assertTrue("speeds stay inside the pill", speed.right <= pill.right)
                 }
+            },
+        )
+    }
+
+    @Test
+    fun islandWifiArcsStayBesideTheSpeedsOnAWideCalibration() {
+        // preview.66 phone test: once speeds showed, the pill kept only the dBm number. The arcs
+        // and the figure now stay beside the speeds and the pill takes the room it needs.
+        val wifi = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
+        )
+        val fair = WifiSignal(WifiSignalState.CONNECTED, -65)
+        launchAndAssert(
+            name = "cockpit-island-wifi-arcs-wide-calibration",
+            content = {
+                V3Frame {
+                    CompositionLocalProvider(
+                        LocalIdleNetworkOverride provides wifi,
+                        LocalIslandWifiSignalOverride provides fair,
+                    ) {
+                        V3Section("Speeds on a wide calibration, -65 dBm") {
+                            CollapsedSplitIslandRow(
+                                slotState = CockpitSlotState(),
+                                widthDeltaDp = 60,
+                                cutoutWidthDp = 34,
+                                onTapPrimary = {},
+                                onTapSecondary = {},
+                                onLongPressExpand = {},
+                                onCycleNext = {},
+                                onCyclePrevious = {},
+                            )
+                        }
+                    }
+                }
+            },
+            verify = {
+                compose.onAllNodesWithTag("cockpit-idle-wifi-arcs-2", useUnmergedTree = true)[0].assertIsDisplayed()
+                compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].assertIsDisplayed()
+                assertSpeedDisplayed("12K")
+                assertSpeedDisplayed("1.4M")
+                val pill = compose.onNodeWithTag("cockpit-primary-pill").assertIsDisplayed().getBoundsInRoot()
+                val arcs = compose.onAllNodesWithTag("cockpit-idle-wifi-arcs-2", useUnmergedTree = true)[0].getBoundsInRoot()
+                val dbm = compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].getBoundsInRoot()
+                val gap = compose.onNodeWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true).getBoundsInRoot()
+                val speed = compose.onNodeWithTag("cockpit-idle-speed").assertIsDisplayed().getBoundsInRoot()
+                assertTrue("arcs come before the figure", arcs.right <= dbm.left)
+                assertTrue("figure ends before the camera gap", dbm.right <= gap.left)
+                assertTrue("speeds start after the camera gap", speed.left >= gap.right)
+                assertTrue("signal stays inside the pill", arcs.left >= pill.left)
+                assertTrue("speeds stay inside the pill", speed.right <= pill.right)
             },
         )
     }
