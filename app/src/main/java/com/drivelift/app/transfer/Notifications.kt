@@ -19,6 +19,7 @@ object Notifications {
     private const val ID_AUTH = 1003
     /** Saving links and shared pictures; separate from Drive upload progress so the two never overwrite each other. */
     const val ID_SAVE = 1004
+    private const val ID_AUTO_REMOVED = 1005
     const val EXTRA_OPEN_TRANSFERS = "open_transfers"
     const val EXTRA_OPEN_SAVE_LINKS = "open_save_links"
 
@@ -103,6 +104,21 @@ object Notifications {
             .build()
         context.getSystemService(NotificationManager::class.java).notify(ID_VERIFIED, n)
     }
+
+    /** After an automatic removal (Settings > Removal > Auto-remove verified files). */
+    fun autoRemoved(context: Context, count: Int, freed: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(android.R.drawable.ic_menu_delete)
+            .setContentTitle(autoRemovedTitle(count))
+            .setContentText("$freed freed. Their copies are safe in Google Drive. Tap to see the list.")
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context))
+            .build()
+        runCatching { context.getSystemService(NotificationManager::class.java).notify(ID_AUTO_REMOVED, n) }
+    }
+
+    fun autoRemovedTitle(count: Int): String =
+        if (count == 1) "1 verified file removed from this phone" else "$count verified files removed from this phone"
 
     fun authNeeded(context: Context) {
         val n = NotificationCompat.Builder(context, CHANNEL_ALERTS)

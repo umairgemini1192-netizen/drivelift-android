@@ -182,6 +182,7 @@ fun SaveLinkScreen(
         onRetryFailed = { vm.retryFailed() },
         onClearFinished = { vm.clearFinished() },
         onSignIn = { signIn.launch(Intent(context, XSignInActivity::class.java)) },
+        onSignInInstagram = { signIn.launch(Intent(context, IgSignInActivity::class.java)) },
         onOpen = { item ->
             // Open in DriveLift's own viewer (full player controls, swipe to the next saved file). Only when
             // the file is not in the media list does the phone's own app get it.

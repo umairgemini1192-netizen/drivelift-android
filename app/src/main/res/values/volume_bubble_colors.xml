@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night glass, matching the backdrop's sky (window_background) at 85% with a soft edge. -->
+    <color name="volume_bubble_fill">#D9121834</color>
+    <color name="volume_bubble_edge">#4DFFFFFF</color>
+</resources>

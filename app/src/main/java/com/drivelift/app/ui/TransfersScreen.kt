@@ -74,6 +74,8 @@ fun TransfersScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
     // Read here only for the status line; the switch itself lives in Settings.
     val wifiOnly by vm.prefs.wifiOnly.collectAsStateWithLifecycle()
     val autoRemove by vm.prefs.autoRemove.collectAsStateWithLifecycle()
+    // When "Auto-remove verified files" is on, AutoRemoveRunner removes batches without this prompt.
+    val autoRemoveVerified by vm.prefs.autoRemoveVerified.collectAsStateWithLifecycle()
     val online by vm.online.collectAsStateWithLifecycle()
 
     fun count(s: TransferStatus) = counts[s.name]?.count ?: 0
@@ -161,8 +163,8 @@ fun TransfersScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
             },
         )
     }
-    LaunchedEffect(idle, verified, autoRemove) {
-        if (autoRemove && idle && verified > 0 && verified != lastAutoPrompt) {
+    LaunchedEffect(idle, verified, autoRemove, autoRemoveVerified) {
+        if (!autoRemoveVerified && autoRemove && idle && verified > 0 && verified != lastAutoPrompt) {
             lastAutoPrompt = verified
             removeRequest++
         }

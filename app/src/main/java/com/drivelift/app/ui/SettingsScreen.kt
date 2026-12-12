@@ -4,6 +4,7 @@ import com.drivelift.app.feature.savelink.XAccountSection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +57,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val wifiOnly by vm.prefs.wifiOnly.collectAsStateWithLifecycle()
     val autoRemove by vm.prefs.autoRemove.collectAsStateWithLifecycle()
+    val autoRemoveVerified by vm.prefs.autoRemoveVerified.collectAsStateWithLifecycle()
+    var warnAutoRemove by remember { mutableStateOf(false) }
     // Read again whenever Settings comes back to the front, for example after Android's screen.
     var mediaManagement by remember { mutableStateOf(vm.textOnlyRemoval()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { mediaManagement = vm.textOnlyRemoval() }
@@ -97,10 +100,32 @@ fun SettingsScreen(
             }
             SectionHeading("Removal")
             GlassPanel(Modifier.fillMaxWidth()) {
-                MediaManagementRow(granted = mediaManagement)
+                Column {
+                    Box(Modifier.padding(horizontal = Tokens.Gutter).testTag("settings-auto-remove-verified")) {
+                        SwitchRow(
+                            "Auto-remove verified files",
+                            autoRemoveVerifiedDescription(mediaManagement),
+                            autoRemoveVerified,
+                        ) { on -> if (on) warnAutoRemove = true else vm.prefs.setAutoRemoveVerified(false) }
+                    }
+                    MediaManagementRow(granted = mediaManagement)
+                }
             }
+            if (warnAutoRemove) {
+                AutoRemoveWarningDialog(
+                    onTurnOn = {
+                        warnAutoRemove = false
+                        vm.prefs.setAutoRemoveVerified(true)
+                    },
+                    onCancel = { warnAutoRemove = false },
+                )
+            }
+            SectionHeading("Volume bubble")
+            com.drivelift.app.feature.volumebubble.VolumeBubbleSection()
             SectionHeading("Save to DriveLift")
             XAccountSection()
+            Spacer(Modifier.size(Tokens.Small))
+            com.drivelift.app.feature.savelink.IgAccountSection()
             SectionHeading("About")
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)) {

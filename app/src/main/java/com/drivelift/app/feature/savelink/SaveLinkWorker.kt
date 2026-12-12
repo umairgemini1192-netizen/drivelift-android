@@ -83,8 +83,11 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun saveLink(item: DownloadEntity) {
-        if (SaveLinkModel.classify(item.source) == LinkKind.X_POST) saveXPost(item)
-        else fetch(item, SaveLinkModel.candidates(item.source))
+        when (SaveLinkModel.classify(item.source)) {
+            LinkKind.X_POST -> saveXPost(item)
+            LinkKind.INSTAGRAM_POST -> saveInstagramPost(item)
+            else -> fetch(item, SaveLinkModel.candidates(item.source))
+        }
     }
 
     /**
@@ -110,6 +113,31 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val first = result.media.first()
                 if (first.width > 0 && first.height > 0) dao.setSize(item.id, first.width, first.height)
                 fetch(item, SaveLinkModel.candidates(first.url))
+            }
+        }
+    }
+
+    /**
+     * An Instagram post, reel or video link: read signed in when there is a session, and through
+     * Instagram's public post query when there is not. Every picture of a carousel and every video
+     * is saved at the largest size Instagram lists; the first in this row, the others as rows of
+     * their own. Instagram's video files carry the sound.
+     */
+    private suspend fun saveInstagramPost(item: DownloadEntity) {
+        val code = IgModel.shortcode(item.source)
+            ?: withContext(Dispatchers.IO) { IgSource.resolveShareLink(client, item.source) }
+            ?: throw PermanentSaveException(IgError.SITE_CHANGED.text + " (code share link)")
+        val source = IgSource(client, graph.igApiBase, graph.igSession.load())
+        when (val result = withContext(Dispatchers.IO) { source.resolve(code) }) {
+            is IgResolution.Failed -> throw PermanentSaveException(result.message)
+            is IgResolution.Found -> {
+                val rest = result.media.drop(1).map {
+                    DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null), width = it.width, height = it.height)
+                }
+                if (rest.isNotEmpty()) dao.insertAll(rest)
+                val first = result.media.first()
+                if (first.width > 0 && first.height > 0) dao.setSize(item.id, first.width, first.height)
+                fetch(item, listOf(first.url))
             }
         }
     }

@@ -195,6 +195,10 @@ fun AppRoot(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     // A browser knocking at the Desktop Drop address opens the phone's biometric prompt on any tab.
     com.drivelift.app.feature.desktopdrop.ui.DropKnockBiometricHost()
+    // Settings > Removal > Auto-remove verified files: removes verified batches on any tab.
+    AutoRemoveRunner(vm)
+    // Brings the floating volume bubble back after DriveLift was closed, when it is switched on.
+    LaunchedEffect(Unit) { com.drivelift.app.feature.volumebubble.VolumeBubbleService.sync(context) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasPermission = MediaAccess.hasPermission(context)
         vm.refreshMedia()

@@ -17,6 +17,13 @@ class Prefs(context: Context) : AccountPinStore {
     private val _autoRemove = MutableStateFlow(sp.getBoolean(KEY_AUTO_REMOVE, true))
     val autoRemove: StateFlow<Boolean> = _autoRemove
 
+    /**
+     * Owner decision, 12 December 2026: remove verified files without a DriveLift confirmation.
+     * Off by default. Only files whose Drive copy matched in size and checksum are ever removed.
+     */
+    private val _autoRemoveVerified = MutableStateFlow(sp.getBoolean(KEY_AUTO_REMOVE_VERIFIED, false))
+    val autoRemoveVerified: StateFlow<Boolean> = _autoRemoveVerified
+
     private val _paused = MutableStateFlow(sp.getBoolean(KEY_PAUSED, false))
     val paused: StateFlow<Boolean> = _paused
 
@@ -82,6 +89,11 @@ class Prefs(context: Context) : AccountPinStore {
         _autoRemove.value = value
     }
 
+    fun setAutoRemoveVerified(value: Boolean) {
+        sp.edit().putBoolean(KEY_AUTO_REMOVE_VERIFIED, value).apply()
+        _autoRemoveVerified.value = value
+    }
+
     fun setPaused(value: Boolean) {
         sp.edit().putBoolean(KEY_PAUSED, value).apply()
         _paused.value = value
@@ -98,6 +110,7 @@ class Prefs(context: Context) : AccountPinStore {
         private const val KEY_VIDEO_FILL = "video_fill"
         private const val KEY_WIFI = "wifi_only"
         private const val KEY_AUTO_REMOVE = "auto_remove"
+        private const val KEY_AUTO_REMOVE_VERIFIED = "auto_remove_verified"
         private const val KEY_PAUSED = "paused"
         private const val KEY_ACCOUNT = "account_email"
         private const val KEY_GRID_DENSITY = "grid_density"
