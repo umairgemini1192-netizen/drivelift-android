@@ -157,8 +157,17 @@ class MainActivity : FragmentActivity() {
             intent?.getBooleanExtra(
                 com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_COCKPIT,
                 false,
-            ) == true || intent?.action == android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES ->
-                Graph.get(this).cockpit.requestOpenHub()
+            ) == true || intent?.action == android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES -> {
+                val cockpit = Graph.get(this).cockpit
+                if (intent?.getBooleanExtra(
+                        com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_BATTERY,
+                        false,
+                    ) == true
+                ) {
+                    cockpit.requestOpenBattery()
+                }
+                cockpit.requestOpenHub()
+            }
         }
     }
 }

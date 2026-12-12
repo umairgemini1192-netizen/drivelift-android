@@ -287,6 +287,14 @@ fun CockpitSetupScreen(
     }
 
     var showBattery by rememberSaveable { mutableStateOf(false) }
+    // The island's charging card opens the Battery screen through Cockpit Hub.
+    val openBatteryPending by cockpit.openBatteryPending.collectAsStateWithLifecycle()
+    LaunchedEffect(openBatteryPending) {
+        if (openBatteryPending) {
+            showBattery = true
+            cockpit.consumeOpenBatteryRequest()
+        }
+    }
     if (showBattery) {
         BatteryDetailsScreen(onBack = { showBattery = false }, modifier = modifier)
         return
@@ -598,6 +606,8 @@ fun CockpitSetupContent(
                             onRestoreDismissed = {},
                             onStopDesktopDrop = onToggleDrop,
                             onOpenDriveLiftCockpit = { previewExpanded = false },
+                            onOpenBatteryDetails = onOpenBattery,
+                            chargingCardReadsBattery = false,
                             onToggleInlineReply = {},
                             onSendWhatsAppReply = { _, _ -> },
                             onTapWifi = onTapWifi,

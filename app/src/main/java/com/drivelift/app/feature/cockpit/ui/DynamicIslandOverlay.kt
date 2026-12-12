@@ -137,6 +137,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.activities.CallState
 import com.drivelift.app.feature.cockpit.activities.CockpitDurationFormat
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
@@ -289,6 +290,9 @@ fun DynamicIslandOverlay(
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
     onTurnOffTorch: () -> Unit = {},
+    onOpenBatteryDetails: () -> Unit = {},
+    /** False in Cockpit Hub's preview, whose charging alert is simulated: the card shows the alert's figures. */
+    chargingCardReadsBattery: Boolean = true,
 ) {
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
@@ -327,6 +331,37 @@ fun DynamicIslandOverlay(
 
     val progress = morphProgress.value.coerceIn(0f, 1f)
     val settledCollapsed = !slotState.isExpanded && progress <= 0.001f && !isDraggingCollapse
+
+    // Plugging in a charger opens the collapsed island into a battery card (owner request,
+    // 12 December 2026). It closes with the charging alert, or at once when tapped; the small
+    // charging pill then shows for whatever is left of the alert.
+    val chargingAlert = slotState.transientAlert as? CockpitSystemAlert.BatteryCharging
+    var closedChargingCard by remember { mutableStateOf<CockpitSystemAlert.BatteryCharging?>(null) }
+
+    if (settledCollapsed && chargingAlert != null && chargingAlert != closedChargingCard) {
+        val closeCard = { closedChargingCard = chargingAlert }
+        val openDetails = {
+            closedChargingCard = chargingAlert
+            onOpenBatteryDetails()
+        }
+        if (chargingCardReadsBattery) {
+            LiveChargingIslandCard(
+                alert = chargingAlert,
+                onCollapse = closeCard,
+                onOpenDetails = openDetails,
+                modifier = modifier,
+            )
+        } else {
+            ChargingIslandCard(
+                alert = chargingAlert,
+                details = null,
+                onCollapse = closeCard,
+                onOpenDetails = openDetails,
+                modifier = modifier,
+            )
+        }
+        return
+    }
 
     if (settledCollapsed) {
         CollapsedSplitIslandRow(

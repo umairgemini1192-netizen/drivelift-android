@@ -1830,6 +1830,24 @@ class CockpitUiScreenshotTest {
 
             compose.onNodeWithTag("cockpit-preview-alert-charging").performClick()
             pump(18)
+            // Plugging in opens the island into the battery card (owner request, 12 December 2026).
+            compose.onNodeWithTag("cockpit-charging-card").assertIsDisplayed()
+            compose.onNodeWithTag("cockpit-charging-card-title", useUnmergedTree = true).assert(hasText("Fast charging"))
+            compose.onNodeWithTag("cockpit-charging-card-percent", useUnmergedTree = true).assert(hasText("82%"))
+            compose.onNodeWithTag("cockpit-charging-card-until-full", useUnmergedTree = true)
+                .assert(hasText("40 min until full"))
+            compose.onNodeWithTag("cockpit-charging-card-open").assertHeightIsAtLeast(Tokens.TouchTarget)
+            if (record) {
+                java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
+                compose.onRoot().captureRoboImage(
+                    "build/outputs/screenshots/$v3Directory/cockpit-v3-hub-charging-card-preview-standard.png",
+                )
+            }
+
+            // Tapping the card closes it to the small charging pill for the rest of the alert.
+            compose.onNodeWithTag("cockpit-charging-card").performClick()
+            pump(18)
+            assertEquals(0, compose.onAllNodesWithTag("cockpit-charging-card").fetchSemanticsNodes().size)
             compose.onNodeWithTag("cockpit-system-alert-title", useUnmergedTree = true).assert(hasText("Fast charging"))
             compose.onNodeWithTag("cockpit-system-alert-detail", useUnmergedTree = true).assert(hasText("82%"))
             assertAlertTitleInFull(
@@ -1837,7 +1855,6 @@ class CockpitUiScreenshotTest {
                 "Fast charging",
             )
             if (record) {
-                java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
                 compose.onRoot().captureRoboImage(
                     "build/outputs/screenshots/$v3Directory/cockpit-v3-hub-system-alert-preview-standard.png",
                 )

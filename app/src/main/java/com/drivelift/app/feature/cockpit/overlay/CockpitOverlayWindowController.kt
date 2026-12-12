@@ -718,6 +718,13 @@ internal class CockpitOverlayWindowController(
                                     openCockpitHubActivity()
                                     cockpit.coordinator.setExpanded(false)
                                 },
+                                onOpenBatteryDetails = {
+                                    runCatching {
+                                        serviceContext.startActivity(
+                                            CockpitOverlayService.batteryDetailsIntent(serviceContext),
+                                        )
+                                    }
+                                },
                                 onToggleInlineReply = { open -> cockpit.coordinator.setInlineReplyOpen(open) },
                                 onSendWhatsAppReply = { key, reply ->
                                     if (CockpitNotificationListener.sendInlineReply(serviceContext, key, reply)) {

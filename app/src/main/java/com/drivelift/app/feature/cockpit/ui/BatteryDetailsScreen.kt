@@ -290,7 +290,7 @@ private data class BubbleSeed(val x: Float, val offset: Float, val radius: Float
  * Otherwise the liquid rests: same level, still surface, no bubbles.
  */
 @Composable
-private fun ChargingLiquid(details: BatteryDetails, modifier: Modifier = Modifier) {
+internal fun ChargingLiquid(details: BatteryDetails, modifier: Modifier = Modifier) {
     val reducedMotion = LocalReducedMotion.current
     val moving = BatteryDetailsModel.liquidMoves(details, reducedMotion)
     val level by animateFloatAsState(
