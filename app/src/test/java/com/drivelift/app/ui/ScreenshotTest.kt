@@ -58,7 +58,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -240,7 +239,12 @@ class ScreenshotTest {
     @Test
     fun phoneFolders() {
         grantMedia()
-        eachVariant("phone-folders", expect = "Screenshots", connected = true) { vm -> AppRoot(vm) }
+        // The Phone tab's header (with the vault tile) can fill a small screen, so the capture
+        // starts at the folder list.
+        eachVariant(
+            "phone-folders", expect = "Screenshots", connected = true,
+            act = { scrollPhoneListTo("heading") },
+        ) { vm -> AppRoot(vm) }
     }
 
     @Test
@@ -811,10 +815,9 @@ class ScreenshotTest {
     /** Opens the Screenshots folder from the folder list. */
     private fun openScreenshotsFolder() {
         currentActivity!!.onBackPressedDispatcher.onBackPressed()
-        waitFor("Folders")
-        // The folder list is taller than the screen once the pill takes its place at the bottom.
-        compose.onAllNodes(hasScrollToKeyAction()).onFirst().performScrollToKey(200L)
-        pump(4)
+        // The folder list is taller than the screen once the pill takes its place at the bottom,
+        // and the header with the vault tile can push the "Folders" heading below the fold.
+        scrollPhoneListTo(200L)
         compose.onNodeWithText("Screenshots").performClick()
         waitForPart("From Camera")
     }
@@ -2307,7 +2310,10 @@ class ScreenshotTest {
     @Test
     fun phoneFoldersDriveConnecting() {
         grantMedia()
-        eachVariant("phone-connecting", expect = "Screenshots", connecting = true) { vm -> AppRoot(vm) }
+        eachVariant(
+            "phone-connecting", expect = "Screenshots", connecting = true,
+            act = { scrollPhoneListTo("heading") },
+        ) { vm -> AppRoot(vm) }
     }
 
     @Test
@@ -4261,6 +4267,13 @@ class ScreenshotTest {
     }
 
     // ------------------------------------------------------------------ steps
+
+    /** Scrolls the Phone tab's list to [key] once the list is on screen. */
+    private fun scrollPhoneListTo(key: Any) {
+        settle { compose.onAllNodesWithTag("phone-root-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("phone-root-list").performScrollToKey(key)
+        pump(4)
+    }
 
     private fun waitFor(text: String) =
         settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

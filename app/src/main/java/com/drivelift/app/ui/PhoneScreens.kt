@@ -594,42 +594,69 @@ private fun PhoneCommandBentoGrid(
         // The encrypted vault is the big tile beside Favorites and All Files, so it is always on
         // screen (owner request, 12 December 2026: the Vault chip at the end of the category row
         // was out of sight, and the vault should be a bigger tile in this header area).
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            CommandBentoTile(
-                title = "Vault",
-                subtitle = "Encrypted files, opens with your fingerprint or screen lock",
-                icon = Icons.Outlined.EnhancedEncryption,
-                iconTint = MaterialTheme.colorScheme.primary,
-                onClick = onOpenVault,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag("bento-vault-tile"),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
+        // Measured by hand: the right column sets the height, and the vault tile matches it exactly.
+        // An intrinsic-height row gave the second column tile no height at all (CI, 12 December 2026).
+        VaultBesideStackLayout(
+            gap = Tokens.Small,
+            vault = {
                 CommandBentoTile(
-                    title = "Favorites",
-                    subtitle = favoriteSubtitle,
-                    icon = Icons.Filled.Star,
-                    iconTint = MaterialTheme.colorScheme.secondary,
-                    onClick = onOpenFavorites,
-                    modifier = Modifier.fillMaxWidth().testTag("bento-favorites-tile"),
+                    title = "Vault",
+                    subtitle = "Encrypted, opens with fingerprint",
+                    icon = Icons.Outlined.EnhancedEncryption,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenVault,
+                    modifier = Modifier.fillMaxSize().testTag("bento-vault-tile"),
                 )
-                CommandBentoTile(
-                    title = "All Files",
-                    subtitle = "Device storage",
-                    icon = Icons.Outlined.FolderOpen,
-                    iconTint = MaterialTheme.colorScheme.tertiary,
-                    onClick = onOpenAllFiles,
-                    modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
-                )
-            }
+            },
+            stack = {
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    CommandBentoTile(
+                        title = "Favorites",
+                        subtitle = favoriteSubtitle,
+                        icon = Icons.Filled.Star,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        onClick = onOpenFavorites,
+                        modifier = Modifier.fillMaxWidth().testTag("bento-favorites-tile"),
+                    )
+                    CommandBentoTile(
+                        title = "All Files",
+                        subtitle = "Device storage",
+                        icon = Icons.Outlined.FolderOpen,
+                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        onClick = onOpenAllFiles,
+                        modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
+                    )
+                }
+            },
+        )
+    }
+}
+
+/** Vault on the left at half the width; the stack on the right sets the height and the vault matches it. */
+@Composable
+private fun VaultBesideStackLayout(
+    gap: androidx.compose.ui.unit.Dp,
+    vault: @Composable @androidx.compose.ui.UiComposable () -> Unit,
+    stack: @Composable @androidx.compose.ui.UiComposable () -> Unit,
+) {
+    androidx.compose.ui.layout.Layout(
+        contents = listOf(vault, stack),
+        modifier = Modifier.fillMaxWidth(),
+    ) { (vaultMeasurables, stackMeasurables), constraints ->
+        val gapPx = gap.roundToPx()
+        val total = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
+        val half = ((total - gapPx) / 2).coerceAtLeast(0)
+        val other = (total - gapPx - half).coerceAtLeast(0)
+        val stackPlaceables = stackMeasurables.map {
+            it.measure(androidx.compose.ui.unit.Constraints(minWidth = other, maxWidth = other))
+        }
+        val height = stackPlaceables.maxOfOrNull { it.height } ?: 0
+        val vaultPlaceables = vaultMeasurables.map {
+            it.measure(androidx.compose.ui.unit.Constraints.fixed(half, height))
+        }
+        layout(total, height) {
+            vaultPlaceables.forEach { it.placeRelative(0, 0) }
+            stackPlaceables.forEach { it.placeRelative(half + gapPx, 0) }
         }
     }
 }
