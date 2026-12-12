@@ -6,6 +6,7 @@ import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.ui.IdlePillLayoutMath
 import com.drivelift.app.feature.cockpit.ui.IdleSpeedDisplayMode
 import com.drivelift.app.feature.cockpit.ui.IdleWifiIndicatorModel
+import com.drivelift.app.feature.cockpit.ui.computeSafePillMaxWidthDp
 import com.drivelift.app.feature.cockpit.widget.SignalQuality
 import com.drivelift.app.feature.cockpit.widget.WifiSignal
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
@@ -214,5 +215,96 @@ class CockpitIslandWifiSignalTest {
             fontScale = 1.0f,
         )
         assertEquals(explicit, implicit)
+    }
+
+    // ---- PR-3: arcs and signal always beside the live speeds (owner request, 12 December 2026) ----
+
+    private fun withArcs(base: com.drivelift.app.feature.cockpit.ui.IdlePillZoneLayout, max: Float, scale: Float) =
+        IdlePillLayoutMath.ensureLeftRoom(
+            layout = base,
+            needDp = IdlePillLayoutMath.wifiClusterWidthDp("-65", scale),
+            maxContentWidthDp = max,
+            symmetric = true,
+            minCenterGapDp = 34f + 60f + (Tokens.Tiny.value * 2f),
+        )
+
+    @Test
+    fun wifiClusterIsTheArcsTheGapAndTheFigure() {
+        assertEquals(42f, IdlePillLayoutMath.wifiClusterWidthDp("-65"), 0.01f)
+        assertEquals(18f + 6f + (18f * 1.5f), IdlePillLayoutMath.wifiClusterWidthDp("-65", 1.5f), 0.01f)
+    }
+
+    @Test
+    fun speedsOnAWideCalibrationNoLongerLeaveTheNumberAlone() {
+        // preview.66 phone test: with speeds showing the pill kept only the dBm number.
+        val base = pixel8Pro(delta = 60f, fontScale = 1.3f, withSpeeds = true, minLabel = figure)
+        assertFalse(base.showConnectionLabel)
+        assertFalse(IdlePillLayoutMath.arcsBesideFigureFits(base.leftContentWidthDp, "-65", 1.3f))
+
+        val grown = withArcs(base, max = 240f, scale = 1.3f)
+        assertTrue(grown.showConnectionIcon)
+        assertTrue(grown.showConnectionLabel)
+        assertEquals(IdleSpeedDisplayMode.BOTH, grown.speedDisplayMode)
+        assertEquals("gap stays over the camera", base.centerGapDp, grown.centerGapDp, 0.01f)
+        assertEquals("zones stay symmetric", grown.leftZoneWidthDp, grown.rightZoneWidthDp, 0.01f)
+        assertTrue(grown.rightZoneWidthDp >= base.rightZoneWidthDp)
+        assertTrue(grown.totalContentWidthDp > base.totalContentWidthDp)
+        assertTrue(grown.totalContentWidthDp <= 240.01f)
+    }
+
+    @Test
+    fun withoutExtraWidthTheGapGivesBackItsPaddingButNeverEntersTheCutout() {
+        val base = pixel8Pro(delta = 60f, fontScale = 1.3f, withSpeeds = true, minLabel = figure)
+        val grown = withArcs(base, max = 200f, scale = 1.3f)
+        assertTrue(grown.showConnectionLabel)
+        assertTrue(grown.totalContentWidthDp <= 200.01f)
+        assertTrue(grown.centerGapDp < base.centerGapDp)
+        assertTrue(grown.centerGapDp >= 34f + 60f + (Tokens.Tiny.value * 2f) - 0.01f)
+    }
+
+    @Test
+    fun atTheLargestTextTheArcsStillStayBesideTheFigure() {
+        val base = pixel8Pro(delta = 60f, fontScale = 1.5f, withSpeeds = true, minLabel = figure)
+        val grown = withArcs(base, max = 200f, scale = 1.5f)
+        assertTrue(grown.showConnectionIcon)
+        assertTrue(IdlePillLayoutMath.arcsBesideFigureFits(grown.leftContentWidthDp, "-65", 1.5f))
+        assertEquals(IdleSpeedDisplayMode.BOTH, grown.speedDisplayMode)
+        assertTrue(grown.totalContentWidthDp <= 200.01f)
+    }
+
+    @Test
+    fun aPillThatAlreadyFitsIsLeftAlone() {
+        val base = pixel8Pro(delta = 0f, fontScale = 1.0f, withSpeeds = true, minLabel = figure)
+        assertEquals(base, withArcs(base, max = 240f, scale = 1.0f))
+    }
+
+    @Test
+    fun withoutACutoutOnlyTheLeftZoneGrows() {
+        val base = IdlePillLayoutMath.compute(
+            maxContentWidthDp = 60f,
+            hasUploadTraffic = true,
+            hasDownloadTraffic = true,
+            uploadBytesPerSec = 12_000L,
+            downloadBytesPerSec = 1_400_000L,
+            minLabelWidthDp = figure,
+        )
+        val grown = IdlePillLayoutMath.ensureLeftRoom(
+            layout = base,
+            needDp = IdlePillLayoutMath.wifiClusterWidthDp("-65"),
+            maxContentWidthDp = 100f,
+            symmetric = false,
+        )
+        assertTrue(grown.showConnectionLabel)
+        assertEquals(base.rightZoneWidthDp, grown.rightZoneWidthDp, 0.01f)
+        assertEquals(base.centerGapDp, grown.centerGapDp, 0.01f)
+    }
+
+    @Test
+    fun theIdlePillMayStretchOnlyInsideTheStatusBarMargins() {
+        assertEquals(224, computeSafePillMaxWidthDp(412, 0, hasSatelliteBubble = false))
+        val stretch = Tokens.Cockpit.IdleWifiStretch.value.toInt()
+        assertEquals(224 + stretch, computeSafePillMaxWidthDp(412, 0, hasSatelliteBubble = false, stretchDp = stretch))
+        // A 360dp screen has no room past the status-bar margins, so the cap stays.
+        assertEquals(224, computeSafePillMaxWidthDp(360, 0, hasSatelliteBubble = false, stretchDp = stretch))
     }
 }

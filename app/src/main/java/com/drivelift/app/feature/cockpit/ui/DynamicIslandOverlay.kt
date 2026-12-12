@@ -176,6 +176,7 @@ internal fun computeSafePillMaxWidthDp(
     screenWidthDp: Int,
     widthDeltaDp: Int,
     hasSatelliteBubble: Boolean,
+    stretchDp: Int = 0,
 ): Int {
     val sideMargin = if (screenWidthDp < Tokens.COMPACT_WIDTH_DP) {
         Tokens.Cockpit.StatusBarCompactSideMargin.value.toInt()
@@ -195,8 +196,9 @@ internal fun computeSafePillMaxWidthDp(
         (Tokens.Cockpit.PillMinWidth - Tokens.Header).value.toInt()
     }
     val maxForScreen = (screenWidthDp - (sideMargin * 2) - satelliteReserve).coerceAtLeast(minFloor)
-    val hardCap = (Tokens.Cockpit.PillHardMaxWidth.value.toInt() - satelliteReserve).coerceAtLeast(minFloor)
-    val desired = (Tokens.Cockpit.PillMaxWidth.value.toInt() + widthDeltaDp).coerceAtLeast(minFloor)
+    val stretch = stretchDp.coerceAtLeast(0)
+    val hardCap = (Tokens.Cockpit.PillHardMaxWidth.value.toInt() + stretch - satelliteReserve).coerceAtLeast(minFloor)
+    val desired = (Tokens.Cockpit.PillMaxWidth.value.toInt() + widthDeltaDp + stretch).coerceAtLeast(minFloor)
     return minOf(desired, maxForScreen, hardCap)
 }
 
@@ -589,6 +591,7 @@ private fun RowScope.CollapsedPillBody(
     widthDeltaDp: Int = 0,
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
+    stretchMaxContentWidth: Dp = maxContentWidth,
     torchOn: Boolean = false,
     onTorchSideChanged: (atStart: Boolean) -> Unit = {},
 ) {
@@ -599,6 +602,7 @@ private fun RowScope.CollapsedPillBody(
             widthDeltaDp = widthDeltaDp,
             minContentWidth = minContentWidth,
             maxContentWidth = maxContentWidth,
+            stretchMaxContentWidth = stretchMaxContentWidth,
             networkSnapshot = net,
             torchOn = torchOn,
             onTorchSideChanged = onTorchSideChanged,
@@ -919,6 +923,19 @@ fun CollapsedSplitIslandRow(
         widthDeltaDp = widthDeltaDp,
         hasSatelliteBubble = showSatellite,
     ).dp
+    // The idle pill may grow past its usual cap, still clear of the status-bar icons, so the Wi-Fi
+    // arcs and dBm figure stay beside the live speeds. It only takes that room when it needs it.
+    val idleStretches = alert == null && primary is CockpitLiveActivity.IdleQuickDockActivity
+    val stretchedPillWidth = if (idleStretches) {
+        computeSafePillMaxWidthDp(
+            screenWidthDp = screenWidthDp,
+            widthDeltaDp = widthDeltaDp,
+            hasSatelliteBubble = showSatellite,
+            stretchDp = Tokens.Cockpit.IdleWifiStretch.value.toInt(),
+        ).dp
+    } else {
+        maxPillWidth
+    }
     val minFloorWidth = minOf(Tokens.Cockpit.PillMinWidth - Tokens.Header, maxPillWidth)
     val minPillWidth = (Tokens.Cockpit.PillMinWidth + widthDeltaDp.dp)
         .coerceIn(minFloorWidth, maxPillWidth)
@@ -983,6 +1000,7 @@ fun CollapsedSplitIslandRow(
         // Outer hit box meets >= 52 dp height below the cutout to clear Pixel status-bar dead zones.
         val minContentWidth = (minPillWidth - pillPadding * 2).coerceAtLeast(Tokens.NoInset)
         val maxContentWidth = (maxPillWidth - pillPadding * 2).coerceAtLeast(Tokens.NoInset)
+        val stretchedContentWidth = (stretchedPillWidth - pillPadding * 2).coerceAtLeast(maxContentWidth)
         // While the torch is on, the end of the pill is a separate tap target that turns it off;
         // the rest of the pill still expands the island as before.
         Box {
@@ -1007,7 +1025,7 @@ fun CollapsedSplitIslandRow(
             ) {
                 Row(
                     modifier = Modifier
-                        .widthIn(min = minPillWidth, max = maxPillWidth)
+                        .widthIn(min = minPillWidth, max = stretchedPillWidth)
                         .height(Tokens.Cockpit.PillHeight)
                         .clip(Tokens.PillShape)
                         .background(CockpitLivePalette.Oled)
@@ -1027,7 +1045,7 @@ fun CollapsedSplitIslandRow(
                         modifier = Modifier.graphicsLayer { translationX = dragOffset.value },
                     ) {
                         Row(
-                            modifier = Modifier.widthIn(min = minContentWidth, max = maxContentWidth),
+                            modifier = Modifier.widthIn(min = minContentWidth, max = stretchedContentWidth),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -1045,6 +1063,7 @@ fun CollapsedSplitIslandRow(
                                     widthDeltaDp = widthDeltaDp,
                                     minContentWidth = minContentWidth,
                                     maxContentWidth = maxContentWidth,
+                                    stretchMaxContentWidth = stretchedContentWidth,
                                     torchOn = showTorch,
                                     onTorchSideChanged = { torchAtStart = it },
                                 )

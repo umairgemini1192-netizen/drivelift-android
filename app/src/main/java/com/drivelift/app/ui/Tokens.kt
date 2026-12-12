@@ -179,6 +179,12 @@ object Tokens {
         val PillMinWidth = 148.dp
         val PillMaxWidth = 224.dp
         val PillHardMaxWidth = 224.dp
+        /**
+         * Extra width the idle pill may take, still inside the status-bar side margins, when the
+         * Wi-Fi arcs and dBm figure would otherwise give way to the live speeds (owner request,
+         * 12 December 2026: arcs and signal always on show, a bigger island is fine).
+         */
+        val IdleWifiStretch = 40.dp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp

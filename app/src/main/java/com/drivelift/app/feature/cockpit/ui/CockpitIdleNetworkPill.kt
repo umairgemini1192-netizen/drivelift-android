@@ -210,6 +210,60 @@ internal object IdlePillLayoutMath {
             (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
 
     /** Estimated width in dp of two 4-char max speed figures side by side (retained for reference). */
+    /**
+     * Width in dp of the Wi-Fi arcs, the usual gap and the signal figure, for example `-65`: the
+     * room the left zone needs to show the connection with its strength.
+     */
+    fun wifiClusterWidthDp(figureText: String, fontScale: Float = 1f): Float =
+        Tokens.IconSmall.value + Tokens.Snug.value +
+            (signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f))
+
+    /**
+     * Grows the left zone of [layout] until its content has [needDp], so the Wi-Fi arcs and figure
+     * stay beside the live speeds (owner request, 12 December 2026). The pill takes the room it
+     * needs up to [maxContentWidthDp]; on a cutout ([symmetric]) both zones grow so the gap stays
+     * over the camera, and the gap then gives back its side padding down to [minCenterGapDp]. The
+     * speeds keep at least their own zone. Returns [layout] unchanged when it already fits.
+     */
+    fun ensureLeftRoom(
+        layout: IdlePillZoneLayout,
+        needDp: Float,
+        maxContentWidthDp: Float,
+        symmetric: Boolean,
+        minCenterGapDp: Float = layout.centerGapDp,
+    ): IdlePillZoneLayout {
+        var short = needDp - layout.leftContentWidthDp
+        if (short <= 0.01f) return layout
+        var gap = layout.centerGapDp
+        var left = layout.leftZoneWidthDp
+        var right = layout.rightZoneWidthDp
+        val spare = (maxContentWidthDp - (left + gap + right)).coerceAtLeast(0f)
+        val grow = if (symmetric) minOf(short, spare / 2f) else minOf(short, spare)
+        left += grow
+        if (symmetric) right += grow
+        short -= grow
+        val floorGap = minCenterGapDp.coerceIn(0f, gap)
+        if (short > 0.01f && gap > floorGap) {
+            val give = minOf(if (symmetric) short * 2f else short, gap - floorGap)
+            gap -= give
+            if (symmetric) {
+                left += give / 2f
+                right += give / 2f
+            } else {
+                left += give
+            }
+        }
+        val leftContent = if (layout.torchAtStart) (left - layout.torchSlotDp).coerceAtLeast(0f) else left
+        return layout.copy(
+            centerGapDp = gap,
+            leftZoneWidthDp = left,
+            rightZoneWidthDp = right,
+            totalContentWidthDp = left + gap + right,
+            showConnectionIcon = leftContent >= Tokens.IconSmall.value,
+            showConnectionLabel = leftContent + 0.01f >= needDp,
+        )
+    }
+
     fun twoSpeedFiguresWidthDp(
         fontScale: Float = 1f,
         figureGapDp: Float = Tokens.Tiny.value,
@@ -694,6 +748,7 @@ internal fun RowScope.CollapsedIdleNetworkContent(
     widthDeltaDp: Int = 0,
     minContentWidth: Dp = Tokens.Cockpit.PillMinWidth - (Tokens.Medium * 2),
     maxContentWidth: Dp = Tokens.Cockpit.PillMaxWidth - (Tokens.Medium * 2),
+    stretchMaxContentWidth: Dp = maxContentWidth,
     networkSnapshot: IdleNetworkSnapshot? = null,
     torchOn: Boolean = false,
     onTorchSideChanged: (atStart: Boolean) -> Unit = {},
@@ -714,8 +769,9 @@ internal fun RowScope.CollapsedIdleNetworkContent(
         fontScale,
         wifi?.figureText,
         torchOn,
+        stretchMaxContentWidth,
     ) {
-        IdlePillLayoutMath.compute(
+        val base = IdlePillLayoutMath.compute(
             maxContentWidthDp = maxContentWidth.value,
             minContentWidthDp = minContentWidth.value,
             measuredCutoutWidthDp = cutoutWidthDp.toFloat(),
@@ -729,6 +785,23 @@ internal fun RowScope.CollapsedIdleNetworkContent(
                 ?: Tokens.Cockpit.IdleCompactLabelWidth.value,
             torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
         )
+        if (wifi == null) {
+            base
+        } else {
+            // Arcs and signal stay on show beside the speeds: the pill grows to fit them.
+            val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+            IdlePillLayoutMath.ensureLeftRoom(
+                layout = base,
+                needDp = IdlePillLayoutMath.wifiClusterWidthDp(wifi.figureText, fontScale),
+                maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                symmetric = effectiveCutout > 0f,
+                minCenterGapDp = if (effectiveCutout > 0f) {
+                    effectiveCutout + (Tokens.Tiny.value * 2f)
+                } else {
+                    base.centerGapDp
+                },
+            )
+        }
     }
     SideEffect { onTorchSideChanged(layout.torchAtStart) }
     // When the zone is too narrow for the arcs and the figure together, keep the figure: its
