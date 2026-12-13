@@ -127,8 +127,11 @@ class IgSource(
     /**
      * The visitor cookies Instagram's web site starts with, above all `csrftoken`, read from what
      * Instagram sets on its own content-check call (and, failing that, on the post page). Nothing
-     * of the user's goes with these calls. When Instagram sets no token, a fresh random one is
-     * sent as both cookie and header, which is what its web site's check compares.
+     * of the user's goes with these calls. When both calls answer normally and Instagram sets no
+     * token, a fresh random one is sent as both cookie and header, which is what its web site's
+     * check compares. When no token came because a call dropped, was rate limited (429) or hit a
+     * server error (5xx), an [IOException] is thrown so the save is retried later, not failed for
+     * good (Codex review of PR #151).
      */
     private fun visitorPass(pk: String?, code: String): Pass {
         val found = LinkedHashMap<String, String>()
@@ -136,18 +139,27 @@ class IgSource(
             if (pk != null) add("$appBase/api/v1/web/get_ruling_for_content/?content_type=MEDIA&target_id=$pk")
             add("$base/p/$code/")
         }
+        var transient: IOException? = null
         for (url in tries) {
-            runCatching {
+            try {
                 noRedirects.newCall(apiRequest(url, null).build()).execute().use { response ->
                     response.headers("Set-Cookie").forEach { line ->
                         visitorCookie(line)?.let { (name, value) -> found[name] = value }
                     }
+                    if (found[IgSessionStore.CSRF_COOKIE] == null && (response.code == 429 || response.code >= 500)) {
+                        transient = IOException("Instagram answered ${response.code} while setting up.")
+                    }
                 }
+            } catch (e: IOException) {
+                transient = e
             }
             if (found[IgSessionStore.CSRF_COOKIE] != null) break
         }
-        val token = found[IgSessionStore.CSRF_COOKIE] ?: randomToken().also { found[IgSessionStore.CSRF_COOKIE] = it }
-        return Pass(found.entries.joinToString("; ") { "${it.key}=${it.value}" }, token)
+        if (found[IgSessionStore.CSRF_COOKIE] == null) {
+            transient?.let { throw it }
+            found[IgSessionStore.CSRF_COOKIE] = randomToken()
+        }
+        return Pass(found.entries.joinToString("; ") { "${it.key}=${it.value}" }, found.getValue(IgSessionStore.CSRF_COOKIE))
     }
 
     private fun pageUrl(code: String): String = "$base/p/$code/?__a=1&__d=dis"
