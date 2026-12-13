@@ -193,7 +193,7 @@ class IgSaverTest {
     fun aDroppedConnectionWhileGettingTheVisitorTokenIsRetriedNotFailed() {
         answer { request ->
             if (request.path.orEmpty().startsWith("/api/v1/web/get_ruling_for_content/")) {
-                MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START)
+                MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
             } else json("{}", 404)
         }
         val thrown = runCatching { resolve(cookies = null) }.exceptionOrNull()
