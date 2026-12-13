@@ -128,7 +128,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val code = IgModel.shortcode(item.source)
             ?: withContext(Dispatchers.IO) { IgSource.resolveShareLink(client, item.source) }
             ?: throw PermanentSaveException(IgError.SITE_CHANGED.text + " (code share link)")
-        val source = IgSource(client, graph.igApiBase, graph.igSession.load())
+        val source = IgSource(client, graph.igApiBase, graph.igSession.load(), graph.igAppApiBase)
         when (val result = withContext(Dispatchers.IO) { source.resolve(code) }) {
             is IgResolution.Failed -> throw PermanentSaveException(result.message)
             is IgResolution.Found -> {
