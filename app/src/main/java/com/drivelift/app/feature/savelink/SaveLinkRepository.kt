@@ -78,6 +78,11 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
                         DownloadEntity(source = url, name = "Instagram post")
                     }
                 }
+                LinkKind.FACEBOOK_POST -> {
+                    // Every link to one reel or video is stored under one address; a share link is
+                    // kept as given and read when it is saved.
+                    rows += DownloadEntity(source = FbModel.canonical(url), name = FbModel.displayName(url))
+                }
                 LinkKind.IMAGE, LinkKind.VIDEO, LinkKind.UNKNOWN_MEDIA -> rows += DownloadEntity(
                     source = url,
                     name = SaveLinkModel.fileNameFor(SaveLinkModel.bestQualityUrl(url), null),

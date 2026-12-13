@@ -113,6 +113,12 @@
             android:exported="false"
             android:label="Sign in to Instagram"
             android:theme="@style/Theme.DriveLift" />
+        <!-- Facebook sign-in page for Save to DriveLift: the user signs in on Facebook's own page; only the session is kept. -->
+        <activity
+            android:name=".feature.savelink.FbSignInActivity"
+            android:exported="false"
+            android:label="Sign in to Facebook"
+            android:theme="@style/Theme.DriveLift" />
         <!-- Share-sheet target "Save to DriveLift": queues a shared picture, video or link and closes. -->
         <activity
             android:name=".feature.savelink.SaveToDriveLiftActivity"

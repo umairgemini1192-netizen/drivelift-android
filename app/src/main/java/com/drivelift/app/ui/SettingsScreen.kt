@@ -126,6 +126,8 @@ fun SettingsScreen(
             XAccountSection()
             Spacer(Modifier.size(Tokens.Small))
             com.drivelift.app.feature.savelink.IgAccountSection()
+            Spacer(Modifier.size(Tokens.Small))
+            com.drivelift.app.feature.savelink.FbAccountSection()
             SectionHeading("About")
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)) {

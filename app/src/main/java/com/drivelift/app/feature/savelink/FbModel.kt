@@ -1,0 +1,280 @@
+package com.drivelift.app.feature.savelink
+
+import java.net.URI
+import java.util.Locale
+
+/** One picture or video in a Facebook post, at the largest size the page lists. */
+data class FbMedia(
+    val url: String,
+    val kind: MediaKind,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+/** Why a Facebook post could not be turned into files, in plain words. */
+enum class FbError(val text: String) {
+    NOT_AVAILABLE("This Facebook post is deleted, or it is shared only with people you are not connected to."),
+    NEEDS_SIGN_IN("This Facebook post needs a sign-in. Sign in to Facebook in DriveLift to save posts that are not public."),
+    SESSION_EXPIRED("Your Facebook sign-in expired, sign in again."),
+    BLOCKED("Facebook is blocking requests right now, try later."),
+    SITE_CHANGED("Facebook changed its site, so DriveLift could not read this post. Nothing was saved."),
+    NO_MEDIA("This Facebook post has no picture or video."),
+}
+
+sealed interface FbResolution {
+    data class Found(val media: List<FbMedia>) : FbResolution
+
+    /** [code] is a short, secret-free note on what Facebook answered, shown after the message. */
+    data class Failed(val error: FbError, val code: String? = null) : FbResolution {
+        val message: String get() = FbModel.message(error, code)
+    }
+}
+
+/**
+ * Pure rules for Facebook posts, reels, videos and photos (owner request, 13 December 2026): which
+ * links are Facebook posts, the one address each is stored under, and the files on a post's page.
+ * Videos are the progressive mp4 Facebook plays in a browser (`browser_native_*`, `playable_url*`),
+ * which carries the sound, at HD when listed. Pictures are taken at the size the photo viewer shows.
+ */
+object FbModel {
+    private val pageHosts = setOf(
+        "facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "mbasic.facebook.com",
+        "touch.facebook.com", "mobile.facebook.com", "business.facebook.com",
+    )
+    private val shortHosts = setOf("fb.watch", "www.fb.watch")
+    private val reelPattern = Regex("""^/reels?/(\d{5,25})(?:/|$)""")
+    private val videoPattern = Regex("""^/(?:[^/]+/)?videos/(?:[^/]+/)?(\d{5,25})(?:/|$)""")
+    private val sharePattern = Regex("""^/share/(?:r/|v/|p/)?[A-Za-z0-9_-]{4,64}/?$""")
+    private val postPattern = Regex(
+        """^/(?:[^/]+/posts/[^/]+|groups/[^/]+/(?:posts|permalink)/[^/]+|permalink\.php|story\.php|photo\.php|photo|watch|[^/]+/photos/.+)/?$""",
+    )
+    private val keptParams = listOf("v", "fbid", "story_fbid", "id", "set")
+
+    private fun uri(url: String): URI? = runCatching { URI(url.trim()) }.getOrNull()
+
+    private fun host(u: URI): String = u.host?.lowercase(Locale.ROOT).orEmpty()
+
+    fun isFacebookHost(host: String?): Boolean {
+        val h = host?.lowercase(Locale.ROOT) ?: return false
+        return h in pageHosts || h in shortHosts || h.endsWith(".facebook.com")
+    }
+
+    private fun query(u: URI): Map<String, String> = u.rawQuery.orEmpty().split('&').mapNotNull { pair ->
+        val i = pair.indexOf('=')
+        if (i <= 0) null else pair.substring(0, i) to pair.substring(i + 1)
+    }.toMap()
+
+    /** A reel's or video's numeric id, from `/reel/ID`, `/videos/ID`, `/watch/?v=ID`; or null. */
+    fun videoId(url: String): String? {
+        val u = uri(url) ?: return null
+        if (host(u) !in pageHosts) return null
+        val path = u.path.orEmpty()
+        reelPattern.find(path)?.let { return it.groupValues[1] }
+        videoPattern.find(path)?.let { return it.groupValues[1] }
+        if (path.trimEnd('/') == "/watch") return query(u)["v"]?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
+        return null
+    }
+
+    /** A link that only says its post once Facebook redirects it (`fb.watch/...`, `/share/r/...`). */
+    fun isShareLink(url: String): Boolean {
+        val u = uri(url) ?: return false
+        val h = host(u)
+        if (h in shortHosts) return u.path.orEmpty().trim('/').isNotEmpty()
+        return h in pageHosts && sharePattern.matches(u.path.orEmpty())
+    }
+
+    /** Whether a link is a Facebook post, reel, video, photo or share link that DriveLift reads. */
+    fun isPostLink(url: String): Boolean {
+        val u = uri(url) ?: return false
+        val scheme = u.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") return false
+        if (isShareLink(url) || videoId(url) != null) return true
+        if (host(u) !in pageHosts) return false
+        val path = u.path.orEmpty()
+        if (!postPattern.matches(path)) return false
+        val q = query(u)
+        return when (path.trimEnd('/')) {
+            "/permalink.php", "/story.php" -> q["story_fbid"] != null
+            "/photo.php", "/photo" -> q["fbid"] != null
+            "/watch" -> q["v"] != null
+            else -> true
+        }
+    }
+
+    /**
+     * The one address every link to one post is stored under: a reel or video by its id, anything
+     * else on www.facebook.com with only the parameters that name the post. Share links are kept as given.
+     */
+    fun canonical(url: String): String {
+        val u = uri(url) ?: return url
+        if (isShareLink(url)) return url.trim()
+        videoId(url)?.let { id ->
+            return if (reelPattern.containsMatchIn(u.path.orEmpty())) "https://www.facebook.com/reel/$id/" else "https://www.facebook.com/watch/?v=$id"
+        }
+        val q = query(u)
+        val kept = keptParams.mapNotNull { key -> q[key]?.let { "$key=$it" } }
+        val path = u.rawPath.orEmpty().ifEmpty { "/" }
+        return "https://www.facebook.com$path" + if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+    }
+
+    /** The name a new row shows before the post is read. */
+    fun displayName(url: String): String {
+        val u = uri(url)
+        val path = u?.path.orEmpty()
+        val id = videoId(url)
+        return when {
+            id != null && reelPattern.containsMatchIn(path) -> "Facebook reel $id"
+            id != null -> "Facebook video $id"
+            path.contains("photo") -> "Facebook photo"
+            else -> "Facebook post"
+        }
+    }
+
+    fun message(error: FbError, code: String?): String =
+        if (code.isNullOrBlank()) error.text else "${error.text} (code $code)"
+
+    /** Whether a saved failure message asks the user to sign in to Facebook. */
+    fun asksForSignIn(message: String?): Boolean =
+        message != null && (message.startsWith(FbError.NEEDS_SIGN_IN.text) || message.startsWith(FbError.SESSION_EXPIRED.text))
+
+    /** Whether an address is Facebook's log-in or security check page. */
+    fun isLoginAddress(url: String?): Boolean {
+        val path = uri(url.orEmpty())?.path.orEmpty()
+        return path.startsWith("/login") || path.startsWith("/checkpoint") || path.startsWith("/two_step_verification")
+    }
+
+    private val hdKeys = listOf("browser_native_hd_url", "playable_url_quality_hd", "hd_src_no_ratelimit", "hd_src")
+    private val sdKeys = listOf("browser_native_sd_url", "playable_url", "sd_src_no_ratelimit", "sd_src")
+    private val imageKeys = listOf("viewer_image", "photo_image")
+    private const val JSON_STRING = """"((?:[^"\\]|\\.)*)""""
+    private val metaPattern = Regex("""<meta\s+[^>]*>""", RegexOption.IGNORE_CASE)
+    private const val MIN_PICTURE_SIDE = 200
+    private const val MAX_PICTURES = 30
+
+    /**
+     * Reads a post's page. A video is returned alone (the one named by [videoId] when the page holds
+     * several, as a reel page does), else every large picture of the post. A page that only shows
+     * Facebook's log-in form asks for a sign-in.
+     */
+    fun parsePage(html: String, signedIn: Boolean, videoId: String? = null): FbResolution {
+        video(html, videoId)?.let { return FbResolution.Found(listOf(it)) }
+        val pictures = pictures(html)
+        if (pictures.isNotEmpty()) return FbResolution.Found(pictures)
+        val loginError = if (signedIn) FbError.SESSION_EXPIRED else FbError.NEEDS_SIGN_IN
+        if (showsLoginForm(html)) return FbResolution.Failed(loginError, "login form")
+        if (saysNotAvailable(html)) {
+            return FbResolution.Failed(if (signedIn) FbError.NOT_AVAILABLE else FbError.NEEDS_SIGN_IN, "not available")
+        }
+        return if (signedIn) FbResolution.Failed(FbError.SITE_CHANGED, "no media") else FbResolution.Failed(FbError.NEEDS_SIGN_IN, "no media")
+    }
+
+    fun showsLoginForm(html: String): Boolean =
+        html.contains("id=\"login_form\"") || html.contains("\"login_form\"") || html.contains("id=\"loginform\"")
+
+    private fun saysNotAvailable(html: String): Boolean =
+        html.contains("content isn't available", ignoreCase = true) || html.contains("content isn\\u2019t available", ignoreCase = true) ||
+            html.contains("content isn’t available", ignoreCase = true) || html.contains("Page Not Found", ignoreCase = false)
+
+    private data class Hit(val url: String, val at: Int)
+
+    private fun hits(html: String, keys: List<String>): List<Hit> = keys.flatMap { key ->
+        Regex("\"" + Regex.escape(key) + "\":" + JSON_STRING).findAll(html).mapNotNull { m ->
+            val url = decodeJson(m.groupValues[1])
+            if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) Hit(url, m.range.first) else null
+        }.toList()
+    }
+
+    private fun video(html: String, videoId: String?): FbMedia? {
+        val anchors: List<Int> = if (videoId == null) emptyList() else {
+            Regex("\"(?:id|video_id|videoId)\":\"" + Regex.escape(videoId) + "\"").findAll(html).map { it.range.first }.toList()
+        }
+        // A video's files follow its id in Facebook's page data, so the nearest file after the id wins.
+        fun pick(list: List<Hit>): Hit? {
+            if (list.isEmpty()) return null
+            if (anchors.isEmpty()) return list.minByOrNull { it.at }
+            val after = list.mapNotNull { hit ->
+                anchors.filter { it <= hit.at }.maxOrNull()?.let { anchor -> hit to (hit.at - anchor) }
+            }
+            return after.minByOrNull { it.second }?.first
+                ?: list.minByOrNull { hit -> anchors.minOf { kotlin.math.abs(it - hit.at) } }
+        }
+        val chosen = pick(hits(html, hdKeys)) ?: pick(hits(html, sdKeys))
+        if (chosen != null) return FbMedia(chosen.url, MediaKind.VIDEO)
+        val og = meta(html, "og:video:secure_url") ?: meta(html, "og:video:url") ?: meta(html, "og:video")
+        return og?.let { FbMedia(it, MediaKind.VIDEO) }
+    }
+
+    private fun pictures(html: String): List<FbMedia> {
+        val found = LinkedHashMap<String, FbMedia>()
+        for (key in imageKeys) {
+            Regex("\"" + key + "\":\\{([^{}]*)\\}").findAll(html).forEach { m ->
+                val body = m.groupValues[1]
+                val url = Regex("\"uri\":$JSON_STRING").find(body)?.groupValues?.get(1)?.let { decodeJson(it) } ?: return@forEach
+                if (!url.startsWith("http", ignoreCase = true)) return@forEach
+                val w = Regex("\"width\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val h = Regex("\"height\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                if (w in 1 until MIN_PICTURE_SIDE && h in 1 until MIN_PICTURE_SIDE) return@forEach
+                val sameFile = url.substringBefore('?')
+                val known = found[sameFile]
+                if (known == null || w.toLong() * h > known.width.toLong() * known.height) found[sameFile] = FbMedia(url, MediaKind.IMAGE, w, h)
+            }
+            if (found.isNotEmpty()) break
+        }
+        if (found.isEmpty()) {
+            meta(html, "og:image")?.let { found[it.substringBefore('?')] = FbMedia(it, MediaKind.IMAGE) }
+        }
+        return found.values.take(MAX_PICTURES)
+    }
+
+    /** The content of a `<meta property="NAME">` (or `name=`) tag, with HTML entities decoded. */
+    fun meta(html: String, name: String): String? {
+        for (tag in metaPattern.findAll(html)) {
+            val t = tag.value
+            val key = Regex("""(?:property|name)\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE).find(t)?.groupValues?.get(1) ?: continue
+            if (!key.equals(name, ignoreCase = true)) continue
+            val content = Regex("""content\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE).find(t)?.groupValues?.get(1) ?: continue
+            val decoded = decodeHtml(content)
+            if (decoded.startsWith("http", ignoreCase = true)) return decoded
+        }
+        return null
+    }
+
+    /** Undoes JSON string escapes (`\/`, `%`, `\\`, `\"`). */
+    fun decodeJson(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c != '\\' || i == raw.lastIndex) {
+                out.append(c)
+                i++
+                continue
+            }
+            when (val next = raw[i + 1]) {
+                'u' -> {
+                    val hex = raw.substring(i + 2, minOf(i + 6, raw.length))
+                    val code = hex.takeIf { it.length == 4 }?.toIntOrNull(16)
+                    if (code != null) {
+                        out.append(code.toChar())
+                        i += 6
+                    } else {
+                        out.append(next)
+                        i += 2
+                    }
+                }
+                'n' -> { out.append('\n'); i += 2 }
+                't' -> { out.append('\t'); i += 2 }
+                else -> { out.append(next); i += 2 }
+            }
+        }
+        return out.toString()
+    }
+
+    fun decodeHtml(raw: String): String = raw
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}

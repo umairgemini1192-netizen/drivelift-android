@@ -1,0 +1,74 @@
+package com.drivelift.app.feature.savelink
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Phone test of preview.68 (13 December 2026): the Instagram sign-in page stayed white on a Pixel 8
+ * Pro. The web view blocked every non-Instagram navigation, frames included, and nothing noticed a
+ * page that finished but drew nothing. These rules are shared by the Instagram and Facebook pages.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SignInPageTest {
+    @Test
+    fun onlyTheTopPageIsHeldToTheSiteAndFramesMayLoad() {
+        val own = ::isInstagramAddress
+        assertEquals(SignInNavigation.ALLOW, signInNavigation("https://www.instagram.com/accounts/login/", true, own))
+        assertEquals(SignInNavigation.BLOCK, signInNavigation("https://evil.example/", true, own))
+        assertEquals(SignInNavigation.ALLOW, signInNavigation("https://www.facebook.com/instagram/login_sync/", false, own))
+        assertEquals(SignInNavigation.ALLOW, signInNavigation("about:blank", false, own))
+        assertEquals(SignInNavigation.BLOCK, signInNavigation("intent://instagram.com/#Intent;scheme=instagram;end", false, own))
+        assertEquals(SignInNavigation.BLOCK, signInNavigation("instagram://user", true, own))
+        assertEquals(SignInNavigation.BLOCK, signInNavigation("http://www.instagram.com/", true, own))
+    }
+
+    @Test
+    fun facebookPagesStayOnFacebook() {
+        assertTrue(isFacebookAddress("https://m.facebook.com/login/"))
+        assertTrue(isFacebookAddress("https://www.facebook.com/checkpoint/"))
+        assertFalse(isFacebookAddress("https://facebook.com.evil.example/"))
+        assertFalse(isFacebookAddress("http://m.facebook.com/login/"))
+    }
+
+    @Test
+    fun aFinishedPageWithNoFieldAndHardlyAnyTextIsBlank() {
+        assertTrue(signInPageLooksBlank(inputCount = 0, textLength = 0))
+        assertTrue(signInPageLooksBlank(inputCount = 0, textLength = 5))
+        assertFalse(signInPageLooksBlank(inputCount = 2, textLength = 0))
+        assertFalse(signInPageLooksBlank(inputCount = 0, textLength = 400))
+    }
+
+    @Test
+    fun theProbeAnswerIsReadOrIgnored() {
+        assertEquals(2 to 315, parseSignInRenderProbe("\"2,315\""))
+        assertNull(parseSignInRenderProbe("null"))
+        assertNull(parseSignInRenderProbe("\"a,b\""))
+    }
+
+    @Test
+    fun retryOpensTheSignInADifferentWayEachTime() {
+        val first = IG_SIGN_IN_SITE.entryUrl(0)
+        val second = IG_SIGN_IN_SITE.entryUrl(1)
+        assertEquals("https://www.instagram.com/accounts/login/", first)
+        assertTrue(second != first)
+        assertEquals(first, IG_SIGN_IN_SITE.entryUrl(IG_SIGN_IN_SITE.entryUrls.size))
+        assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
+    }
+
+    @Test
+    fun theDiagnosticLineSaysWhatHappenedWithoutAnyPathOrQuery() {
+        assertEquals("No answer from Instagram", signInDiagnostic("Instagram", null, null, false))
+        assertEquals(
+            "Instagram answered HTTP 429; the page loaded but showed nothing; DriveLift kept the page from leaving for intent://x",
+            signInDiagnostic("Instagram", 429, signInShortAddress("intent://x/y?secret=1"), true),
+        )
+        assertEquals("https://evil.example", signInShortAddress("https://evil.example/path?token=abc"))
+    }
+}
