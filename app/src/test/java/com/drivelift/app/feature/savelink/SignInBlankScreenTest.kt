@@ -57,7 +57,7 @@ class SignInBlankScreenTest {
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-failed").fetchSemanticsNodes().size)
 
                 // Nothing ever shows on screen: the timer from screen open shows the bar and Retry.
-                wait(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
+                waitFor(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
                 compose.onNodeWithTag("$tag-sign-in-failed").assertExists()
                 compose.onNodeWithTag("$tag-sign-in-retry").assertExists()
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-progress").fetchSemanticsNodes().size)
@@ -67,7 +67,7 @@ class SignInBlankScreenTest {
                 compose.onNodeWithTag("$tag-sign-in-retry").performClick()
                 pump()
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-failed").fetchSemanticsNodes().size)
-                wait(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
+                waitFor(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
                 compose.onNodeWithTag("$tag-sign-in-failed").assertExists()
                 compose.onNodeWithTag("$tag-sign-in-alternative").assertExists()
             }
@@ -134,7 +134,7 @@ class SignInBlankScreenTest {
         )
     }
 
-    private fun wait(ms: Long) {
+    private fun waitFor(ms: Long) {
         var left = ms
         while (left > 0) {
             shadowOf(Looper.getMainLooper()).idle()
