@@ -169,6 +169,10 @@ enum class SignInRenderMode(val label: String, val software: Boolean, val webVie
     SOFTWARE_CHROME("software, Chrome identity", software = true, webViewIdentity = false),
 }
 
+/** The way for this attempt; Retry moves to the next one, and after the last it starts again. */
+fun signInRenderMode(attempt: Int): SignInRenderMode =
+    SignInRenderMode.entries[Math.floorMod(attempt, SignInRenderMode.entries.size)]
+
 /**
  * How long the sign-in screen may go without anything visible on it before the failure bar with
  * Retry shows. The clock starts when the screen opens (and again on Retry), whatever the page reports.
