@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -65,7 +64,7 @@ private const val REMOVE_BATCH = 2000
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TransfersScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
+fun TransfersScreen(vm: AppViewModel) {
     val context = LocalContext.current
     val transfers by vm.transfers.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
@@ -172,7 +171,6 @@ fun TransfersScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
 
     if (tracked + failed + count(TransferStatus.CANCELLED) == 0) {
         Column(Modifier.fillMaxSize()) {
-        SettingsAction(onOpenSettings, Modifier.align(Alignment.End))
         Column(
             Modifier.fillMaxSize().padding(horizontal = Tokens.Section),
             verticalArrangement = Arrangement.Center,
@@ -252,7 +250,6 @@ fun TransfersScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
                 }
                 }
             }
-            SettingsAction(onOpenSettings, Modifier.align(Alignment.TopEnd))
             }
         }
 
@@ -326,17 +323,6 @@ private fun Stat(label: String, value: Int) {
     Column {
         Text("$value", style = MaterialTheme.typography.titleLarge)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** The labelled gear that opens Settings, at the top end of the Transfers content. */
-@Composable
-private fun SettingsAction(onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(
-        onClick = onOpenSettings,
-        modifier = modifier.padding(horizontal = Tokens.Tiny).size(Tokens.TouchTarget),
-    ) {
-        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
     }
 }
 

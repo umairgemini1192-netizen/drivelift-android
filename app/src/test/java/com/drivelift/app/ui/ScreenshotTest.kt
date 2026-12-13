@@ -2235,10 +2235,10 @@ class ScreenshotTest {
                     TransferStatus.VERIFIED.name,
                     kotlinx.coroutines.runBlocking { Graph.get(app).db.transfers().get(2) }?.status,
                 )
-                compose.onNodeWithContentDescription("Settings").performClick()
+                openSettingsFromMain()
                 waitFor("Text-only removal confirmation")
                 compose.onNodeWithText("On. DriveLift lists the files", substring = true).assertExists()
-                compose.onNodeWithContentDescription("Back to transfers").performClick()
+                compose.onNodeWithContentDescription("Back").performClick()
                 pump(6)
             },
         ) { vm -> AppRoot(vm) }
@@ -2254,10 +2254,13 @@ class ScreenshotTest {
             "removal-system", expect = null, tab = AppViewModel.TAB_TRANSFERS, capture = false,
             act = {
                 waitFor("Remove 1 verified file from phone")
-                compose.onNodeWithContentDescription("Settings").performClick()
+                openSettingsFromMain()
                 waitFor("Text-only removal confirmation")
                 compose.onNodeWithText("Off. Android's confirmation shows a preview", substring = true).assertExists()
-                compose.onNodeWithContentDescription("Back to transfers").performClick()
+                compose.onNodeWithContentDescription("Back").performClick()
+                // Settings now opens from the main page, so Back lands there; go back to Transfers.
+                waitFor("Phone")
+                compose.onNodeWithText("Transfers").performClick()
                 waitFor("Remove 1 verified file from phone")
                 compose.onNodeWithText("Remove 1 verified file from phone").performClick()
                 pump(10)
@@ -2976,10 +2979,9 @@ class ScreenshotTest {
     fun settings() {
         grantMedia()
         eachVariant(
-            "settings", expect = "Offer removal when verified", tab = AppViewModel.TAB_TRANSFERS,
+            "settings", expect = "Offer removal when verified",
             act = {
-                waitFor("Nothing in transit")
-                compose.onNodeWithContentDescription("Settings").performClick()
+                openSettingsFromMain()
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -2991,10 +2993,9 @@ class ScreenshotTest {
         for (granted in listOf(false, true)) {
             Graph.get(app).canManageMedia = { granted }
             eachVariant(
-                "settings-wording-$granted", expect = null, tab = AppViewModel.TAB_TRANSFERS, capture = false,
+                "settings-wording-$granted", expect = null, capture = false,
                 act = {
-                    waitFor("Nothing in transit")
-                    compose.onNodeWithContentDescription("Settings").performClick()
+                    openSettingsFromMain()
                     waitFor("Offer removal when verified")
                     compose.onNodeWithText(autoRemoveDescription(granted)).assertExists()
                     assertTrue(
@@ -3031,11 +3032,10 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.70 (build 62)",
-            tab = AppViewModel.TAB_TRANSFERS, capture = false,
+            "build-id", expect = "DriveLift 1.0.0-preview.71 (build 63)",
+            capture = false,
             act = {
-                waitFor("Nothing in transit")
-                compose.onNodeWithContentDescription("Settings").performClick()
+                openSettingsFromMain()
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -3057,6 +3057,12 @@ class ScreenshotTest {
                     "Transfers must no longer show the preference switches",
                     compose.onAllNodesWithText("Upload on Wi-Fi only").fetchSemanticsNodes().isEmpty(),
                 )
+                assertTrue(
+                    "Settings no longer opens from Transfers (owner request, 13 December 2026)",
+                    compose.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isEmpty(),
+                )
+                compose.onNodeWithText("Phone").performClick()
+                settle { compose.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Settings")
                     .assertWidthIsAtLeast(Tokens.TouchTarget)
                     .assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -3085,9 +3091,9 @@ class ScreenshotTest {
                 assertTrue(reread.wifiOnly.value)
                 assertTrue(!reread.autoRemove.value)
 
-                // Back returns to Transfers, with the tab bar.
+                // Back returns to the main page, with the tab bar.
                 currentActivity!!.onBackPressedDispatcher.onBackPressed()
-                waitFor("Files")
+                waitFor("Phone")
                 compose.onNodeWithText("Phone").assertExists()
 
                 // Reopening shows the stored values.
@@ -3095,8 +3101,8 @@ class ScreenshotTest {
                 waitFor("Upload on Wi-Fi only")
                 compose.onNodeWithText("Upload on Wi-Fi only").assertIsOn()
                 compose.onNodeWithText("Offer removal when verified").assertIsOff()
-                compose.onNodeWithContentDescription("Back to transfers").performClick()
-                waitFor("Files")
+                compose.onNodeWithContentDescription("Back").performClick()
+                waitFor("Phone")
 
                 prefs.setWifiOnly(false)
                 prefs.setAutoRemove(true)
@@ -4277,6 +4283,16 @@ class ScreenshotTest {
 
     private fun waitFor(text: String) =
         settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Settings opens from the gear on the main (Phone) page; switches there first if needed. */
+    private fun openSettingsFromMain() {
+        if (compose.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isEmpty()) {
+            settle { compose.onAllNodesWithText("Phone").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Phone").performClick()
+        }
+        settle { compose.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Settings").performClick()
+    }
 
     /**
      * Invokes the click action of a node. Used for nodes inside a sheet or dialog, where a

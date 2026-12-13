@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.EnhancedEncryption
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PieChart
@@ -148,6 +149,8 @@ fun PhoneScreen(
     onOpenWhatsAppQuickSender: () -> Unit = {},
     onOpenSaveLink: () -> Unit = {},
     onSendFolderToWhatsApp: (Long) -> Unit = {},
+    /** Opens Settings, from the gear at the top of this main page (owner request, 13 December 2026). */
+    onOpenSettings: () -> Unit = {},
     /** Offline OCR search and Smart rules; the row is hidden when null. */
     onOpenIntelligence: (() -> Unit)? = null,
 ) {
@@ -184,6 +187,7 @@ fun PhoneScreen(
                 onDrivePillClick = {
                     if (conn == DriveConn.CONNECTED) onOpenDrive() else vm.connectDrive(interactive = true)
                 },
+                onOpenSettings = onOpenSettings,
             )
         }
         item(key = "bento") {
@@ -404,6 +408,7 @@ private fun PhoneCommandHeader(
     conn: DriveConn,
     account: DriveAbout?,
     onDrivePillClick: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
@@ -425,6 +430,7 @@ private fun PhoneCommandHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                MainSettingsButton(onOpenSettings)
             }
             Text(
                 "$mediaCount items  \u00B7  $folderCount folders",
@@ -456,6 +462,7 @@ private fun PhoneCommandHeader(
                     )
                 }
                 DriveStatusPill(conn = conn, account = account, onClick = onDrivePillClick)
+                MainSettingsButton(onOpenSettings)
             }
         }
     }
@@ -629,6 +636,17 @@ private fun PhoneCommandBentoGrid(
                 }
             },
         )
+    }
+}
+
+/** The gear that opens Settings, at the top of the main page (it used to sit on Transfers only). */
+@Composable
+private fun MainSettingsButton(onOpenSettings: () -> Unit) {
+    IconButton(
+        onClick = onOpenSettings,
+        modifier = Modifier.padding(start = Tokens.Tiny).size(Tokens.TouchTarget).testTag("phone-settings"),
+    ) {
+        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
     }
 }
 

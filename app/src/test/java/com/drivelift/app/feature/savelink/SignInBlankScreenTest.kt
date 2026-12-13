@@ -109,24 +109,39 @@ class SignInBlankScreenTest {
         assertTrue(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS, seenOnScreen = false, failed = false))
         assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS * 3, seenOnScreen = true, failed = false))
         assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS * 3, seenOnScreen = false, failed = true))
+        // A page that showed and then went blank (Instagram's "Log in" link) fires after the same wait.
+        assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS - 1_000, seenOnScreen = false, failed = false))
     }
 
     @Test
     fun eachRetryUsesAnotherWayAndTheStatusLineSaysWhich() {
-        assertEquals(SignInRenderMode.STANDARD, signInRenderMode(0))
-        assertEquals(SignInRenderMode.SOFTWARE_DARK, signInRenderMode(1))
-        assertEquals(SignInRenderMode.SOFTWARE_LIGHT, signInRenderMode(2))
-        assertEquals(SignInRenderMode.STANDARD, signInRenderMode(3))
+        // preview.70: only software drawing drew Instagram, so it comes first; the web view keeps its
+        // own identity until the last way, which says Chrome.
+        assertEquals(SignInRenderMode.SOFTWARE_WEBVIEW, signInRenderMode(0))
+        assertEquals(SignInRenderMode.STANDARD_WEBVIEW, signInRenderMode(1))
+        assertEquals(SignInRenderMode.SOFTWARE_CHROME, signInRenderMode(2))
+        assertEquals(SignInRenderMode.SOFTWARE_WEBVIEW, signInRenderMode(3))
+        assertTrue(signInRenderMode(0).software && signInRenderMode(0).webViewIdentity)
+        assertFalse(signInRenderMode(2).webViewIdentity)
         assertEquals(
-            "page finished · m.facebook.com · view 1344x2400 · 2 fields, 340 letters · screen blank · mode standard · WebView 131.0.6778.135",
+            "page finished · m.facebook.com · view 1344x2301 · 2 fields (0 shown), 151 letters · screen blank · " +
+                "mode software, web view identity · WebView 159.0.8154.58 · 3 script errors, last: Uncaught TypeError",
             signInStatusLine(
-                "page finished", signInHost("https://m.facebook.com/login/?next=secret"), 1344, 2400, 2 to 340,
-                SignInScreenState.BLANK, SignInRenderMode.STANDARD, "131.0.6778.135",
+                "page finished", signInHost("https://m.facebook.com/login/?next=secret"), 1344, 2301,
+                SignInProbe(2, 151, shownFields = 0), SignInScreenState.BLANK, SignInRenderMode.SOFTWARE_WEBVIEW,
+                "159.0.8154.58", scriptErrors = 3, lastScriptError = "Uncaught TypeError",
             ),
         )
         assertEquals(
-            "opening · view 0x0 · page not read · screen not checked yet · mode software, dark page",
-            signInStatusLine("opening", null, 0, 0, null, SignInScreenState.NOT_CHECKED, SignInRenderMode.SOFTWARE_DARK, null),
+            "opening · view 0x0 · page not read · screen not checked yet · mode software, Chrome identity",
+            signInStatusLine("opening", null, 0, 0, null, SignInScreenState.NOT_CHECKED, SignInRenderMode.SOFTWARE_CHROME, null),
+        )
+        assertEquals(
+            "page finished · www.instagram.com · view 1344x2517 · 0 fields, 625 letters · page thinks it is hidden · page visible · mode standard, web view identity",
+            signInStatusLine(
+                "page finished", "www.instagram.com", 1344, 2517, SignInProbe(0, 625, pageHidden = true),
+                SignInScreenState.VISIBLE, SignInRenderMode.STANDARD_WEBVIEW, null,
+            ),
         )
         assertEquals(
             "the web view's drawing process stopped; the screen stayed blank",

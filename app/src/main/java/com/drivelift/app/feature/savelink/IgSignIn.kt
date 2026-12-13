@@ -73,8 +73,8 @@ val IG_SIGN_IN_SITE = SignInSite(
     tag = "ig",
     entryUrls = listOf(
         "https://www.instagram.com/accounts/login/",
-        "https://www.instagram.com/",
         "https://www.instagram.com/accounts/login/?hl=en",
+        "https://www.instagram.com/accounts/login/?source=auth_switcher",
     ),
     cookieUrl = "https://www.instagram.com",
     isOwnAddress = ::isInstagramAddress,

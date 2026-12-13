@@ -14,11 +14,13 @@ import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.PixelCopy
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -89,17 +91,36 @@ fun signInPageLooksBlank(inputCount: Int, textLength: Int): Boolean = inputCount
 
 private const val SIGN_IN_MIN_TEXT = 20
 
-/** Counts the page's text boxes and the length of its visible text. Never reads what anyone types. */
+/**
+ * Counts the page's text boxes, how many of them are actually shown (on screen size, not hidden,
+ * not see-through through any parent), the length of its visible text, and whether the page thinks
+ * it is hidden. Never reads what anyone types.
+ */
 internal const val SIGN_IN_RENDER_PROBE =
-    "(function(){var b=document.body;return document.querySelectorAll('input').length+','+(b?b.innerText.trim().length:0);})()"
+    "(function(){var b=document.body;var f=document.querySelectorAll('input');var s=0;" +
+        "for(var k=0;k<f.length;k++){var r=f[k].getBoundingClientRect();var o=1;var e=f[k];var v=true;" +
+        "while(e&&e.nodeType===1){var c=getComputedStyle(e);o*=parseFloat(c.opacity);if(c.visibility==='hidden'||c.display==='none')v=false;e=e.parentElement;}" +
+        "if(v&&o>0.05&&r.width>0&&r.height>0)s++;}" +
+        "return f.length+','+(b?b.innerText.trim().length:0)+','+s+','+(document.visibilityState==='hidden'?1:0);})()"
 
-/** Reads the probe's answer, a quoted "inputs,text" pair; null if it cannot be read. */
-fun parseSignInRenderProbe(answer: String?): Pair<Int, Int>? {
-    val parts = answer.orEmpty().trim('"').split(',')
-    if (parts.size != 2) return null
-    val inputs = parts[0].trim().toIntOrNull() ?: return null
-    val text = parts[1].trim().toIntOrNull() ?: return null
-    return inputs to text
+/** What [SIGN_IN_RENDER_PROBE] found on the page. */
+data class SignInProbe(val fields: Int, val letters: Int, val shownFields: Int? = null, val pageHidden: Boolean = false)
+
+/** Reads the probe's answer, "fields,letters" or "fields,letters,shown,hidden"; null if it cannot be read. */
+fun parseSignInRenderProbe(answer: String?): SignInProbe? {
+    val parts = answer.orEmpty().trim('"').split(',').map { it.trim().toIntOrNull() ?: return null }
+    return when (parts.size) {
+        2 -> SignInProbe(parts[0], parts[1])
+        4 -> SignInProbe(parts[0], parts[1], parts[2], parts[3] == 1)
+        else -> null
+    }
+}
+
+/** A page script error for the status line: web addresses cut to their host, at most 70 letters. */
+fun signInShortError(message: String?): String {
+    val plain = Regex("https?://([^/\\s'\")]+)[^\\s'\")]*").replace(message.orEmpty()) { it.groupValues[1] }
+    val oneLine = plain.replace(Regex("\\s+"), " ").trim()
+    return if (oneLine.length <= 70) oneLine else oneLine.take(69) + "\u2026"
 }
 
 /** One plain line under the failure message: what Android last reported, so a phone test can say why. */
@@ -134,19 +155,19 @@ fun clearSignInWebCookies() {
 }
 
 /**
- * How one sign-in attempt builds its web view. Each Retry moves to the next way, so a phone whose
- * web view draws nothing one way gets another: a light page drawn by the graphics chip, a dark page
- * on black drawn in software (covers a page whose text came out white on white), then a light page
- * drawn in software.
+ * How one sign-in attempt builds its web view. Each Retry moves to the next way.
+ *
+ * Phone test of preview.70 (13 December 2026, Pixel 8 Pro, WebView 159): Instagram's landing page
+ * drew only when drawn in software, and both sites' sign-in forms were on the page but never shown,
+ * in every drawing mode. The sign-in pages had been told the web view was Chrome (the "wv" mark
+ * taken out of its identity), which can make a site use Chrome-only features that a web view lacks.
+ * So the first ways keep the web view's own identity; the last says Chrome, as X needs.
  */
-enum class SignInRenderMode(val label: String, val software: Boolean, val darkPage: Boolean) {
-    STANDARD("standard", software = false, darkPage = false),
-    SOFTWARE_DARK("software, dark page", software = true, darkPage = true),
-    SOFTWARE_LIGHT("software, light page", software = true, darkPage = false),
+enum class SignInRenderMode(val label: String, val software: Boolean, val webViewIdentity: Boolean) {
+    SOFTWARE_WEBVIEW("software, web view identity", software = true, webViewIdentity = true),
+    STANDARD_WEBVIEW("standard, web view identity", software = false, webViewIdentity = true),
+    SOFTWARE_CHROME("software, Chrome identity", software = true, webViewIdentity = false),
 }
-
-fun signInRenderMode(attempt: Int): SignInRenderMode =
-    SignInRenderMode.entries[Math.floorMod(attempt, SignInRenderMode.entries.size)]
 
 /**
  * How long the sign-in screen may go without anything visible on it before the failure bar with
@@ -154,9 +175,13 @@ fun signInRenderMode(attempt: Int): SignInRenderMode =
  */
 internal const val SIGN_IN_SHOW_TIMEOUT_MS = 15_000L
 
-/** Whether the screen-open timer should show the failure bar now. */
-fun signInWatchdogFires(elapsedMs: Long, seenOnScreen: Boolean, failed: Boolean): Boolean =
-    !seenOnScreen && !failed && elapsedMs >= SIGN_IN_SHOW_TIMEOUT_MS
+/**
+ * Whether the timer should show the failure bar now: the screen has shown nothing for [blankForMs]
+ * in a row. It counts from screen open and starts again whenever the screen shows something, so a
+ * page that goes blank later (Instagram's "Log in" link does not load a new page) is caught too.
+ */
+fun signInWatchdogFires(blankForMs: Long, seenOnScreen: Boolean, failed: Boolean): Boolean =
+    !seenOnScreen && !failed && blankForMs >= SIGN_IN_SHOW_TIMEOUT_MS
 
 /**
  * Whether a picture of the web view, as the screen shows it, is blank: nearly every pixel one colour.
@@ -198,18 +223,28 @@ fun signInStatusLine(
     host: String?,
     widthPx: Int,
     heightPx: Int,
-    probe: Pair<Int, Int>?,
+    probe: SignInProbe?,
     screen: SignInScreenState,
     mode: SignInRenderMode,
     webViewVersion: String?,
+    scriptErrors: Int = 0,
+    lastScriptError: String? = null,
 ): String = buildList {
     add(step)
     if (host != null) add(host)
     add("view ${widthPx}x$heightPx")
-    add(if (probe == null) "page not read" else "${probe.first} fields, ${probe.second} letters")
+    add(
+        when {
+            probe == null -> "page not read"
+            probe.shownFields == null -> "${probe.fields} fields, ${probe.letters} letters"
+            else -> "${probe.fields} fields (${probe.shownFields} shown), ${probe.letters} letters"
+        },
+    )
+    if (probe?.pageHidden == true) add("page thinks it is hidden")
     add(screen.label)
     add("mode ${mode.label}")
     if (webViewVersion != null) add("WebView $webViewVersion")
+    if (scriptErrors > 0) add("$scriptErrors script errors" + (lastScriptError?.let { ", last: $it" } ?: ""))
 }.joinToString(" · ")
 
 /** The host of an address for [signInStatusLine], or null. */
@@ -291,7 +326,8 @@ fun SignInFailedBar(site: SignInSite, diagnostic: String, alternative: String? =
  * this screen no longer trusts the page's own reports. A timer starts when the screen opens; it
  * looks at the screen itself (a picture of the web view as shown) and, unless something visible
  * appears within [SIGN_IN_SHOW_TIMEOUT_MS], shows [SignInFailedBar] with Retry. Retry builds a new
- * web view another way ([SignInRenderMode]). A grey status line under the title always shows what
+ * web view another way ([SignInRenderMode]); the timer keeps watching, so a page that goes blank later
+ * also shows the bar. A grey status line under the title always shows what
  * the web view last reported, so a screenshot says why.
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -309,7 +345,9 @@ fun <T : Any> SignInWebView(
     var step by remember { mutableStateOf("opening") }
     var host by remember { mutableStateOf<String?>(null) }
     var viewSize by remember { mutableStateOf(0 to 0) }
-    var probe by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var probe by remember { mutableStateOf<SignInProbe?>(null) }
+    var scriptErrors by remember { mutableStateOf(0) }
+    var lastScriptError by remember { mutableStateOf<String?>(null) }
     var screen by remember { mutableStateOf(SignInScreenState.NOT_CHECKED) }
     var httpStatus by remember { mutableStateOf<Int?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
@@ -325,11 +363,11 @@ fun <T : Any> SignInWebView(
     // The screen-open timer. It runs whatever the page reports and stops only once something shows.
     LaunchedEffect(attempt) {
         val thisAttempt = attempt
-        var waited = 0L
+        var blankFor = 0L
         while (true) {
             delay(SIGN_IN_CHECK_EVERY_MS)
-            waited += SIGN_IN_CHECK_EVERY_MS
-            if (failed || screen == SignInScreenState.VISIBLE) break
+            if (failed) break
+            blankFor = if (screen == SignInScreenState.VISIBLE) 0L else blankFor + SIGN_IN_CHECK_EVERY_MS
             val view = web
             if (view != null && !rendererGone) {
                 viewSize = view.width to view.height
@@ -338,13 +376,13 @@ fun <T : Any> SignInWebView(
                 }
                 checkSignInScreen(view) { result ->
                     // A picture from an earlier attempt's web view says nothing about this one.
-                    if (attempt == thisAttempt && screen != SignInScreenState.VISIBLE) screen = result
+                    if (attempt == thisAttempt && result != SignInScreenState.UNREADABLE) screen = result
                 }
             }
-            if (signInWatchdogFires(waited, screen == SignInScreenState.VISIBLE, failed)) {
+            if (signInWatchdogFires(blankFor, screen == SignInScreenState.VISIBLE, failed)) {
                 failed = true
                 loading = false
-                note("nothing showed after ${waited / 1000} s")
+                note("nothing showed for ${blankFor / 1000} s")
                 break
             }
         }
@@ -364,7 +402,7 @@ fun <T : Any> SignInWebView(
                 Text("Sign in to ${site.name}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             }
             Text(
-                signInStatusLine(step, host, viewSize.first, viewSize.second, probe, screen, mode, webViewVersion),
+                signInStatusLine(step, host, viewSize.first, viewSize.second, probe, screen, mode, webViewVersion, scriptErrors, lastScriptError),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = 2.dp).testTag("${site.tag}-sign-in-status"),
@@ -377,7 +415,7 @@ fun <T : Any> SignInWebView(
                         site.name,
                         httpStatus,
                         refused,
-                        blank = probe?.let { signInPageLooksBlank(it.first, it.second) } ?: false,
+                        blank = probe?.let { signInPageLooksBlank(it.fields, it.letters) } ?: false,
                         screenBlank = screen == SignInScreenState.BLANK,
                         rendererGone = rendererGone,
                     ),
@@ -390,6 +428,8 @@ fun <T : Any> SignInWebView(
                     failed = false
                     loading = true
                     probe = null
+                    scriptErrors = 0
+                    lastScriptError = null
                     screen = SignInScreenState.NOT_CHECKED
                     httpStatus = null
                     refused = null
@@ -406,19 +446,28 @@ fun <T : Any> SignInWebView(
                     modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("${site.tag}-sign-in-web")
                         .onSizeChanged { viewSize = it.width to it.height },
                     factory = { context: Context ->
-                        // The activity itself (no changed configuration), with a plain light or dark
-                        // theme so the page's own light or dark colours match the background below it.
-                        val themed = ContextThemeWrapper(
-                            context,
-                            if (mode.darkPage) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar,
-                        )
+                        // The activity itself (no changed configuration) with a plain light theme, so the
+                        // page shows its light colours on the white background below it.
+                        val themed = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
                         WebView(themed).apply {
                             web = this
                             if (mode.software) setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                            setBackgroundColor(if (mode.darkPage) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                            setBackgroundColor(android.graphics.Color.WHITE)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+                            // The web view's own identity unless this way says Chrome (see SignInRenderMode).
+                            if (!mode.webViewIdentity) settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+                            webChromeClient = object : WebChromeClient() {
+                                // Only the site's own script errors are counted, for the status line.
+                                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                    if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                        scriptErrors++
+                                        lastScriptError = signInShortError(message.message())
+                                        Log.i(SIGN_IN_LOG_TAG, "${site.tag} script error: ${lastScriptError}")
+                                    }
+                                    return true
+                                }
+                            }
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             settings.setSupportMultipleWindows(false)
                             settings.loadWithOverviewMode = true

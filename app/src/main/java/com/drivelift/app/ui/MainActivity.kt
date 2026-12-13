@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -257,7 +258,8 @@ fun AppRoot(vm: AppViewModel) {
     val inFolder = tab == AppViewModel.TAB_PHONE && openBucket != NO_BUCKET
     val inCockpit = showCockpit
     val inAppLock = showAppLock && !inCockpit
-    val inSettings = tab == AppViewModel.TAB_TRANSFERS && showSettings && !inCockpit && !inAppLock
+    // Settings opens from the gear on the main (Phone) page, over whichever tab is showing.
+    val inSettings = showSettings && !inCockpit && !inAppLock
     val inFavorites = showFavorites && (tab == AppViewModel.TAB_PHONE || tab == AppViewModel.TAB_DRIVE)
     // Storage insights (issue #42) opens over the Phone tab; Back returns to the folder list.
     val inStorage = tab == AppViewModel.TAB_PHONE && showStorage && openBucket == NO_BUCKET && hasPermission
@@ -410,6 +412,10 @@ fun AppRoot(vm: AppViewModel) {
                         inAppLock -> com.drivelift.app.feature.applock.ui.AppLockManagerScreen(
                             onBack = { showAppLock = false },
                         )
+                        inSettings -> SettingsScreen(
+                            vm = vm,
+                            onBack = { showSettings = false },
+                        )
                         inFavorites -> FavoritesScreen(
                             vm = vm,
                             onBack = { showFavorites = false },
@@ -425,7 +431,8 @@ fun AppRoot(vm: AppViewModel) {
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
                             !hasPermission -> PermissionGate(
-                                onGrant = { permissionLauncher.launch(MediaAccess.runtimePermissions()) }
+                                onGrant = { permissionLauncher.launch(MediaAccess.runtimePermissions()) },
+                                onOpenSettings = { showSettings = true },
                             )
                             inFolder -> FolderScreen(
                                 vm = vm,
@@ -517,6 +524,7 @@ fun AppRoot(vm: AppViewModel) {
                                 },
                                 onOpenWhatsAppQuickSender = { showWhatsAppQuickSender = true },
                                 onOpenSaveLink = { showSaveLink = true },
+                                onOpenSettings = { showSettings = true },
                                 onSendFolderToWhatsApp = { bucketId ->
                                     val folder = vm.folders.value.firstOrNull { it.bucketId == bucketId }
                                     if (folder != null) {
@@ -528,10 +536,6 @@ fun AppRoot(vm: AppViewModel) {
                                 },
                             )
                         }
-                        inSettings -> SettingsScreen(
-                            vm = vm,
-                            onBack = { showSettings = false },
-                        )
                         tab == AppViewModel.TAB_DRIVE -> DriveBrowser(
                             vm = vm,
                             pickMode = false,
@@ -541,7 +545,7 @@ fun AppRoot(vm: AppViewModel) {
                         tab == TAB_DESKTOP_DROP -> com.drivelift.app.feature.desktopdrop.ui.DesktopDropScreen(
                             appViewModel = vm,
                         )
-                        else -> TransfersScreen(vm, onOpenSettings = { showSettings = true })
+                        else -> TransfersScreen(vm)
                     }
                 }
             }
@@ -627,7 +631,7 @@ private const val NO_BUCKET = Long.MIN_VALUE
 private const val TAB_DESKTOP_DROP = 3
 
 @Composable
-private fun PermissionGate(onGrant: () -> Unit) {
+private fun PermissionGate(onGrant: () -> Unit, onOpenSettings: () -> Unit = {}) {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = Tokens.Section),
         verticalArrangement = Arrangement.Center,
@@ -642,5 +646,7 @@ private fun PermissionGate(onGrant: () -> Unit) {
             modifier = Modifier.padding(top = Tokens.Medium, bottom = Tokens.Section).widthIn(max = Tokens.ReadableWidth),
         )
         Button(onClick = onGrant) { Text("Allow access to photos and videos") }
+        // Settings lives on this main page now, so it stays reachable before media access is given.
+        TextButton(onClick = onOpenSettings, modifier = Modifier.padding(top = Tokens.Small)) { Text("Settings") }
     }
 }
