@@ -174,6 +174,33 @@ class IgSaverTest {
     }
 
     @Test
+    fun aRateLimitWhileGettingTheVisitorTokenIsRetriedNotFailed() {
+        answer { request ->
+            val path = request.path.orEmpty()
+            when {
+                path.startsWith("/api/v1/web/get_ruling_for_content/") -> json("{}", 429)
+                path.startsWith("/graphql/query") -> json("{}", 403)
+                else -> json("{}", 404)
+            }
+        }
+        val thrown = runCatching { resolve(cookies = null) }.exceptionOrNull()
+        assertTrue(thrown is java.io.IOException)
+        // No query was sent with a made-up token while Instagram was only busy.
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aDroppedConnectionWhileGettingTheVisitorTokenIsRetriedNotFailed() {
+        answer { request ->
+            if (request.path.orEmpty().startsWith("/api/v1/web/get_ruling_for_content/")) {
+                MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START)
+            } else json("{}", 404)
+        }
+        val thrown = runCatching { resolve(cookies = null) }.exceptionOrNull()
+        assertTrue(thrown is java.io.IOException)
+    }
+
+    @Test
     fun signedInTheMediaInfoIsAskedFirstWithTheSessionOnly() {
         answer { request ->
             if (request.path.orEmpty().startsWith("/api/v1/media/")) json(V1_CAROUSEL) else json("{}", 500)
