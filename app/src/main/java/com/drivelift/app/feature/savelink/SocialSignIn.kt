@@ -118,7 +118,12 @@ fun parseSignInRenderProbe(answer: String?): SignInProbe? {
 
 /** A page script error for the status line: web addresses cut to their host, at most 70 letters. */
 fun signInShortError(message: String?): String {
-    val plain = Regex("https?://([^/\\s'\")]+)[^\\s'\")]*").replace(message.orEmpty()) { it.groupValues[1] }
+    // Keep only the host of an address, plus a trailing line (and column) number of a script.
+    val plain = Regex("https?://([^/\\s'\")]+)(/[^\\s'\")]*)?").replace(message.orEmpty()) { m ->
+        val path = m.groupValues[2]
+        val line = if (path.isEmpty()) "" else Regex("(:\\d+){1,2}$").find(path)?.value.orEmpty()
+        m.groupValues[1] + line
+    }
     val oneLine = plain.replace(Regex("\\s+"), " ").trim()
     return if (oneLine.length <= 70) oneLine else oneLine.take(69) + "\u2026"
 }
