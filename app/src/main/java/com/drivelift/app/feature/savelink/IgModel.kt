@@ -111,7 +111,7 @@ object IgModel {
         val root = try {
             JSONObject(body)
         } catch (e: JSONException) {
-            return IgResolution.Failed(IgError.SITE_CHANGED, "not json")
+            return IgResolution.Failed(IgError.SITE_CHANGED, notJsonCode(body))
         }
         if (asksToLogIn(body)) {
             return IgResolution.Failed(if (signedIn) IgError.SESSION_EXPIRED else IgError.NEEDS_SIGN_IN, "login")
@@ -128,6 +128,14 @@ object IgModel {
             ?: keys.firstNotNullOfOrNull { graphql?.optJSONObject(it) }
             ?: return IgResolution.Failed(notThere(signedIn), "gql empty")
         return collectGraphql(node)
+    }
+
+    /** A short, secret-free name for a reply that is not JSON: a web page, Instagram's log-in page, or other. */
+    fun notJsonCode(body: String): String {
+        val text = body.trimStart()
+        if (!text.startsWith("<")) return "not json"
+        val head = text.take(20_000)
+        return if (head.contains("/accounts/login", ignoreCase = true) && !head.contains("\"shortcode\"")) "html login" else "html"
     }
 
     /** Signed out, a missing post may be private; signed in, it is gone or not followed. */

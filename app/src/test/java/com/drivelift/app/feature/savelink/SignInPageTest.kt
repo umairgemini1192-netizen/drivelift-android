@@ -81,12 +81,35 @@ class SignInPageTest {
         assertEquals("https://www.instagram.com/accounts/login/", first)
         assertTrue(second != first)
         assertEquals(first, IG_SIGN_IN_SITE.entryUrl(IG_SIGN_IN_SITE.entryUrls.size))
-        assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
+        assertEquals("https://www.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
         // Every Instagram attempt opens a sign-in address, never the landing page (preview.70 showed
         // its "Open Instagram" page instead of the form).
         for (i in 0 until 3) assertTrue(IG_SIGN_IN_SITE.entryUrl(i).startsWith("https://www.instagram.com/accounts/login/"))
-        assertEquals("https://mbasic.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(2))
-        assertTrue(isFacebookAddress(FB_SIGN_IN_SITE.entryUrl(2)))
+        assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(1))
+        for (i in 0 until 4) assertTrue(isFacebookAddress(FB_SIGN_IN_SITE.entryUrl(i)))
+    }
+
+    @Test
+    fun facebookNeverOpensUnderTheWebViewsOwnName() {
+        // preview.72 phone test: Facebook's phone page stopped with a script error under the web view's name.
+        assertEquals(SignInIdentity.CHROME_COMPUTER, FB_SIGN_IN_SITE.identity(0))
+        assertEquals(SignInIdentity.CHROME_PHONE, FB_SIGN_IN_SITE.identity(1))
+        for (i in 0 until 4) assertTrue(FB_SIGN_IN_SITE.identity(i) != SignInIdentity.WEB_VIEW)
+        assertNull(IG_SIGN_IN_SITE.identity(0))
+        val webView = "Mozilla/5.0 (Linux; Android 16; Pixel 8 Pro Build/BP2A; wv) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.58 Mobile Safari/537.36"
+        val phone = signInUserAgent(SignInIdentity.CHROME_PHONE, webView)
+        assertFalse(phone.contains("; wv"))
+        assertFalse(phone.contains("Version/4.0"))
+        assertTrue(phone.contains("Chrome/159.0.8154.58 Mobile"))
+        val computer = signInUserAgent(SignInIdentity.CHROME_COMPUTER, webView)
+        assertTrue(computer.contains("Windows NT 10.0"))
+        assertFalse(computer.contains("Mobile"))
+        assertEquals(webView, signInUserAgent(SignInIdentity.WEB_VIEW, webView))
+        assertEquals("standard, computer Chrome identity", signInModeLabel(SignInRenderMode.STANDARD_WEBVIEW, SignInIdentity.CHROME_COMPUTER))
+        assertEquals("own page, standard, Chrome identity", signInModeLabel(SignInRenderMode.OWN_PAGE, SignInIdentity.CHROME_PHONE))
+        assertEquals("software, computer Chrome identity", signInModeLabel(SignInRenderMode.SOFTWARE_CHROME, SignInIdentity.CHROME_COMPUTER))
+        assertEquals("software, web view identity", signInModeLabel(SignInRenderMode.SOFTWARE_WEBVIEW, null))
     }
 
     @Test

@@ -74,7 +74,12 @@ class SignInSite(
     val entryUrls: List<String>,
     val cookieUrl: String,
     val isOwnAddress: (String?) -> Boolean,
+    /** The browser name a site's page is opened with, by its address; null keeps the render mode's own. */
+    val identityFor: (String) -> SignInIdentity? = { null },
 ) {
+    /** The browser name for this attempt's page, or null for the render mode's own. */
+    fun identity(attempt: Int): SignInIdentity? = identityFor(entryUrl(attempt))
+
     /** Where each attempt opens: Retry walks through [entryUrls], so a page that drew white is not simply reloaded. */
     fun entryUrl(attempt: Int): String = entryUrls[Math.floorMod(attempt, entryUrls.size)]
 }
@@ -241,6 +246,34 @@ enum class SignInRenderMode(
     SOFTWARE_CHROME("software, Chrome identity", software = true, webViewIdentity = false),
 }
 
+/**
+ * Which browser a sign-in page is told it is. Facebook's phone page stops with a script error in
+ * an Android web view (preview.72 phone test, 13 December 2026: "reading 'getElementsByTagName'"
+ * at fbcdn line 74, white in every drawing mode), so Facebook opens its computer page under a
+ * computer Chrome's name, and its phone page under phone Chrome's name, never the web view's.
+ */
+enum class SignInIdentity(val label: String) {
+    WEB_VIEW("web view identity"),
+    CHROME_PHONE("Chrome identity"),
+    CHROME_COMPUTER("computer Chrome identity"),
+}
+
+/** What a computer's Chrome sends, for a site whose phone page does not work in a web view. */
+const val SIGN_IN_COMPUTER_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+/** The user agent for [identity], from the web view's own [webViewDefault]. */
+fun signInUserAgent(identity: SignInIdentity, webViewDefault: String?): String = when (identity) {
+    SignInIdentity.WEB_VIEW -> webViewDefault.orEmpty()
+    SignInIdentity.CHROME_PHONE -> XWebUserAgent.build(webViewDefault)
+    SignInIdentity.CHROME_COMPUTER -> SIGN_IN_COMPUTER_USER_AGENT
+}
+
+/** The mode's label with the site's own browser name in place of the mode's, when the site sets one. */
+fun signInModeLabel(mode: SignInRenderMode, identity: SignInIdentity?): String =
+    if (identity == null) mode.label
+    else mode.label.replace("web view identity", identity.label).replace(Regex("^(.*), Chrome identity$"), "$1, ${identity.label}")
+
 /** The way for this attempt; Retry moves to the next one, and after the last it starts again. */
 fun signInRenderMode(attempt: Int): SignInRenderMode =
     SignInRenderMode.entries[Math.floorMod(attempt, SignInRenderMode.entries.size)]
@@ -309,6 +342,7 @@ fun signInStatusLine(
     screenColour: String? = null,
     webViewDrew: SignInScreenState? = null,
     webViewColour: String? = null,
+    identity: SignInIdentity? = null,
 ): String = buildList {
     add(step)
     if (host != null) add(host)
@@ -330,7 +364,7 @@ fun signInStatusLine(
         SignInScreenState.BLANK -> add("web view drew blank" + (webViewColour?.let { " ($it)" } ?: ""))
         SignInScreenState.UNREADABLE -> add("web view drawing not read")
     }
-    add("mode ${mode.label}")
+    add("mode ${signInModeLabel(mode, identity)}")
     if (webViewVersion != null) add("WebView $webViewVersion")
     if (scriptErrors > 0) {
         add(
@@ -576,6 +610,7 @@ fun <T : Any> SignInWebView(
                 ownPageStatus.takeIf { mode.ownPage } ?: signInStatusLine(
                     step, host, viewSize.first, viewSize.second, probe, screen, mode, webViewVersion, scriptErrors,
                     lastScriptError, firstScriptError, signInColourName(screenColour), webViewDrew, signInColourName(webViewColour),
+                    site.identity(attempt),
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -639,7 +674,7 @@ fun <T : Any> SignInWebView(
                         val themed = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
                         WebView(themed).apply {
                             web = this
-                            configureSignInWebView(this, mode)
+                            configureSignInWebView(this, mode, site.identity(attempt))
                             webChromeClient = object : WebChromeClient() {
                                 // Only the site's own script errors are counted, for the status line.
                                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -838,7 +873,7 @@ internal const val SIGN_IN_PAGE_HELPERS =
  * the page helpers before the page's scripts, and no header naming DriveLift to the site.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode) {
+internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode, identity: SignInIdentity? = null) {
     if (mode.software) web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
     web.setBackgroundColor(SIGN_IN_BACKGROUND)
     val settings = web.settings
@@ -847,7 +882,16 @@ internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode) {
     @Suppress("DEPRECATION")
     settings.databaseEnabled = true
     // The web view's own identity unless this way says Chrome (see SignInRenderMode).
-    if (!mode.webViewIdentity) settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+    if (identity != null) {
+        if (identity != SignInIdentity.WEB_VIEW) settings.userAgentString = signInUserAgent(identity, settings.userAgentString)
+        if (identity == SignInIdentity.CHROME_COMPUTER) {
+            // A computer page is drawn to fit the screen; let the user zoom in to type.
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+        }
+    } else if (!mode.webViewIdentity) {
+        settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+    }
     settings.javaScriptCanOpenWindowsAutomatically = false
     settings.setSupportMultipleWindows(false)
     settings.loadWithOverviewMode = true

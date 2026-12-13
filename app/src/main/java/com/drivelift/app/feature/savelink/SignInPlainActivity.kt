@@ -54,6 +54,7 @@ class SignInPlainActivity : ComponentActivity() {
     private var screenColour: Int? = null
     private var webViewDrew = SignInScreenState.NOT_CHECKED
     private var webViewColour: Int? = null
+    private var identity: SignInIdentity? = null
     private var scriptErrors = 0
     private var firstScriptError: String? = null
     private var lastScriptError: String? = null
@@ -124,7 +125,8 @@ class SignInPlainActivity : ComponentActivity() {
 
         val view = WebView(this)
         web = view
-        configureSignInWebView(view, SignInRenderMode.OWN_PAGE)
+        identity = site.identity(attempt)
+        configureSignInWebView(view, SignInRenderMode.OWN_PAGE, identity)
         view.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
@@ -251,6 +253,7 @@ class SignInPlainActivity : ComponentActivity() {
         return signInStatusLine(
             step, host, view?.width ?: 0, view?.height ?: 0, probe, screen, SignInRenderMode.OWN_PAGE, webViewVersion,
             scriptErrors, lastScriptError, firstScriptError, signInColourName(screenColour), webViewDrew, signInColourName(webViewColour),
+            identity,
         )
     }
 

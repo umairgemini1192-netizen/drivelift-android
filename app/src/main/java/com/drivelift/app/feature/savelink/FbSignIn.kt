@@ -64,19 +64,28 @@ fun isFacebookAddress(url: String?): Boolean {
     return host == "facebook.com" || host.endsWith(".facebook.com")
 }
 
-/** Facebook's sign-in page: the phone page first (lightest in a web view), then the full page, then the plain page. */
+/**
+ * Facebook's sign-in page. Its phone page stops with a script error in an Android web view
+ * (preview.72 phone test, 13 December 2026), so the first way is Facebook's computer page under a
+ * computer Chrome's name, then its phone page under phone Chrome's name; Retry alternates them.
+ * The plain mbasic page is gone (it sends visitors to the phone page).
+ */
 val FB_SIGN_IN_SITE = SignInSite(
     name = "Facebook",
     tag = "fb",
     entryUrls = listOf(
-        "https://m.facebook.com/login/",
         "https://www.facebook.com/login/",
-        // Facebook's plain page, which needs no scripts, where Facebook still serves it.
-        "https://mbasic.facebook.com/login/",
+        "https://m.facebook.com/login/",
     ),
     cookieUrl = "https://www.facebook.com",
     isOwnAddress = ::isFacebookAddress,
+    identityFor = ::facebookSignInIdentity,
 )
+
+/** Facebook's computer page under a computer Chrome's name, every other page under phone Chrome's. */
+fun facebookSignInIdentity(url: String): SignInIdentity =
+    if (runCatching { URI(url).host?.lowercase() }.getOrNull() == "www.facebook.com") SignInIdentity.CHROME_COMPUTER
+    else SignInIdentity.CHROME_PHONE
 
 internal const val FB_SIGN_IN_EXPLANATION =
     "Public posts, reels and videos save without a sign-in. To save posts shared only with friends or " +

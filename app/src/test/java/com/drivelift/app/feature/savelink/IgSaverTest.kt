@@ -127,18 +127,50 @@ class IgSaverTest {
     // ---------------------------------------------------------------- routes
 
     @Test
-    fun aPublicPostSavesWithoutASessionAndSendsNoCookies() {
+    fun aPublicPostSavesWithAVisitorTokenAndNoSession() {
         answer { request ->
-            if (request.path.orEmpty().startsWith("/graphql/query")) json(GQL_REEL) else json("{}", 404)
+            val path = request.path.orEmpty()
+            when {
+                path.startsWith("/api/v1/web/get_ruling_for_content/") -> json("""{"status":"ok"}""")
+                    .addHeader("Set-Cookie", "csrftoken=VISITORTOKEN; Path=/; Secure")
+                    .addHeader("Set-Cookie", "mid=MIDVALUE; Path=/")
+                    .addHeader("Set-Cookie", "sessionid=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                path.startsWith("/graphql/query") -> json(GQL_REEL)
+                else -> json("{}", 404)
+            }
         }
         val found = resolve(cookies = null) as IgResolution.Found
         assertEquals("https://cdn.example/reel.mp4", found.media.single().url)
-        val request = server.takeRequest()
-        assertEquals("POST", request.method)
-        assertTrue(request.body.readUtf8().contains("C1aBcDeFgHi"))
-        assertNull(request.getHeader("Cookie"))
-        assertEquals(IgSource.WEB_APP_ID, request.getHeader("X-IG-App-ID"))
-        assertEquals(1, server.requestCount)
+        assertEquals(2, server.requestCount)
+        val setup = server.takeRequest()
+        assertTrue(setup.path.orEmpty().contains("target_id=${IgModel.mediaId("C1aBcDeFgHi")}"))
+        assertNull(setup.getHeader("Cookie"))
+        val query = server.takeRequest()
+        assertEquals("GET", query.method)
+        assertTrue(query.path.orEmpty().contains("doc_id=${IgSource.DOC_IDS.first()}"))
+        assertTrue(query.requestUrl!!.queryParameter("variables").orEmpty().contains("\"shortcode\":\"C1aBcDeFgHi\""))
+        assertEquals("VISITORTOKEN", query.getHeader("X-CSRFToken"))
+        val cookie = query.getHeader("Cookie").orEmpty()
+        assertTrue(cookie.contains("csrftoken=VISITORTOKEN"))
+        assertTrue(cookie.contains("mid=MIDVALUE"))
+        assertFalse(cookie.contains("sessionid"))
+        assertEquals(IgSource.WEB_APP_ID, query.getHeader("X-IG-App-ID"))
+        assertEquals(IgSource.USER_AGENT, query.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun withoutAVisitorTokenFromInstagramAFreshOneIsSentAsCookieAndHeader() {
+        answer { request ->
+            if (request.path.orEmpty().startsWith("/graphql/query")) json(GQL_REEL) else json("{}", 404)
+        }
+        assertTrue(resolve(cookies = null) is IgResolution.Found)
+        assertEquals(3, server.requestCount)
+        server.takeRequest()
+        server.takeRequest()
+        val query = server.takeRequest()
+        val token = query.getHeader("X-CSRFToken").orEmpty()
+        assertEquals(32, token.length)
+        assertEquals("csrftoken=$token", query.getHeader("Cookie"))
     }
 
     @Test
@@ -153,6 +185,69 @@ class IgSaverTest {
         assertTrue(request.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
         assertTrue(request.getHeader("Cookie").orEmpty().contains("csrftoken=CSRFSECRET"))
         assertEquals("CSRFSECRET", request.getHeader("X-CSRFToken"))
+        assertEquals(IgSource.USER_AGENT, request.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun signedInTheAppHostIsAskedBeforeTheWebHost() {
+        val app = MockWebServer().apply { start() }
+        try {
+            app.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = json(V1_CAROUSEL)
+            }
+            answer { json("{}", 404) }
+            val result = runBlocking {
+                IgSource(OkHttpClient(), base(), session, app.url("/").toString().trimEnd('/')).resolve("C1aBcDeFgHi")
+            }
+            assertEquals(3, (result as IgResolution.Found).media.size)
+            assertEquals(1, app.requestCount)
+            assertEquals(0, server.requestCount)
+            assertTrue(app.takeRequest().getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
+        } finally {
+            app.shutdown()
+        }
+    }
+
+    @Test
+    fun aWebPageInPlaceOfTheMediaInfoFallsBackToThePostQueryWithTheSession() {
+        answer { request ->
+            val path = request.path.orEmpty()
+            when {
+                path.startsWith("/api/v1/media/") -> json("<!DOCTYPE html><html><a href=\"/accounts/login/\">Log in</a></html>")
+                path.startsWith("/graphql/query") -> json(GQL_REEL)
+                else -> json("{}", 404)
+            }
+        }
+        val found = resolve(cookies = session) as IgResolution.Found
+        assertEquals("https://cdn.example/reel.mp4", found.media.single().url)
+        server.takeRequest()
+        val query = server.takeRequest()
+        assertTrue(query.path.orEmpty().startsWith("/graphql/query"))
+        assertTrue(query.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
+        assertEquals("CSRFSECRET", query.getHeader("X-CSRFToken"))
+        assertEquals("html login", IgModel.notJsonCode("<html><a href=\"/accounts/login/\"></a></html>"))
+        assertEquals("html", IgModel.notJsonCode("<html></html>"))
+        assertEquals("not json", IgModel.notJsonCode("oops"))
+    }
+
+    @Test
+    fun signedInAPostEveryRouteRefusesSaysBlockedNotSignIn() {
+        answer { json("{}", 403) }
+        val failed = resolve(cookies = session) as IgResolution.Failed
+        assertEquals(IgError.BLOCKED, failed.error)
+        assertTrue(failed.message.contains("info 403"))
+        assertFalse(IgModel.asksForSignIn(failed.message))
+    }
+
+    @Test
+    fun visitorCookiesKeepOnlyPlainValuesAndNeverASession() {
+        assertEquals("csrftoken" to "abc123", IgSource.visitorCookie("csrftoken=abc123; Path=/; Secure"))
+        assertEquals("mid" to "Z-1_a.b", IgSource.visitorCookie("mid=\"Z-1_a.b\"; Path=/"))
+        assertNull(IgSource.visitorCookie("sessionid=SECRET; Path=/"))
+        assertNull(IgSource.visitorCookie("ds_user_id=1; Path=/"))
+        assertNull(IgSource.visitorCookie("csrftoken=\"\"; expires=Thu"))
+        assertNull(IgSource.visitorCookie("bad name=x"))
+        assertNull(IgSource.visitorCookie("rur=a,b"))
     }
 
     @Test
@@ -178,8 +273,9 @@ class IgSaverTest {
         }
         val failed = resolve(cookies = session) as IgResolution.Failed
         assertEquals(IgError.SESSION_EXPIRED, failed.error)
-        // Every call went to the local server; none followed the redirect elsewhere.
-        assertEquals(4, server.requestCount)
+        // Every call went to the local server; none followed the redirect elsewhere:
+        // info, the post query with the session, two visitor-token calls, the visitor query, the page.
+        assertEquals(6, server.requestCount)
     }
 
     @Test

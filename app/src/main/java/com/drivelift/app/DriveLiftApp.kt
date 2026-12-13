@@ -59,7 +59,9 @@ class Graph(app: Application) {
     )
     /** Instagram's web site, read for posts and reels. Replaced in tests by a local server. */
     var igApiBase: String = "https://www.instagram.com"
-    /** The sealed Instagram session. Never sent anywhere except [igApiBase]. */
+    /** Instagram's app host, where its media info lives. Replaced in tests by a local server. */
+    var igAppApiBase: String = "https://i.instagram.com"
+    /** The sealed Instagram session. Never sent anywhere except [igApiBase] and [igAppApiBase]. */
     val igSession = com.drivelift.app.feature.savelink.IgSessionStore(
         app,
         com.drivelift.app.feature.savelink.KeystoreSecretBox("drivelift-ig-session"),
