@@ -57,10 +57,13 @@ class SignInPlainActivityTest {
         }
     }
 
-    private inline fun <reified T : android.view.View> android.view.View.findViewWithType(): T? {
-        if (this is T) return this
-        if (this is android.view.ViewGroup) {
-            for (i in 0 until childCount) getChildAt(i).findViewWithType<T>()?.let { return it }
+    private inline fun <reified T : android.view.View> android.view.View.findViewWithType(): T? =
+        findFirst(this, T::class.java)
+
+    private fun <T : android.view.View> findFirst(view: android.view.View, type: Class<T>): T? {
+        if (type.isInstance(view)) return type.cast(view)
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) findFirst(view.getChildAt(i), type)?.let { return it }
         }
         return null
     }
