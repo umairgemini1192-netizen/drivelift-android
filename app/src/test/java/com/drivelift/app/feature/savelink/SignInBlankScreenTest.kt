@@ -1,0 +1,151 @@
+package com.drivelift.app.feature.savelink
+
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import com.drivelift.app.ui.DriveLiftTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Phone test of preview.69 (13 December 2026, Pixel 8 Pro, 448dp): the Instagram and Facebook
+ * sign-in screens stayed white with no progress bar and no failure bar. The web view here draws
+ * nothing, as on that phone, so the screen must show the failure bar with Retry on its own timer,
+ * and each Retry must try another way and finally offer saving public posts instead.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w448dp-h998dp-xxhdpi")
+class SignInBlankScreenTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    @Test
+    fun aBlankFacebookSignInShowsTheFailureBarThenRetriesAnotherWay() = blankSignInShowsTheBar(FB_SIGN_IN_SITE)
+
+    @Test
+    fun aBlankInstagramSignInShowsTheFailureBarThenRetriesAnotherWay() = blankSignInShowsTheBar(IG_SIGN_IN_SITE)
+
+    private fun blankSignInShowsTheBar(site: SignInSite) {
+        run {
+            val tag = site.tag
+            compose.mainClock.autoAdvance = false
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    it.setContent {
+                        DriveLiftTheme {
+                            SignInWebView<String>(site, readSession = { null }, onSessionFound = {}, onClose = {})
+                        }
+                    }
+                }
+                pump()
+                // The status line shows from the start, and nothing has failed yet.
+                compose.onNodeWithTag("$tag-sign-in-status").assertExists()
+                assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-failed").fetchSemanticsNodes().size)
+
+                // Nothing ever shows on screen: the timer from screen open shows the bar and Retry.
+                waitFor(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
+                compose.onNodeWithTag("$tag-sign-in-failed").assertExists()
+                compose.onNodeWithTag("$tag-sign-in-retry").assertExists()
+                assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-progress").fetchSemanticsNodes().size)
+                assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-alternative").fetchSemanticsNodes().size)
+
+                // Retry builds a new web view the next way; the bar goes until its own timer runs out.
+                compose.onNodeWithTag("$tag-sign-in-retry").performClick()
+                pump()
+                assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-failed").fetchSemanticsNodes().size)
+                waitFor(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
+                compose.onNodeWithTag("$tag-sign-in-failed").assertExists()
+                compose.onNodeWithTag("$tag-sign-in-alternative").assertExists()
+            }
+        }
+    }
+
+    @Test
+    fun aPictureOfOneColourIsBlankAndASignInFormIsNot() {
+        val w = 96
+        val h = 200
+        val white = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        assertTrue(signInScreenLooksBlank(white))
+        // White text on a white page (a dark-mode page on a light background) is still blank.
+        val faint = white.copyOf().also { for (i in 0 until 40) it[i * 7] = 0xFFFDFDFD.toInt() }
+        assertTrue(signInScreenLooksBlank(faint))
+        // A small spinner alone is still blank.
+        val spinner = white.copyOf().also { for (i in 0 until 8) it[w * 100 + 44 + i] = 0xFF888888.toInt() }
+        assertTrue(signInScreenLooksBlank(spinner))
+        // A form: a logo, two text boxes with grey borders, a blue button and dark text.
+        val form = white.copyOf()
+        fun box(x0: Int, y0: Int, x1: Int, y1: Int, color: Int, fill: Boolean) {
+            for (y in y0..y1) for (x in x0..x1) {
+                if (fill || y == y0 || y == y1 || x == x0 || x == x1) form[y * w + x] = color
+            }
+        }
+        box(30, 20, 66, 34, 0xFF262626.toInt(), fill = true)
+        box(10, 60, 86, 72, 0xFFDBDBDB.toInt(), fill = false)
+        box(10, 80, 86, 92, 0xFFDBDBDB.toInt(), fill = false)
+        box(10, 100, 86, 110, 0xFF0095F6.toInt(), fill = true)
+        assertFalse(signInScreenLooksBlank(form))
+        assertTrue(signInScreenLooksBlank(IntArray(0)))
+        // A black page with nothing on it is blank too.
+        assertTrue(signInScreenLooksBlank(IntArray(w * h) { 0xFF000000.toInt() }))
+    }
+
+    @Test
+    fun theTimerFiresOnlyWhenNothingShowedInTime() {
+        assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS - 1, seenOnScreen = false, failed = false))
+        assertTrue(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS, seenOnScreen = false, failed = false))
+        assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS * 3, seenOnScreen = true, failed = false))
+        assertFalse(signInWatchdogFires(SIGN_IN_SHOW_TIMEOUT_MS * 3, seenOnScreen = false, failed = true))
+    }
+
+    @Test
+    fun eachRetryUsesAnotherWayAndTheStatusLineSaysWhich() {
+        assertEquals(SignInRenderMode.STANDARD, signInRenderMode(0))
+        assertEquals(SignInRenderMode.SOFTWARE_DARK, signInRenderMode(1))
+        assertEquals(SignInRenderMode.SOFTWARE_LIGHT, signInRenderMode(2))
+        assertEquals(SignInRenderMode.STANDARD, signInRenderMode(3))
+        assertEquals(
+            "page finished · m.facebook.com · view 1344x2400 · 2 fields, 340 letters · screen blank · mode standard · WebView 131.0.6778.135",
+            signInStatusLine(
+                "page finished", signInHost("https://m.facebook.com/login/?next=secret"), 1344, 2400, 2 to 340,
+                SignInScreenState.BLANK, SignInRenderMode.STANDARD, "131.0.6778.135",
+            ),
+        )
+        assertEquals(
+            "opening · view 0x0 · page not read · screen not checked yet · mode software, dark page",
+            signInStatusLine("opening", null, 0, 0, null, SignInScreenState.NOT_CHECKED, SignInRenderMode.SOFTWARE_DARK, null),
+        )
+        assertEquals(
+            "the web view's drawing process stopped; the screen stayed blank",
+            signInDiagnostic("Facebook", null, null, blank = false, screenBlank = true, rendererGone = true),
+        )
+    }
+
+    private fun waitFor(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(500)
+            left -= 500
+        }
+        pump()
+    }
+
+    private fun pump() = repeat(6) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeBy(64)
+    }
+}

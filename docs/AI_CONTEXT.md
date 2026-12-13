@@ -170,6 +170,13 @@ progressive mp4 the site plays, which carries the sound. Both sign-in pages shar
 only the top page is held to the platform's domain (frames load; a rule that also blocked frames left
 Instagram's page white on a Pixel 8 Pro in preview.68), and a page that finishes without drawing a
 field or text shows a failure bar with a diagnostic line and Retry, which opens another entry address.
+preview.69 still showed a white page on that phone with no bar, because the page reported that it had
+loaded. Since preview.70 the screen trusts what it shows, not what the page says: a timer from screen
+open takes a small picture of the web view as shown (`PixelCopy`) and, unless something visible
+appears within 15 seconds, shows the bar. Retry builds a fresh web view another way
+(`SignInRenderMode`: standard, then software drawing with a dark page on black, then software with a
+light page), a renderer crash is caught, and a grey status line under the title always shows the last
+page event, host, view size, field count, screen state, mode and WebView version for phone reports.
 
 ## Encrypted vault (owner request, 10 December 2026)
 
