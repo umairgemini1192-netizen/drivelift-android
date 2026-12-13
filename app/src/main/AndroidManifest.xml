@@ -119,6 +119,12 @@
             android:exported="false"
             android:label="Sign in to Facebook"
             android:theme="@style/Theme.DriveLift" />
+        <!-- Instagram or Facebook sign-in on a plain screen of its own, outside the app's drawing (second way after Retry). -->
+        <activity
+            android:name=".feature.savelink.SignInPlainActivity"
+            android:exported="false"
+            android:label="Sign in"
+            android:theme="@style/Theme.DriveLift" />
         <!-- Share-sheet target "Save to DriveLift": queues a shared picture, video or link and closes. -->
         <activity
             android:name=".feature.savelink.SaveToDriveLiftActivity"
