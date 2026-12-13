@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,7 +39,8 @@ class SignInPlainActivityTest {
             assertNotNull(web)
             assertEquals(FB_SIGN_IN_SITE.entryUrl(1), shadowOf(web!!).lastLoadedUrl)
             val status = activity.window.decorView.findViewWithTag<TextView>("fb-plain-status")
-            assertTrue(status.text.toString().contains("mode own page, standard, web view identity"))
+            assertTrue(status.text.toString().contains("mode own page, standard, Chrome identity"))
+            assertFalse(web.settings.userAgentString.orEmpty().contains("; wv"))
 
             activity.window.decorView.findViewWithTag<Button>("fb-plain-close").performClick()
             assertTrue(activity.isFinishing)
