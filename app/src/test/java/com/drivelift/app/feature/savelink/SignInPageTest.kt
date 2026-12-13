@@ -47,7 +47,11 @@ class SignInPageTest {
 
     @Test
     fun theProbeAnswerIsReadOrIgnored() {
-        assertEquals(2 to 315, parseSignInRenderProbe("\"2,315\""))
+        assertEquals(SignInProbe(2, 315), parseSignInRenderProbe("\"2,315\""))
+        // preview.70 on the Pixel 8 Pro: Facebook's form was on the page (2 fields) but not shown.
+        assertEquals(SignInProbe(2, 151, shownFields = 0, pageHidden = false), parseSignInRenderProbe("\"2,151,0,0\""))
+        assertEquals(SignInProbe(2, 151, shownFields = 2, pageHidden = true), parseSignInRenderProbe("\"2,151,2,1\""))
+        assertNull(parseSignInRenderProbe("\"2,151,0\""))
         assertNull(parseSignInRenderProbe("null"))
         assertNull(parseSignInRenderProbe("\"a,b\""))
     }
@@ -60,6 +64,11 @@ class SignInPageTest {
         assertTrue(second != first)
         assertEquals(first, IG_SIGN_IN_SITE.entryUrl(IG_SIGN_IN_SITE.entryUrls.size))
         assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
+        // Every Instagram attempt opens a sign-in address, never the landing page (preview.70 showed
+        // its "Open Instagram" page instead of the form).
+        for (i in 0 until 3) assertTrue(IG_SIGN_IN_SITE.entryUrl(i).startsWith("https://www.instagram.com/accounts/login/"))
+        assertEquals("https://mbasic.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(2))
+        assertTrue(isFacebookAddress(FB_SIGN_IN_SITE.entryUrl(2)))
     }
 
     @Test
@@ -70,5 +79,10 @@ class SignInPageTest {
             signInDiagnostic("Instagram", 429, signInShortAddress("intent://x/y?secret=1"), true),
         )
         assertEquals("https://evil.example", signInShortAddress("https://evil.example/path?token=abc"))
+        assertEquals(
+            "Uncaught TypeError: x is not a function at static.cdninstagram.com:1",
+            signInShortError("Uncaught TypeError: x is not a function at https://static.cdninstagram.com/rsrc.php/v3/a.js?x=1:1"),
+        )
+        assertEquals(70, signInShortError("e".repeat(200)).length)
     }
 }

@@ -372,7 +372,7 @@ class PhoneExplorerAndDriveTilesTest {
             waitForTag("phone-bento-grid")
 
             // Settings strictly contains Transfer/Removal rules + About/Version chip (no App Lock / Cockpit).
-            vm.tab.value = AppViewModel.TAB_TRANSFERS
+            // Settings opens from the gear at the top of the main (Phone) page.
             waitForContentDescription("Settings")
             compose.onNodeWithContentDescription("Settings").performClick()
             waitForText("Upload on Wi-Fi only")
