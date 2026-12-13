@@ -3,4 +3,7 @@
     <!-- Night glass, matching the backdrop's sky (window_background) at 85% with a soft edge. -->
     <color name="volume_bubble_fill">#D9121834</color>
     <color name="volume_bubble_edge">#4DFFFFFF</color>
+    <!-- Ring colours: red while media is muted; cyan on top, red below when the ringer is silent too. -->
+    <color name="volume_bubble_muted">#FFFF4D5E</color>
+    <color name="volume_bubble_silent">#FF22D3EE</color>
 </resources>

@@ -36,7 +36,8 @@ internal const val OVERLAY_EXPLANATION =
 
 internal fun bubbleDescription(enabled: Boolean, overlayAllowed: Boolean): String = when {
     enabled && overlayAllowed ->
-        "On. Tap the bubble for the volume panel, double tap to mute media, triple tap for vibrate. Drag it to move."
+        "On. It rests half hidden at the screen edge. Tap it for the volume panel, double tap to mute media, triple tap for vibrate. Drag it to move. " +
+            "Its ring turns red while media is muted, and half cyan, half red when the ringer is silent too."
     enabled -> "Waiting for \"Display over other apps\". Tap to allow it."
     else -> "A small speaker bubble on screen. One tap opens volume sliders, two taps mute media, three switch vibrate."
 }

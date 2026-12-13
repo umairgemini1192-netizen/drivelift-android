@@ -57,6 +57,44 @@ object BubblePlacement {
     /** Keeps the bubble on screen vertically. */
     fun clampY(y: Int, bubbleHeight: Int, screenHeight: Int): Int =
         y.coerceIn(0, (screenHeight - bubbleHeight).coerceAtLeast(0))
+
+    /**
+     * Where the bubble rests: half of it tucked behind the screen edge it sits on (owner request,
+     * 13 December 2026). It slides fully out while touched and tucks back after [TUCK_DELAY_MS].
+     */
+    fun dockedX(onRight: Boolean, bubbleWidth: Int, screenWidth: Int): Int =
+        if (onRight) screenWidth - bubbleWidth / 2 else -(bubbleWidth / 2)
+
+    /** Where the bubble sits while touched: fully on screen at its edge. */
+    fun shownX(onRight: Boolean, bubbleWidth: Int, screenWidth: Int): Int =
+        if (onRight) (screenWidth - bubbleWidth).coerceAtLeast(0) else 0
+
+    /** Whether a bubble released with its left side at [x] belongs on the right edge. */
+    fun isOnRight(x: Int, bubbleWidth: Int, screenWidth: Int): Boolean = x + bubbleWidth / 2 >= screenWidth / 2
+
+    /** How long the bubble stays fully out after the last touch, longer than a triple tap. */
+    const val TUCK_DELAY_MS = 2_500L
+}
+
+/**
+ * What the bubble's outline ring shows (owner request, 13 December 2026): the usual soft edge, red
+ * while media is muted, and half cyan, half red when the ringer is silent and media is muted too.
+ * The halves split top and bottom, so both still show while the bubble is half tucked at an edge.
+ */
+enum class BubbleRing { NORMAL, MEDIA_MUTED, SILENT_AND_MUTED }
+
+/** The ring for the current sound state. Media counts as muted when muted or at volume 0. */
+fun bubbleRing(mediaMuted: Boolean, ringerMode: Int): BubbleRing = when {
+    !mediaMuted -> BubbleRing.NORMAL
+    ringerMode == AudioManager.RINGER_MODE_SILENT -> BubbleRing.SILENT_AND_MUTED
+    else -> BubbleRing.MEDIA_MUTED
+}
+
+/** A short spoken note of the ring's state, added to the bubble's description. */
+fun bubbleRingDescription(ring: BubbleRing): String = when (ring) {
+    BubbleRing.NORMAL -> ""
+    BubbleRing.MEDIA_MUTED -> " Media is muted."
+    BubbleRing.SILENT_AND_MUTED -> " Ringer is silent and media is muted."
 }
 
 /** The ringer mode after a triple tap: vibrate, or back to ringing from vibrate. */
