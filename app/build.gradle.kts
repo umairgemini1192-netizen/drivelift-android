@@ -15,8 +15,8 @@ android {
         applicationId = "com.drivelift.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 63
-        versionName = "1.0.0-preview.71"
+        versionCode = 64
+        versionName = "1.0.0-preview.72"
         buildConfigField(
             "String",
             "BUILD_STAMP",
