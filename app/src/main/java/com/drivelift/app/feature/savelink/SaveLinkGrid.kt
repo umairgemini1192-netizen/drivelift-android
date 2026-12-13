@@ -108,6 +108,7 @@ fun SaveLinkContent(
     onClearFinished: () -> Unit,
     onSignIn: () -> Unit = {},
     onSignInInstagram: () -> Unit = {},
+    onSignInFacebook: () -> Unit = {},
     onOpen: ((DownloadEntity) -> Unit)? = null,
     media: List<MediaItem> = emptyList(),
     density: GridDensity? = null,
@@ -389,6 +390,7 @@ fun SaveLinkContent(
                 },
                 onSignIn = onSignIn,
                 onSignInInstagram = onSignInInstagram,
+                onSignInFacebook = onSignInFacebook,
             )
         }
     }
@@ -555,11 +557,13 @@ private fun BoxScope.DetailsCard(
     onRemove: (Long) -> Unit,
     onSignIn: () -> Unit,
     onSignInInstagram: () -> Unit = {},
+    onSignInFacebook: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val failed = item.status == DownloadStatus.FAILED.name
     val needsX = failed && XModel.asksForSignIn(item.lastError)
     val needsInstagram = failed && IgModel.asksForSignIn(item.lastError)
+    val needsFacebook = failed && FbModel.asksForSignIn(item.lastError)
     Box(
         Modifier.matchParentSize()
             .background(Color.Black.copy(alpha = 0.5f))
@@ -618,6 +622,12 @@ private fun BoxScope.DetailsCard(
                                 onClick = onSignInInstagram,
                                 modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-ig-sign-in-${item.id}"),
                             ) { Text("Sign in to Instagram") }
+                        }
+                        if (needsFacebook) {
+                            TextButton(
+                                onClick = onSignInFacebook,
+                                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-fb-sign-in-${item.id}"),
+                            ) { Text("Sign in to Facebook") }
                         }
                         TextButton(
                             onClick = { onRetry(item.id) },

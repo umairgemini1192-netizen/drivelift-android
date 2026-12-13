@@ -64,6 +64,13 @@ class Graph(app: Application) {
         app,
         com.drivelift.app.feature.savelink.KeystoreSecretBox("drivelift-ig-session"),
     )
+    /** Facebook's web site, read for posts, reels, videos and photos. Replaced in tests by a local server. */
+    var fbApiBase: String = "https://www.facebook.com"
+    /** The sealed Facebook session. Never sent anywhere except Facebook. */
+    val fbSession = com.drivelift.app.feature.savelink.FbSessionStore(
+        app,
+        com.drivelift.app.feature.savelink.KeystoreSecretBox("drivelift-fb-session"),
+    )
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }

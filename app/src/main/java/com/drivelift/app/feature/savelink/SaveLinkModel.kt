@@ -20,6 +20,9 @@ enum class LinkKind {
     /** An Instagram post, reel or video (or the app's share link to one). Public posts need no sign-in. */
     INSTAGRAM_POST,
 
+    /** A Facebook post, reel, video or photo (or a share link to one). Public posts need no sign-in. */
+    FACEBOOK_POST,
+
     /** Not an http or https link. */
     UNSUPPORTED,
 }
@@ -65,6 +68,7 @@ object SaveLinkModel {
         val path = uri.path.orEmpty()
         if (host in xHosts && path.contains("/status/")) return LinkKind.X_POST
         if (IgModel.isPostLink(url)) return LinkKind.INSTAGRAM_POST
+        if (FbModel.isPostLink(url)) return LinkKind.FACEBOOK_POST
         if (host == "pbs.twimg.com" && path.startsWith("/media/")) return LinkKind.IMAGE
         if (host == "video.twimg.com") return LinkKind.VIDEO
         return when (extensionOf(path)) {

@@ -86,6 +86,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         when (SaveLinkModel.classify(item.source)) {
             LinkKind.X_POST -> saveXPost(item)
             LinkKind.INSTAGRAM_POST -> saveInstagramPost(item)
+            LinkKind.FACEBOOK_POST -> saveFacebookPost(item)
             else -> fetch(item, SaveLinkModel.candidates(item.source))
         }
     }
@@ -131,6 +132,28 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         when (val result = withContext(Dispatchers.IO) { source.resolve(code) }) {
             is IgResolution.Failed -> throw PermanentSaveException(result.message)
             is IgResolution.Found -> {
+                val rest = result.media.drop(1).map {
+                    DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null), width = it.width, height = it.height)
+                }
+                if (rest.isNotEmpty()) dao.insertAll(rest)
+                val first = result.media.first()
+                if (first.width > 0 && first.height > 0) dao.setSize(item.id, first.width, first.height)
+                fetch(item, listOf(first.url))
+            }
+        }
+    }
+
+    /**
+     * A Facebook post, reel, video or photo link: its page is read signed in when there is a
+     * session and as a visitor when there is not. A video is saved as the HD file Facebook plays
+     * (it carries the sound); a photo post saves every large picture, the first in this row and
+     * the others as rows of their own.
+     */
+    private suspend fun saveFacebookPost(item: DownloadEntity) {
+        val source = FbSource(client, graph.fbApiBase, graph.fbSession.load())
+        when (val result = withContext(Dispatchers.IO) { source.resolve(item.source) }) {
+            is FbResolution.Failed -> throw PermanentSaveException(result.message)
+            is FbResolution.Found -> {
                 val rest = result.media.drop(1).map {
                     DownloadEntity(source = it.url, name = SaveLinkModel.fileNameFor(it.url, null), width = it.width, height = it.height)
                 }

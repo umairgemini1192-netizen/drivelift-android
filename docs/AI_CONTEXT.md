@@ -161,6 +161,16 @@ added later. A post that needs a sign-in, when the user is not signed in, says s
 to X". A session that X refuses says so and asks the user to sign in again. Shared links to one post
 are stored under one address, so the same post added twice is "already in the list".
 
+**Owner requests, 12 and 13 December 2026 (Instagram and Facebook savers).** Instagram posts, reels
+and videos (`IgModel`, `IgSource`, `IgSessionStore`) and Facebook posts, reels, videos and photo posts
+(`FbModel`, `FbSource`, `FbSessionStore`) save the same way as X: public ones without a sign-in, others
+through a sealed session (Instagram `sessionid`/`csrftoken`, Facebook `c_user`/`xs`) sent only to that
+platform's own hosts, with redirects followed by hand and never to another site. Videos are the
+progressive mp4 the site plays, which carries the sound. Both sign-in pages share `SocialSignIn.kt`:
+only the top page is held to the platform's domain (frames load; a rule that also blocked frames left
+Instagram's page white on a Pixel 8 Pro in preview.68), and a page that finishes without drawing a
+field or text shows a failure bar with a diagnostic line and Retry, which opens another entry address.
+
 ## Encrypted vault (owner request, 10 December 2026)
 
 The Vault chip on the Phone screen opens `VaultActivity`, a window of its own with `FLAG_SECURE`
@@ -300,6 +310,9 @@ Keep this list honest and update it when it changes.
   have not been checked on a physical phone, nor has the animation's battery cost been measured.
 - X sign-in (Save to DriveLift): the signed-in web API read and the sign-in page are tested only against
   local fixtures and a local server. They have not been checked against live X on a phone yet.
+- Instagram and Facebook savers: post parsing and routes are tested only against local fixtures and a
+  local server, and the sign-in pages only as pure rules. Live Instagram and Facebook pages change
+  often and have not been checked on a phone yet.
 - Encrypted vault: the encryption engine is tested on the JVM with an in-memory key; Android Keystore,
   BiometricPrompt with the screen-lock fallback, the media trash request, video playback through
   the decrypting data source and PDF rendering from memory have not been checked on a phone yet.
