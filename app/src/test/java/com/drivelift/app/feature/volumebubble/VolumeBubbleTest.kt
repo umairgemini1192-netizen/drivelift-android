@@ -59,6 +59,49 @@ class VolumeBubbleTest {
         assertEquals(1880, BubblePlacement.clampY(5000, 120, 2000))
     }
 
+    /** Owner request, 13 December 2026: the bubble rests half hidden behind its edge. */
+    @Test
+    fun bubbleRestsHalfTuckedAndSlidesFullyOutWhenTouched() {
+        // 120 px bubble on a 1000 px screen.
+        assertEquals(-60, BubblePlacement.dockedX(onRight = false, bubbleWidth = 120, screenWidth = 1000))
+        assertEquals(940, BubblePlacement.dockedX(onRight = true, bubbleWidth = 120, screenWidth = 1000))
+        assertEquals(0, BubblePlacement.shownX(onRight = false, bubbleWidth = 120, screenWidth = 1000))
+        assertEquals(880, BubblePlacement.shownX(onRight = true, bubbleWidth = 120, screenWidth = 1000))
+        // Exactly half of the docked bubble is on screen on either edge.
+        assertEquals(60, 120 + BubblePlacement.dockedX(false, 120, 1000))
+        assertEquals(60, 1000 - BubblePlacement.dockedX(true, 120, 1000))
+        // A drag ends on the side of the screen its centre is on.
+        assertFalse(BubblePlacement.isOnRight(100, 120, 1000))
+        assertTrue(BubblePlacement.isOnRight(600, 120, 1000))
+        // It stays out long enough for a triple tap before tucking back.
+        assertTrue(BubblePlacement.TUCK_DELAY_MS > 3 * BubbleTaps.TAP_WINDOW_MS)
+    }
+
+    /** Owner request, 13 December 2026: red ring when media is muted, half cyan half red when silent too. */
+    @Test
+    fun ringShowsMediaMuteAndSilentRinger() {
+        assertEquals(BubbleRing.NORMAL, bubbleRing(mediaMuted = false, ringerMode = AudioManager.RINGER_MODE_NORMAL))
+        assertEquals(BubbleRing.NORMAL, bubbleRing(mediaMuted = false, ringerMode = AudioManager.RINGER_MODE_SILENT))
+        assertEquals(BubbleRing.MEDIA_MUTED, bubbleRing(mediaMuted = true, ringerMode = AudioManager.RINGER_MODE_NORMAL))
+        assertEquals(BubbleRing.MEDIA_MUTED, bubbleRing(mediaMuted = true, ringerMode = AudioManager.RINGER_MODE_VIBRATE))
+        assertEquals(BubbleRing.SILENT_AND_MUTED, bubbleRing(mediaMuted = true, ringerMode = AudioManager.RINGER_MODE_SILENT))
+        assertEquals("", bubbleRingDescription(BubbleRing.NORMAL))
+        assertTrue(bubbleRingDescription(BubbleRing.MEDIA_MUTED).contains("Media is muted"))
+        assertTrue(bubbleRingDescription(BubbleRing.SILENT_AND_MUTED).contains("silent"))
+    }
+
+    @Test
+    fun ringDrawableDrawsEveryState() {
+        val d = BubbleRingDrawable(fill = 0x33000000, edge = 0x4DFFFFFF, cyan = 0xFF22D3EE.toInt(), red = 0xFFFF4D5E.toInt(), thinPx = 2f, ringPx = 5f)
+        d.setBounds(0, 0, 96, 96)
+        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        for (ring in BubbleRing.entries) {
+            d.ring = ring
+            d.draw(android.graphics.Canvas(bitmap))
+            assertEquals(ring, d.ring)
+        }
+    }
+
     @Test
     fun tripleTapFlipsBetweenVibrateAndRing() {
         assertEquals(AudioManager.RINGER_MODE_VIBRATE, nextRingerMode(AudioManager.RINGER_MODE_NORMAL))
@@ -97,5 +140,7 @@ class VolumeBubbleTest {
         assertTrue(OVERLAY_EXPLANATION.contains("Display over other apps"))
         assertTrue(bubbleDescription(true, false).contains("Display over other apps"))
         assertTrue(bubbleDescription(true, true).contains("double tap to mute media"))
+        assertTrue(bubbleDescription(true, true).contains("half hidden at the screen edge"))
+        assertTrue(bubbleDescription(true, true).contains("ring turns red while media is muted"))
     }
 }
