@@ -1,9 +1,12 @@
 package com.drivelift.app.feature.savelink
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -44,7 +47,9 @@ class SignInBlankScreenTest {
             val tag = site.tag
             compose.mainClock.autoAdvance = false
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                var host: ComponentActivity? = null
                 scenario.onActivity {
+                    host = it
                     it.setContent {
                         DriveLiftTheme {
                             SignInWebView<String>(site, readSession = { null }, onSessionFound = {}, onClose = {})
@@ -63,13 +68,34 @@ class SignInBlankScreenTest {
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-progress").fetchSemanticsNodes().size)
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-alternative").fetchSemanticsNodes().size)
 
-                // Retry builds a new web view the next way; the bar goes until its own timer runs out.
+                // Retry opens the page the next way: on a plain screen of its own, outside the app's drawing.
                 compose.onNodeWithTag("$tag-sign-in-retry").performClick()
                 pump()
                 assertEquals(0, compose.onAllNodesWithTag("$tag-sign-in-failed").fetchSemanticsNodes().size)
-                waitFor(SIGN_IN_SHOW_TIMEOUT_MS + 2_000)
+                compose.onNodeWithTag("$tag-sign-in-own-page").assertExists()
+                val started = shadowOf(host!!).peekNextStartedActivityForResult()
+                assertEquals(SignInPlainActivity::class.java.name, started.intent.component?.className)
+                assertEquals(tag, started.intent.getStringExtra(SignInPlainActivity.EXTRA_SITE))
+                assertEquals(1, started.intent.getIntExtra(SignInPlainActivity.EXTRA_ATTEMPT, -1))
+
+                // That screen closes with no session: its last status line shows here with Retry.
+                val status = "nothing showed for 15 s · $tag own page test line"
+                scenario.onActivity {
+                    shadowOf(it).receiveResult(
+                        started.intent,
+                        Activity.RESULT_CANCELED,
+                        Intent().putExtra(SignInPlainActivity.EXTRA_STATUS, status).putExtra(SignInPlainActivity.EXTRA_BLANK, true),
+                    )
+                }
+                pump()
                 compose.onNodeWithTag("$tag-sign-in-failed").assertExists()
                 compose.onNodeWithTag("$tag-sign-in-alternative").assertExists()
+                compose.onNodeWithTag("$tag-sign-in-status").assertTextEquals(status)
+
+                // The next Retry is back in the app, drawn in software.
+                compose.onNodeWithTag("$tag-sign-in-retry").performClick()
+                pump()
+                compose.onNodeWithTag("$tag-sign-in-web").assertExists()
             }
         }
     }
@@ -115,14 +141,16 @@ class SignInBlankScreenTest {
 
     @Test
     fun eachRetryUsesAnotherWayAndTheStatusLineSaysWhich() {
-        // preview.70: only software drawing drew Instagram, so it comes first; the web view keeps its
-        // own identity until the last way, which says Chrome.
-        assertEquals(SignInRenderMode.SOFTWARE_WEBVIEW, signInRenderMode(0))
-        assertEquals(SignInRenderMode.STANDARD_WEBVIEW, signInRenderMode(1))
-        assertEquals(SignInRenderMode.SOFTWARE_CHROME, signInRenderMode(2))
-        assertEquals(SignInRenderMode.SOFTWARE_WEBVIEW, signInRenderMode(3))
-        assertTrue(signInRenderMode(0).software && signInRenderMode(0).webViewIdentity)
-        assertFalse(signInRenderMode(2).webViewIdentity)
+        // preview.71: software and standard drawing in the app were both white. Standard comes first,
+        // with the page helpers; then the page's own plain screen; then software; Chrome's identity last.
+        assertEquals(SignInRenderMode.STANDARD_WEBVIEW, signInRenderMode(0))
+        assertEquals(SignInRenderMode.OWN_PAGE, signInRenderMode(1))
+        assertEquals(SignInRenderMode.SOFTWARE_WEBVIEW, signInRenderMode(2))
+        assertEquals(SignInRenderMode.SOFTWARE_CHROME, signInRenderMode(3))
+        assertEquals(SignInRenderMode.STANDARD_WEBVIEW, signInRenderMode(4))
+        assertTrue(!signInRenderMode(0).software && signInRenderMode(0).webViewIdentity && !signInRenderMode(0).ownPage)
+        assertTrue(signInRenderMode(1).ownPage && !signInRenderMode(1).software)
+        assertFalse(signInRenderMode(3).webViewIdentity)
         assertEquals(
             "page finished · m.facebook.com · view 1344x2301 · 2 fields (0 shown), 151 letters · screen blank · " +
                 "mode software, web view identity · WebView 159.0.8154.58 · 3 script errors, last: Uncaught TypeError",
@@ -147,6 +175,35 @@ class SignInBlankScreenTest {
             "the web view's drawing process stopped; the screen stayed blank",
             signInDiagnostic("Facebook", null, null, blank = false, screenBlank = true, rendererGone = true),
         )
+    }
+
+    @Test
+    fun theStatusLineSaysWhatCoversTheFieldWhatWasDrawnAndTheWholeFirstError() {
+        val error = signInScriptError(
+            "Uncaught TypeError: Cannot read properties of undefined (reading 'get')",
+            "https://static.xx.fbcdn.net/rsrc.php/v4/y1/r/abc.js?_nc_x=secret", 12,
+        )
+        assertEquals("Uncaught TypeError: Cannot read properties of undefined (reading 'get') (static.xx.fbcdn.net:12)", error)
+        assertEquals(
+            "page finished · m.facebook.com · view 1344x2421 · 2 fields (2 shown), 151 letters · page 412x742 · " +
+                "first field covered by div#splash · screen blank (our grey: the page drew nothing) · " +
+                "web view drew blank (white: the page drew white) · mode standard, web view identity · WebView 159.0.8154.58 · " +
+                "2 script errors, first: $error; last: Uncaught ReferenceError: x",
+            signInStatusLine(
+                "page finished", "m.facebook.com", 1344, 2421,
+                SignInProbe(2, 151, 2, false, 412, 742, "under-div#splash"), SignInScreenState.BLANK,
+                SignInRenderMode.STANDARD_WEBVIEW, "159.0.8154.58", scriptErrors = 2,
+                lastScriptError = "Uncaught ReferenceError: x", firstScriptError = error,
+                screenColour = signInColourName(SIGN_IN_BACKGROUND), webViewDrew = SignInScreenState.BLANK,
+                webViewColour = signInColourName(0xFFFFFFFF.toInt()),
+            ),
+        )
+        assertEquals("first field on top", signInFieldTopLabel("self"))
+        assertEquals("first field off screen", signInFieldTopLabel("off"))
+        assertEquals(null, signInFieldTopLabel("none"))
+        assertEquals("black", signInColourName(0xFF000000.toInt()))
+        assertEquals("#1877F2", signInColourName(0xFF1877F2.toInt()))
+        assertEquals(0xFF1877F2.toInt(), signInMainColour(IntArray(10) { if (it < 7) 0xFF1877F2.toInt() else -1 }))
     }
 
     private fun waitFor(ms: Long) {

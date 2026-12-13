@@ -52,8 +52,26 @@ class SignInPageTest {
         assertEquals(SignInProbe(2, 151, shownFields = 0, pageHidden = false), parseSignInRenderProbe("\"2,151,0,0\""))
         assertEquals(SignInProbe(2, 151, shownFields = 2, pageHidden = true), parseSignInRenderProbe("\"2,151,2,1\""))
         assertNull(parseSignInRenderProbe("\"2,151,0\""))
+        assertEquals(
+            SignInProbe(2, 97, 2, false, 412, 718, "under-div#splash"),
+            parseSignInRenderProbe("\"2,97,2,0,412,718,under-div#splash\""),
+        )
+        // Anything odd in the covering element's name is dropped.
+        assertEquals("under-divx", parseSignInRenderProbe("\"2,97,2,0,412,718,under-div<x>\"")?.firstFieldTop)
+        assertNull(parseSignInRenderProbe("\"2,97,2,0,412,x,self\""))
         assertNull(parseSignInRenderProbe("null"))
         assertNull(parseSignInRenderProbe("\"a,b\""))
+    }
+
+    @Test
+    fun ownScreenKnowsInstagramAndFacebookAndThePageHelperFillsOnlyWhatIsMissing() {
+        assertEquals(IG_SIGN_IN_SITE, signInSiteForTag("ig")?.first)
+        assertEquals(FB_SIGN_IN_SITE, signInSiteForTag("fb")?.first)
+        assertNull(signInSiteForTag("x"))
+        assertNull(signInSiteForTag(null))
+        assertFalse(signInSiteForTag("fb")!!.second(null))
+        assertTrue(SIGN_IN_PAGE_HELPERS.contains("if(!n.credentials)"))
+        assertFalse(SIGN_IN_RENDER_PROBE.contains(".value"))
     }
 
     @Test
@@ -83,6 +101,12 @@ class SignInPageTest {
             "Uncaught TypeError: x is not a function at static.cdninstagram.com:1",
             signInShortError("Uncaught TypeError: x is not a function at https://static.cdninstagram.com/rsrc.php/v3/a.js?x=1:1"),
         )
-        assertEquals(70, signInShortError("e".repeat(200)).length)
+        // The first error is shown whole (preview.71 cut Facebook's at "reading 'get…"); later ones shorter.
+        assertEquals(SIGN_IN_FULL_ERROR, signInShortError("e".repeat(400)).length)
+        assertEquals(70, signInShortError("e".repeat(200), SIGN_IN_SHORT_ERROR).length)
+        val whole = "Uncaught TypeError: Cannot read properties of undefined (reading 'getItem')"
+        assertEquals(whole, signInShortError(whole))
+        assertEquals("$whole (www.instagram.com)", signInScriptError(whole, "https://www.instagram.com/accounts/login/?next=x", 0))
+        assertEquals(whole, signInScriptError(whole, null, 3))
     }
 }
