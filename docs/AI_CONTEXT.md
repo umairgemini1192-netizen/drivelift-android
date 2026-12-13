@@ -177,6 +177,24 @@ appears within 15 seconds, shows the bar. Retry builds a fresh web view another 
 (`SignInRenderMode`: standard, then software drawing with a dark page on black, then software with a
 light page), a renderer crash is caught, and a grey status line under the title always shows the last
 page event, host, view size, field count, screen state, mode and WebView version for phone reports.
+preview.70 on the phone: Facebook had its two login fields in the page but never drew them in any mode,
+and Instagram drew its landing page, then went blank after Log in. Since preview.71 the modes are
+software then standard drawing with the web view's own user agent ("wv" kept), and only the third try
+says Chrome: the spoofed Chrome identity is the leading suspect for Meta's login scripts failing in a
+web view. Instagram opens `accounts/login` directly; Facebook tries m., www., then mbasic login. The
+probe counts fields actually shown (visibility, display and opacity up the tree) and whether the page
+thinks it is hidden, page script errors (console ERROR) are counted with the last one shown with
+addresses cut to their host, and the blank watchdog keeps running after the page first showed.
+
+**Settings location (owner request, 13 December 2026):** Settings opens from a gear at the top of the
+main (Phone) page header (testTag `phone-settings`) and from a button on the photo access screen, over
+any tab; Transfers has no gear. Back returns to where Settings was opened.
+
+**Volume bubble edge and ring (owner request, 13 December 2026):** the bubble rests half behind the
+screen edge (`BubblePlacement.dockedX`), slides fully out while touched (`shownX`) and tucks back
+`TUCK_DELAY_MS` after the last touch. `BubbleRingDrawable` draws its ring from `bubbleRing()`: red
+while media is muted or at 0, cyan top half and red bottom half when the ringer is also silent.
+After preview.71 the owner asked for no new APK until he says so: merge on green, but build no release kit.
 
 ## Encrypted vault (owner request, 10 December 2026)
 
