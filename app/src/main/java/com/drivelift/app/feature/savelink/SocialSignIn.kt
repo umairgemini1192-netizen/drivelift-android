@@ -1,12 +1,21 @@
 package com.drivelift.app.feature.savelink
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
-import android.content.res.Configuration
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.ContextThemeWrapper
+import android.view.PixelCopy
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -30,17 +39,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
-import kotlinx.coroutines.delay
 import java.net.URI
+import kotlinx.coroutines.delay
 
 /**
  * One site's sign-in page (Instagram, Facebook): where it opens, which top-level pages it may
@@ -77,9 +89,6 @@ fun signInPageLooksBlank(inputCount: Int, textLength: Int): Boolean = inputCount
 
 private const val SIGN_IN_MIN_TEXT = 20
 
-/** How long a finished page may stay empty before the failure bar with Retry shows. */
-internal const val SIGN_IN_BLANK_RENDER_TIMEOUT_MS = 8_000L
-
 /** Counts the page's text boxes and the length of its visible text. Never reads what anyone types. */
 internal const val SIGN_IN_RENDER_PROBE =
     "(function(){var b=document.body;return document.querySelectorAll('input').length+','+(b?b.innerText.trim().length:0);})()"
@@ -94,8 +103,17 @@ fun parseSignInRenderProbe(answer: String?): Pair<Int, Int>? {
 }
 
 /** One plain line under the failure message: what Android last reported, so a phone test can say why. */
-fun signInDiagnostic(site: String, status: Int?, refused: String?, blank: Boolean): String = buildList {
+fun signInDiagnostic(
+    site: String,
+    status: Int?,
+    refused: String?,
+    blank: Boolean,
+    screenBlank: Boolean = false,
+    rendererGone: Boolean = false,
+): String = buildList {
     if (status != null) add("$site answered HTTP $status")
+    if (rendererGone) add("the web view's drawing process stopped")
+    if (screenBlank) add("the screen stayed blank")
     if (blank) add("the page loaded but showed nothing")
     if (refused != null) add("DriveLift kept the page from leaving for $refused")
 }.joinToString("; ").ifEmpty { "No answer from $site" }
@@ -114,6 +132,88 @@ fun clearSignInWebCookies() {
     manager.flush()
     runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
 }
+
+/**
+ * How one sign-in attempt builds its web view. Each Retry moves to the next way, so a phone whose
+ * web view draws nothing one way gets another: a light page drawn by the graphics chip, a dark page
+ * on black drawn in software (covers a page whose text came out white on white), then a light page
+ * drawn in software.
+ */
+enum class SignInRenderMode(val label: String, val software: Boolean, val darkPage: Boolean) {
+    STANDARD("standard", software = false, darkPage = false),
+    SOFTWARE_DARK("software, dark page", software = true, darkPage = true),
+    SOFTWARE_LIGHT("software, light page", software = true, darkPage = false),
+}
+
+fun signInRenderMode(attempt: Int): SignInRenderMode =
+    SignInRenderMode.entries[Math.floorMod(attempt, SignInRenderMode.entries.size)]
+
+/**
+ * How long the sign-in screen may go without anything visible on it before the failure bar with
+ * Retry shows. The clock starts when the screen opens (and again on Retry), whatever the page reports.
+ */
+internal const val SIGN_IN_SHOW_TIMEOUT_MS = 15_000L
+
+/** Whether the screen-open timer should show the failure bar now. */
+fun signInWatchdogFires(elapsedMs: Long, seenOnScreen: Boolean, failed: Boolean): Boolean =
+    !seenOnScreen && !failed && elapsedMs >= SIGN_IN_SHOW_TIMEOUT_MS
+
+/**
+ * Whether a picture of the web view, as the screen shows it, is blank: nearly every pixel one colour.
+ * A sign-in form has a logo, text boxes, a button and text, so it always has far more than this.
+ */
+fun signInScreenLooksBlank(pixels: IntArray): Boolean {
+    if (pixels.isEmpty()) return true
+    val counts = HashMap<Int, Int>()
+    var top = 0
+    for (p in pixels) {
+        // Four bits a channel: the slight shading of a plain page still counts as one colour.
+        val key = (((p shr 20) and 0xF) shl 8) or (((p shr 12) and 0xF) shl 4) or ((p shr 4) and 0xF)
+        val n = (counts[key] ?: 0) + 1
+        counts[key] = n
+        if (n > top) top = n
+    }
+    val other = pixels.size - top
+    return other < maxOf(SIGN_IN_MIN_VISIBLE_PIXELS, (pixels.size * SIGN_IN_MIN_VISIBLE_SHARE).toInt())
+}
+
+private const val SIGN_IN_MIN_VISIBLE_PIXELS = 12
+private const val SIGN_IN_MIN_VISIBLE_SHARE = 0.004
+
+/** What the screen check last saw. */
+enum class SignInScreenState(val label: String) {
+    NOT_CHECKED("screen not checked yet"),
+    BLANK("screen blank"),
+    VISIBLE("page visible"),
+    UNREADABLE("screen check failed"),
+}
+
+/**
+ * The small grey line always shown under the title: the last thing the web view reported, the
+ * page's host, the view's size, what the page holds and what the screen shows. A phone screenshot
+ * of it says why a page is blank. Never a path, a query or anything typed.
+ */
+fun signInStatusLine(
+    step: String,
+    host: String?,
+    widthPx: Int,
+    heightPx: Int,
+    probe: Pair<Int, Int>?,
+    screen: SignInScreenState,
+    mode: SignInRenderMode,
+    webViewVersion: String?,
+): String = buildList {
+    add(step)
+    if (host != null) add(host)
+    add("view ${widthPx}x$heightPx")
+    add(if (probe == null) "page not read" else "${probe.first} fields, ${probe.second} letters")
+    add(screen.label)
+    add("mode ${mode.label}")
+    if (webViewVersion != null) add("WebView $webViewVersion")
+}.joinToString(" · ")
+
+/** The host of an address for [signInStatusLine], or null. */
+fun signInHost(url: String?): String? = runCatching { URI(url.orEmpty()).host }.getOrNull()
 
 /** The page before the web view: what signing in does, then Open or Not now. */
 @Composable
@@ -148,7 +248,7 @@ fun SignInIntro(site: SignInSite, explanation: String, signedIn: Boolean, onOpen
 
 /** The failure bar: a plain message, the diagnostic line and Retry. */
 @Composable
-fun SignInFailedBar(site: SignInSite, diagnostic: String, onRetry: () -> Unit) {
+fun SignInFailedBar(site: SignInSite, diagnostic: String, alternative: String? = null, onRetry: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small).testTag("${site.tag}-sign-in-failed"),
         verticalAlignment = Alignment.CenterVertically,
@@ -166,6 +266,14 @@ fun SignInFailedBar(site: SignInSite, diagnostic: String, onRetry: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("${site.tag}-sign-in-diagnostic"),
             )
+            if (alternative != null) {
+                Text(
+                    alternative,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("${site.tag}-sign-in-alternative"),
+                )
+            }
         }
         Button(
             onClick = onRetry,
@@ -177,7 +285,14 @@ fun SignInFailedBar(site: SignInSite, diagnostic: String, onRetry: () -> Unit) {
 /**
  * The site's own sign-in page in a web view. The person types the password on the site's page;
  * DriveLift reads only the session cookies (through [readSession]) and never the page's fields.
- * A page that fails, answers an HTTP error, or finishes but draws nothing shows [SignInFailedBar].
+ *
+ * Phone tests of preview.68 and preview.69 (13 December 2026, Pixel 8 Pro) showed a white page with
+ * no progress bar and no failure bar: the page reported that it had loaded, yet nothing showed. So
+ * this screen no longer trusts the page's own reports. A timer starts when the screen opens; it
+ * looks at the screen itself (a picture of the web view as shown) and, unless something visible
+ * appears within [SIGN_IN_SHOW_TIMEOUT_MS], shows [SignInFailedBar] with Retry. Retry builds a new
+ * web view another way ([SignInRenderMode]). A grey status line under the title always shows what
+ * the web view last reported, so a screenshot says why.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -187,39 +302,54 @@ fun <T : Any> SignInWebView(
     onSessionFound: (T) -> Unit,
     onClose: () -> Unit,
 ) {
+    var attempt by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
-    var attempt by remember { mutableStateOf(0) }
-    var painted by remember { mutableStateOf(false) }
-    // Set once the page shows a text box or real text; until then a white page is a failure.
-    var rendered by remember { mutableStateOf(false) }
+    var step by remember { mutableStateOf("opening") }
+    var host by remember { mutableStateOf<String?>(null) }
+    var viewSize by remember { mutableStateOf(0 to 0) }
+    var probe by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var screen by remember { mutableStateOf(SignInScreenState.NOT_CHECKED) }
     var httpStatus by remember { mutableStateOf<Int?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
-    var blank by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
-        delay(X_BLANK_PAGE_TIMEOUT_MS)
-        if (!painted) {
-            failed = true
-            loading = false
-        }
+    var rendererGone by remember { mutableStateOf(false) }
+    val mode = signInRenderMode(attempt)
+    val webViewVersion = remember { signInWebViewVersion() }
+
+    fun note(what: String) {
+        step = what
+        Log.i(SIGN_IN_LOG_TAG, "${site.tag} attempt $attempt: $what (${host ?: "-"}, ${viewSize.first}x${viewSize.second}, ${screen.label})")
     }
-    // A page can finish and still draw nothing (preview.68 on a Pixel 8 Pro). Check what it shows.
+
+    // The screen-open timer. It runs whatever the page reports and stops only once something shows.
     LaunchedEffect(attempt) {
-        val start = System.currentTimeMillis()
-        while (!rendered && !failed) {
-            delay(1000)
-            web?.evaluateJavascript(SIGN_IN_RENDER_PROBE) { answer ->
-                val counts = parseSignInRenderProbe(answer)
-                if (counts != null && !signInPageLooksBlank(counts.first, counts.second)) rendered = true
+        val thisAttempt = attempt
+        var waited = 0L
+        while (true) {
+            delay(SIGN_IN_CHECK_EVERY_MS)
+            waited += SIGN_IN_CHECK_EVERY_MS
+            if (failed || screen == SignInScreenState.VISIBLE) break
+            val view = web
+            if (view != null && !rendererGone) {
+                viewSize = view.width to view.height
+                view.evaluateJavascript(SIGN_IN_RENDER_PROBE) { answer ->
+                    if (attempt == thisAttempt) parseSignInRenderProbe(answer)?.let { probe = it }
+                }
+                checkSignInScreen(view) { result ->
+                    // A picture from an earlier attempt's web view says nothing about this one.
+                    if (attempt == thisAttempt && screen != SignInScreenState.VISIBLE) screen = result
+                }
             }
-            if (!rendered && System.currentTimeMillis() - start > X_BLANK_PAGE_TIMEOUT_MS + SIGN_IN_BLANK_RENDER_TIMEOUT_MS) {
-                blank = true
+            if (signInWatchdogFires(waited, screen == SignInScreenState.VISIBLE, failed)) {
                 failed = true
                 loading = false
+                note("nothing showed after ${waited / 1000} s")
+                break
             }
         }
     }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).statusBarsPadding().testTag("${site.tag}-sign-in-bar")) {
             Row(
@@ -233,114 +363,215 @@ fun <T : Any> SignInWebView(
                 ) { Text("Close") }
                 Text("Sign in to ${site.name}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                signInStatusLine(step, host, viewSize.first, viewSize.second, probe, screen, mode, webViewVersion),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = 2.dp).testTag("${site.tag}-sign-in-status"),
+            )
+            if (loading && !failed) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("${site.tag}-sign-in-progress"))
             if (failed) {
-                SignInFailedBar(site, signInDiagnostic(site.name, httpStatus, refused, blank)) {
-                    failed = false
-                    loading = true
-                    painted = false
-                    rendered = false
-                    blank = false
-                    httpStatus = null
-                    refused = null
-                    attempt++
-                    // A stale copy of the page kept by the web view can draw white: start clean.
+                SignInFailedBar(
+                    site,
+                    signInDiagnostic(
+                        site.name,
+                        httpStatus,
+                        refused,
+                        blank = probe?.let { signInPageLooksBlank(it.first, it.second) } ?: false,
+                        screenBlank = screen == SignInScreenState.BLANK,
+                        rendererGone = rendererGone,
+                    ),
+                    alternative = if (attempt >= 1) "You can still save public ${site.name} posts without signing in." else null,
+                ) {
+                    // A new web view, built the next way, on the next sign-in address.
                     web?.clearCache(true)
                     runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
-                    web?.loadUrl(site.entryUrl(attempt))
+                    web = null
+                    failed = false
+                    loading = true
+                    probe = null
+                    screen = SignInScreenState.NOT_CHECKED
+                    httpStatus = null
+                    refused = null
+                    rendererGone = false
+                    host = null
+                    attempt++
+                    step = "retrying"
                 }
             }
         }
-        AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("${site.tag}-sign-in-web"),
-            factory = { context: Context ->
-                val day = Configuration(context.resources.configuration).apply {
-                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
-                }
-                val dayContext = ContextThemeWrapper(context, 0).apply { applyOverrideConfiguration(day) }
-                WebView(dayContext).apply {
-                    web = this
-                    setBackgroundColor(android.graphics.Color.WHITE)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    settings.setSupportMultipleWindows(false)
-                    settings.loadWithOverviewMode = true
-                    settings.useWideViewPort = true
-                    settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        settings.isAlgorithmicDarkeningAllowed = false
-                    } else if (Build.VERSION.SDK_INT >= 29) {
-                        @Suppress("DEPRECATION")
-                        settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
-                    }
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    var found = false
-                    // Only the session cookies are read; the page's fields are never inspected.
-                    fun checkCookies() {
-                        if (found) return
-                        readSession(CookieManager.getInstance().getCookie(site.cookieUrl))?.let {
-                            found = true
-                            onSessionFound(it)
-                        }
-                    }
-                    val poll = object : Runnable {
-                        override fun run() {
-                            checkCookies()
-                            if (!found) postDelayed(this, 1000)
-                        }
-                    }
-                    postDelayed(poll, 1000)
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val url = request.url.toString()
-                            if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress) == SignInNavigation.ALLOW) return false
-                            refused = signInShortAddress(url)
-                            return true
-                        }
-
-                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                            loading = true
-                        }
-
-                        override fun onPageCommitVisible(view: WebView, url: String?) {
-                            painted = true
-                        }
-
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            loading = false
-                            checkCookies()
-                        }
-
-                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = checkCookies()
-
-                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                            if (request.isForMainFrame) {
-                                failed = true
-                                loading = false
+        if (!rendererGone) {
+            key(attempt) {
+                AndroidView(
+                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("${site.tag}-sign-in-web")
+                        .onSizeChanged { viewSize = it.width to it.height },
+                    factory = { context: Context ->
+                        // The activity itself (no changed configuration), with a plain light or dark
+                        // theme so the page's own light or dark colours match the background below it.
+                        val themed = ContextThemeWrapper(
+                            context,
+                            if (mode.darkPage) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar,
+                        )
+                        WebView(themed).apply {
+                            web = this
+                            if (mode.software) setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                            setBackgroundColor(if (mode.darkPage) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
+                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            settings.setSupportMultipleWindows(false)
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                settings.isAlgorithmicDarkeningAllowed = false
+                            } else {
+                                @Suppress("DEPRECATION")
+                                settings.forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
                             }
-                        }
-
-                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                            if (request.isForMainFrame && errorResponse.statusCode >= 400) {
-                                httpStatus = errorResponse.statusCode
-                                failed = true
-                                loading = false
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            var found = false
+                            // Only the session cookies are read; the page's fields are never inspected.
+                            fun checkCookies() {
+                                if (found) return
+                                readSession(CookieManager.getInstance().getCookie(site.cookieUrl))?.let {
+                                    found = true
+                                    onSessionFound(it)
+                                }
                             }
-                        }
+                            val poll = object : Runnable {
+                                override fun run() {
+                                    checkCookies()
+                                    if (!found) postDelayed(this, 1000)
+                                }
+                            }
+                            postDelayed(poll, 1000)
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val url = request.url.toString()
+                                    if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress) == SignInNavigation.ALLOW) return false
+                                    refused = signInShortAddress(url)
+                                    note("kept the page from leaving for ${refused}")
+                                    return true
+                                }
 
-                        // A certificate problem is never clicked through: the page is refused.
-                        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                            handler.cancel()
-                            failed = true
-                            loading = false
+                                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                    loading = true
+                                    host = signInHost(url)
+                                    note("page started")
+                                }
+
+                                override fun onPageCommitVisible(view: WebView, url: String?) {
+                                    note("page drawn")
+                                }
+
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    loading = false
+                                    host = signInHost(url) ?: host
+                                    note("page finished")
+                                    checkCookies()
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = checkCookies()
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                                    if (request.isForMainFrame) {
+                                        failed = true
+                                        loading = false
+                                        note("error ${error.errorCode}")
+                                    }
+                                }
+
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                                    if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                                        httpStatus = errorResponse.statusCode
+                                        failed = true
+                                        loading = false
+                                        note("HTTP ${errorResponse.statusCode}")
+                                    }
+                                }
+
+                                // A certificate problem is never clicked through: the page is refused.
+                                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                                    handler.cancel()
+                                    failed = true
+                                    loading = false
+                                    note("certificate refused")
+                                }
+
+                                // The web view's drawing process stopped: drop this web view; Retry builds a new one.
+                                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                    rendererGone = true
+                                    failed = true
+                                    loading = false
+                                    web = null
+                                    note(if (detail.didCrash()) "drawing process crashed" else "drawing process stopped by Android")
+                                    return true
+                                }
+                            }
+                            note("loading")
+                            loadUrl(site.entryUrl(attempt))
                         }
-                    }
-                    loadUrl(site.entryUrl(0))
-                }
-            },
-        )
+                    },
+                    onRelease = { it.destroy() },
+                )
+            }
+        }
     }
 }
+
+private const val SIGN_IN_LOG_TAG = "DriveLiftSignIn"
+private const val SIGN_IN_CHECK_EVERY_MS = 1_000L
+
+/** The installed Android System WebView version, for the status line; null if Android does not say. */
+private fun signInWebViewVersion(): String? =
+    runCatching { WebView.getCurrentWebViewPackage()?.versionName?.substringBefore(' ') }.getOrNull()
+
+private tailrec fun Context.signInActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.signInActivity()
+    else -> null
+}
+
+/**
+ * Takes a small picture of [view] exactly as the screen shows it (not as the page says it drew)
+ * and reports whether it is blank. Anything that stops the picture reports [SignInScreenState.UNREADABLE].
+ */
+private fun checkSignInScreen(view: WebView, onResult: (SignInScreenState) -> Unit) {
+    val activity = view.context.signInActivity()
+    val decor = activity?.window?.peekDecorView()
+    if (activity == null || decor == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+        onResult(SignInScreenState.UNREADABLE)
+        return
+    }
+    val at = IntArray(2)
+    view.getLocationInWindow(at)
+    val area = Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+    if (!area.intersect(0, 0, decor.width, decor.height) || area.width() <= 0 || area.height() <= 0) {
+        onResult(SignInScreenState.UNREADABLE)
+        return
+    }
+    val w = SIGN_IN_PICTURE_WIDTH
+    val h = (w.toLong() * area.height() / area.width()).toInt().coerceIn(1, w * 4)
+    val picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    try {
+        PixelCopy.request(activity.window, area, picture, { code ->
+            if (code == PixelCopy.SUCCESS) {
+                val pixels = IntArray(w * h)
+                picture.getPixels(pixels, 0, w, 0, 0, w, h)
+                onResult(if (signInScreenLooksBlank(pixels)) SignInScreenState.BLANK else SignInScreenState.VISIBLE)
+            } else {
+                onResult(SignInScreenState.UNREADABLE)
+            }
+            picture.recycle()
+        }, Handler(Looper.getMainLooper()))
+    } catch (e: RuntimeException) {
+        // No picture this time (for example the window is not drawn by the graphics chip).
+        picture.recycle()
+        onResult(SignInScreenState.UNREADABLE)
+    }
+}
+
+private const val SIGN_IN_PICTURE_WIDTH = 96
