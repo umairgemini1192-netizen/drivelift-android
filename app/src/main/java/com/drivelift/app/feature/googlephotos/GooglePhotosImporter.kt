@@ -124,8 +124,8 @@ class GooglePhotosImporter(
         sessionId: String,
         pollMs: Long,
         timeoutMs: Long,
-        onProgress: (String) -> Unit = {},
         lastTry: Boolean = true,
+        onProgress: (String) -> Unit = {},
     ): ImportResult = withContext(Dispatchers.IO) {
         var current = token() ?: return@withContext ImportResult(0, 0, 0, SIGN_IN_AGAIN)
 
