@@ -58,6 +58,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -259,7 +260,7 @@ class ScreenshotTest {
         eachVariant(
             "folder-selection", expect = "2 selected", connected = true,
             act = {
-                settle { compose.onAllNodesWithText("Camera").fetchSemanticsNodes().isNotEmpty() }
+                waitFor("Camera")
                 compose.onNodeWithText("Camera").performClick()
                 settle { compose.onAllNodesWithText("Select all").fetchSemanticsNodes().isNotEmpty() }
                 // A tap opens a photo now, so the first item is selected by holding it.
@@ -2125,7 +2126,7 @@ class ScreenshotTest {
         eachVariant(
             "folder-large-density", expect = "Camera", connected = true,
             act = {
-                settle { compose.onAllNodesWithText("Camera").fetchSemanticsNodes().isNotEmpty() }
+                waitFor("Camera")
                 compose.onNodeWithText("Camera").performClick()
                 settle {
                     compose.onAllNodesWithContentDescription("Thumbnail size: Large thumbnails")
@@ -4282,7 +4283,20 @@ class ScreenshotTest {
     }
 
     private fun waitFor(text: String) =
-        settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() || revealInPhoneList(text) }
+
+    /**
+     * Folder rows sit below the main page's tile grid, which since the Downloader and Google Photos row
+     * (14 December 2026) reaches past the bottom of the test screen: scroll the phone list to the text.
+     */
+    private fun revealInPhoneList(text: String): Boolean {
+        if (compose.onAllNodesWithTag("phone-root-list").fetchSemanticsNodes().isEmpty()) return false
+        return runCatching {
+            compose.onNodeWithTag("phone-root-list").performScrollToNode(hasText(text))
+            pump(2)
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }.getOrDefault(false)
+    }
 
     /** Settings opens from the gear on the main (Phone) page; switches there first if needed. */
     private fun openSettingsFromMain() {
