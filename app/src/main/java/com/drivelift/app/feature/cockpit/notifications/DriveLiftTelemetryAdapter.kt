@@ -11,6 +11,7 @@ import com.drivelift.app.feature.desktopdrop.model.DropTransferStatus
 import com.drivelift.app.feature.desktopdrop.model.PeerApprovalStatus
 import com.drivelift.app.feature.desktopdrop.model.ServerStatus
 import com.drivelift.app.feature.desktopdrop.model.TransferDirection
+import com.drivelift.app.feature.savelink.SaveProgress
 import com.drivelift.app.transfer.LiveProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,15 +63,17 @@ class DriveLiftTelemetryAdapter(
                 desktopDropController.snapshot,
                 LiveProgress.state,
                 transferDao.observeCounts(),
-            ) { dropSnap, liveState, counts ->
+                SaveProgress.state,
+            ) { dropSnap, liveState, counts, saveState ->
                 val countsByStatus = counts.associateBy { it.status }
                 val queued = (countsByStatus[TransferStatus.QUEUED.name]?.count ?: 0) +
                     (countsByStatus[TransferStatus.UPLOADING.name]?.count ?: 0)
                 val verified = countsByStatus[TransferStatus.VERIFIED.name]?.count ?: 0
-                buildSummary(dropSnap, liveState, queued, verified)
-            }.collect { next ->
+                buildSummary(dropSnap, liveState, queued, verified) to saveState
+            }.collect { (next, saveState) ->
                 _summary.value = next
                 publishLiveActivities(next)
+                publishDownload(saveState)
             }
         }
     }
@@ -214,7 +217,45 @@ class DriveLiftTelemetryAdapter(
         }
     }
 
+    /**
+     * Shows a file being saved through the Downloader on the island, with its size left, total size,
+     * time left and speed, and takes it off once the worker resets [SaveProgress.state].
+     */
+    private fun publishDownload(state: SaveProgress.State) {
+        val activity = downloadActivityFor(state, clock())
+        if (activity == null) {
+            coordinator.removeActivity(CockpitLiveActivity.ID_DOWNLOAD)
+        } else {
+            coordinator.upsertActivity(activity)
+        }
+    }
+
     companion object {
+        /** The island activity for [state], or null when nothing is being saved. */
+        fun downloadActivityFor(state: SaveProgress.State, nowMs: Long): CockpitLiveActivity.TransferActivity? {
+            if (state.id < 0L) return null
+            val figures = CockpitLiveActivity.DownloadFigures(
+                bytesDone = state.bytes.coerceAtLeast(0L),
+                bytesTotal = state.total,
+                bytesPerSecond = state.bytesPerSecond.coerceAtLeast(0L),
+                secondsLeft = state.secondsLeft,
+            )
+            val percent = figures.fraction?.let { "${(it * 100).toInt()}%" }
+            return CockpitLiveActivity.TransferActivity(
+                id = CockpitLiveActivity.ID_DOWNLOAD,
+                title = state.name.ifBlank { "Download" },
+                subtitle = listOfNotNull(percent, state.folder.takeIf { it.isNotBlank() }?.let { "to $it" })
+                    .joinToString(" ")
+                    .ifBlank { "Downloading" },
+                speedText = if (figures.bytesPerSecond > 0L) formatCompactRate(figures.bytesPerSecond) else "",
+                progressFraction = figures.fraction,
+                isDesktopDrop = false,
+                canStop = false,
+                updatedAtMs = nowMs,
+                download = figures,
+            )
+        }
+
         fun formatCompactRate(bytesPerSec: Long): String {
             if (bytesPerSec <= 0L) return "0 KB/s"
             // Decimal units, as in CockpitUnits: 1 KB/s = 1,000 B/s, 1 MB/s = 1,000,000 B/s.

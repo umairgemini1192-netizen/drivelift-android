@@ -6,6 +6,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -231,8 +232,18 @@ class SaveLinkUiTest {
             rowsCheck = { compose.onNodeWithTag("save-link-empty").assertExists() },
         ) {
             compose.onNodeWithText("Save to DriveLift").assertIsDisplayed()
+            // Owner report, 14 December 2026 ("Header is not hidden taking substantial space"): even on an
+            // empty list the paste panel starts as one slim closed row, with no field or buttons showing.
             compose.onNodeWithText("Paste a link").assertIsDisplayed()
-            compose.onNodeWithTag("save-link-paste").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
+            assertTrue(compose.onAllNodesWithTag("save-link-field").fetchSemanticsNodes().isEmpty())
+            val toggle = compose.onNodeWithTag("save-link-paste-toggle")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(Tokens.TouchTarget)
+                .getUnclippedBoundsInRoot()
+            assertTrue(
+                "the closed row must stay one slim line, was ${toggle.height}",
+                toggle.height <= Tokens.TouchTarget * 1.5f,
+            )
         }
     }
 

@@ -75,9 +75,30 @@ sealed interface CockpitLiveActivity {
         val canStop: Boolean,
         val activeCount: Int = 1,
         override val updatedAtMs: Long = 0L,
+        /** Set only for a file being saved through the Downloader; the island then shows its figures. */
+        val download: DownloadFigures? = null,
     ) : CockpitLiveActivity {
         override val priority: Int = PRIORITY_TRANSFER
         override val category: CockpitActivityCategory = CockpitActivityCategory.TRANSFERS_AND_DROP
+    }
+
+    /**
+     * Live figures of one download. [bytesTotal] and [secondsLeft] are -1 while unknown, for
+     * example when a server sends no length.
+     */
+    data class DownloadFigures(
+        val bytesDone: Long,
+        val bytesTotal: Long = -1L,
+        val bytesPerSecond: Long = 0L,
+        val secondsLeft: Long = -1L,
+    ) {
+        val hasTotal: Boolean get() = bytesTotal > 0L
+        val bytesLeft: Long get() = if (hasTotal) (bytesTotal - bytesDone).coerceAtLeast(0L) else -1L
+        val fraction: Float? get() = if (hasTotal) {
+            (bytesDone.toFloat() / bytesTotal.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
     }
 
     data class TimerRecordingActivity(
@@ -184,6 +205,7 @@ sealed interface CockpitLiveActivity {
 
         const val ID_TRANSFER = "drivelift_transfer"
         const val ID_DESKTOP_DROP = "drivelift_desktop_drop"
+        const val ID_DOWNLOAD = "drivelift_download"
         const val ID_MAPS = "google_maps_nav"
         const val ID_IDLE = "idle_quick_dock"
         const val MAPS_PACKAGE = "com.google.android.apps.maps"

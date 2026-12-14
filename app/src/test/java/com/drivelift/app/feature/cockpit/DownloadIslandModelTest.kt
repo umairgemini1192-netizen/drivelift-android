@@ -1,0 +1,88 @@
+package com.drivelift.app.feature.cockpit
+
+import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
+import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetryAdapter
+import com.drivelift.app.feature.cockpit.ui.DownloadIslandModel
+import com.drivelift.app.feature.savelink.SaveProgress
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Owner request, 14 December 2026: the island pill shows a download's time left, size left and total size. */
+class DownloadIslandModelTest {
+
+    private val figures = CockpitLiveActivity.DownloadFigures(
+        bytesDone = 12_000_000L,
+        bytesTotal = 48_000_000L,
+        bytesPerSecond = 2_100_000L,
+        secondsLeft = 72L,
+    )
+
+    @Test
+    fun thePillShowsTimeLeftOnTheLeftAndSizeLeftOverTheTotalOnTheRight() {
+        val pill = DownloadIslandModel.pill("clip.mp4", figures)
+        assertEquals("1m 12s", pill.leftText)
+        assertEquals("36 MB left", pill.rightTopText)
+        assertEquals("of 48 MB", pill.rightBottomText)
+        assertEquals(
+            "Downloading clip.mp4, 25 percent, 36 MB left of 48 MB, about 1 minute 12 seconds left",
+            pill.spoken,
+        )
+    }
+
+    @Test
+    fun withoutATotalThePillShowsTheSpeedAndTheSizeSoFar() {
+        val unknown = CockpitLiveActivity.DownloadFigures(bytesDone = 5_400_000L, bytesPerSecond = 850_000L)
+        val pill = DownloadIslandModel.pill("page", unknown)
+        assertEquals("850 KB/s", pill.leftText)
+        assertEquals("5.4 MB", pill.rightTopText)
+        assertEquals("so far", pill.rightBottomText)
+        assertNull(unknown.fraction)
+        assertEquals("Starting", DownloadIslandModel.pill("x", CockpitLiveActivity.DownloadFigures(0L)).leftText)
+    }
+
+    @Test
+    fun theExpandedLineCarriesAllFourFigures() {
+        assertEquals("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s", DownloadIslandModel.detailLine(figures))
+    }
+
+    @Test
+    fun timesAndSizesStayShort() {
+        assertEquals("0s", DownloadIslandModel.etaText(0))
+        assertEquals("42s", DownloadIslandModel.etaText(42))
+        assertEquals("9m 59s", DownloadIslandModel.etaText(599))
+        assertEquals("12m", DownloadIslandModel.etaText(725))
+        assertEquals("1h 05m", DownloadIslandModel.etaText(3_900))
+        assertEquals("820 KB", DownloadIslandModel.sizeText(820_000))
+        assertEquals("4.2 MB", DownloadIslandModel.sizeText(4_200_000))
+        assertEquals("1.3 GB", DownloadIslandModel.sizeText(1_300_000_000))
+        assertEquals("12 GB", DownloadIslandModel.sizeText(12_000_000_000))
+    }
+
+    @Test
+    fun bothSidesFitTheirFiguresAtLargeText() {
+        val pill = DownloadIslandModel.pill("clip.mp4", figures)
+        // Each side of the camera can grow to about 92 dp in the 224 dp pill.
+        assertTrue(DownloadIslandModel.leftNeedDp(pill, 1.5f) <= 92f)
+        assertTrue(DownloadIslandModel.rightNeedDp(pill, 1.5f) <= 92f)
+    }
+
+    @Test
+    fun aSaveInProgressBecomesAnIslandDownloadAndAnIdleStateBecomesNothing() {
+        assertNull(DriveLiftTelemetryAdapter.downloadActivityFor(SaveProgress.State(), 0L))
+        val activity = DriveLiftTelemetryAdapter.downloadActivityFor(
+            SaveProgress.State(
+                id = 7, name = "clip.mp4", bytes = 12_000_000, total = 48_000_000,
+                bytesPerSecond = 2_100_000, secondsLeft = 17, folder = "DriveLift",
+            ),
+            nowMs = 5L,
+        )!!
+        assertEquals(CockpitLiveActivity.ID_DOWNLOAD, activity.id)
+        assertEquals("clip.mp4", activity.title)
+        assertEquals("25% to DriveLift", activity.subtitle)
+        assertEquals(0.25f, activity.progressFraction!!, 0.001f)
+        assertEquals(36_000_000L, activity.download!!.bytesLeft)
+        assertEquals(17L, activity.download!!.secondsLeft)
+    }
+}
