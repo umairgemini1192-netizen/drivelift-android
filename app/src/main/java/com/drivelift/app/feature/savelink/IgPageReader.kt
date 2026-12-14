@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -16,6 +17,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -49,22 +51,27 @@ class IgPageReader(private val context: Context) {
         return withContext(Dispatchers.Main) {
             var web: WebView? = null
             var jar: CookieManager? = null
+            // Set when Android stops or loses the page's drawing process; the read then ends as missed.
+            val gone = AtomicBoolean(false)
             try {
                 jar = if (ownJar) ProfileStore.getInstance().getOrCreateProfile(READER_PROFILE).cookieManager else null
-                val view = newWebView(code, pageSession, userAgent, texts, jar)
+                val view = newWebView(code, pageSession, userAgent, texts, jar, gone)
                 web = view
                 view.loadUrl(IgModel.canonical(code))
-                val found = withTimeoutOrNull(timeoutMs) { awaitPost(texts, code, signedIn) }
-                if (found != null) Outcome.Found(found)
-                else Outcome.Missed(if (texts.isEmpty()) "page nothing" else "page no post")
+                val found = withTimeoutOrNull(timeoutMs) { awaitPost(texts, code, signedIn, gone) }
+                when {
+                    found != null -> Outcome.Found(found)
+                    gone.get() -> Outcome.Missed("page renderer gone")
+                    else -> Outcome.Missed(if (texts.isEmpty()) "page nothing" else "page no post")
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
                 Outcome.Missed("page error")
             } finally {
                 web?.let {
-                    it.stopLoading()
-                    it.destroy()
+                    if (!gone.get()) runCatching { it.stopLoading() }
+                    runCatching { it.destroy() }
                 }
                 // Only the reader's own jar is emptied; nothing it held outlives the load.
                 jar?.let { runCatching { it.removeAllCookies(null); it.flush() } }
@@ -79,6 +86,7 @@ class IgPageReader(private val context: Context) {
         userAgent: String?,
         texts: MutableList<String>,
         jar: CookieManager?,
+        gone: AtomicBoolean,
     ): WebView {
         if (jar != null) {
             jar.setAcceptCookie(true)
@@ -114,6 +122,12 @@ class IgPageReader(private val context: Context) {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 !(request.url.scheme == "https" && IgPageCapture.isPageHost(request.url.host))
+
+            // Without this, Android ends the whole app when the hidden page's drawing process dies.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                gone.set(true)
+                return true
+            }
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -134,12 +148,18 @@ class IgPageReader(private val context: Context) {
     }
 
     /** Checks each new piece of page text until one carries the post. */
-    private suspend fun awaitPost(texts: MutableList<String>, code: String, signedIn: Boolean): IgResolution.Found {
+    private suspend fun awaitPost(
+        texts: MutableList<String>,
+        code: String,
+        signedIn: Boolean,
+        gone: AtomicBoolean,
+    ): IgResolution.Found? {
         var checked = 0
         while (true) {
             val fresh = synchronized(texts) { texts.drop(checked) }
             checked += fresh.size
             withContext(Dispatchers.Default) { IgPageCapture.findIn(fresh, code, signedIn) }?.let { return it }
+            if (gone.get()) return null
             delay(POLL_MS)
         }
     }
