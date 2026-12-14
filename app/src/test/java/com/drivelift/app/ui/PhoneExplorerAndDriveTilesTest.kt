@@ -345,6 +345,20 @@ class PhoneExplorerAndDriveTilesTest {
             assertTrue(vaultBounds.height > favoritesBounds.height * 1.5f)
             assertTrue(vaultBounds.top <= favoritesBounds.top + 1f && vaultBounds.bottom >= filesBounds.bottom - 1f)
             assertTrue(vaultBounds.right <= favoritesBounds.left)
+            // Downloader and Google Photos share a row above the vault, and the old "Save link" button in the
+            // Folders heading is gone (owner requests, 14 December 2026).
+            compose.onNodeWithTag("bento-downloader-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-google-photos-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            val downloaderBounds = compose.onNodeWithTag("bento-downloader-tile").fetchSemanticsNode().boundsInRoot
+            val photosBounds = compose.onNodeWithTag("bento-google-photos-tile").fetchSemanticsNode().boundsInRoot
+            assertTrue(kotlin.math.abs(downloaderBounds.top - photosBounds.top) <= 1f)
+            assertTrue(downloaderBounds.right <= photosBounds.left)
+            assertTrue(downloaderBounds.bottom <= vaultBounds.top + 1f)
+            assertTrue(compose.onAllNodesWithTag("save-link-entry").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("bento-downloader-tile").performClick()
+            waitForTag("save-link-screen")
+            activity.onBackPressedDispatcher.onBackPressed()
+            waitForTag("phone-bento-grid")
 
             // Auto Mode opens directly from Phone tab bento grid.
             compose.onNodeWithTag("bento-automode-tile").performClick()

@@ -20,6 +20,7 @@ object Notifications {
     /** Saving links and shared pictures; separate from Drive upload progress so the two never overwrite each other. */
     const val ID_SAVE = 1004
     private const val ID_AUTO_REMOVED = 1005
+    private const val ID_PHOTOS = 1006
     const val EXTRA_OPEN_TRANSFERS = "open_transfers"
     const val EXTRA_OPEN_SAVE_LINKS = "open_save_links"
 
@@ -81,6 +82,25 @@ object Notifications {
     fun updateSaving(context: Context, title: String, text: String, percent: Int) {
         context.getSystemService(NotificationManager::class.java)
             .notify(ID_SAVE, saving(context, title, text, percent))
+    }
+
+    /** The Google Photos import: waiting for picks, then saving them. Tapping opens DriveLift. */
+    private fun photos(context: Context, text: String): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Google Photos to DriveLift")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, 0, true)
+            .setContentIntent(openApp(context))
+            .build()
+
+    fun photosForeground(context: Context, text: String): ForegroundInfo =
+        ForegroundInfo(ID_PHOTOS, photos(context, text), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+
+    fun updatePhotos(context: Context, text: String) {
+        context.getSystemService(NotificationManager::class.java).notify(ID_PHOTOS, photos(context, text))
     }
 
     fun foreground(context: Context, title: String, text: String, percent: Int): ForegroundInfo =
