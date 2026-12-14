@@ -64,12 +64,23 @@ class ImportedIdStore(private val file: File) {
     private fun load(): Set<String> = runCatching { file.readLines().filter { it.isNotBlank() }.toSet() }.getOrDefault(emptySet())
 }
 
-data class ImportResult(val saved: Int, val skipped: Int, val failed: Int, val problem: String? = null) {
+/**
+ * What one import pass did. [waiting] counts picks that hit a passing problem (no connection, a busy
+ * server): the picking session is kept for them and the import tries again later.
+ */
+data class ImportResult(
+    val saved: Int,
+    val skipped: Int,
+    val failed: Int,
+    val problem: String? = null,
+    val waiting: Int = 0,
+) {
     /** The one line the Google Photos tile shows after an import. */
     val summary: String
         get() = problem ?: buildList {
             if (saved > 0) add("$saved saved")
             if (skipped > 0) add("$skipped already here")
+            if (waiting > 0) add("$waiting waiting to retry")
             if (failed > 0) add("$failed failed")
         }.joinToString(", ").ifBlank { "Nothing picked" }
 }
@@ -114,6 +125,7 @@ class GooglePhotosImporter(
         pollMs: Long,
         timeoutMs: Long,
         onProgress: (String) -> Unit = {},
+        lastTry: Boolean = true,
     ): ImportResult = withContext(Dispatchers.IO) {
         var current = token() ?: return@withContext ImportResult(0, 0, 0, SIGN_IN_AGAIN)
 
@@ -151,6 +163,7 @@ class GooglePhotosImporter(
         var saved = 0
         var skipped = 0
         var failed = 0
+        var waiting = 0
         items.forEachIndexed { index, item ->
             val name = safeName(item.filename)
             if (ids.contains(item.id) || sink.exists(name)) {
@@ -159,17 +172,58 @@ class GooglePhotosImporter(
                 return@forEachIndexed
             }
             onProgress("Saving ${index + 1} of ${items.size}")
-            val ok = runCatching { call { save(it, item, name) } }.getOrDefault(false)
-            if (ok) {
-                ids.add(item.id)
-                saved++
-            } else {
-                failed++
+            when (saveWithRetries(item, name) { block -> call(block) }) {
+                Outcome.SAVED -> {
+                    ids.add(item.id)
+                    saved++
+                }
+                Outcome.FAILED -> failed++
+                Outcome.LATER -> if (lastTry) failed++ else waiting++
             }
         }
-        runCatching { api.deleteSession(current, sessionId) }
-        ImportResult(saved, skipped, failed)
+        // The session is Google's list of the picks: it is kept while any pick may still be saved on
+        // a later try, and deleted once every pick is saved, here already, or has failed for good.
+        if (waiting == 0) runCatching { api.deleteSession(current, sessionId) }
+        ImportResult(saved, skipped, failed, waiting = waiting)
     }
+
+    private enum class Outcome { SAVED, FAILED, LATER }
+
+    /**
+     * Saves one pick, trying a passing problem (no connection, a busy server) again after a short
+     * wait, up to [ATTEMPTS] times. LATER means it may still work on a later try; FAILED means no
+     * retry will change it (Android refused the file, Google sent an empty file or a lasting error).
+     */
+    private suspend fun saveWithRetries(
+        item: PickedItem,
+        name: String,
+        call: suspend ((String) -> Boolean) -> Boolean,
+    ): Outcome {
+        var wait = FIRST_WAIT_MS
+        repeat(ATTEMPTS) { attempt ->
+            val outcome = try {
+                if (call { token -> save(token, item, name) }) Outcome.SAVED else Outcome.FAILED
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: PhotosAuthException) {
+                Outcome.LATER
+            } catch (e: PhotosDownloadException) {
+                if (e.recoverable) Outcome.LATER else Outcome.FAILED
+            } catch (e: EmptyFileException) {
+                Outcome.FAILED
+            } catch (e: IOException) {
+                Outcome.LATER
+            } catch (e: Exception) {
+                Outcome.FAILED
+            }
+            if (outcome != Outcome.LATER || attempt == ATTEMPTS - 1) return outcome
+            pause(wait)
+            wait = (wait * 2).coerceAtMost(MAX_WAIT_MS)
+        }
+        return Outcome.LATER
+    }
+
+    private class EmptyFileException : IOException("Google Photos sent an empty file.")
 
     private fun save(token: String, item: PickedItem, name: String): Boolean {
         api.download(token, item).use { response ->
@@ -178,7 +232,7 @@ class GooglePhotosImporter(
             try {
                 val written = target.open()?.use { out -> body.byteStream().use { it.copyTo(out) } }
                     ?: throw IOException("Android would not open the new file.")
-                if (written == 0L) throw IOException("Google Photos sent an empty file.")
+                if (written == 0L) throw EmptyFileException()
                 target.finish()
                 return true
             } catch (e: Throwable) {
@@ -190,6 +244,11 @@ class GooglePhotosImporter(
 
     companion object {
         const val SIGN_IN_AGAIN = "Sign in to Google Photos again. Tap to pick."
+
+        /** Tries per pick in one pass, and the waits between them (doubled, capped). */
+        const val ATTEMPTS = 3
+        const val FIRST_WAIT_MS = 2_000L
+        const val MAX_WAIT_MS = 8_000L
 
         /** A file name the media store accepts: no folder separators or control characters. */
         fun safeName(name: String): String =

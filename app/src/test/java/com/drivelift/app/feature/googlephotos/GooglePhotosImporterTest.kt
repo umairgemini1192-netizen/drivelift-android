@@ -30,6 +30,10 @@ class GooglePhotosImporterTest {
     private var readyAfter = 2
     private var token = "TOKEN1"
 
+    /** Codes a media path answers before its file, one per request; a path in [alwaysFails] never sends it. */
+    private val failFirst = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Int>>()
+    private val alwaysFails = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     private class MemorySink(val existing: Set<String> = emptySet()) : PhotosSink {
         val files = LinkedHashMap<String, ByteArray>()
         override fun exists(name: String) = name in existing || name in files
@@ -61,6 +65,8 @@ class GooglePhotosImporterTest {
                 requests += request
                 if (request.getHeader("Authorization") != "Bearer $token") return MockResponse().setResponseCode(401)
                 val path = request.path.orEmpty()
+                alwaysFails[path]?.let { return MockResponse().setResponseCode(it) }
+                failFirst[path]?.removeFirstOrNull()?.let { return MockResponse().setResponseCode(it) }
                 return when {
                     path.startsWith("/v1/sessions/S1") && request.method == "DELETE" -> MockResponse().setBody("{}")
                     path.startsWith("/v1/sessions/S1") -> {
@@ -143,6 +149,49 @@ class GooglePhotosImporterTest {
             now = { clock }, pause = { clock += it },
         ).run("S1", 1_000, 500)
         assertEquals("Picking timed out. Tap to pick again.", result.summary)
+    }
+
+    @Test
+    fun aBusyServerIsTriedAgainAfterAShortWaitInTheSamePass() = runBlocking {
+        failFirst["/media/b=dv"] = ArrayDeque(listOf(503, 503))
+        val waits = mutableListOf<Long>()
+        val result = GooglePhotosImporter(
+            api(), { token }, {}, ImportedIdStore(temp.newFile("ids.txt")), MemorySink(), pause = { waits += it },
+        ).run("S1", 10, 60_000)
+        assertEquals(ImportResult(3, 0, 0), result)
+        assertTrue(GooglePhotosImporter.FIRST_WAIT_MS in waits && GooglePhotosImporter.FIRST_WAIT_MS * 2 in waits)
+    }
+
+    @Test
+    fun picksStillUnreachableKeepTheSessionForALaterTry() = runBlocking {
+        alwaysFails["/media/b=dv"] = 503
+        val ids = ImportedIdStore(temp.newFile("ids.txt"))
+        val result = GooglePhotosImporter(api(), { token }, {}, ids, MemorySink(), pause = {})
+            .run("S1", 10, 60_000, lastTry = false)
+        assertEquals(ImportResult(saved = 2, skipped = 0, failed = 0, waiting = 1), result)
+        assertEquals("2 saved, 1 waiting to retry", result.summary)
+        assertTrue("the session is kept for the retry", requests.none { it.method == "DELETE" })
+        assertTrue(!ids.contains("B2"))
+
+        // The later try saves only the pick that was missing, then deletes the session.
+        alwaysFails.clear()
+        val sink = MemorySink()
+        val again = GooglePhotosImporter(api(), { token }, {}, ids, sink, pause = {}).run("S1", 10, 60_000, lastTry = false)
+        assertEquals(ImportResult(1, 2, 0), again)
+        assertEquals(setOf("VID_2.mp4"), sink.files.keys)
+        assertTrue(requests.any { it.method == "DELETE" && it.path == "/v1/sessions/S1" })
+    }
+
+    @Test
+    fun theLastTryGivesUpAndALastingErrorIsNotRetried() = runBlocking {
+        alwaysFails["/media/b=dv"] = 503
+        alwaysFails["/media/c=d"] = 404
+        val result = GooglePhotosImporter(api(), { token }, {}, ImportedIdStore(temp.newFile("ids.txt")), MemorySink(), pause = {})
+            .run("S1", 10, 60_000, lastTry = true)
+        assertEquals(ImportResult(saved = 1, skipped = 0, failed = 2), result)
+        assertEquals(1, requests.count { it.path == "/media/c=d" })
+        assertEquals(GooglePhotosImporter.ATTEMPTS, requests.count { it.path == "/media/b=dv" })
+        assertTrue(requests.any { it.method == "DELETE" && it.path == "/v1/sessions/S1" })
     }
 
     @Test

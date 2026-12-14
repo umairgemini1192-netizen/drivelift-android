@@ -3,9 +3,12 @@ package com.drivelift.app.feature.googlephotos
 import android.accounts.Account
 import android.content.Context
 import android.content.Intent
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -69,16 +72,21 @@ class GooglePhotosImportWorker(context: Context, params: WorkerParameters) : Cor
             ids = ImportedIdStore(File(context.noBackupFilesDir, "google-photos-imported.txt")),
             sink = MediaStorePhotosSink(context.contentResolver),
         )
+        val lastTry = runAttemptCount >= MAX_RETRIES
         val result = importer.run(
             sessionId = session,
             pollMs = inputData.getLong(KEY_POLL, 5_000L),
             timeoutMs = inputData.getLong(KEY_TIMEOUT, 30 * 60_000L).coerceAtMost(60 * 60_000L),
-        ) { line ->
-            GooglePhotosStatus.set(context, line)
-            Notifications.updatePhotos(context, line)
-        }
+            onProgress = { line ->
+                GooglePhotosStatus.set(context, line)
+                Notifications.updatePhotos(context, line)
+            },
+            lastTry = lastTry,
+        )
         GooglePhotosStatus.set(context, result.summary)
-        return Result.success()
+        // Picks that met no connection or a busy server are tried again later, with WorkManager's
+        // growing wait; the picking session is kept until then, and saved picks are not saved twice.
+        return if (result.waiting > 0 && !lastTry) Result.retry() else Result.success()
     }
 
     companion object {
@@ -86,6 +94,9 @@ class GooglePhotosImportWorker(context: Context, params: WorkerParameters) : Cor
         private const val KEY_SESSION = "session"
         private const val KEY_POLL = "poll"
         private const val KEY_TIMEOUT = "timeout"
+
+        /** Later tries for picks that met a passing problem; the last one gives up on them. */
+        const val MAX_RETRIES = 5
 
         val client: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -102,6 +113,8 @@ class GooglePhotosImportWorker(context: Context, params: WorkerParameters) : Cor
                         KEY_TIMEOUT to session.timeoutMs,
                     ),
                 )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.REPLACE, request)
         }

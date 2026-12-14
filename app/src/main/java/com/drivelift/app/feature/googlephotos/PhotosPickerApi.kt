@@ -16,6 +16,11 @@ class PhotosAuthException : IOException("Google asked to sign in again")
 /** Google answered with an error no retry changes, such as the Photos Picker API being off in the project. */
 class PhotosApiException(val status: Int, val reason: String, message: String) : IOException(message)
 
+/** A picked file's download answered [status]. 408, 429 and 5xx pass with time; other codes do not. */
+class PhotosDownloadException(val status: Int, message: String) : IOException(message) {
+    val recoverable: Boolean get() = status == 408 || status == 429 || status >= 500
+}
+
 /** One picking session: [pickerUri] is Google's picking page; [mediaItemsSet] turns true once the person is done. */
 data class PickerSession(
     val id: String,
@@ -91,7 +96,7 @@ class PhotosPickerApi(
         }
         if (!response.isSuccessful) {
             response.close()
-            throw IOException("Google Photos sent code ${response.code} for ${item.filename}")
+            throw PhotosDownloadException(response.code, "Google Photos sent code ${response.code} for ${item.filename}")
         }
         return response
     }
