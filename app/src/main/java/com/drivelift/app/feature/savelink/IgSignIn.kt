@@ -44,7 +44,8 @@ class IgSignInActivity : ComponentActivity() {
                 IgSignInScreen(
                     signedIn = store.isSignedIn(),
                     onSessionFound = { cookies ->
-                        store.save(cookies)
+                        val agent = lastSignInUserAgent?.replace("\n", "")?.take(MAX_SIGN_IN_AGENT).orEmpty()
+                        store.save(cookies.copy(userAgent = agent))
                         clearSignInWebCookies()
                         setResult(RESULT_OK)
                         finish()
@@ -55,6 +56,8 @@ class IgSignInActivity : ComponentActivity() {
         }
     }
 }
+
+private const val MAX_SIGN_IN_AGENT = 512
 
 /** Whether a page address belongs to Instagram, the only place the sign-in web view may go. */
 fun isInstagramAddress(url: String?): Boolean {

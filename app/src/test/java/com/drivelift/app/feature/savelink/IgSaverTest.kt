@@ -430,6 +430,11 @@ class IgSaverTest {
         val store = IgSessionStore(org.robolectric.RuntimeEnvironment.getApplication(), box)
         store.save(cookies!!)
         assertEquals(cookies, store.load())
+        // The browser name the sign-in used is kept with it (Codex review on PR #156).
+        val withAgent = cookies.copy(userAgent = "Mozilla/5.0 (Linux; Android 16; wv) Chrome/159.0")
+        store.save(withAgent)
+        assertEquals(withAgent, store.load())
+        assertFalse(withAgent.toString().contains("Mozilla"))
         // A sign-in saved before preview.75 (three lines) still opens, with no browser cookies.
         val prefs = org.robolectric.RuntimeEnvironment.getApplication()
             .getSharedPreferences(IgSessionStore.PREFS, android.content.Context.MODE_PRIVATE)

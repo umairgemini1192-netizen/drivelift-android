@@ -15,6 +15,8 @@ data class IgCookies(
     val csrfToken: String,
     val userId: String = "",
     val browserCookies: String = "",
+    /** The browser name the sign-in page went out under, so saved-post requests use the very same one. */
+    val userAgent: String = "",
 ) {
     override fun toString(): String = "IgCookies(signed in, ${if (browserCookies.isBlank()) "old" else "full"} sign-in)"
 }
@@ -28,7 +30,7 @@ class IgSessionStore(context: Context, private val box: SecretBox) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun save(cookies: IgCookies) {
-        val lines = listOf(cookies.sessionId, cookies.csrfToken, cookies.userId, cookies.browserCookies)
+        val lines = listOf(cookies.sessionId, cookies.csrfToken, cookies.userId, cookies.browserCookies, cookies.userAgent)
         val plain = lines.joinToString("\n") { it.replace("\n", "") }.toByteArray(Charsets.UTF_8)
         prefs.edit().putString(KEY, Base64.encodeToString(box.seal(plain), Base64.NO_WRAP)).apply()
     }
@@ -39,8 +41,8 @@ class IgSessionStore(context: Context, private val box: SecretBox) {
         val sealed = runCatching { Base64.decode(stored, Base64.NO_WRAP) }.getOrNull() ?: return null
         val plain = box.open(sealed) ?: return null
         val parts = String(plain, Charsets.UTF_8).split("\n")
-        if (parts.size !in 3..4 || parts[0].isBlank() || parts[1].isBlank()) return null
-        return IgCookies(parts[0], parts[1], parts[2], parts.getOrNull(3).orEmpty())
+        if (parts.size !in 3..5 || parts[0].isBlank() || parts[1].isBlank()) return null
+        return IgCookies(parts[0], parts[1], parts[2], parts.getOrNull(3).orEmpty(), parts.getOrNull(4).orEmpty())
     }
 
     fun isSignedIn(): Boolean = load() != null

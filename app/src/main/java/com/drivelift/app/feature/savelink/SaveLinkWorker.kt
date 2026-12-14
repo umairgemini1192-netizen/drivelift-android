@@ -128,7 +128,9 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val code = IgModel.shortcode(item.source)
             ?: withContext(Dispatchers.IO) { IgSource.resolveShareLink(client, item.source) }
             ?: throw PermanentSaveException(IgError.SITE_CHANGED.text + " (code share link)")
-        val source = IgSource(client, graph.igApiBase, graph.igSession.load(), graph.igAppApiBase, signInBrowserName())
+        val session = graph.igSession.load()
+        val agent = session?.userAgent?.takeIf { it.isNotBlank() } ?: signInBrowserName()
+        val source = IgSource(client, graph.igApiBase, session, graph.igAppApiBase, agent)
         when (val result = withContext(Dispatchers.IO) { source.resolve(code) }) {
             is IgResolution.Failed -> throw PermanentSaveException(result.message)
             is IgResolution.Found -> {
@@ -144,9 +146,9 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     /**
-     * The name the Instagram sign-in page goes out under (this phone's Chrome, see
-     * [configureSignInWebView]), so saved-post requests come from the same browser as the sign-in.
-     * Null when the web view cannot say.
+     * For a sign-in saved without its browser name: the name the first sign-in way uses (this phone's
+     * Chrome, see [configureSignInWebView]). A sign-in from preview.75 on keeps the exact name it used
+     * ([IgCookies.userAgent], Codex review on PR #156). Null when the web view cannot say.
      */
     private fun signInBrowserName(): String? =
         runCatching { XWebUserAgent.build(android.webkit.WebSettings.getDefaultUserAgent(applicationContext)) }.getOrNull()
