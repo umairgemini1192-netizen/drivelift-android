@@ -236,6 +236,24 @@ private fun StreamSlider(stream: PanelStream, reader: VolumeReader, muted: Boole
     }
 }
 
+/** What a tap on the brightness row does, kept apart from the screen so it can be tested plainly. */
+internal object BrightnessTap {
+    const val REFUSED = "Android did not let DriveLift change the brightness."
+
+    /**
+     * Without "Modify system settings" a tap only asks for it ([onAllow]) and changes nothing, and
+     * returns false. Otherwise it applies [change], says so when Android refuses, and returns true.
+     */
+    fun run(control: BrightnessControl, onAllow: () -> Unit, onNotice: (String) -> Unit, change: () -> Boolean): Boolean {
+        if (!control.canWrite()) {
+            onAllow()
+            return false
+        }
+        if (!change()) onNotice(REFUSED)
+        return true
+    }
+}
+
 /**
  * Brightness: the level, a slider, and Auto, 50%, 80% and 90%. Until the owner allows DriveLift
  * to change system settings, a tap on any of them opens Android's screen for that, and the row
@@ -253,11 +271,7 @@ private fun BrightnessRow(control: BrightnessControl, onAllow: () -> Unit, onNot
         percent = control.percent()
     }
     fun setBrightness(change: () -> Boolean) {
-        if (!control.canWrite()) {
-            onAllow()
-            return
-        }
-        if (!change()) onNotice("Android did not let DriveLift change the brightness.")
+        if (!BrightnessTap.run(control, onAllow, onNotice, change)) return
         auto = control.isAuto()
         percent = control.percent()
     }
