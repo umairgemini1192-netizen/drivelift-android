@@ -52,11 +52,17 @@ object SaveLinkSink {
     }
 
     /** A pending (hidden until finished) media row, or null if Android refused. */
-    fun create(resolver: ContentResolver, kind: MediaKind, name: String, mime: String): Uri? {
+    fun create(
+        resolver: ContentResolver,
+        kind: MediaKind,
+        name: String,
+        mime: String,
+        relativePath: String = relativePath(kind),
+    ): Uri? {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         return runCatching { resolver.insert(collection(kind), values) }.getOrNull()

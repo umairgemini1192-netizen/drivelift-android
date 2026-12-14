@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -156,6 +157,9 @@ fun PhoneScreen(
 ) {
     val context = LocalContext.current
     val favoriteCounts by vm.favoriteCounts.collectAsStateWithLifecycle()
+    val openGooglePhotos = com.drivelift.app.feature.googlephotos.rememberGooglePhotosPicker()
+    val googlePhotosStatus by remember(context) { com.drivelift.app.feature.googlephotos.GooglePhotosStatus.flow(context) }
+        .collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
@@ -207,6 +211,8 @@ fun PhoneScreen(
                 onOpenAllFiles = { onOpenExplorer(LocalFileCategory.ALL) },
                 onOpenVault = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
                 onOpenDownloader = onOpenSaveLink,
+                googlePhotosSubtitle = googlePhotosStatus ?: GOOGLE_PHOTOS_IDLE,
+                onOpenGooglePhotos = openGooglePhotos,
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -520,6 +526,9 @@ fun DriveStatusPill(
     }
 }
 
+/** The Google Photos tile's line before any import. */
+private const val GOOGLE_PHOTOS_IDLE = "Pick and import"
+
 @Composable
 private fun PhoneCommandBentoGrid(
     favoriteSubtitle: String,
@@ -533,6 +542,8 @@ private fun PhoneCommandBentoGrid(
     modifier: Modifier = Modifier,
     onOpenVault: () -> Unit = {},
     onOpenDownloader: () -> Unit = {},
+    googlePhotosSubtitle: String = GOOGLE_PHOTOS_IDLE,
+    onOpenGooglePhotos: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -582,7 +593,30 @@ private fun PhoneCommandBentoGrid(
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("storage-entry"),
             )
         }
-        // The encrypted vault is the big tile beside Favorites, All Files and Downloader, so it is always on
+        // Saving into DriveLift, side by side (owner requests, 14 December 2026): the Downloader tile replaces
+        // the "Save link" button in the Folders heading, and Google Photos picks photos with Google's picker.
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            CommandBentoTile(
+                title = "Downloader",
+                subtitle = "Save from a link",
+                icon = Icons.Outlined.Download,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                onClick = onOpenDownloader,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-downloader-tile"),
+            )
+            CommandBentoTile(
+                title = "Google Photos",
+                subtitle = googlePhotosSubtitle,
+                icon = Icons.Outlined.PhotoLibrary,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                onClick = onOpenGooglePhotos,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-google-photos-tile"),
+            )
+        }
+        // The encrypted vault is the big tile beside Favorites and All Files, so it is always on
         // screen (owner request, 12 December 2026: the Vault chip at the end of the category row
         // was out of sight, and the vault should be a bigger tile in this header area).
         // Measured by hand: the right column sets the height, and the vault tile matches it exactly.
@@ -616,16 +650,6 @@ private fun PhoneCommandBentoGrid(
                         iconTint = MaterialTheme.colorScheme.tertiary,
                         onClick = onOpenAllFiles,
                         modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
-                    )
-                    // Saving from a link is a tile like the others (owner request, 14 December 2026: the
-                    // "Save link" button in the Folders heading became the Downloader tile).
-                    CommandBentoTile(
-                        title = "Downloader",
-                        subtitle = "Save from a link",
-                        icon = Icons.Outlined.Download,
-                        iconTint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenDownloader,
-                        modifier = Modifier.fillMaxWidth().testTag("bento-downloader-tile"),
                     )
                 }
             },
