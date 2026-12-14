@@ -104,15 +104,15 @@ class VolumePanelUiTest {
         for (variant in Variant.entries) {
             val brightness = FakeBrightness(allowed = true, level = 80)
             show(variant, brightness) {
-                compose.onNodeWithTag("volume-row-brightness").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("volume-brightness-level").assertTextEquals("80%")
+                compose.onNodeWithTag("volume-row-brightness", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("80%")
                 compose.onNodeWithTag("volume-brightness-80").assertIsSelected()
                 compose.onNodeWithTag("volume-brightness-90").performClick()
                 pump(4)
-                compose.onNodeWithTag("volume-brightness-level").assertTextEquals("90%")
+                compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("90%")
                 compose.onNodeWithTag("volume-brightness-auto").performClick()
                 pump(4)
-                compose.onNodeWithTag("volume-brightness-level").assertTextEquals("Auto")
+                compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("Auto")
                 compose.onNodeWithTag("volume-brightness-auto").assertIsSelected()
                 assertEquals(listOf("90", "auto"), brightness.writes)
                 assertTrue(compose.onAllNodesWithTagCount("volume-brightness-allow") == 0)
@@ -137,7 +137,7 @@ class VolumePanelUiTest {
                 pump(4)
                 assertEquals(1, asked)
                 assertTrue(brightness.writes.isEmpty())
-                compose.onNodeWithTag("volume-brightness-level").assertTextEquals("Auto")
+                compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("Auto")
                 if (record) {
                     compose.onRoot().captureRoboImage(
                         "build/outputs/screenshots/volume-panel/volume-panel-brightness-allow-${variant.name.lowercase()}.png",
