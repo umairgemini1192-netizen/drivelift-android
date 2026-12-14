@@ -26,7 +26,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class IgSaverTest {
     private lateinit var server: MockWebServer
-    private val session = IgCookies("SESSIONSECRET", "CSRFSECRET", "4242")
+    private val session = IgCookies("SESSIONSECRET", "CSRFSECRET", "4242", "mid=MIDVALUE; ig_did=DEVICE")
+    private val oldSession = IgCookies("SESSIONSECRET", "CSRFSECRET", "4242")
 
     @Before
     fun setUp() {
@@ -209,18 +210,47 @@ class IgSaverTest {
         assertEquals(3, found.media.size)
         val request = server.takeRequest()
         assertEquals("/api/v1/media/${IgModel.mediaId("C1aBcDeFgHi")}/info/", request.path)
-        assertTrue(request.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
-        assertTrue(request.getHeader("Cookie").orEmpty().contains("csrftoken=CSRFSECRET"))
+        val cookie = request.getHeader("Cookie").orEmpty()
+        assertTrue(cookie.contains("sessionid=SESSIONSECRET"))
+        assertTrue(cookie.contains("csrftoken=CSRFSECRET"))
+        // Every cookie the sign-in page had goes with it (owner's preview.74 test).
+        assertTrue(cookie.contains("mid=MIDVALUE"))
+        assertTrue(cookie.contains("ig_did=DEVICE"))
         assertEquals("CSRFSECRET", request.getHeader("X-CSRFToken"))
-        // Asked the way Instagram's own app asks, not with a computer browser's name (preview.73 test).
-        assertEquals(IgSource.APP_USER_AGENT, request.getHeader("User-Agent"))
-        assertEquals(IgSource.IPHONE_APP_ID, request.getHeader("X-IG-App-ID"))
-        assertEquals("4242", request.getHeader("IG-Intended-User-ID"))
-        assertNull(request.getHeader("Origin"))
+        assertEquals(IgSource.USER_AGENT, request.getHeader("User-Agent"))
+        assertEquals(IgSource.WEB_APP_ID, request.getHeader("X-IG-App-ID"))
     }
 
     @Test
-    fun signedInTheAppHostIsAskedBeforeTheWebHost() {
+    fun signedInTheWebRoutesGoOutAsTheBrowserThatMadeTheSignIn() {
+        val phone = "Mozilla/5.0 (Linux; Android 15; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
+        answer { request ->
+            if (request.path.orEmpty().startsWith("/graphql/query") && request.getHeader("Cookie").orEmpty().contains("sessionid")) {
+                json(GQL_REEL)
+            } else json("{}", 404)
+        }
+        val found = runBlocking { IgSource(OkHttpClient(), base(), session, base(), phone).resolve("C1aBcDeFgHi") }
+        assertEquals("https://cdn.example/reel.mp4", (found as IgResolution.Found).media.single().url)
+        val web = server.takeRequest()
+        assertEquals(phone, web.getHeader("User-Agent"))
+        assertEquals(IgSource.MOBILE_WEB_APP_ID, web.getHeader("X-IG-App-ID"))
+        assertEquals(IgSource.APP_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
+        val query = server.takeRequest()
+        assertTrue(query.path.orEmpty().startsWith("/graphql/query"))
+        assertEquals(phone, query.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun aSignInSavedBeforePreview75AsksToBeMadeAgain() {
+        answer { json("{}", 404) }
+        val failed = resolve(cookies = oldSession) as IgResolution.Failed
+        assertEquals(IgError.SESSION_EXPIRED, failed.error)
+        assertTrue(failed.message.contains("old sign-in"))
+        assertTrue(IgModel.asksForSignIn(failed.message))
+    }
+
+    @Test
+    fun signedInTheAppHostIsAskedWhenTheWebHostRefuses() {
         val app = MockWebServer().apply { start() }
         try {
             app.dispatcher = object : Dispatcher() {
@@ -231,9 +261,16 @@ class IgSaverTest {
                 IgSource(OkHttpClient(), base(), session, app.url("/").toString().trimEnd('/')).resolve("C1aBcDeFgHi")
             }
             assertEquals(3, (result as IgResolution.Found).media.size)
+            assertEquals(1, server.requestCount)
             assertEquals(1, app.requestCount)
-            assertEquals(0, server.requestCount)
-            assertTrue(app.takeRequest().getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
+            val request = app.takeRequest()
+            assertTrue(request.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
+            assertTrue(request.getHeader("Cookie").orEmpty().contains("mid=MIDVALUE"))
+            // Asked the way Instagram's own app asks, not with a computer browser's name (preview.73 test).
+            assertEquals(IgSource.APP_USER_AGENT, request.getHeader("User-Agent"))
+            assertEquals(IgSource.IPHONE_APP_ID, request.getHeader("X-IG-App-ID"))
+            assertEquals("4242", request.getHeader("IG-Intended-User-ID"))
+            assertNull(request.getHeader("Origin"))
         } finally {
             app.shutdown()
         }
@@ -276,7 +313,7 @@ class IgSaverTest {
         answer { request ->
             val path = request.path.orEmpty()
             when {
-                path.startsWith("/api/v1/media/") && request.getHeader("User-Agent") == IgSource.APP_USER_AGENT ->
+                path.startsWith("/api/v1/media/") && request.getHeader("User-Agent") != IgSource.APP_USER_AGENT ->
                     json("""{"message":"useragent mismatch","status":"fail"}""")
                 path.startsWith("/api/v1/media/") -> json(V1_CAROUSEL)
                 else -> json("{}", 500)
@@ -378,8 +415,14 @@ class IgSaverTest {
     @Test
     fun theSealedSessionRoundTripsAndOnlyTheSessionCookiesAreRead() {
         val cookies = IgSessionStore.fromCookieHeader("mid=x; csrftoken=TOKEN; sessionid=SESSION; ds_user_id=99; rur=y")
-        assertEquals(IgCookies("SESSION", "TOKEN", "99"), cookies)
+        assertEquals(IgCookies("SESSION", "TOKEN", "99", "mid=x; rur=y"), cookies)
+        assertFalse(cookies.toString().contains("SESSION"))
         assertNull(IgSessionStore.fromCookieHeader("csrftoken=TOKEN; mid=x"))
+        // Instagram's own quoted values are kept as sent; spaces, commas and empty values are not.
+        val quoted = IgSessionStore.fromCookieHeader(
+            "rur=\"CLN\\05499\\0541700000000:01f\"; bad name=x; list=a,b; gone=\"\"; csrftoken=T; sessionid=S",
+        )
+        assertEquals("rur=\"CLN\\05499\\0541700000000:01f\"", quoted!!.browserCookies)
         val box = object : SecretBox {
             override fun seal(plain: ByteArray) = plain.reversedArray()
             override fun open(sealed: ByteArray) = sealed.reversedArray()
@@ -387,6 +430,12 @@ class IgSaverTest {
         val store = IgSessionStore(org.robolectric.RuntimeEnvironment.getApplication(), box)
         store.save(cookies!!)
         assertEquals(cookies, store.load())
+        // A sign-in saved before preview.75 (three lines) still opens, with no browser cookies.
+        val prefs = org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences(IgSessionStore.PREFS, android.content.Context.MODE_PRIVATE)
+        val old = box.seal("S\nT\n7".toByteArray(Charsets.UTF_8))
+        prefs.edit().putString(IgSessionStore.KEY, android.util.Base64.encodeToString(old, android.util.Base64.NO_WRAP)).commit()
+        assertEquals(IgCookies("S", "T", "7"), store.load())
         store.signOut()
         assertNull(store.load())
     }
