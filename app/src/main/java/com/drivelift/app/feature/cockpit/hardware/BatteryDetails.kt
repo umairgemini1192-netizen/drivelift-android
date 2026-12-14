@@ -190,6 +190,16 @@ object BatteryDetailsModel {
         return abs(ma.toLong()) * mv / 1_000_000.0
     }
 
+    /**
+     * What the Power figure is, by the current's direction: into the battery on the charger (where
+     * the charger gives more, since the phone runs on it too), out of it on battery.
+     */
+    fun powerNote(milliAmps: Int?): String = when {
+        milliAmps == null || milliAmps == 0 -> "Current times voltage"
+        milliAmps > 0 -> "Into the battery, current times voltage. The charger gives more, as the phone runs on it too"
+        else -> "Out of the battery, current times voltage"
+    }
+
     fun powerText(details: BatteryDetails): String =
         powerWatts(details)?.let { String.format(Locale.US, "%.1f W", it) } ?: NOT_REPORTED
 

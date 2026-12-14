@@ -168,7 +168,7 @@ fun BatteryDetailsContent(
                         value = BatteryDetailsModel.currentText(details.currentMilliAmps),
                     )
                     LabelValueRow("Voltage", null, BatteryDetailsModel.voltageText(details.voltageMilliVolts))
-                    LabelValueRow("Power", "Current times voltage", BatteryDetailsModel.powerText(details))
+                    LabelValueRow("Power", BatteryDetailsModel.powerNote(details.currentMilliAmps), BatteryDetailsModel.powerText(details))
                 }
             }
             item(key = "charging") {
