@@ -142,3 +142,43 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_Y = "y"
     }
 }
+
+/**
+ * Screen brightness as the percentage Android's own brightness slider shows (owner request,
+ * 14 December 2026: "Add screen brightness level in volume picker, along with auto, 50% 80% 90%").
+ * Android stores brightness as 1 to 255 on a straight line but draws its slider on a curve, so 50%
+ * on its slider is about 22, not 128. These are the curve Android's settings use
+ * (`BrightnessUtils`), so a preset here lands where the same number sits on Android's slider.
+ */
+object BrightnessCurve {
+    const val MIN_SETTING = 1
+    const val MAX_SETTING = 255
+    private const val R = 0.5
+    private const val A = 0.17883277
+    private const val B = 0.28466892
+    private const val C = 0.55991073
+
+    /** The presets beside Auto, as slider percentages. */
+    val PRESETS = listOf(50, 80, 90)
+
+    /** The 1 to 255 setting for a slider [percent] (0 to 100). */
+    fun settingFor(percent: Int): Int {
+        val ratio = percent.coerceIn(0, 100) / 100.0
+        val ret = if (ratio <= R) (ratio / R) * (ratio / R) else kotlin.math.exp((ratio - C) / A) + B
+        val fraction = (ret / 12.0).coerceIn(0.0, 1.0)
+        return (MIN_SETTING + fraction * (MAX_SETTING - MIN_SETTING)).roundToIntSafe().coerceIn(MIN_SETTING, MAX_SETTING)
+    }
+
+    /** The slider percentage (0 to 100) a 1 to 255 [setting] shows on Android's own slider. */
+    fun percentFor(setting: Int): Int {
+        val normalized = (setting.coerceIn(MIN_SETTING, MAX_SETTING) - MIN_SETTING).toDouble() /
+            (MAX_SETTING - MIN_SETTING) * 12.0
+        val ret = if (normalized <= 1.0) kotlin.math.sqrt(normalized) * R else A * kotlin.math.ln(normalized - B) + C
+        return (ret * 100.0).roundToIntSafe().coerceIn(0, 100)
+    }
+
+    /** "Auto", or the percentage, as the panel shows it. */
+    fun label(auto: Boolean, percent: Int): String = if (auto) "Auto" else "$percent%"
+
+    private fun Double.roundToIntSafe(): Int = kotlin.math.round(this).toInt()
+}

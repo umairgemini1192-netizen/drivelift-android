@@ -1,7 +1,11 @@
 package com.drivelift.app.feature.volumebubble
 
+import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -35,6 +42,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
@@ -42,7 +51,8 @@ import kotlin.math.roundToInt
 
 /**
  * The volume panel the floating bubble opens with one tap. A glass sheet with a slider for each
- * Android volume, plus quick switches for media mute and vibrate. Tapping outside closes it.
+ * Android volume, quick switches for media mute and vibrate, and screen brightness with Auto, 50%,
+ * 80% and 90% (owner request, 14 December 2026). Tapping outside closes it.
  */
 class VolumePanelActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +62,12 @@ class VolumePanelActivity : ComponentActivity() {
             DriveLiftTheme {
                 VolumePanel(
                     reader = remember { AudioVolumes(audio) },
+                    brightness = remember { SystemBrightness(applicationContext) },
+                    onAllowBrightness = {
+                        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+                        runCatching { startActivity(intent) }
+                            .onFailure { Toast.makeText(this, "Android has no screen to allow this here.", Toast.LENGTH_SHORT).show() }
+                    },
                     onClose = { finish() },
                     onNotice = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                 )
@@ -72,6 +88,38 @@ interface VolumeReader {
     fun setRingerMode(mode: Int): Boolean
 }
 
+/**
+ * Screen brightness, read and set through Android's system settings. Setting it needs the
+ * Modify system settings permission, which the owner allows once on Android's own screen.
+ */
+interface BrightnessControl {
+    fun canWrite(): Boolean
+    fun isAuto(): Boolean
+
+    /** The level as the percentage Android's own brightness slider shows. */
+    fun percent(): Int
+    fun setAuto(): Boolean
+    fun setPercent(percent: Int): Boolean
+}
+
+class SystemBrightness(private val context: Context) : BrightnessControl {
+    private val resolver get() = context.contentResolver
+    override fun canWrite() = Settings.System.canWrite(context)
+    override fun isAuto() = runCatching {
+        Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    }.getOrDefault(false)
+    override fun percent() = runCatching {
+        BrightnessCurve.percentFor(Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS))
+    }.getOrDefault(50)
+    override fun setAuto() = canWrite() && runCatching {
+        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+    }.getOrDefault(false)
+    override fun setPercent(percent: Int) = canWrite() && runCatching {
+        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) &&
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, BrightnessCurve.settingFor(percent))
+    }.getOrDefault(false)
+}
+
 class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
     override fun level(stream: PanelStream) = audio?.getStreamVolume(stream.stream) ?: 0
     override fun max(stream: PanelStream) = audio?.getStreamMaxVolume(stream.stream) ?: 1
@@ -87,7 +135,13 @@ class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
 }
 
 @Composable
-fun VolumePanel(reader: VolumeReader, onClose: () -> Unit, onNotice: (String) -> Unit = {}) {
+fun VolumePanel(
+    reader: VolumeReader,
+    onClose: () -> Unit,
+    onNotice: (String) -> Unit = {},
+    brightness: BrightnessControl? = null,
+    onAllowBrightness: () -> Unit = {},
+) {
     val outside = remember { MutableInteractionSource() }
     Box(
         Modifier
@@ -108,7 +162,9 @@ fun VolumePanel(reader: VolumeReader, onClose: () -> Unit, onNotice: (String) ->
                 .testTag("volume-panel"),
         ) {
             Column(
-                Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium),
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Small),
             ) {
                 Text("Volume", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -143,6 +199,7 @@ fun VolumePanel(reader: VolumeReader, onClose: () -> Unit, onNotice: (String) ->
                 PanelStream.entries.forEach { stream ->
                     StreamSlider(stream, reader, muted = stream == PanelStream.MEDIA && muted)
                 }
+                if (brightness != null) BrightnessRow(brightness, onAllowBrightness, onNotice)
                 TextButton(
                     onClick = onClose,
                     modifier = Modifier.align(Alignment.End).heightIn(min = Tokens.TouchTarget).testTag("volume-panel-close"),
@@ -176,5 +233,86 @@ private fun StreamSlider(stream: PanelStream, reader: VolumeReader, muted: Boole
             steps = (max - min - 1).coerceAtLeast(0),
             modifier = Modifier.semantics { contentDescription = "${stream.label} volume" },
         )
+    }
+}
+
+/**
+ * Brightness: the level, a slider, and Auto, 50%, 80% and 90%. Until the owner allows DriveLift
+ * to change system settings, a tap on any of them opens Android's screen for that, and the row
+ * says why. The row reads the setting again whenever the panel comes back to the front.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun BrightnessRow(control: BrightnessControl, onAllow: () -> Unit, onNotice: (String) -> Unit) {
+    var canWrite by remember { mutableStateOf(control.canWrite()) }
+    var auto by remember { mutableStateOf(control.isAuto()) }
+    var percent by remember { mutableIntStateOf(control.percent()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        canWrite = control.canWrite()
+        auto = control.isAuto()
+        percent = control.percent()
+    }
+    fun setBrightness(change: () -> Boolean) {
+        if (!control.canWrite()) {
+            onAllow()
+            return
+        }
+        if (!change()) onNotice("Android did not let DriveLift change the brightness.")
+        auto = control.isAuto()
+        percent = control.percent()
+    }
+    Column(Modifier.fillMaxWidth().testTag("volume-row-brightness"), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Brightness", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                BrightnessCurve.label(auto, percent),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("volume-brightness-level"),
+            )
+        }
+        Slider(
+            value = percent.toFloat(),
+            onValueChange = { v ->
+                val next = v.roundToInt().coerceIn(1, 100)
+                if (next != percent || auto) setBrightness { control.setPercent(next) }
+            },
+            valueRange = 1f..100f,
+            modifier = Modifier.semantics { contentDescription = "Screen brightness" }.testTag("volume-brightness-slider"),
+        )
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            FilterChip(
+                selected = auto,
+                onClick = { setBrightness { control.setAuto() } },
+                label = { Text("Auto") },
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-brightness-auto"),
+            )
+            BrightnessCurve.PRESETS.forEach { preset ->
+                FilterChip(
+                    selected = !auto && percent == preset,
+                    onClick = { setBrightness { control.setPercent(preset) } },
+                    label = { Text("$preset%") },
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-brightness-$preset"),
+                )
+            }
+        }
+        if (!canWrite) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "Allow DriveLift to modify system settings to change brightness.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onAllow,
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-brightness-allow"),
+                ) { Text("Allow") }
+            }
+        }
     }
 }

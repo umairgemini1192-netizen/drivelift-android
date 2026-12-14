@@ -118,6 +118,24 @@ class VolumeBubbleTest {
     }
 
     @Test
+    fun brightnessPresetsLandWhereAndroidsOwnSliderShowsThem() {
+        // Android's slider is a curve: its 50% is a setting of about 22, not 128.
+        assertEquals(22, BrightnessCurve.settingFor(50))
+        assertEquals(88, BrightnessCurve.settingFor(80))
+        assertEquals(149, BrightnessCurve.settingFor(90))
+        assertEquals(255, BrightnessCurve.settingFor(100))
+        assertEquals(1, BrightnessCurve.settingFor(0))
+        // Below 20% several percentages share the same few settings.
+        for (percent in 20..100) assertNear(percent, BrightnessCurve.percentFor(BrightnessCurve.settingFor(percent)), 1)
+        assertEquals(listOf(50, 80, 90), BrightnessCurve.PRESETS)
+        assertEquals("Auto", BrightnessCurve.label(auto = true, percent = 80))
+        assertEquals("80%", BrightnessCurve.label(auto = false, percent = 80))
+    }
+
+    private fun assertNear(expected: Int, actual: Int, tolerance: Int) =
+        assertTrue("expected $expected, was $actual", kotlin.math.abs(expected - actual) <= tolerance)
+
+    @Test
     fun panelListsTheFiveStreams() {
         assertEquals(listOf("Call", "Media", "Ring", "Notifications", "Alarm"), PanelStream.entries.map { it.label })
     }
