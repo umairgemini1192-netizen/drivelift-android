@@ -175,13 +175,24 @@ fun TransfersScreen(vm: AppViewModel) {
             items = request.items,
             onRemove = {
                 textOnlyBatch = null
-                scope.launch {
-                    // The list may have been open a while: check the copies once more right before
-                    // Android is asked, and remove only files that still match (issue #2).
-                    val still = vm.recheckBeforeRemoval(request.items.map { it.uri }).toSet()
-                    val items = request.items.filter { it.uri in still }
-                    if (items.isEmpty()) vm.removalFinished(request.id)
-                    else askAndroid(PendingRemoval(request.id, items), "Android could not remove the files")
+                // Started at once, so the request is always released below even if the screen goes
+                // away before this runs.
+                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    var handedOn = false
+                    try {
+                        // The list may have been open a while: check the copies once more right before
+                        // Android is asked, and remove only files that still match (issue #2).
+                        val still = vm.recheckBeforeRemoval(request.items.map { it.uri }).toSet()
+                        val items = request.items.filter { it.uri in still }
+                        if (items.isNotEmpty()) {
+                            handedOn = true
+                            askAndroid(PendingRemoval(request.id, items), "Android could not remove the files")
+                        }
+                    } finally {
+                        // Nothing left to remove, or the screen left during this check (a rotation or
+                        // another tab): the request ends now, not after the stale timeout (issue #36).
+                        if (!handedOn) vm.removalFinished(request.id)
+                    }
                 }
             },
             onCancel = {

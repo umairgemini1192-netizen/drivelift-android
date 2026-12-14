@@ -147,8 +147,12 @@ class TransferRepository(
     private val openRemovals = LinkedHashMap<Long, OpenRemoval>()
     private var nextRemovalId = 1L
 
-    /** A removal request ready to show: its id, the files in it, and why any verified file was held back. */
-    data class RemovalBatch(val id: Long, val uris: List<String>, val note: String?) {
+    /**
+     * A removal request ready to show: its id, the files in it, why any verified file was held back,
+     * and how many files could not be checked just now (Drive or the phone file out of reach), which
+     * a later pass may still remove.
+     */
+    data class RemovalBatch(val id: Long, val uris: List<String>, val note: String?, val unchecked: Int = 0) {
         companion object {
             val EMPTY = RemovalBatch(0L, emptyList(), null)
         }
@@ -199,7 +203,7 @@ class TransferRepository(
             }
         }
         val note = removalNote(changed, unchecked)
-        if (matching.isEmpty()) return@withContext RemovalBatch(0L, emptyList(), note)
+        if (matching.isEmpty()) return@withContext RemovalBatch(0L, emptyList(), note, unchecked.size)
         removalLock.withLock {
             val now = System.currentTimeMillis()
             openRemovals.entries.filter { now - it.value.openedAtMs > STALE_REMOVAL_MS }.forEach { stale ->
@@ -217,10 +221,10 @@ class TransferRepository(
                 throw e
             }
             phoneFence.endRemoval(phoneReserved - uris.toSet())
-            if (uris.isEmpty()) return@withLock RemovalBatch(0L, emptyList(), note)
+            if (uris.isEmpty()) return@withLock RemovalBatch(0L, emptyList(), note, unchecked.size)
             val id = nextRemovalId++
             openRemovals[id] = OpenRemoval(uris, uris.mapNotNull { copyOf[it] }, now)
-            RemovalBatch(id, uris, note)
+            RemovalBatch(id, uris, note, unchecked.size)
         }
     }
 

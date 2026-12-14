@@ -514,11 +514,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Opens a removal request: verified files checked again just now (issue #2). Says in a message
-     * why any verified file was held back.
+     * why any verified file was held back, unless [quiet] (a repeat of a pass that already said so).
      */
-    suspend fun prepareRemoval(limit: Int): com.drivelift.app.transfer.TransferRepository.RemovalBatch {
+    suspend fun prepareRemoval(limit: Int, quiet: Boolean = false): com.drivelift.app.transfer.TransferRepository.RemovalBatch {
         val batch = graph.transfers.prepareRemoval(limit)
-        batch.note?.let { messages.tryEmit(it) }
+        if (!quiet) batch.note?.let { messages.tryEmit(it) }
         return batch
     }
 

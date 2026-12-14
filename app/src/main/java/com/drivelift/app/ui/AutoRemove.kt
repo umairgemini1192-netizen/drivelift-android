@@ -25,11 +25,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.delay
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.transfer.LiveProgress
 import com.drivelift.app.transfer.Notifications
 
 private const val AUTO_REMOVE_BATCH = 200
+
+/** Passes tried again when files could not be checked (Drive out of reach), and the first wait. */
+internal const val AUTO_REMOVE_RETRIES = 5
+internal const val AUTO_REMOVE_FIRST_WAIT_MS = 30_000L
+
+/** Wait before retry [attempt] (1-based): 30 s, then doubling, at most 8 minutes. */
+internal fun autoRemoveRetryWait(attempt: Int): Long =
+    (AUTO_REMOVE_FIRST_WAIT_MS shl (attempt - 1).coerceIn(0, 4)).coerceAtMost(480_000L)
 
 /**
  * Whether the automatic removal should start now: the switch is on, DriveLift is in front, no
@@ -77,6 +86,10 @@ fun AutoRemoveRunner(vm: AppViewModel) {
 
     var busy by remember { mutableStateOf(false) }
     var lastHandled by rememberSaveable { mutableIntStateOf(-1) }
+    // Passes in a row that could not check some files (Drive out of reach). Each one waits longer
+    // and then tries again, up to [AUTO_REMOVE_RETRIES]; a new verified count starts over.
+    var inconclusive by rememberSaveable { mutableIntStateOf(0) }
+    var retryTick by remember { mutableIntStateOf(0) }
     // The open request, saved with the screen: an answer that arrives after a rotation or a rebuilt
     // screen still ends exactly this request and counts exactly its files (issue #36).
     var pending by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
@@ -95,26 +108,40 @@ fun AutoRemoveRunner(vm: AppViewModel) {
         }
         vm.removalFinished(request.id)
     }
-    LaunchedEffect(enabled, lifecycle, idle, verified) {
+    LaunchedEffect(verified) { inconclusive = 0 }
+    LaunchedEffect(enabled, lifecycle, idle, verified, retryTick) {
         val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
         if (pending != null) return@LaunchedEffect
         if (!shouldAutoRemove(enabled, resumed, idle, verified, lastHandled, busy)) return@LaunchedEffect
         busy = true
         var opened: Long? = null
         var launched = false
+        var tryAgain = false
         try {
-            val batch = vm.prepareRemoval(AUTO_REMOVE_BATCH)
+            val batch = vm.prepareRemoval(AUTO_REMOVE_BATCH, quiet = inconclusive > 0)
             opened = batch.id.takeIf { batch.uris.isNotEmpty() }
-            lastHandled = verified
             val items = if (batch.uris.isEmpty()) emptyList() else vm.describeForRemoval(batch.uris)
-            if (items.isEmpty()) return@LaunchedEffect
-            pending = PendingRemoval(batch.id, items)
-            runCatching {
-                val request = MediaStore.createDeleteRequest(context.contentResolver, items.map { Uri.parse(it.uri) })
-                launcher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-            }.onSuccess { launched = true }.onFailure {
-                pending = null
-                vm.messages.tryEmit("Android could not remove the verified files: ${it.message}")
+            if (items.isNotEmpty()) {
+                // Only a prompt actually shown marks this count as handled, so a cancelled prompt
+                // is not shown again until more files are verified.
+                lastHandled = verified
+                inconclusive = 0
+                pending = PendingRemoval(batch.id, items)
+                runCatching {
+                    val request = MediaStore.createDeleteRequest(context.contentResolver, items.map { Uri.parse(it.uri) })
+                    launcher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                }.onSuccess { launched = true }.onFailure {
+                    pending = null
+                    vm.messages.tryEmit("Android could not remove the verified files: ${it.message}")
+                }
+            } else if (batch.unchecked > 0 && inconclusive < AUTO_REMOVE_RETRIES) {
+                // Files could not be checked just now: try again after a wait instead of
+                // treating this count as done (invariant 3 keeps auto-removal going).
+                inconclusive++
+                tryAgain = true
+            } else {
+                // Nothing to remove, or still unreachable after every retry: wait for a new count.
+                lastHandled = verified
             }
         } finally {
             // Cancelled while checking (the app left the front, an upload started) or nothing to
@@ -123,6 +150,10 @@ fun AutoRemoveRunner(vm: AppViewModel) {
                 opened?.let { vm.removalFinished(it) }
                 busy = false
             }
+        }
+        if (tryAgain) {
+            delay(autoRemoveRetryWait(inconclusive))
+            retryTick++
         }
     }
 }
