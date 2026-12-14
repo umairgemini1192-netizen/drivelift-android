@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Directions
 import androidx.compose.material.icons.outlined.FiberManualRecord
@@ -634,9 +635,13 @@ private fun RowScope.CollapsedPillBody(
     onOpenBatteryCard: () -> Unit = {},
 ) {
     val net = rememberIdleNetworkSnapshot()
+    // Owner request, 14 December 2026: a download keeps the whole pill for its moving ring, time
+    // left, size left and total size, as navigation does, so live speeds never replace them.
+    val download = (primary as? CockpitLiveActivity.TransferActivity)?.download
     val preservesActivityRightCluster = primary is CockpitLiveActivity.CallActivity ||
         primary is CockpitLiveActivity.ScreenRecordingActivity ||
-        primary is CockpitLiveActivity.MapsNavActivity
+        primary is CockpitLiveActivity.MapsNavActivity ||
+        download != null
     // The battery chip shows on the idle pill and beside other activities, but never beside a
     // call, screen recording or navigation, which keep the whole pill for themselves.
     val batteryChip = if (preservesActivityRightCluster) null else rememberIslandBatteryChip()
@@ -671,7 +676,9 @@ private fun RowScope.CollapsedPillBody(
     }
     val drawsConnection = showLiveSpeeds && wifi != null
     val useCluster = drawsConnection || batteryChip != null
-    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds || torchOn || batteryChip != null
+    val useCutoutZones = cutoutWidthDp > 0 || showLiveSpeeds || torchOn || batteryChip != null ||
+        download != null
+    val downloadPill = download?.let { DownloadIslandModel.pill(activityCollapsedLabel(primary), it) }
 
     if (useCutoutZones) {
         val layout = remember(
@@ -690,6 +697,9 @@ private fun RowScope.CollapsedPillBody(
             drawsConnection,
             batteryChip != null,
             stretchMaxContentWidth,
+            downloadPill?.leftText,
+            downloadPill?.rightTopText,
+            downloadPill?.rightBottomText,
         ) {
             val base = IdlePillLayoutMath.compute(
                 maxContentWidthDp = maxContentWidth.value,
@@ -703,7 +713,24 @@ private fun RowScope.CollapsedPillBody(
                 fontScale = fontScale,
                 torchSlotDp = if (torchOn) IdlePillLayoutMath.torchControlWidthDp else 0f,
             )
-            if (!useCluster) {
+            if (downloadPill != null) {
+                // Both sides grow together, so the camera stays centred between them.
+                val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+                IdlePillLayoutMath.ensureLeftRoom(
+                    layout = base,
+                    needDp = maxOf(
+                        DownloadIslandModel.leftNeedDp(downloadPill, fontScale),
+                        DownloadIslandModel.rightNeedDp(downloadPill, fontScale),
+                    ),
+                    maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                    symmetric = true,
+                    minCenterGapDp = if (effectiveCutout > 0f) {
+                        effectiveCutout + (Tokens.Tiny.value * 2f)
+                    } else {
+                        base.centerGapDp
+                    },
+                )
+            } else if (!useCluster) {
                 base
             } else {
                 val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
@@ -729,7 +756,14 @@ private fun RowScope.CollapsedPillBody(
 
         SideEffect { onTorchSideChanged(layout.torchAtStart) }
         CollapsedLeftZone(layout = layout) {
-            if (useCluster) {
+            if (download != null && downloadPill != null) {
+                CollapsedDownloadLeft(
+                    figures = download,
+                    pill = downloadPill,
+                    tint = accent,
+                    showText = layout.leftContentWidthDp + 0.01f >= DownloadIslandModel.leftNeedDp(downloadPill, fontScale),
+                )
+            } else if (useCluster) {
                 IslandLeftCluster(
                     roomDp = layout.leftContentWidthDp,
                     net = net,
@@ -765,7 +799,9 @@ private fun RowScope.CollapsedPillBody(
         )
 
         CollapsedRightZone(layout = layout) {
-            if (showLiveSpeeds) {
+            if (downloadPill != null) {
+                CollapsedDownloadRight(pill = downloadPill, tint = accent)
+            } else if (showLiveSpeeds) {
                 CollapsedLiveSpeedCluster(net = net, layout = layout)
             } else {
                 CollapsedActivityRightCluster(primary = primary, accent = accent)
@@ -1460,7 +1496,11 @@ private fun ExpandedCockpitCardContent(
     }
 
     val primaryOpenDescription = when (primary) {
-        is CockpitLiveActivity.TransferActivity -> if (primary.isDesktopDrop) "Open Drop" else "Open Transfers"
+        is CockpitLiveActivity.TransferActivity -> when {
+            primary.isDesktopDrop -> "Open Drop"
+            primary.id == CockpitLiveActivity.ID_DOWNLOAD -> "Open Downloader"
+            else -> "Open Transfers"
+        }
         is CockpitLiveActivity.WhatsAppAlertActivity -> "Open Chat"
         is CockpitLiveActivity.MapsNavActivity -> "Open Maps"
         is CockpitLiveActivity.IdleQuickDockActivity -> "Open Cockpit Hub"
@@ -1616,6 +1656,19 @@ private fun ExpandedCockpitCardContent(
         // Active Live Activity minimal body (progress bar or inline reply field only).
         when (primary) {
             is CockpitLiveActivity.TransferActivity -> {
+                primary.download?.let { figures ->
+                    Text(
+                        text = DownloadIslandModel.detailLine(figures),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = TABULAR_DIGITS,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("cockpit-download-detail"),
+                    )
+                }
                 if (primary.progressFraction != null) {
                     LinearProgressIndicator(
                         progress = { primary.progressFraction },
@@ -2828,8 +2881,11 @@ private fun activityIcon(activity: CockpitLiveActivity): ImageVector = when (act
     is CockpitLiveActivity.CallActivity ->
         if (activity.isVideo) Icons.Outlined.Videocam else Icons.Outlined.Call
     is CockpitLiveActivity.ScreenRecordingActivity -> Icons.Outlined.FiberManualRecord
-    is CockpitLiveActivity.TransferActivity ->
-        if (activity.isDesktopDrop) Icons.Outlined.Devices else Icons.Outlined.CloudUpload
+    is CockpitLiveActivity.TransferActivity -> when {
+        activity.isDesktopDrop -> Icons.Outlined.Devices
+        activity.download != null -> Icons.Outlined.Download
+        else -> Icons.Outlined.CloudUpload
+    }
     is CockpitLiveActivity.TimerRecordingActivity ->
         if (activity.isRecording) Icons.Outlined.Mic else Icons.Outlined.Timer
     is CockpitLiveActivity.MediaActivity -> Icons.Outlined.MusicNote
@@ -2885,7 +2941,8 @@ private fun activityCollapsedLabel(activity: CockpitLiveActivity): String = when
 private fun activityCollapsedMetric(activity: CockpitLiveActivity): String = when (activity) {
     is CockpitLiveActivity.CallActivity -> if (activity.state == CallState.INCOMING) "Incoming" else "Call"
     is CockpitLiveActivity.ScreenRecordingActivity -> "Rec"
-    is CockpitLiveActivity.TransferActivity -> activity.speedText
+    is CockpitLiveActivity.TransferActivity ->
+        activity.download?.let { DownloadIslandModel.pill(activity.title, it).leftText.ifEmpty { null } } ?: activity.speedText
     is CockpitLiveActivity.TimerRecordingActivity -> activity.timeText
     is CockpitLiveActivity.MediaActivity -> "Playing"
     is CockpitLiveActivity.MapsNavActivity -> activity.headlineText
