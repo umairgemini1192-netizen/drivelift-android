@@ -91,7 +91,8 @@ data class IslandBatteryChipState(
 
 /**
  * Pure rules for the battery chip in the collapsed island (owner request, 12 December 2026):
- * - While charging it stays on, with the level and the watts; at 100% it turns green and reads Full.
+ * - While charging it stays on, with the level and the watts; every other 5 s it shows the current
+ *   going in, in mA (owner request, 15 December 2026). At 100% it turns green and reads Full.
  * - Once a minute, for 5 s, it shows the time remaining: to full on the charger, or how long the
  *   battery should last off it.
  * - Drawing more than the threshold (1800 mA unless changed on the Battery screen) for over 10 s on
@@ -101,6 +102,12 @@ data class IslandBatteryChipState(
 object IslandBatteryChipModel {
     const val TIME_MOMENT_PERIOD_MS = 60_000L
     const val TIME_MOMENT_SHOW_MS = 5_000L
+
+    /** While charging, the chip swaps between watts and milliamps every [CURRENT_SWAP_MS]. */
+    const val CURRENT_SWAP_MS = 5_000L
+
+    /** The 5 s stretches (5 to 10 s, 15 to 20 s, …) that show the charging current. */
+    fun isCurrentMoment(nowMs: Long): Boolean = Math.floorMod(nowMs, CURRENT_SWAP_MS * 2) >= CURRENT_SWAP_MS
 
     /** At most four characters per line, the same as the speed figures. */
     const val MAX_CHARS = 4
@@ -180,6 +187,20 @@ object IslandBatteryChipModel {
             )
         }
         val watts = if (details.isCharging) BatteryDetailsModel.powerWatts(details)?.takeIf { it > 0.05 } else null
+        val inMilliAmps = details.currentMilliAmps?.takeIf { details.isCharging && it > 0 }
+        if (inMilliAmps != null && isCurrentMoment(nowMs)) {
+            return IslandBatteryChipState(
+                mode = IslandBatteryChipMode.CHARGING,
+                topText = milliAmpsText(inMilliAmps),
+                bottomText = "mA",
+                level = level,
+                isCharging = true,
+                spokenDescription = buildString {
+                    append("Charging, battery $percent percent, $inMilliAmps milliamps")
+                    watts?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
+                },
+            )
+        }
         return IslandBatteryChipState(
             mode = IslandBatteryChipMode.CHARGING,
             topText = "$percent%",
@@ -189,6 +210,7 @@ object IslandBatteryChipModel {
             spokenDescription = buildString {
                 append(if (details.isCharging) "Charging" else "Plugged in, not charging")
                 append(", battery $percent percent")
+                inMilliAmps?.let { append(", $it milliamps") }
                 watts?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
             },
         )
