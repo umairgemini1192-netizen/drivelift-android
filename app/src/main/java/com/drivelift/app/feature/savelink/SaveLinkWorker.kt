@@ -58,7 +58,14 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     val message = describe(e)
                     dao.requeue(item.id, message)
                     Notifications.updateSaving(applicationContext, "Retrying shortly", message, -1)
+                    // Nothing is being received while the retry waits, so the island and the
+                    // list stop showing a live download first.
+                    SaveProgress.state.value = SaveProgress.State()
                     delay(backoff.next())
+                } finally {
+                    // Each attempt ends here, saved, failed, cancelled or waiting to retry: its live
+                    // figures must not carry over to the wait or to the next link.
+                    SaveProgress.state.value = SaveProgress.State()
                 }
             }
         } finally {

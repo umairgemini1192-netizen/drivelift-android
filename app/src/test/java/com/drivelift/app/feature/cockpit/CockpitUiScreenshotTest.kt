@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -1076,6 +1078,65 @@ class CockpitUiScreenshotTest {
                 content()
             }
         }
+    }
+
+    private fun v3Download(total: Long = 48_000_000L, secondsLeft: Long = 72L) =
+        CockpitLiveActivity.TransferActivity(
+            id = CockpitLiveActivity.ID_DOWNLOAD,
+            title = "clip_2026.mp4",
+            subtitle = "25% to DriveLift",
+            speedText = "2.1 MB/s",
+            progressFraction = if (total > 0) 0.25f else null,
+            isDesktopDrop = false,
+            canStop = false,
+            download = CockpitLiveActivity.DownloadFigures(
+                bytesDone = 12_000_000L,
+                bytesTotal = total,
+                bytesPerSecond = 2_100_000L,
+                secondsLeft = if (total > 0) secondsLeft else -1L,
+            ),
+        )
+
+    /** Owner request, 14 December 2026: a download shows a moving ring, time left, size left and total size. */
+    @Test
+    fun v3DownloadPillShowsRingTimeLeftSizeLeftAndTotal() {
+        val known = v3Slot(listOf(v3Download()))
+        val unknown = v3Slot(listOf(v3Download(total = -1L)))
+        launchAndAssert(
+            name = "cockpit-v3-download",
+            directory = v3Directory,
+            content = {
+                V3Frame {
+                    V3Section("Collapsed pill: ring, time left, size left of total") { V3Pill(known) }
+                    V3Section("Collapsed pill: the server sent no size") { V3Pill(unknown) }
+                    V3Section("Expanded card") { V3Card(known) }
+                }
+            },
+            verify = {
+                compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[0].assertIsDisplayed()
+                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].assert(hasText("1m 12s"))
+                assertAlertTitleInFull(
+                    compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0], "1m 12s",
+                )
+                compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0].assert(hasText("36 MB left"))
+                assertAlertTitleInFull(
+                    compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0], "36 MB left",
+                )
+                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
+                // With no size, the time is unknown: the ring stands alone and the speed goes right.
+                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(1)
+                compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
+                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
+                    .assert(hasText("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s"))
+                // Codex review: the open button on a download goes to the Downloader, and says so.
+                compose.onNodeWithTag("cockpit-expanded-open-app")
+                    .assert(hasContentDescription("Open Downloader"))
+                val eta = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot()
+                val left = compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0].getBoundsInRoot()
+                assertTrue("time left must end before the size left", eta.right <= left.left)
+            },
+        )
     }
 
     @Test

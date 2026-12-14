@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -132,11 +134,11 @@ fun SaveLinkContent(
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }
-    // The paste panel is a drop-down (owner request, 14 December 2026): closed once there is a list, so the
-    // search bar and the tiles come first; open on an empty list, where pasting is the only thing to do.
-    // Null until the person opens or closes it, so a list that loads a moment late still starts closed.
+    // The paste panel is a drop-down (owner requests, 14 December 2026): it starts closed as one slim
+    // search-bar row, even on an empty list ("Header is not hidden taking substantial space"), and opens to
+    // the field and the Paste and Save buttons only when tapped, or while a link is typed in it.
     var pasteOpenChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val pasteOpen = pasteOpenChoice ?: (items.isEmpty() || text.isNotBlank())
+    val pasteOpen = pasteOpenChoice ?: text.isNotBlank()
 
     val shown = remember(items, query, sort) {
         sortedFiles(
@@ -420,6 +422,52 @@ private fun PastePanel(
     onSave: () -> Unit,
 ) {
     val context = LocalContext.current
+    if (!open) {
+        // Closed: one slim row shaped like the search bar, so the list gets the screen.
+        Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .border(Tokens.Hairline, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.extraLarge)
+                    .clickable(onClickLabel = "Open") { onOpenChange(true) }
+                    .semantics { stateDescription = "Closed" }
+                    .padding(horizontal = Tokens.Medium)
+                    .testTag("save-link-paste-toggle"),
+            ) {
+                Icon(
+                    Icons.Outlined.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+                Text(
+                    "Paste a link",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = Tokens.Small),
+                )
+                Icon(
+                    Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (message != null) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Tokens.Tiny).testTag("save-link-message"),
+                )
+            }
+        }
+        return
+    }
     GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)) {
         Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)) {
             Row(
