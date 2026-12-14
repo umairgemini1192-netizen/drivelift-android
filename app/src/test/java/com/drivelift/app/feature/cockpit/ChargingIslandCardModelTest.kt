@@ -56,6 +56,13 @@ class ChargingIslandCardModelTest {
     }
 
     @Test
+    fun thePowerNoteFollowsTheCurrentsDirection() {
+        assertTrue(com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(2_583).startsWith("Into the battery"))
+        assertTrue(com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(-1_000).startsWith("Out of the battery"))
+        assertEquals("Current times voltage", com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(null))
+    }
+
+    @Test
     fun withoutAReadingTheCardUsesTheAlertAndLeavesUnknownFiguresOff() {
         val alert = CockpitSystemAlert.BatteryCharging(18, isFastCharging = false, estimatedFullMinutes = 95L)
         val figures = ChargingIslandCardModel.figures(alert, null)
