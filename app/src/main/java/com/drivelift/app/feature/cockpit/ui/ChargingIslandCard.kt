@@ -64,6 +64,8 @@ data class ChargingIslandFigures(
     val percentText: String,
     /** "45 min until full", or null when neither Android nor the charge rate gives an estimate. */
     val untilFullText: String?,
+    /** "+2,583 mA" going into the battery, or null when the phone does not report it. */
+    val currentText: String?,
     val voltageText: String?,
     val powerText: String?,
     val temperatureText: String?,
@@ -121,6 +123,7 @@ object ChargingIslandCardModel {
         val untilFullMinutes = BatteryDetailsModel.minutesUntilFull(card)
             ?: alert.estimatedFullMinutes?.takeIf { it > 0 && card.isCharging && (card.percent ?: 0) < 100 }
         val untilFull = untilFullMinutes?.let { "${BatteryDetailsModel.durationText(it)} until full" }
+        val current = card.currentMilliAmps?.let(BatteryDetailsModel::currentText)
         val voltage = card.voltageMilliVolts?.let(BatteryDetailsModel::voltageText)
         val power = BatteryDetailsModel.powerWatts(card)?.let { BatteryDetailsModel.powerText(card) }
         val temperature = card.temperatureTenthsC
@@ -132,12 +135,14 @@ object ChargingIslandCardModel {
             append(" percent, ")
             append(title.lowercase(Locale.US))
             untilFull?.let { append(", ").append(it) }
+            card.currentMilliAmps?.takeIf { it != 0 }?.let { append(", ").append(it).append(" milliamps") }
             BatteryDetailsModel.powerWatts(card)?.let { append(String.format(Locale.US, ", %.1f watts", it)) }
         }
         return ChargingIslandFigures(
             title = title,
             percentText = BatteryDetailsModel.percentText(card),
             untilFullText = untilFull,
+            currentText = current,
             voltageText = voltage,
             powerText = power,
             temperatureText = temperature,
@@ -274,6 +279,7 @@ fun ChargingIslandCard(
                 }
             }
             val shown = listOfNotNull(
+                figures.currentText?.let { "Current" to it },
                 figures.voltageText?.let { "Voltage" to it },
                 figures.powerText?.let { "Power" to it },
                 figures.temperatureText?.let { "Temperature" to it },

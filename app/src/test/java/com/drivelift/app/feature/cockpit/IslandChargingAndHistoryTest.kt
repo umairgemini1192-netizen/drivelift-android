@@ -163,6 +163,22 @@ class IslandChargingAndHistoryTest {
     }
 
     @Test
+    fun whileChargingTheChipAlsoShowsTheCurrentInMilliAmps() {
+        // Owner request, 15 December 2026: the charging current in the pill, swapping with the watts.
+        val currentMoment = notTimeMoment + IslandBatteryChipModel.CURRENT_SWAP_MS
+        assertTrue(IslandBatteryChipModel.isCurrentMoment(currentMoment))
+        assertFalse(IslandBatteryChipModel.isCurrentMoment(notTimeMoment))
+        val chip = IslandBatteryChipModel.state(reading(32, charging = true, milliAmps = 2_583), currentMoment, null, false)!!
+        assertEquals(IslandBatteryChipMode.CHARGING, chip.mode)
+        assertEquals("2583", chip.topText)
+        assertEquals("mA", chip.bottomText)
+        assertTrue(chip.spokenDescription.contains("2583 milliamps"))
+        // The time left still takes the first 5 s of each minute.
+        val timeLeft = IslandBatteryChipModel.state(reading(32, charging = true, milliAmps = 2_583), timeMoment, null, false)!!
+        assertEquals(IslandBatteryChipMode.TIME_LEFT, timeLeft.mode)
+    }
+
+    @Test
     fun atAHundredPercentTheChipReadsFull() {
         val full = reading(100, charging = false, milliAmps = 0, status = BatteryChargeStatus.FULL)
         val chip = IslandBatteryChipModel.state(full, timeMoment, null, false)!!
