@@ -121,10 +121,26 @@ class TransferSafetyTest {
         // An open removal request (the user is still deciding): a trash of its copy is refused.
         assertFalse(fence.beginTrash("drive-2"))
         fence.endTrash("drive-1", trashedNow = true)
-        fence.endRemoval()
+        fence.endRemoval(listOf("drive-2"))
         assertTrue(fence.beginTrash("drive-2"))
         // A copy trashed in this process is never put in a removal request again.
         assertEquals(emptyList<String>(), fence.beginRemoval(listOf("uri-1" to "drive-1")))
+    }
+
+    @Test
+    fun endingOneRemovalRequestKeepsAnotherRequestsCopiesReserved() = runBlocking {
+        // Issue #36: two requests of the same size are open; the first answer releases only its own.
+        val fence = DriveCopyFence()
+        assertEquals(listOf("uri-1"), fence.beginRemoval(listOf("uri-1" to "drive-1")))
+        assertEquals(listOf("uri-2"), fence.beginRemoval(listOf("uri-2" to "drive-2")))
+        // A copy already in an open request is not put in a second one.
+        assertEquals(emptyList<String>(), fence.beginRemoval(listOf("uri-1" to "drive-1")))
+        fence.endRemoval(listOf("drive-1"))
+        assertTrue(fence.beginTrash("drive-1"))
+        assertFalse("the other request still relies on drive-2", fence.beginTrash("drive-2"))
+        fence.endTrash("drive-1", trashedNow = false)
+        fence.endRemoval(listOf("drive-2"))
+        assertTrue(fence.beginTrash("drive-2"))
     }
 
     // --- Finding 1: no success state without a comparison -------------------------------------

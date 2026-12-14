@@ -65,6 +65,18 @@ jobs:
             actual=$(ls app/build/outputs/screenshots/*.png 2>/dev/null | wc -l)
             echo "screenshots: $actual of $expected"
             test "$actual" -eq "$expected"
+            # Each screenshot must be a real, non-empty PNG, not a placeholder (issue #14).
+            bad=0
+            for f in app/build/outputs/screenshots/*.png; do
+              if [ ! -s "$f" ] || [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
+                echo "not a PNG: $f"; bad=1
+              fi
+            done
+            test "$bad" = "0"
+            # The unit tests must really have run: JUnit results with at least one test (issue #14).
+            tests=$(cat app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | grep -o '<testsuite [^>]*tests="[0-9]*"' | grep -o 'tests="[0-9]*"' | tr -dc '0-9\n' | awk '{s+=$1} END {print s+0}')
+            echo "unit tests run: $tests"
+            test "$tests" -gt 0
       - store_artifacts:
           path: app/build/outputs/screenshots
           destination: screenshots
@@ -178,6 +190,29 @@ jobs:
               echo "the app is not running 20 seconds after launch"; exit 1
             fi
             echo "app running as pid $pid"
+            # A second, first-run launch with no permission granted, the way a new install starts
+            # (issue #14): the app must open and keep running without any access.
+            adb shell am force-stop "$APP_ID"
+            adb shell pm clear "$APP_ID"
+            for perm in $(adb shell dumpsys package "$APP_ID" | grep -oE 'android\.permission\.[A-Z_]+: granted=true' | cut -d: -f1 | sort -u); do
+              adb shell pm revoke "$APP_ID" "$perm" 2>/dev/null || true
+            done
+            if adb shell dumpsys package "$APP_ID" | grep -q "android.permission.READ_EXTERNAL_STORAGE: granted=true"; then
+              echo "storage access is still granted for the no-permission launch"; exit 1
+            fi
+            adb logcat -c
+            adb shell am start -W -n "$LAUNCH_ACTIVITY" | tee /tmp/launch-smoke/am-start-no-grants.txt
+            sleep 20
+            adb logcat -d > /tmp/launch-smoke/logcat-no-grants.txt
+            adb exec-out screencap -p > /tmp/launch-smoke/after-launch-no-grants.png || true
+            if grep -E "FATAL EXCEPTION|ANR in $APP_ID" /tmp/launch-smoke/logcat-no-grants.txt; then
+              echo "the app crashed or froze on a launch with no permissions"; exit 1
+            fi
+            pid=$(adb shell pidof "$APP_ID" | tr -d '[:space:]')
+            if [ -z "$pid" ]; then
+              echo "the app is not running 20 seconds after a launch with no permissions"; exit 1
+            fi
+            echo "app running with no permissions as pid $pid"
             cp /tmp/launch-smoke/tested-apk.sha256 /tmp/launch-smoke/launched-apk.sha256
       - store_artifacts:
           path: /tmp/launch-smoke

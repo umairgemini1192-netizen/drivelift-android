@@ -29,6 +29,16 @@ class AutoRemoveTest {
     }
 
     @Test
+    fun anUncheckablePassIsTriedAgainWithGrowingWaitsUpToALimit() {
+        // Drive out of reach is not "done": auto-removal tries again later, a bounded number of times.
+        assertEquals(30_000L, autoRemoveRetryWait(1))
+        assertEquals(60_000L, autoRemoveRetryWait(2))
+        assertEquals(480_000L, autoRemoveRetryWait(AUTO_REMOVE_RETRIES))
+        assertEquals(480_000L, autoRemoveRetryWait(20))
+        assertTrue(AUTO_REMOVE_RETRIES in 1..10)
+    }
+
+    @Test
     fun warningSaysWhatHappensAndWhatStays() {
         assertTrue(AUTO_REMOVE_WARNING.contains("without asking you first"))
         assertTrue(AUTO_REMOVE_WARNING.contains("size and checksum"))

@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,8 +60,9 @@ import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.transfer.LiveProgress
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private const val REMOVE_BATCH = 2000
+private const val REMOVE_BATCH = 200
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,63 +104,100 @@ fun TransfersScreen(vm: AppViewModel) {
     }
 
     // Removal from the phone always needs the user's confirmation: Android's dialog, or
-    // DriveLift's text-only list when Media management is granted.
-    var awaitingConfirm by remember { mutableStateOf<List<String>>(emptyList()) }
+    // DriveLift's text-only list when Media management is granted. Each open request is saved with
+    // the screen, so an answer that arrives after a rotation ends exactly that request and counts
+    // exactly its files (issue #36).
+    var openRequest by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
     // Set while DriveLift's text-only confirmation is open (Media management granted).
-    var textOnlyBatch by remember { mutableStateOf<List<RemovalItem>?>(null) }
+    var textOnlyBatch by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
     var removeRequest by remember { mutableIntStateOf(0) }
     var lastAutoPrompt by rememberSaveable { mutableIntStateOf(-1) }
+    val scope = rememberCoroutineScope()
     val removeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val request = openRequest
+        openRequest = null
+        if (request == null) return@rememberLauncherForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
-            vm.confirmRemoved(awaitingConfirm)
+            vm.confirmRemoved(request.items.map { it.uri })
             lastAutoPrompt = -1
         }
-        awaitingConfirm = emptyList()
-        // Android has answered: the Drive copies behind the request may be trashed again.
-        vm.removalFinished()
+        // Android has answered: this request's Drive copies may be trashed again.
+        vm.removalFinished(request.id)
+    }
+    fun askAndroid(request: PendingRemoval, failure: String) {
+        openRequest = request
+        runCatching {
+            val delete = MediaStore.createDeleteRequest(context.contentResolver, request.items.map { Uri.parse(it.uri) })
+            removeLauncher.launch(IntentSenderRequest.Builder(delete.intentSender).build())
+        }.onFailure {
+            openRequest = null
+            vm.removalFinished(request.id)
+            vm.messages.tryEmit("$failure: ${it.message}")
+        }
     }
     LaunchedEffect(removeRequest) {
-        if (removeRequest == 0) return@LaunchedEffect
-        val uris = vm.verifiedForRemoval(REMOVE_BATCH)
-        if (uris.isEmpty()) return@LaunchedEffect
-        if (vm.textOnlyRemoval()) {
-            // DriveLift asks first, in text; Android then completes the request without a preview.
-            // Removal is limited to exactly the files the dialog will list.
-            textOnlyBatch = vm.describeForRemoval(uris).takeIf { it.isNotEmpty() }
-            if (textOnlyBatch == null) vm.removalFinished()
-            return@LaunchedEffect
-        }
-        awaitingConfirm = uris
-        runCatching {
-            val request = MediaStore.createDeleteRequest(context.contentResolver, uris.map(Uri::parse))
-            removeLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-        }.onFailure {
-            awaitingConfirm = emptyList()
-            vm.removalFinished()
-            vm.messages.tryEmit("Android could not open the removal prompt: ${it.message}")
+        if (removeRequest == 0 || openRequest != null || textOnlyBatch != null) return@LaunchedEffect
+        var opened: Long? = null
+        var handedOn = false
+        try {
+            // Every file is checked against Google Drive again just now (issue #2).
+            val batch = vm.prepareRemoval(REMOVE_BATCH)
+            if (batch.uris.isEmpty()) return@LaunchedEffect
+            opened = batch.id
+            // Removal is limited to exactly the files the confirmation lists.
+            val items = vm.describeForRemoval(batch.uris)
+            if (items.isEmpty()) return@LaunchedEffect
+            val request = PendingRemoval(batch.id, items)
+            handedOn = true
+            if (vm.textOnlyRemoval()) {
+                // DriveLift asks first, in text; Android then completes the request without a preview.
+                textOnlyBatch = request
+            } else {
+                askAndroid(request, "Android could not open the removal prompt")
+            }
+        } finally {
+            // Cancelled while checking, or nothing left to show: release this request only.
+            if (!handedOn) opened?.let { vm.removalFinished(it) }
         }
     }
-    textOnlyBatch?.let { items ->
+    // Leaving the screen with DriveLift's list still open (not a rotation, which keeps the list)
+    // ends that request, so its files are not held back from the next one (issue #36).
+    val activity = context.hostActivity()
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) textOnlyBatch?.let { vm.removalFinished(it.id) }
+        }
+    }
+    textOnlyBatch?.let { request ->
         TextOnlyRemovalDialog(
-            items = items,
+            items = request.items,
             onRemove = {
                 textOnlyBatch = null
-                val uris = items.map { it.uri }
-                awaitingConfirm = uris
-                runCatching {
-                    val request = MediaStore.createDeleteRequest(context.contentResolver, uris.map(Uri::parse))
-                    removeLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-                }.onFailure {
-                    awaitingConfirm = emptyList()
-                    vm.removalFinished()
-                    vm.messages.tryEmit("Android could not remove the files: ${it.message}")
+                // Started at once, so the request is always released below even if the screen goes
+                // away before this runs.
+                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    var handedOn = false
+                    try {
+                        // The list may have been open a while: check the copies once more right before
+                        // Android is asked, and remove only files that still match (issue #2).
+                        val still = vm.recheckBeforeRemoval(request.items.map { it.uri }).toSet()
+                        val items = request.items.filter { it.uri in still }
+                        if (items.isNotEmpty()) {
+                            handedOn = true
+                            askAndroid(PendingRemoval(request.id, items), "Android could not remove the files")
+                        }
+                    } finally {
+                        // Nothing left to remove, or the screen left during this check (a rotation or
+                        // another tab): the request ends now, not after the stale timeout (issue #36).
+                        if (!handedOn) vm.removalFinished(request.id)
+                    }
                 }
             },
             onCancel = {
                 textOnlyBatch = null
-                vm.removalFinished()
+                vm.removalFinished(request.id)
             },
         )
     }
@@ -389,4 +428,10 @@ private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCance
         }
     }
     }
+}
+
+private tailrec fun android.content.Context.hostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.hostActivity()
+    else -> null
 }

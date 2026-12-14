@@ -197,6 +197,10 @@ class ScreenshotTest {
         // test WorkManager, which never runs it: nothing may try to upload during a test.
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         Graph.get(app).prefs.setGridDensity(GridDensity.MEDIUM)
+        // No real Drive here: removal trusts the recorded check (the fresh check has its own tests).
+        Graph.get(app).transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck.TRUSTING
+        // A removal request a test left open must not hold files back from the next test.
+        runBlocking { Graph.get(app).transfers.removalFinished() }
     }
 
     @Before
@@ -1703,6 +1707,39 @@ class ScreenshotTest {
         val none = runBlocking { vm.trashDriveFiles(files, vm.planDriveTrash(files).account) }
         assertEquals(1, calls.size)
         assertEquals(files.map { it.id }, none.notTried.map { it.id })
+    }
+
+    /**
+     * Codex review on #158 [P2]: a file that cannot be checked now (Drive unreachable, or too big
+     * and unreadable) goes to the back of the next pass, so newer verified files are still offered,
+     * and a pass with nothing offered says how many files were left unchecked.
+     */
+    @Test
+    fun anUncheckableFileDoesNotHoldBackTheNextPass() {
+        grantMedia()
+        val vm = AppViewModel(app)
+        pump(12)
+        val transfers = Graph.get(app).transfers
+        seedTransfers(
+            driveRow(1, "IMG_0001.jpg", "d1", TransferStatus.VERIFIED),
+            driveRow(2, "IMG_0002.jpg", "d2", TransferStatus.VERIFIED),
+        )
+        transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck { row ->
+            if (row.driveFileId == "d1") com.drivelift.app.transfer.Recheck.Unknown("Google Drive could not be reached")
+            else com.drivelift.app.transfer.Recheck.Match
+        }
+        try {
+            val first = runBlocking { transfers.prepareRemoval(1) }
+            assertEquals(emptyList<String>(), first.uris)
+            assertEquals(1, first.unchecked)
+            val second = runBlocking { transfers.prepareRemoval(1) }
+            assertEquals(listOf("content://media/external/images/media/2"), second.uris)
+            runBlocking { transfers.removalFinished(second.id) }
+        } finally {
+            transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck.TRUSTING
+            runBlocking { transfers.removalFinished() }
+        }
+        vm.hashCode()
     }
 
     /**

@@ -133,6 +133,17 @@ interface TransferDao {
     @Query("UPDATE transfers SET status = :status, lastError = :error WHERE id = :id")
     suspend fun setStatus(id: Long, status: String, error: String?)
 
+    /**
+     * A verified file that no longer matches its Drive copy (or whose copy is gone or trashed) right
+     * before removal (issue #2): it leaves VERIFIED as FAILED with [error], and forgets the Drive
+     * copy so a retry uploads the phone file again. Neither copy is touched. Returns rows changed.
+     */
+    @Query(
+        """UPDATE transfers SET status = 'FAILED', lastError = :error, driveFileId = NULL, sessionUri = NULL
+            WHERE id = :id AND status = 'VERIFIED'"""
+    )
+    suspend fun keepBothCopies(id: Long, error: String): Int
+
     @Query("UPDATE transfers SET attempts = attempts + 1, lastError = :error WHERE id = :id")
     suspend fun noteError(id: Long, error: String)
 

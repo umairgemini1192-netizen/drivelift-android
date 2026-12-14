@@ -64,6 +64,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -439,8 +440,10 @@ internal fun PulsingDot(color: Color, modifier: Modifier = Modifier) {
 @Composable
 internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivity) {
     val ringing = call.state == CallState.INCOMING
+    // Ringing, the caller's name gives way (ellipsis). In a call the timer keeps its full width and the
+    // decorative waveform gives way instead, so "02:14" never shows as "02:" (issue #110).
     Row(
-        modifier = Modifier.weight(1f, fill = false),
+        modifier = if (ringing) Modifier.weight(1f, fill = false) else Modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
     ) {
@@ -462,9 +465,13 @@ internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivit
             val now by rememberTickingNowMs()
             Text(
                 text = CockpitDurationFormat.clock(now - call.startedAtMs),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.testTag("cockpit-call-timer"),
             )
         }
@@ -478,7 +485,9 @@ internal fun RowScope.CollapsedCallContent(call: CockpitLiveActivity.CallActivit
             maxLines = 1,
         )
     } else {
-        VoiceWaveform(modifier = Modifier.testTag("cockpit-call-waveform"))
+        VoiceWaveform(
+            modifier = Modifier.weight(1f, fill = false).clipToBounds().testTag("cockpit-call-waveform"),
+        )
     }
 }
 

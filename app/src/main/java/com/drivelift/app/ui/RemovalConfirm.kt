@@ -24,6 +24,29 @@ import androidx.compose.ui.text.style.TextOverflow
 /** One verified file in a removal batch, described by text only. */
 data class RemovalItem(val name: String, val size: Long, val uri: String = "")
 
+/**
+ * Keeps an open removal request (its id and exact files) across a rotation or a rebuilt screen, so
+ * Android's answer that arrives afterwards still knows which files it was about (issue #36).
+ */
+internal data class PendingRemoval(val id: Long, val items: List<RemovalItem>) {
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<PendingRemoval?, String>(
+            save = { pending ->
+                if (pending == null) emptyList()
+                else listOf(pending.id.toString()) + pending.items.flatMap { listOf(it.uri, it.size.toString(), it.name) }
+            },
+            restore = { saved ->
+                if (saved.isEmpty()) null
+                else PendingRemoval(
+                    id = saved[0].toLong(),
+                    items = saved.drop(1).chunked(3).filter { it.size == 3 }
+                        .map { (uri, size, name) -> RemovalItem(name = name, size = size.toLong(), uri = uri) },
+                )
+            },
+        )
+    }
+}
+
 private const val NAMES_SHOWN = 8
 
 /**

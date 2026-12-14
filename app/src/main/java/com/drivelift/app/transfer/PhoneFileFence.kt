@@ -115,13 +115,19 @@ class PhoneFileFence {
         synchronized(lock) { trashing -= uris.toSet() }
     }
 
-    /** A removal request is about to be built: leaves out kept copies and files being trashed. */
+    /**
+     * A removal request is about to be built: leaves out kept copies, files being trashed and files
+     * already in another open removal request (issue #36), and reserves the rest.
+     */
     fun beginRemoval(uris: List<String>): List<String> = synchronized(lock) {
-        uris.filter { it !in keeping && it !in trashing }.also { removing += it }
+        uris.distinct().filter { it !in keeping && it !in trashing && it !in removing }.also { removing += it }
     }
 
-    /** Android answered the removal request (or it was never shown). Only one is open at a time. */
-    fun endRemoval() {
-        synchronized(lock) { removing.clear() }
+    /**
+     * Releases exactly the files one removal request reserved (Android answered, or it was never
+     * shown). Another open request keeps its own reservations (issue #36).
+     */
+    fun endRemoval(uris: Collection<String>) {
+        synchronized(lock) { removing -= uris.toSet() }
     }
 }
