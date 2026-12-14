@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -1121,9 +1122,10 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0], "36 MB left",
                 )
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
-                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                // With no size, the time is unknown: the ring stands alone and the speed goes right.
+                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(1)
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
-                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("so far"))
+                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
                     .assert(hasText("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s"))
                 val eta = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot()

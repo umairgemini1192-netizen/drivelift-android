@@ -17,21 +17,20 @@ import java.util.Locale
 internal object DownloadIslandModel {
 
     data class Pill(
-        /** Short time left, for example "1m 12s", or the speed while the time is unknown. */
+        /**
+         * Short time left, for example "1m 12s", or empty while the time is unknown: the left of the
+         * camera then shows the ring alone, because a speed such as "2.1 MB/s" does not fit there.
+         */
         val leftText: String,
         /** Upper right line, for example "36 MB left", or "12 MB" while the total is unknown. */
         val rightTopText: String,
-        /** Lower right line, for example "of 48 MB", or "so far". */
+        /** Lower right line, for example "of 48 MB", the speed while the total is unknown, or "so far". */
         val rightBottomText: String,
         val spoken: String,
     )
 
     fun pill(name: String, figures: CockpitLiveActivity.DownloadFigures): Pill {
-        val left = when {
-            figures.secondsLeft >= 0L -> etaText(figures.secondsLeft)
-            figures.bytesPerSecond > 0L -> rateText(figures.bytesPerSecond)
-            else -> "Starting"
-        }
+        val left = if (figures.secondsLeft >= 0L) etaText(figures.secondsLeft) else ""
         val top: String
         val bottom: String
         if (figures.hasTotal) {
@@ -39,14 +38,14 @@ internal object DownloadIslandModel {
             bottom = "of ${sizeText(figures.bytesTotal)}"
         } else {
             top = sizeText(figures.bytesDone)
-            bottom = "so far"
+            bottom = if (figures.bytesPerSecond > 0L) rateText(figures.bytesPerSecond) else "so far"
         }
         return Pill(left, top, bottom, spoken(name, figures))
     }
 
     /** Room in dp the left of the camera needs: the ring, a gap and the time left. */
     fun leftNeedDp(pill: Pill, fontScale: Float = 1f): Float =
-        Tokens.IconSmall.value + Tokens.Snug.value +
+        if (pill.leftText.isEmpty()) Tokens.IconSmall.value else Tokens.IconSmall.value + Tokens.Snug.value +
             (pill.leftText.length * Tokens.Cockpit.IdleRateCharWidth.value * fontScale.coerceAtLeast(0.5f))
 
     /** Room in dp the right of the camera needs for the longer of its two lines. */

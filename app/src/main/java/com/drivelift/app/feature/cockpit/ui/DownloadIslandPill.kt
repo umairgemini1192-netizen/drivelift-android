@@ -126,7 +126,7 @@ internal fun CollapsedDownloadLeft(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
     ) {
         DownloadProgressRing(fraction = figures.fraction, tint = tint)
-        if (showText) {
+        if (showText && pill.leftText.isNotEmpty()) {
             Text(
                 text = pill.leftText,
                 style = MaterialTheme.typography.labelSmall.copy(

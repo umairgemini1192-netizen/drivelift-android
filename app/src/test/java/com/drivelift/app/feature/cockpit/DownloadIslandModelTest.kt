@@ -35,11 +35,12 @@ class DownloadIslandModelTest {
     fun withoutATotalThePillShowsTheSpeedAndTheSizeSoFar() {
         val unknown = CockpitLiveActivity.DownloadFigures(bytesDone = 5_400_000L, bytesPerSecond = 850_000L)
         val pill = DownloadIslandModel.pill("page", unknown)
-        assertEquals("850 KB/s", pill.leftText)
+        assertEquals("", pill.leftText)
         assertEquals("5.4 MB", pill.rightTopText)
-        assertEquals("so far", pill.rightBottomText)
+        assertEquals("850 KB/s", pill.rightBottomText)
         assertNull(unknown.fraction)
-        assertEquals("Starting", DownloadIslandModel.pill("x", CockpitLiveActivity.DownloadFigures(0L)).leftText)
+        assertEquals("", DownloadIslandModel.pill("x", CockpitLiveActivity.DownloadFigures(0L)).leftText)
+        assertEquals("so far", DownloadIslandModel.pill("x", CockpitLiveActivity.DownloadFigures(0L)).rightBottomText)
     }
 
     @Test

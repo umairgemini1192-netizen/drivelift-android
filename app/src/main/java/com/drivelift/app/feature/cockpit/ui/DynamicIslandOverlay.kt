@@ -2938,7 +2938,7 @@ private fun activityCollapsedMetric(activity: CockpitLiveActivity): String = whe
     is CockpitLiveActivity.CallActivity -> if (activity.state == CallState.INCOMING) "Incoming" else "Call"
     is CockpitLiveActivity.ScreenRecordingActivity -> "Rec"
     is CockpitLiveActivity.TransferActivity ->
-        activity.download?.let { DownloadIslandModel.pill(activity.title, it).leftText } ?: activity.speedText
+        activity.download?.let { DownloadIslandModel.pill(activity.title, it).leftText.ifEmpty { null } } ?: activity.speedText
     is CockpitLiveActivity.TimerRecordingActivity -> activity.timeText
     is CockpitLiveActivity.MediaActivity -> "Playing"
     is CockpitLiveActivity.MapsNavActivity -> activity.headlineText
