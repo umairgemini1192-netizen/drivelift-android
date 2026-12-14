@@ -345,6 +345,17 @@ class PhoneExplorerAndDriveTilesTest {
             assertTrue(vaultBounds.height > favoritesBounds.height * 1.5f)
             assertTrue(vaultBounds.top <= favoritesBounds.top + 1f && vaultBounds.bottom >= filesBounds.bottom - 1f)
             assertTrue(vaultBounds.right <= favoritesBounds.left)
+            // Saving from a link is the Downloader tile under All Files, beside the vault, and the old
+            // "Save link" button in the Folders heading is gone (owner request, 14 December 2026).
+            compose.onNodeWithTag("bento-downloader-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            val downloaderBounds = compose.onNodeWithTag("bento-downloader-tile").fetchSemanticsNode().boundsInRoot
+            assertTrue(downloaderBounds.top >= filesBounds.bottom - 1f)
+            assertTrue(vaultBounds.bottom >= downloaderBounds.bottom - 1f && vaultBounds.right <= downloaderBounds.left)
+            assertTrue(compose.onAllNodesWithTag("save-link-entry").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("bento-downloader-tile").performClick()
+            waitForTag("save-link-screen")
+            activity.onBackPressedDispatcher.onBackPressed()
+            waitForTag("phone-bento-grid")
 
             // Auto Mode opens directly from Phone tab bento grid.
             compose.onNodeWithTag("bento-automode-tile").performClick()

@@ -206,6 +206,7 @@ fun PhoneScreen(
                 onOpenFavorites = onOpenFavorites,
                 onOpenAllFiles = { onOpenExplorer(LocalFileCategory.ALL) },
                 onOpenVault = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
+                onOpenDownloader = onOpenSaveLink,
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -265,22 +266,6 @@ fun PhoneScreen(
             // At large text the title and the two buttons no longer fit on one line ("Folders" broke
             // into "Fold" and "ers"), so they stack, as every row with text beside a button does.
             val stackHeading = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
-            val saveLinkButton: @Composable () -> Unit = {
-                TextButton(
-                    onClick = onOpenSaveLink,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = Tokens.TouchTarget)
-                        .testTag("save-link-entry"),
-                ) {
-                    Icon(
-                        Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(Tokens.IconSmall),
-                    )
-                    Spacer(Modifier.width(Tokens.Tiny))
-                    Text("Save link")
-                }
-            }
             val layoutButton: @Composable () -> Unit = {
                 IconButton(
                     onClick = { setFolderTiles(!folderTiles) },
@@ -316,7 +301,6 @@ fun PhoneScreen(
                 ) {
                     Text("Folders", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        saveLinkButton()
                         whatsAppButton()
                         layoutButton()
                     }
@@ -333,7 +317,6 @@ fun PhoneScreen(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    saveLinkButton()
                     whatsAppButton()
                     layoutButton()
                 }
@@ -549,6 +532,7 @@ private fun PhoneCommandBentoGrid(
     onOpenAllFiles: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenVault: () -> Unit = {},
+    onOpenDownloader: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -598,7 +582,7 @@ private fun PhoneCommandBentoGrid(
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("storage-entry"),
             )
         }
-        // The encrypted vault is the big tile beside Favorites and All Files, so it is always on
+        // The encrypted vault is the big tile beside Favorites, All Files and Downloader, so it is always on
         // screen (owner request, 12 December 2026: the Vault chip at the end of the category row
         // was out of sight, and the vault should be a bigger tile in this header area).
         // Measured by hand: the right column sets the height, and the vault tile matches it exactly.
@@ -632,6 +616,16 @@ private fun PhoneCommandBentoGrid(
                         iconTint = MaterialTheme.colorScheme.tertiary,
                         onClick = onOpenAllFiles,
                         modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
+                    )
+                    // Saving from a link is a tile like the others (owner request, 14 December 2026: the
+                    // "Save link" button in the Folders heading became the Downloader tile).
+                    CommandBentoTile(
+                        title = "Downloader",
+                        subtitle = "Save from a link",
+                        icon = Icons.Outlined.Download,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        onClick = onOpenDownloader,
+                        modifier = Modifier.fillMaxWidth().testTag("bento-downloader-tile"),
                     )
                 }
             },
