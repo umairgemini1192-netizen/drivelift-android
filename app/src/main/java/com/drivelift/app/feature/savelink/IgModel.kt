@@ -122,12 +122,25 @@ object IgModel {
         }
         val data = root.optJSONObject("data")
         val graphql = root.optJSONObject("graphql")
-        if (data == null && graphql == null) return IgResolution.Failed(IgError.SITE_CHANGED, "shape")
+        if (data == null && graphql == null) return IgResolution.Failed(IgError.SITE_CHANGED, shapeCode(root))
         val keys = listOf("xdt_shortcode_media", "shortcode_media")
         val node = keys.firstNotNullOfOrNull { data?.optJSONObject(it) }
             ?: keys.firstNotNullOfOrNull { graphql?.optJSONObject(it) }
             ?: return IgResolution.Failed(notThere(signedIn), "gql empty")
         return collectGraphql(node)
+    }
+
+    /**
+     * "shape", followed by Instagram's own short reason when its reply carries one
+     * (`{"message":"useragent mismatch","status":"fail"}` reads "shape useragent mismatch"), kept to
+     * letters, digits, spaces and underscores and cut short so nothing else of the reply shows.
+     */
+    fun shapeCode(root: JSONObject): String {
+        val raw = root.optString("message").ifBlank { root.optString("error_type") }
+        val reason = raw.lowercase(Locale.ROOT)
+            .filter { it in 'a'..'z' || it in '0'..'9' || it == ' ' || it == '_' }
+            .trim().take(32).trim()
+        return if (reason.isEmpty()) "shape" else "shape $reason"
     }
 
     /** A short, secret-free name for a reply that is not JSON: a web page, Instagram's log-in page, or other. */

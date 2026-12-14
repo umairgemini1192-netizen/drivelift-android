@@ -212,7 +212,11 @@ class IgSaverTest {
         assertTrue(request.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
         assertTrue(request.getHeader("Cookie").orEmpty().contains("csrftoken=CSRFSECRET"))
         assertEquals("CSRFSECRET", request.getHeader("X-CSRFToken"))
-        assertEquals(IgSource.USER_AGENT, request.getHeader("User-Agent"))
+        // Asked the way Instagram's own app asks, not with a computer browser's name (preview.73 test).
+        assertEquals(IgSource.APP_USER_AGENT, request.getHeader("User-Agent"))
+        assertEquals(IgSource.IPHONE_APP_ID, request.getHeader("X-IG-App-ID"))
+        assertEquals("4242", request.getHeader("IG-Intended-User-ID"))
+        assertNull(request.getHeader("Origin"))
     }
 
     @Test
@@ -248,6 +252,7 @@ class IgSaverTest {
         val found = resolve(cookies = session) as IgResolution.Found
         assertEquals("https://cdn.example/reel.mp4", found.media.single().url)
         server.takeRequest()
+        server.takeRequest()
         val query = server.takeRequest()
         assertTrue(query.path.orEmpty().startsWith("/graphql/query"))
         assertTrue(query.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
@@ -264,6 +269,70 @@ class IgSaverTest {
         assertEquals(IgError.BLOCKED, failed.error)
         assertTrue(failed.message.contains("info 403"))
         assertFalse(IgModel.asksForSignIn(failed.message))
+    }
+
+    @Test
+    fun anAppReplyThatIsNotAPostFallsBackToTheWebInfoAndSaysWhyItFailed() {
+        answer { request ->
+            val path = request.path.orEmpty()
+            when {
+                path.startsWith("/api/v1/media/") && request.getHeader("User-Agent") == IgSource.APP_USER_AGENT ->
+                    json("""{"message":"useragent mismatch","status":"fail"}""")
+                path.startsWith("/api/v1/media/") -> json(V1_CAROUSEL)
+                else -> json("{}", 500)
+            }
+        }
+        val found = resolve(cookies = session) as IgResolution.Found
+        assertEquals(3, found.media.size)
+        assertEquals(2, server.requestCount)
+        val reason = IgModel.parse("""{"message":"useragent mismatch","status":"fail"}""", true) as IgResolution.Failed
+        assertEquals("shape useragent mismatch", reason.code)
+        val odd = IgModel.parse("""{"message":"<b>https://x.example/?t=SECRET</b> and a very long tail of words","status":"fail"}""", true) as IgResolution.Failed
+        assertFalse(odd.code.orEmpty().contains("/"))
+        assertFalse(odd.code.orEmpty().contains("<"))
+        assertTrue(odd.code.orEmpty().length <= "shape ".length + 32)
+        assertEquals("shape", (IgModel.parse("""{"status":"ok"}""", true) as IgResolution.Failed).code)
+    }
+
+    @Test
+    fun aMovedWebQueryIsSentAgainAsTheWebSitesPostWithTheSession() {
+        answer { request ->
+            val path = request.path.orEmpty()
+            when {
+                path.startsWith("/api/v1/media/") -> json("""{"message":"useragent mismatch","status":"fail"}""")
+                path.startsWith("/graphql/query") && request.method == "GET" ->
+                    MockResponse().setResponseCode(302).setHeader("Location", "/p/C1aBcDeFgHi/?token=SECRET")
+                path.startsWith("/graphql/query") && request.method == "POST" -> json(GQL_REEL)
+                else -> json("{}", 404)
+            }
+        }
+        val found = resolve(cookies = session) as IgResolution.Found
+        assertEquals("https://cdn.example/reel.mp4", found.media.single().url)
+        repeat(3) { server.takeRequest() }
+        val post = server.takeRequest()
+        assertEquals("POST", post.method)
+        assertEquals("/graphql/query", post.path)
+        val form = post.body.readUtf8()
+        assertTrue(form.contains("doc_id=${IgSource.DOC_IDS.first()}"))
+        assertTrue(form.contains("C1aBcDeFgHi"))
+        assertTrue(post.getHeader("Cookie").orEmpty().contains("sessionid=SESSIONSECRET"))
+        assertEquals("CSRFSECRET", post.getHeader("X-CSRFToken"))
+    }
+
+    @Test
+    fun aRedirectThatIsNotALogInSaysWhereItPointedButNeverTheAddress() {
+        answer { request ->
+            if (request.path.orEmpty().startsWith("/graphql/query")) {
+                MockResponse().setResponseCode(302).setHeader("Location", "/p/C1aBcDeFgHi/?token=SECRET")
+            } else json("{}", 404)
+        }
+        val failed = resolve(cookies = session) as IgResolution.Failed
+        assertTrue(failed.message, failed.message.contains("gql 302 to p"))
+        assertFalse(failed.message.contains("SECRET"))
+        val request = okhttp3.Request.Builder().url("https://www.instagram.com/graphql/query/").build()
+        assertEquals("to /", IgSource.redirectHint(request, "https://www.instagram.com/"))
+        assertEquals("elsewhere", IgSource.redirectHint(request, "https://evil.example/p/x/"))
+        assertEquals("to nowhere", IgSource.redirectHint(request, ""))
     }
 
     @Test
@@ -301,8 +370,9 @@ class IgSaverTest {
         val failed = resolve(cookies = session) as IgResolution.Failed
         assertEquals(IgError.SESSION_EXPIRED, failed.error)
         // Every call went to the local server; none followed the redirect elsewhere:
-        // info, the post query with the session, two visitor-token calls, the visitor query, the page.
-        assertEquals(6, server.requestCount)
+        // app info, web info, the post query with the session as GET and as POST,
+        // two visitor-token calls, the visitor query, the page.
+        assertEquals(8, server.requestCount)
     }
 
     @Test
