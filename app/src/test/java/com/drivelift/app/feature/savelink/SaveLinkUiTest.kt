@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -283,6 +284,12 @@ class SaveLinkUiTest {
                 }
             }
             pump(8)
+            // With a list on screen the paste panel is a closed drop-down (owner request, 14 December 2026):
+            // the search bar and the tiles come first, and one tap on "Paste a link" opens the field.
+            assertTrue(compose.onAllNodesWithTag("save-link-field").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("save-link-paste-toggle").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("save-link-paste-toggle").performClick()
+            pump(4)
             compose.onNodeWithTag("save-link-save").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
             compose.onNodeWithTag("save-link-save").assertIsNotEnabled()
             compose.onNodeWithTag("save-link-field").performTextInput("https://example.com/a.jpg")

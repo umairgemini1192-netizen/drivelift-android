@@ -137,6 +137,8 @@ dependencies {
     implementation("io.ktor:ktor-server-websockets:3.0.3")
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    // Google Photos picker: Google's picking page opens in a Chrome tab over DriveLift.
+    implementation("androidx.browser:browser:1.8.0")
 
     // On-Device Intelligence: bundled ML Kit Latin OCR, Tesseract (Arabic + Urdu, standard
     // non-OpenMP build) and PdfBox for digital PDF text layers. All run offline on the phone.

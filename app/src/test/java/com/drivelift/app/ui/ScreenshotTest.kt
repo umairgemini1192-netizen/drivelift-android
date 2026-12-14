@@ -263,7 +263,7 @@ class ScreenshotTest {
         eachVariant(
             "folder-selection", expect = "2 selected", connected = true,
             act = {
-                settle { compose.onAllNodesWithText("Camera").fetchSemanticsNodes().isNotEmpty() }
+                waitFor("Camera")
                 compose.onNodeWithText("Camera").performClick()
                 settle { compose.onAllNodesWithText("Select all").fetchSemanticsNodes().isNotEmpty() }
                 // A tap opens a photo now, so the first item is selected by holding it.
@@ -2129,7 +2129,7 @@ class ScreenshotTest {
         eachVariant(
             "folder-large-density", expect = "Camera", connected = true,
             act = {
-                settle { compose.onAllNodesWithText("Camera").fetchSemanticsNodes().isNotEmpty() }
+                waitFor("Camera")
                 compose.onNodeWithText("Camera").performClick()
                 settle {
                     compose.onAllNodesWithContentDescription("Thumbnail size: Large thumbnails")
@@ -4285,8 +4285,37 @@ class ScreenshotTest {
         pump(4)
     }
 
-    private fun waitFor(text: String) =
-        settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitFor(text: String) {
+        // A sweep down the main page is slow, so try it only now and then while the text is missing.
+        var pumps = 0
+        settle {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() ||
+                (++pumps % 64 == 4 && revealInPhoneList(text))
+        }
+    }
+
+    /**
+     * Folder rows sit below the main page's tile grid, which since the Downloader and Google Photos row
+     * (14 December 2026) reaches past the bottom of the test screen: scroll the phone list to the text.
+     */
+    private fun revealInPhoneList(text: String): Boolean {
+        // Only on the bare main page, never behind a sheet or dialog.
+        if (compose.onAllNodes(isRoot()).fetchSemanticsNodes().size != 1) return false
+        if (compose.onAllNodesWithTag("phone-root-list").fetchSemanticsNodes().isEmpty()) return false
+        // One item at a time with the list's own ScrollToIndex (no animation), like scrollStorageTo:
+        // performScrollToNode animates, and the animation never ends while the test clock is paused.
+        val list = compose.onNodeWithTag("phone-root-list")
+        for (i in 1 until 40) {
+            val scrolled = runCatching { list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(i) } }.isSuccess
+            if (!scrolled) break
+            pump(2)
+            if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) return true
+        }
+        // Not on this page yet: put the list back at the top for whatever the test waits on next.
+        runCatching { list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(0) } }
+        pump(2)
+        return false
+    }
 
     /** Settings opens from the gear on the main (Phone) page; switches there first if needed. */
     private fun openSettingsFromMain() {

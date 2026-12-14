@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -156,6 +157,9 @@ fun PhoneScreen(
 ) {
     val context = LocalContext.current
     val favoriteCounts by vm.favoriteCounts.collectAsStateWithLifecycle()
+    val openGooglePhotos = com.drivelift.app.feature.googlephotos.rememberGooglePhotosPicker()
+    val googlePhotosStatus by remember(context) { com.drivelift.app.feature.googlephotos.GooglePhotosStatus.flow(context) }
+        .collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
@@ -206,6 +210,9 @@ fun PhoneScreen(
                 onOpenFavorites = onOpenFavorites,
                 onOpenAllFiles = { onOpenExplorer(LocalFileCategory.ALL) },
                 onOpenVault = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
+                onOpenDownloader = onOpenSaveLink,
+                googlePhotosSubtitle = googlePhotosStatus ?: GOOGLE_PHOTOS_IDLE,
+                onOpenGooglePhotos = openGooglePhotos,
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -265,22 +272,6 @@ fun PhoneScreen(
             // At large text the title and the two buttons no longer fit on one line ("Folders" broke
             // into "Fold" and "ers"), so they stack, as every row with text beside a button does.
             val stackHeading = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
-            val saveLinkButton: @Composable () -> Unit = {
-                TextButton(
-                    onClick = onOpenSaveLink,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = Tokens.TouchTarget)
-                        .testTag("save-link-entry"),
-                ) {
-                    Icon(
-                        Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(Tokens.IconSmall),
-                    )
-                    Spacer(Modifier.width(Tokens.Tiny))
-                    Text("Save link")
-                }
-            }
             val layoutButton: @Composable () -> Unit = {
                 IconButton(
                     onClick = { setFolderTiles(!folderTiles) },
@@ -316,7 +307,6 @@ fun PhoneScreen(
                 ) {
                     Text("Folders", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        saveLinkButton()
                         whatsAppButton()
                         layoutButton()
                     }
@@ -333,7 +323,6 @@ fun PhoneScreen(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    saveLinkButton()
                     whatsAppButton()
                     layoutButton()
                 }
@@ -537,6 +526,9 @@ fun DriveStatusPill(
     }
 }
 
+/** The Google Photos tile's line before any import. */
+private const val GOOGLE_PHOTOS_IDLE = "Pick and import"
+
 @Composable
 private fun PhoneCommandBentoGrid(
     favoriteSubtitle: String,
@@ -549,6 +541,9 @@ private fun PhoneCommandBentoGrid(
     onOpenAllFiles: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenVault: () -> Unit = {},
+    onOpenDownloader: () -> Unit = {},
+    googlePhotosSubtitle: String = GOOGLE_PHOTOS_IDLE,
+    onOpenGooglePhotos: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -596,6 +591,29 @@ private fun PhoneCommandBentoGrid(
                 iconTint = MaterialTheme.colorScheme.primary,
                 onClick = onOpenStorage,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("storage-entry"),
+            )
+        }
+        // Saving into DriveLift, side by side (owner requests, 14 December 2026): the Downloader tile replaces
+        // the "Save link" button in the Folders heading, and Google Photos picks photos with Google's picker.
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            CommandBentoTile(
+                title = "Downloader",
+                subtitle = "Save from a link",
+                icon = Icons.Outlined.Download,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                onClick = onOpenDownloader,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-downloader-tile"),
+            )
+            CommandBentoTile(
+                title = "Google Photos",
+                subtitle = googlePhotosSubtitle,
+                icon = Icons.Outlined.PhotoLibrary,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                onClick = onOpenGooglePhotos,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-google-photos-tile"),
             )
         }
         // The encrypted vault is the big tile beside Favorites and All Files, so it is always on

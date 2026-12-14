@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +31,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
@@ -59,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drivelift.app.data.FileSort
@@ -90,7 +96,7 @@ private sealed interface SaveEntry {
 private val IdSetSaver = listSaver<Set<Long>, Long>(save = { it.toList() }, restore = { it.toSet() })
 
 /**
- * The Save to DriveLift screen: the paste panel and list actions on top, then the saved and saving items in the same
+ * The Save to DriveLift screen: the paste drop-down and list actions on top, then the saved and saving items in the same
  * thumbnail grid as the phone folders (day headers, search, sort, hold to select, pinch to resize).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -126,6 +132,11 @@ fun SaveLinkContent(
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }
+    // The paste panel is a drop-down (owner request, 14 December 2026): closed once there is a list, so the
+    // search bar and the tiles come first; open on an empty list, where pasting is the only thing to do.
+    // Null until the person opens or closes it, so a list that loads a moment late still starts closed.
+    var pasteOpenChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val pasteOpen = pasteOpenChoice ?: (items.isEmpty() || text.isNotBlank())
 
     val shown = remember(items, query, sort) {
         sortedFiles(
@@ -268,6 +279,8 @@ fun SaveLinkContent(
             ) {
                 item(key = "paste", span = { GridItemSpan(maxLineSpan) }) {
                     PastePanel(
+                        open = pasteOpen,
+                        onOpenChange = { pasteOpenChoice = it },
                         text = text,
                         onTextChange = { text = it },
                         message = message,
@@ -396,49 +409,96 @@ fun SaveLinkContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The paste panel as a drop-down: one "Paste a link" row that opens to the field and the Paste and Save buttons. */
 @Composable
-private fun PastePanel(text: String, onTextChange: (String) -> Unit, message: String?, onSave: () -> Unit) {
+private fun PastePanel(
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    text: String,
+    onTextChange: (String) -> Unit,
+    message: String?,
+    onSave: () -> Unit,
+) {
     val context = LocalContext.current
     GlassPanel(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)) {
-        Column(Modifier.padding(Tokens.Gutter), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-            Text("Paste a link", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Pictures and videos are saved at the largest quality the link gives. " +
-                    "You can also share a picture or link to DriveLift from another app.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = text,
-                onValueChange = onTextChange,
-                label = { Text("Link to a picture or video") },
-                singleLine = false,
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth().testTag("save-link-field"),
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .clickable(onClickLabel = if (open) "Close" else "Open") { onOpenChange(!open) }
+                    .semantics { stateDescription = if (open) "Open" else "Closed" }
+                    .testTag("save-link-paste-toggle"),
             ) {
-                OutlinedButton(
-                    onClick = { onTextChange(readClipboard(context)) },
-                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-paste"),
-                ) { Text("Paste") }
-                Button(
-                    onClick = onSave,
-                    enabled = text.isNotBlank(),
-                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
-                ) { Text("Save") }
+                Icon(
+                    Icons.Outlined.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+                Text(
+                    "Paste a link",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f).padding(start = Tokens.Small),
+                )
+                Icon(
+                    if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (open) {
+                PasteFields(
+                    text = text,
+                    onTextChange = onTextChange,
+                    onPaste = { onTextChange(readClipboard(context)) },
+                    onSave = onSave,
+                )
             }
             if (message != null) {
                 Text(
                     message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("save-link-message"),
+                    modifier = Modifier.padding(bottom = Tokens.Small).testTag("save-link-message"),
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: () -> Unit, onSave: () -> Unit) {
+    Column(Modifier.padding(bottom = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+        Text(
+            "Pictures and videos are saved at the largest quality the link gives. " +
+                "You can also share a picture or link to DriveLift from another app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            label = { Text("Link to a picture or video") },
+            singleLine = false,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth().testTag("save-link-field"),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            OutlinedButton(
+                onClick = onPaste,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-paste"),
+            ) { Text("Paste") }
+            Button(
+                onClick = onSave,
+                enabled = text.isNotBlank(),
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
+            ) { Text("Save") }
         }
     }
 }
