@@ -4282,8 +4282,14 @@ class ScreenshotTest {
         pump(4)
     }
 
-    private fun waitFor(text: String) =
-        settle { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() || revealInPhoneList(text) }
+    private fun waitFor(text: String) {
+        // Scrolling the list is slow when the text is on another screen, so try it only every eighth pump.
+        var pumps = 0
+        settle {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() ||
+                (++pumps % 8 == 4 && revealInPhoneList(text))
+        }
+    }
 
     /**
      * Folder rows sit below the main page's tile grid, which since the Downloader and Google Photos row
