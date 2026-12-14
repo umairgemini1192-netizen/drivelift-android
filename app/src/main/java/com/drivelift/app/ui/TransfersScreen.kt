@@ -107,7 +107,7 @@ fun TransfersScreen(vm: AppViewModel) {
     // DriveLift's text-only list when Media management is granted. Each open request is saved with
     // the screen, so an answer that arrives after a rotation ends exactly that request and counts
     // exactly its files (issue #36).
-    var pending by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
+    var openRequest by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
     // Set while DriveLift's text-only confirmation is open (Media management granted).
     var textOnlyBatch by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
     var removeRequest by remember { mutableIntStateOf(0) }
@@ -116,8 +116,8 @@ fun TransfersScreen(vm: AppViewModel) {
     val removeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val request = pending
-        pending = null
+        val request = openRequest
+        openRequest = null
         if (request == null) return@rememberLauncherForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
             vm.confirmRemoved(request.items.map { it.uri })
@@ -127,18 +127,18 @@ fun TransfersScreen(vm: AppViewModel) {
         vm.removalFinished(request.id)
     }
     fun askAndroid(request: PendingRemoval, failure: String) {
-        pending = request
+        openRequest = request
         runCatching {
             val delete = MediaStore.createDeleteRequest(context.contentResolver, request.items.map { Uri.parse(it.uri) })
             removeLauncher.launch(IntentSenderRequest.Builder(delete.intentSender).build())
         }.onFailure {
-            pending = null
+            openRequest = null
             vm.removalFinished(request.id)
             vm.messages.tryEmit("$failure: ${it.message}")
         }
     }
     LaunchedEffect(removeRequest) {
-        if (removeRequest == 0 || pending != null || textOnlyBatch != null) return@LaunchedEffect
+        if (removeRequest == 0 || openRequest != null || textOnlyBatch != null) return@LaunchedEffect
         var opened: Long? = null
         var handedOn = false
         try {
