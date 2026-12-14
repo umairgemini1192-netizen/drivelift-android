@@ -162,6 +162,14 @@ fun TransfersScreen(vm: AppViewModel) {
             if (!handedOn) opened?.let { vm.removalFinished(it) }
         }
     }
+    // Leaving the screen with DriveLift's list still open (not a rotation, which keeps the list)
+    // ends that request, so its files are not held back from the next one (issue #36).
+    val activity = context.hostActivity()
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) textOnlyBatch?.let { vm.removalFinished(it.id) }
+        }
+    }
     textOnlyBatch?.let { request ->
         TextOnlyRemovalDialog(
             items = request.items,
@@ -409,4 +417,10 @@ private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCance
         }
     }
     }
+}
+
+private tailrec fun android.content.Context.hostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.hostActivity()
+    else -> null
 }

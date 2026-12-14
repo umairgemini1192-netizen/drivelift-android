@@ -52,6 +52,10 @@ data class PickerWindowMetrics(
     val moveHereHeightPx: Int = 0,
 )
 
+
+/** Outlives any one screen, so removal reservations asked to be released as a screen closes still are. */
+private val RELEASE_SCOPE = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = Graph.get(app)
     private val dao = graph.db.transfers()
@@ -530,7 +534,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * reservations (issue #36). Null ends every open request.
      */
     fun removalFinished(id: Long? = null) {
-        viewModelScope.launch { graph.transfers.removalFinished(id) }
+        // Not the view model's scope: a release asked for as the screen closes must still happen.
+        RELEASE_SCOPE.launch { graph.transfers.removalFinished(id) }
     }
 
     /**

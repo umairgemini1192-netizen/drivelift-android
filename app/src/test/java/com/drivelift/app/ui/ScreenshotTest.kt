@@ -199,6 +199,8 @@ class ScreenshotTest {
         Graph.get(app).prefs.setGridDensity(GridDensity.MEDIUM)
         // No real Drive here: removal trusts the recorded check (the fresh check has its own tests).
         Graph.get(app).transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck.TRUSTING
+        // A removal request a test left open must not hold files back from the next test.
+        runBlocking { Graph.get(app).transfers.removalFinished() }
     }
 
     @Before

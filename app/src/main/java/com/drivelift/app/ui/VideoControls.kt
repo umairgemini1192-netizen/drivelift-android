@@ -797,6 +797,16 @@ private fun StepWell(
     var held by remember { mutableStateOf(false) }
     val currentOnStep by androidx.compose.runtime.rememberUpdatedState(onStep)
     val currentOnHold by androidx.compose.runtime.rememberUpdatedState(onHoldChange)
+    // The button leaving the screen mid-hold (controls hidden, player swapped) ends the hold at
+    // once, even before the cancelled gesture gets to run its own cleanup (issue #29).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (held) {
+                held = false
+                currentOnHold(false)
+            }
+        }
+    }
     // A long press starts the hold; the press ending (lift or cancel) ends it. After a long
     // press detectTapGestures does not call onTap, so a hold never also counts as a step.
     Box(
