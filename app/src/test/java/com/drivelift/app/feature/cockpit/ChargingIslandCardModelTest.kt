@@ -48,10 +48,18 @@ class ChargingIslandCardModelTest {
         assertEquals("Fast charging", figures.title)
         assertEquals("63%", figures.percentText)
         assertEquals("1 h 10 min until full", figures.untilFullText)
+        assertEquals("+3,000 mA", figures.currentText)
         assertEquals("4.00 V", figures.voltageText)
         assertEquals("12.0 W", figures.powerText)
         assertTrue(figures.temperatureText.orEmpty().startsWith("33"))
-        assertEquals("Battery 63 percent, fast charging, 1 h 10 min until full, 12.0 watts", figures.spokenSummary)
+        assertEquals("Battery 63 percent, fast charging, 1 h 10 min until full, 3000 milliamps, 12.0 watts", figures.spokenSummary)
+    }
+
+    @Test
+    fun thePowerNoteFollowsTheCurrentsDirection() {
+        assertTrue(com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(2_583).startsWith("Into the battery"))
+        assertTrue(com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(-1_000).startsWith("Out of the battery"))
+        assertEquals("Current times voltage", com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.powerNote(null))
     }
 
     @Test
