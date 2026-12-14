@@ -58,7 +58,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -4283,11 +4282,11 @@ class ScreenshotTest {
     }
 
     private fun waitFor(text: String) {
-        // Scrolling the list is slow when the text is on another screen, so try it only every eighth pump.
+        // A sweep down the main page is slow, so try it only now and then while the text is missing.
         var pumps = 0
         settle {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() ||
-                (++pumps % 8 == 4 && revealInPhoneList(text))
+                (++pumps % 64 == 4 && revealInPhoneList(text))
         }
     }
 
@@ -4296,15 +4295,22 @@ class ScreenshotTest {
      * (14 December 2026) reaches past the bottom of the test screen: scroll the phone list to the text.
      */
     private fun revealInPhoneList(text: String): Boolean {
-        // Only on the bare main page: with a sheet or dialog open the scroll waits for an idle that
-        // Robolectric never reports, and the suite hangs.
+        // Only on the bare main page, never behind a sheet or dialog.
         if (compose.onAllNodes(isRoot()).fetchSemanticsNodes().size != 1) return false
         if (compose.onAllNodesWithTag("phone-root-list").fetchSemanticsNodes().isEmpty()) return false
-        return runCatching {
-            compose.onNodeWithTag("phone-root-list").performScrollToNode(hasText(text))
+        // One item at a time with the list's own ScrollToIndex (no animation), like scrollStorageTo:
+        // performScrollToNode animates, and the animation never ends while the test clock is paused.
+        val list = compose.onNodeWithTag("phone-root-list")
+        for (i in 1 until 40) {
+            val scrolled = runCatching { list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(i) } }.isSuccess
+            if (!scrolled) break
             pump(2)
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-        }.getOrDefault(false)
+            if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) return true
+        }
+        // Not on this page yet: put the list back at the top for whatever the test waits on next.
+        runCatching { list.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(0) } }
+        pump(2)
+        return false
     }
 
     /** Settings opens from the gear on the main (Phone) page; switches there first if needed. */
