@@ -4296,6 +4296,9 @@ class ScreenshotTest {
      * (14 December 2026) reaches past the bottom of the test screen: scroll the phone list to the text.
      */
     private fun revealInPhoneList(text: String): Boolean {
+        // Only on the bare main page: with a sheet or dialog open the scroll waits for an idle that
+        // Robolectric never reports, and the suite hangs.
+        if (compose.onAllNodes(isRoot()).fetchSemanticsNodes().size != 1) return false
         if (compose.onAllNodesWithTag("phone-root-list").fetchSemanticsNodes().isEmpty()) return false
         return runCatching {
             compose.onNodeWithTag("phone-root-list").performScrollToNode(hasText(text))
