@@ -45,7 +45,13 @@ class Graph(app: Application) {
     val driveCopyFence = com.drivelift.app.transfer.DriveCopyFence()
     /** Keeps phone trash requests apart from queuing, removal and kept duplicate copies (#36, #42). */
     val phoneFileFence = com.drivelift.app.transfer.PhoneFileFence()
-    val transfers = TransferRepository(app, db, prefs, media, driveCopyFence, phoneFileFence)
+    val transfers = TransferRepository(app, db, prefs, media, driveCopyFence, phoneFileFence).also {
+        // Right before removal every verified file is compared again with its Drive copy (issue #2).
+        it.removalCheck = com.drivelift.app.transfer.FreshRemovalCheck(
+            remote = { id -> drive.getFile(id) },
+            readLocal = { row -> com.drivelift.app.transfer.readLocalCopy(app, row.mediaUri) },
+        )
+    }
     /** Pictures and videos saved from links and the share sheet; separate from Drive transfers. */
     val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)
     /** X's public embed address for reading a post. Replaced in tests by a local server. */

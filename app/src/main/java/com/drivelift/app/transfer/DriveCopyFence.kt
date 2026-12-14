@@ -48,14 +48,17 @@ class DriveCopyFence {
      * trashed or was trashed.
      */
     suspend fun beginRemoval(candidates: List<Pair<String, String?>>): List<String> = mutex.withLock {
-        candidates.filter { (_, copy) -> copy != null && copy !in trashing && copy !in trashed }
+        candidates.filter { (_, copy) -> copy != null && copy !in trashing && copy !in trashed && copy !in removing }
             .onEach { (_, copy) -> removing += copy!! }
             .map { it.first }
     }
 
-    /** Android answered the removal request (or it was never shown). Only one is open at a time. */
-    suspend fun endRemoval() {
-        mutex.withLock { removing.clear() }
+    /**
+     * Releases exactly the copies one removal request reserved (Android answered, or it was never
+     * shown). Another open request keeps its own reservations (issue #36).
+     */
+    suspend fun endRemoval(copies: Collection<String>) {
+        mutex.withLock { removing -= copies.toSet() }
     }
 
     /** Runs [write] only while [driveFileId] is not being trashed and was not trashed. Null if refused. */

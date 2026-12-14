@@ -160,6 +160,20 @@ object MediaAccess {
             !granted(context, Manifest.permission.READ_MEDIA_IMAGES) &&
             granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
 
+    /**
+     * Asks MediaStore about one file by its own address: true when it is gone, false when it is
+     * there, null when Android gave no answer (no cursor, no permission). Only true closes a
+     * transfer as removed (issue #2).
+     */
+    fun isGone(context: Context, uri: Uri): Boolean? = runCatching {
+        val id = ContentUris.parseId(uri)
+        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { c ->
+            val column = c.getColumnIndex(MediaStore.MediaColumns._ID)
+            var found = false
+            while (!found && c.moveToNext()) found = column >= 0 && c.getLong(column) == id
+            !found
+        }
+    }.getOrNull()
 
     /**
      * Opens the unredacted original of a media file, or throws. There is no fallback to the
@@ -208,6 +222,7 @@ class MediaRepository(private val context: Context) {
 
     suspend fun refresh() {
         if (!MediaAccess.hasPermission(context)) {
+            lastScanComplete = false
             _items.value = emptyList()
             return
         }
@@ -217,11 +232,20 @@ class MediaRepository(private val context: Context) {
                 MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, observer,
             )
         }
-        _items.value = withContext(Dispatchers.IO) { query() }
+        val listed = withContext(Dispatchers.IO) { query() }
+        // A provider that answers nothing (null cursor) has not said the phone is empty (issue #2):
+        // keep the last listing and remember that this scan proves nothing about absence.
+        lastScanComplete = listed != null
+        if (listed != null) _items.value = listed
         _loaded.value = true
     }
 
-    private fun query(): List<MediaItem> {
+    /** False when the last [refresh] could not list the phone; then a missing file is not proof it is gone. */
+    @Volatile
+    var lastScanComplete: Boolean = false
+        private set
+
+    private fun query(): List<MediaItem>? {
         val projection = arrayOf(
             FileColumns._ID, FileColumns.DISPLAY_NAME, FileColumns.SIZE, FileColumns.MIME_TYPE,
             FileColumns.DATE_TAKEN, FileColumns.DATE_MODIFIED, FileColumns.BUCKET_ID,
@@ -231,10 +255,11 @@ class MediaRepository(private val context: Context) {
         val selection =
             "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})"
         val out = ArrayList<MediaItem>()
-        context.contentResolver.query(
+        val cursor = context.contentResolver.query(
             MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
             projection, selection, null, "${FileColumns.DATE_MODIFIED} DESC",
-        )?.use { c ->
+        ) ?: return null
+        cursor.use { c ->
             val iId = c.getColumnIndexOrThrow(FileColumns._ID)
             val iName = c.getColumnIndexOrThrow(FileColumns.DISPLAY_NAME)
             val iSize = c.getColumnIndexOrThrow(FileColumns.SIZE)

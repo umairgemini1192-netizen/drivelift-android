@@ -59,6 +59,17 @@ These protect the user's files. A change that touches them is high risk and need
    `VERIFIED` requires both the size and the MD5 checksum of the phone file to equal Drive's.
    A file that could not be compared is never shown as verified or removed. A file that cannot
    be read right now is retried, not treated as gone.
+   **Fresh check before removal (audit issue #2, 14 December 2026):** `VERIFIED` is history, not
+   proof for now. Right before a removal request (and again when the text-only list is confirmed)
+   every file is checked anew (`FreshRemovalCheck`): the Drive copy must exist with the signed-in
+   account, be out of the trash and equal the phone file's current size and MD5. A changed file
+   or a gone or trashed copy moves to `FAILED` with the reason and both copies are kept; a file
+   that cannot be checked now (offline, unreadable) stays `VERIFIED` and is left out this time.
+   A row is closed as `REMOVED` without a request only when the phone listing succeeded, the app
+   sees all media, and MediaStore confirms the file's absence by its own address; a failed listing
+   never reads as an empty phone. After Android's prompt, only files MediaStore confirms are gone
+   are marked `REMOVED` and counted. Each request has its own id and reservations, saved with the
+   screen across rotation, and ends only its own reservations (audit issue #36).
 3. **Removal is confirmed by the user.** Deletion goes through `MediaStore.createDeleteRequest`.
    When the owner has granted Android's Media management access (`MANAGE_MEDIA`, owner decision
    on issue #24), DriveLift first shows its own text-only confirmation listing the verified files

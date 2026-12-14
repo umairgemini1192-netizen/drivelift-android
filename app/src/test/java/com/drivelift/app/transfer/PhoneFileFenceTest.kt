@@ -53,7 +53,19 @@ class PhoneFileFenceTest {
         val fence = PhoneFileFence()
         assertEquals(listOf(a), fence.beginRemoval(listOf(a)))
         assertTrue(fence.cleanup().isEmpty)
-        fence.endRemoval()
+        fence.endRemoval(listOf(a))
+        assertEquals(listOf(b), fence.cleanup().trash)
+    }
+
+    @Test
+    fun endingOneRemovalRequestReleasesOnlyItsOwnFiles() = runBlocking {
+        // Issue #36: two open requests; a file is never in both, and each answer frees only its files.
+        val fence = PhoneFileFence()
+        assertEquals(listOf(a), fence.beginRemoval(listOf(a)))
+        assertEquals(listOf(c), fence.beginRemoval(listOf(a, c)))
+        fence.endRemoval(listOf(c))
+        assertTrue("a is still in the first request", fence.cleanup().isEmpty)
+        fence.endRemoval(listOf(a))
         assertEquals(listOf(b), fence.cleanup().trash)
     }
 
@@ -62,7 +74,7 @@ class PhoneFileFenceTest {
         val fence = PhoneFileFence()
         val reservation = fence.cleanup()
         assertEquals(listOf(c), fence.beginRemoval(listOf(a, b, c)))
-        fence.endRemoval()
+        fence.endRemoval(listOf(c))
         assertEquals(listOf(c), fence.beginTrash(listOf(a, c)))
         fence.endTrash(listOf(c))
         fence.endCleanup(reservation)

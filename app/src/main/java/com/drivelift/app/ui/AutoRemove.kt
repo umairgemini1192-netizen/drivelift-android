@@ -29,7 +29,7 @@ import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.transfer.LiveProgress
 import com.drivelift.app.transfer.Notifications
 
-private const val AUTO_REMOVE_BATCH = 2000
+private const val AUTO_REMOVE_BATCH = 200
 
 /**
  * Whether the automatic removal should start now: the switch is on, DriveLift is in front, no
@@ -77,38 +77,52 @@ fun AutoRemoveRunner(vm: AppViewModel) {
 
     var busy by remember { mutableStateOf(false) }
     var lastHandled by rememberSaveable { mutableIntStateOf(-1) }
-    var batch by remember { mutableStateOf<List<RemovalItem>>(emptyList()) }
+    // The open request, saved with the screen: an answer that arrives after a rotation or a rebuilt
+    // screen still ends exactly this request and counts exactly its files (issue #36).
+    var pending by rememberSaveable(stateSaver = PendingRemoval.Saver) { mutableStateOf<PendingRemoval?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        val items = batch
-        if (result.resultCode == Activity.RESULT_OK && items.isNotEmpty()) {
-            vm.confirmRemoved(items.map { it.uri })
-            Notifications.autoRemoved(context, items.size, formatBytes(context, items.sumOf { it.size }))
-        }
-        batch = emptyList()
-        vm.removalFinished()
+        val request = pending
+        pending = null
         busy = false
+        if (request == null) return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK && request.items.isNotEmpty()) {
+            val app = context.applicationContext
+            vm.confirmRemoved(request.items.map { it.uri }) { gone ->
+                // Only files Android really removed are counted in the notification.
+                val removed = request.items.filter { it.uri in gone }
+                if (removed.isNotEmpty()) Notifications.autoRemoved(app, removed.size, formatBytes(app, removed.sumOf { it.size }))
+            }
+        }
+        vm.removalFinished(request.id)
     }
     LaunchedEffect(enabled, lifecycle, idle, verified) {
         val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        if (pending != null) return@LaunchedEffect
         if (!shouldAutoRemove(enabled, resumed, idle, verified, lastHandled, busy)) return@LaunchedEffect
         busy = true
-        lastHandled = verified
-        val uris = vm.verifiedForRemoval(AUTO_REMOVE_BATCH)
-        val items = if (uris.isEmpty()) emptyList() else vm.describeForRemoval(uris)
-        if (items.isEmpty()) {
-            if (uris.isNotEmpty()) vm.removalFinished()
-            busy = false
-            return@LaunchedEffect
-        }
-        batch = items
-        runCatching {
-            val request = MediaStore.createDeleteRequest(context.contentResolver, items.map { Uri.parse(it.uri) })
-            launcher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-        }.onFailure {
-            batch = emptyList()
-            vm.removalFinished()
-            busy = false
-            vm.messages.tryEmit("Android could not remove the verified files: ${it.message}")
+        var opened: Long? = null
+        var launched = false
+        try {
+            val batch = vm.prepareRemoval(AUTO_REMOVE_BATCH)
+            opened = batch.id.takeIf { batch.uris.isNotEmpty() }
+            lastHandled = verified
+            val items = if (batch.uris.isEmpty()) emptyList() else vm.describeForRemoval(batch.uris)
+            if (items.isEmpty()) return@LaunchedEffect
+            pending = PendingRemoval(batch.id, items)
+            runCatching {
+                val request = MediaStore.createDeleteRequest(context.contentResolver, items.map { Uri.parse(it.uri) })
+                launcher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            }.onSuccess { launched = true }.onFailure {
+                pending = null
+                vm.messages.tryEmit("Android could not remove the verified files: ${it.message}")
+            }
+        } finally {
+            // Cancelled while checking (the app left the front, an upload started) or nothing to
+            // show: release this request's own reservations and let a later pass try again.
+            if (!launched) {
+                opened?.let { vm.removalFinished(it) }
+                busy = false
+            }
         }
     }
 }

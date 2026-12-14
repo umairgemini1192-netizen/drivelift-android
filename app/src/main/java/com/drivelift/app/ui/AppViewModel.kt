@@ -506,11 +506,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { graph.transfers.clearFinished() }
     }
 
-    suspend fun verifiedForRemoval(limit: Int): List<String> = graph.transfers.verifiedForRemoval(limit)
+    suspend fun verifiedForRemoval(limit: Int): List<String> = prepareRemoval(limit).uris
 
-    /** The removal request built from [verifiedForRemoval] was answered, cancelled or not shown. */
-    fun removalFinished() {
-        viewModelScope.launch { graph.transfers.removalFinished() }
+    /**
+     * Opens a removal request: verified files checked again just now (issue #2). Says in a message
+     * why any verified file was held back.
+     */
+    suspend fun prepareRemoval(limit: Int): com.drivelift.app.transfer.TransferRepository.RemovalBatch {
+        val batch = graph.transfers.prepareRemoval(limit)
+        batch.note?.let { messages.tryEmit(it) }
+        return batch
+    }
+
+    /** Checks the files of an open request again right before Android is asked (issue #2). */
+    suspend fun recheckBeforeRemoval(uris: List<String>): List<String> {
+        val batch = graph.transfers.recheckBeforeRemoval(uris)
+        batch.note?.let { messages.tryEmit(it) }
+        return batch.uris
+    }
+
+    /**
+     * The removal request [id] was answered, cancelled or not shown: releases only its own
+     * reservations (issue #36). Null ends every open request.
+     */
+    fun removalFinished(id: Long? = null) {
+        viewModelScope.launch { graph.transfers.removalFinished(id) }
     }
 
     /**
@@ -528,11 +548,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether removal can use DriveLift's text-only confirmation instead of Android's preview. */
     fun textOnlyRemoval(): Boolean = graph.canManageMedia(getApplication())
 
-    fun confirmRemoved(uris: List<String>) {
+    /**
+     * Android said the removal went through. Only files MediaStore confirms are gone are closed out
+     * as removed (issue #36), and [onConfirmed] gets exactly those, for an honest count.
+     */
+    fun confirmRemoved(uris: List<String>, onConfirmed: (List<String>) -> Unit = {}) {
         viewModelScope.launch {
-            graph.transfers.markRemoved(uris)
+            val gone = graph.transfers.confirmGone(uris)
             graph.media.refresh()
-            messages.emit("${uris.size} files removed from this phone")
+            if (gone.isNotEmpty()) messages.emit("${gone.size} files removed from this phone")
+            if (gone.size < uris.size) {
+                messages.emit("${uris.size - gone.size} files are still on this phone and stay listed as verified")
+            }
+            onConfirmed(gone)
         }
     }
 

@@ -197,6 +197,8 @@ class ScreenshotTest {
         // test WorkManager, which never runs it: nothing may try to upload during a test.
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         Graph.get(app).prefs.setGridDensity(GridDensity.MEDIUM)
+        // No real Drive here: removal trusts the recorded check (the fresh check has its own tests).
+        Graph.get(app).transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck.TRUSTING
     }
 
     @Before
