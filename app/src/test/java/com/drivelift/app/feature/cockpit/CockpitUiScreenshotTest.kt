@@ -1127,6 +1127,7 @@ class CockpitUiScreenshotTest {
             },
             verify = {
                 compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).assert(hasText("02:14"))
+                assertAlertTitleInFull(compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true), "02:14")
                 val timer = compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true).getBoundsInRoot()
                 val waveform = compose.onNodeWithTag("cockpit-call-waveform", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
                 assertTrue("timer must end before the waveform", timer.right <= waveform.left)
@@ -1662,6 +1663,8 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithTag("cockpit-call-timer", useUnmergedTree = true)
                         .fetchSemanticsNodes().size,
                 )
+                // Beside the navigation satellite, at every text size, the timer shows whole (issue #110).
+                assertAlertTitleInFull(compose.onNodeWithTag("cockpit-call-timer", useUnmergedTree = true), "02:14")
                 // Over the call the satellite shows the call; afterwards it shows navigation; idle has none.
                 // At large text "Battery low" cannot fit beside a satellite, so the call bubble steps
                 // aside while the alert shows (owner decision on PR #85, option 1) and the title is in full.
