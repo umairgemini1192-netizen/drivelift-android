@@ -81,6 +81,37 @@ class IgPageCaptureTest {
         assertNull(IgPageCapture.find("""{"related":[{"code":"Dg48eHInX_q","video_versions":[]}],"link":"/p/$code/"}""", code, signedIn = false))
     }
 
+    /** Codex review: a reel's block with only its cover so far must not be saved as a picture. */
+    @Test
+    fun aVideoWithOnlyItsCoverSoFarIsNotTakenAndTheFullAnswerIsLaterOn() {
+        val coverOnly = """
+            {"items":[{"code":"$code","media_type":2,"product_type":"clips",
+            "image_versions2":{"candidates":[{"width":720,"height":1280,"url":"https://scontent.cdninstagram.com/v/cover.jpg"}]}}]}
+        """.trimIndent()
+        assertNull(IgPageCapture.find(coverOnly, code, signedIn = false))
+        val found = IgPageCapture.findIn(listOf(coverOnly, reelAnswer), code, signedIn = false)
+        assertEquals(MediaKind.VIDEO, found!!.media.single().kind)
+    }
+
+    @Test
+    fun aCarouselWithAVideoSlideStillMissingItsFilesIsNotTaken() {
+        val partial = """
+            {"items":[{"code":"$code","carousel_media":[
+            {"image_versions2":{"candidates":[{"width":1080,"height":1350,"url":"https://scontent.cdninstagram.com/v/a.jpg"}]}},
+            {"media_type":2,"image_versions2":{"candidates":[{"width":1080,"height":1350,"url":"https://scontent.cdninstagram.com/v/b.jpg"}]}}]}]}
+        """.trimIndent()
+        assertNull(IgPageCapture.find(partial, code, signedIn = false))
+    }
+
+    @Test
+    fun aWebVideoNodeWithoutItsVideoAddressIsNotTaken() {
+        val node = """
+            {"data":{"xdt_shortcode_media":{"shortcode":"$code","is_video":true,
+            "display_url":"https://scontent.cdninstagram.com/v/cover.jpg","dimensions":{"width":720,"height":1280}}}}
+        """.trimIndent()
+        assertNull(IgPageCapture.find(node, code, signedIn = false))
+    }
+
     @Test
     fun textThatIsNotJsonGivesNothing() {
         assertNull(IgPageCapture.find("<html>$code video_versions</html>", code, signedIn = false))

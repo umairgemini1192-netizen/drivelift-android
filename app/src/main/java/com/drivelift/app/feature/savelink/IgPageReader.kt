@@ -7,6 +7,7 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +23,12 @@ import kotlin.coroutines.resume
  * post, then reads the post's files from what the page received ([IgPageCapture]). This is how a
  * browser sees the post, so it keeps working when Instagram changes its query ids or tokens.
  *
- * Signed in, the sealed session ([IgCookies]) is put in the web view's cookie jar for
- * www.instagram.com only for this one load and the jar is wiped afterwards, as after a sign-in
- * ([clearSignInWebCookies]). The page may not leave Instagram: any other address is refused.
+ * Signed in, the sealed session ([IgCookies]) goes into a cookie jar of the reader's own (a
+ * separate web view profile, [READER_PROFILE]) for this one load, and that jar is wiped afterwards.
+ * The app's shared jar, which the sign-in screens for X, Facebook and Instagram use, is never
+ * touched (Codex review: a background save must not wipe a sign-in in progress, nor the other way
+ * round). A web view too old for profiles reads the page signed out and leaves every jar alone.
+ * The page may not leave Instagram: any other address is refused.
  */
 class IgPageReader(private val context: Context) {
     /** What one page load came to: the post, or a short secret-free code for the failure list. */
@@ -38,11 +42,16 @@ class IgPageReader(private val context: Context) {
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         ) return Outcome.Missed("page old web view")
         val texts = Collections.synchronizedList(ArrayList<String>())
-        val signedIn = session != null
+        val ownJar = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        // Without a jar of its own the reader goes signed out: the post page is public.
+        val pageSession = if (ownJar) session else null
+        val signedIn = pageSession != null
         return withContext(Dispatchers.Main) {
             var web: WebView? = null
+            var jar: CookieManager? = null
             try {
-                val view = newWebView(code, session, userAgent, texts)
+                jar = if (ownJar) ProfileStore.getInstance().getOrCreateProfile(READER_PROFILE).cookieManager else null
+                val view = newWebView(code, pageSession, userAgent, texts, jar)
                 web = view
                 view.loadUrl(IgModel.canonical(code))
                 val found = withTimeoutOrNull(timeoutMs) { awaitPost(texts, code, signedIn) }
@@ -57,23 +66,33 @@ class IgPageReader(private val context: Context) {
                     it.stopLoading()
                     it.destroy()
                 }
-                if (session != null) clearSignInWebCookies()
+                // Only the reader's own jar is emptied; nothing it held outlives the load.
+                jar?.let { runCatching { it.removeAllCookies(null); it.flush() } }
             }
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun newWebView(code: String, session: IgCookies?, userAgent: String?, texts: MutableList<String>): WebView {
-        val manager = CookieManager.getInstance()
-        manager.setAcceptCookie(true)
-        if (session != null) {
-            awaitRemoved(manager)
-            IgPageCapture.cookiePairs(session).forEach { (name, value) ->
-                manager.setCookie(PAGE_ORIGIN, "$name=$value; Domain=.instagram.com; Path=/; Secure")
+    private suspend fun newWebView(
+        code: String,
+        session: IgCookies?,
+        userAgent: String?,
+        texts: MutableList<String>,
+        jar: CookieManager?,
+    ): WebView {
+        if (jar != null) {
+            jar.setAcceptCookie(true)
+            awaitRemoved(jar)
+            if (session != null) {
+                IgPageCapture.cookiePairs(session).forEach { (name, value) ->
+                    jar.setCookie(PAGE_ORIGIN, "$name=$value; Domain=.instagram.com; Path=/; Secure")
+                }
             }
-            manager.flush()
+            jar.flush()
         }
         val web = WebView(context.applicationContext)
+        // The profile is set before anything else touches the web view, so it never uses the shared jar.
+        if (jar != null) WebViewCompat.setProfile(web, READER_PROFILE)
         // Never shown, but given a phone-sized page so Instagram lays out and loads the post.
         web.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(PAGE_WIDTH, android.view.View.MeasureSpec.EXACTLY),
@@ -127,6 +146,8 @@ class IgPageReader(private val context: Context) {
 
     companion object {
         const val PAGE_ORIGIN = "https://www.instagram.com"
+        /** The reader's own web view profile, with its own cookie jar and storage. */
+        const val READER_PROFILE = "drivelift-ig-reader"
         const val TIMEOUT_MS = 25_000L
         private const val POLL_MS = 400L
         private const val MAX_TEXTS = 60

@@ -110,11 +110,15 @@ object IgPageCapture {
         if (depth > 64) return null
         when (value) {
             is JSONObject -> {
-                if (value.optString("code") == code && (value.has("video_versions") || value.has("image_versions2") || value.has("carousel_media"))) {
+                if (value.optString("code") == code &&
+                    (value.has("video_versions") || value.has("image_versions2") || value.has("carousel_media")) &&
+                    appItemComplete(value)
+                ) {
                     return JSONObject().put("items", JSONArray().put(value))
                 }
                 if (value.optString("shortcode") == code &&
-                    (value.has("display_url") || value.has("video_url") || value.has("edge_sidecar_to_children"))
+                    (value.has("display_url") || value.has("video_url") || value.has("edge_sidecar_to_children")) &&
+                    webNodeComplete(value)
                 ) {
                     return JSONObject().put("data", JSONObject().put("xdt_shortcode_media", value))
                 }
@@ -128,6 +132,37 @@ object IgPageCapture {
             }
         }
         return null
+    }
+
+    /**
+     * An app-style item, and every carousel child, that is a video must already list its video
+     * files: a block that only has the cover picture so far is not the post yet (Codex review),
+     * so the page keeps loading rather than a reel being saved as its thumbnail.
+     */
+    private fun appItemComplete(item: JSONObject): Boolean {
+        if (appIsVideo(item) && !hasList(item, "video_versions")) return false
+        val children = item.optJSONArray("carousel_media") ?: return true
+        for (i in 0 until children.length()) {
+            val child = children.optJSONObject(i) ?: continue
+            if (appIsVideo(child) && !hasList(child, "video_versions")) return false
+        }
+        return true
+    }
+
+    private fun appIsVideo(item: JSONObject): Boolean =
+        item.optInt("media_type") == 2 || item.optString("product_type") == "clips" || item.has("video_duration")
+
+    private fun hasList(item: JSONObject, key: String): Boolean = (item.optJSONArray(key)?.length() ?: 0) > 0
+
+    /** The same for a web-style node: a video node, or video child, needs its `video_url`. */
+    private fun webNodeComplete(node: JSONObject): Boolean {
+        if (node.optBoolean("is_video") && node.optString("video_url").isBlank()) return false
+        val edges = node.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges") ?: return true
+        for (i in 0 until edges.length()) {
+            val child = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
+            if (child.optBoolean("is_video") && child.optString("video_url").isBlank()) return false
+        }
+        return true
     }
 
     /** Only Instagram's own web host may hand text over or be shown. */
