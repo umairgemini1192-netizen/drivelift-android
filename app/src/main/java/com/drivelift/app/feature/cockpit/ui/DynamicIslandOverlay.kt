@@ -1496,7 +1496,11 @@ private fun ExpandedCockpitCardContent(
     }
 
     val primaryOpenDescription = when (primary) {
-        is CockpitLiveActivity.TransferActivity -> if (primary.isDesktopDrop) "Open Drop" else "Open Transfers"
+        is CockpitLiveActivity.TransferActivity -> when {
+            primary.isDesktopDrop -> "Open Drop"
+            primary.id == CockpitLiveActivity.ID_DOWNLOAD -> "Open Downloader"
+            else -> "Open Transfers"
+        }
         is CockpitLiveActivity.WhatsAppAlertActivity -> "Open Chat"
         is CockpitLiveActivity.MapsNavActivity -> "Open Maps"
         is CockpitLiveActivity.IdleQuickDockActivity -> "Open Cockpit Hub"

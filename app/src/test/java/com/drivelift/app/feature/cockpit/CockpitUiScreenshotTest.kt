@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -1128,6 +1129,9 @@ class CockpitUiScreenshotTest {
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
                     .assert(hasText("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s"))
+                // Codex review: the open button on a download goes to the Downloader, and says so.
+                compose.onNodeWithTag("cockpit-expanded-open-app")
+                    .assert(hasContentDescription("Open Downloader"))
                 val eta = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot()
                 val left = compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0].getBoundsInRoot()
                 assertTrue("time left must end before the size left", eta.right <= left.left)

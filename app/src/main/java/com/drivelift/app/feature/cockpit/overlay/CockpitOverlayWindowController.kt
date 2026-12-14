@@ -55,6 +55,7 @@ import com.drivelift.app.feature.cockpit.notifications.CockpitNotificationListen
 import com.drivelift.app.feature.cockpit.ui.CockpitActivityActions
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
 import com.drivelift.app.ui.DriveLiftTheme
+import com.drivelift.app.transfer.Notifications
 import com.drivelift.app.ui.MainActivity
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.CoroutineScope
@@ -821,7 +822,10 @@ internal class CockpitOverlayWindowController(
     private fun launchActivityTarget(activity: CockpitLiveActivity) {
         val cockpit = Graph.get(serviceContext).cockpit
         when (activity) {
-            is CockpitLiveActivity.TransferActivity -> openDriveLiftApp()
+            is CockpitLiveActivity.TransferActivity -> {
+                // A Downloader save opens its queue, where its status and Cancel are.
+                if (activity.id == CockpitLiveActivity.ID_DOWNLOAD) openDownloader() else openDriveLiftApp()
+            }
             is CockpitLiveActivity.CallActivity -> {
                 if (!CockpitNotificationListener.launchNotification(activity.notificationKey) &&
                     !cockpit.callActionsController.openCall(activity.notificationKey)
@@ -862,6 +866,13 @@ internal class CockpitOverlayWindowController(
     private fun openDriveLiftApp() {
         val intent = Intent(serviceContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { serviceContext.startActivity(intent) }
+    }
+
+    private fun openDownloader() {
+        val intent = Intent(serviceContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(Notifications.EXTRA_OPEN_SAVE_LINKS, true)
         runCatching { serviceContext.startActivity(intent) }
     }
 
