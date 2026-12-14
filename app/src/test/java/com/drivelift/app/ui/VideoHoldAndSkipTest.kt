@@ -209,6 +209,49 @@ class VideoHoldAndSkipTest {
         }
     }
 
+    /**
+     * Issue #29: the controls can hide, or the player swap them, while a step button is held. The
+     * press is then cancelled rather than lifted, and the hold must still end, once, so the player
+     * puts back its speed and volume and stops repeating back steps.
+     */
+    @Test
+    fun aHoldEndsWhenTheControlsLeaveTheScreenMidPress() {
+        compose.mainClock.autoAdvance = false
+        // One screen per button: the finger left down on the first would still be down on the second.
+        for (forward in listOf(false, true)) {
+            val tag = if (forward) "video-step-forward" else "video-step-back"
+            val holds = mutableListOf<Pair<Boolean, Boolean>>()
+            val shown = androidx.compose.runtime.mutableStateOf(true)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    it.setContent {
+                        DriveLiftTheme {
+                            if (shown.value) {
+                                VideoControls(
+                                    state = VideoUiState(
+                                        playing = false, position = 1_000, duration = 10_000,
+                                        speed = 1f, quality = qualityLabel(1920, 1080, 30f),
+                                    ),
+                                    onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
+                                    onStepHold = { f, held -> holds += f to held },
+                                )
+                            }
+                        }
+                    }
+                }
+                pump()
+                compose.onNodeWithTag(tag).performTouchInput { down(center) }
+                pump(); pump()
+                assertEquals(listOf(forward to true), holds)
+                // The controls go away with the finger still down: no lift ever arrives.
+                shown.value = false
+                pump()
+                assertEquals("$tag: the hold must end when the controls leave", listOf(forward to true, forward to false), holds)
+                pump()
+                assertEquals("$tag: the hold must end only once", 2, holds.size)
+            }
+        }
+    }
 
     private fun pump() = repeat(6) {
         shadowOf(Looper.getMainLooper()).idle()

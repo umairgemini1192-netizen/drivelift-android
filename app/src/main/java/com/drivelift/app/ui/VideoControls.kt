@@ -805,10 +805,15 @@ private fun StepWell(
             .pointerInput(forward) {
                 detectTapGestures(
                     onPress = {
-                        tryAwaitRelease()
-                        if (held) {
-                            held = false
-                            currentOnHold(false)
+                        // finally: the gesture is cancelled when the controls hide or the button leaves the
+                        // screen mid-hold, and the hold must still end (speed, volume, reverse steps).
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            if (held) {
+                                held = false
+                                currentOnHold(false)
+                            }
                         }
                     },
                     onLongPress = {
