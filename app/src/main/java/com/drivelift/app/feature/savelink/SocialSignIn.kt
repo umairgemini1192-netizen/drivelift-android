@@ -873,6 +873,14 @@ internal const val SIGN_IN_PAGE_HELPERS =
  * the page helpers before the page's scripts, and no header naming DriveLift to the site.
  */
 @SuppressLint("SetJavaScriptEnabled")
+/**
+ * The browser name the last sign-in web view went out under, in this web view or on its own screen
+ * ([SignInPlainActivity] runs in the same process). Kept with the Instagram session so saved-post
+ * requests use exactly the name the sign-in used, whichever way the page was drawn.
+ */
+@Volatile
+internal var lastSignInUserAgent: String? = null
+
 internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode, identity: SignInIdentity? = null) {
     if (mode.software) web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
     web.setBackgroundColor(SIGN_IN_BACKGROUND)
@@ -892,6 +900,7 @@ internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode, identi
     } else if (!mode.webViewIdentity) {
         settings.userAgentString = XWebUserAgent.build(settings.userAgentString)
     }
+    lastSignInUserAgent = settings.userAgentString
     settings.javaScriptCanOpenWindowsAutomatically = false
     settings.setSupportMultipleWindows(false)
     settings.loadWithOverviewMode = true

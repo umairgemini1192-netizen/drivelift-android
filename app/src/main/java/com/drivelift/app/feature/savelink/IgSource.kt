@@ -9,20 +9,21 @@ import java.io.IOException
 /**
  * Reads one Instagram post and says which files it has.
  *
- * Signed in, it asks the media info on Instagram's app host ([appBase], i.instagram.com) the way
- * Instagram's own phone app does (its app name and headers, with the session), then the media
- * info on the web host ([base], www.instagram.com) with a computer browser's name, then the web
- * post query with the session, first as a GET and then as the POST Instagram's web site sends.
+ * Signed in, it sends every cookie the sign-in page had and goes out as the browser that made
+ * the sign-in ([browserAgent]): the media info on the web host ([base], www.instagram.com), then
+ * on Instagram's app host ([appBase], i.instagram.com) the way Instagram's own phone app asks,
+ * then the web post query as a GET and as the POST Instagram's web site sends.
  * Every visitor then gets a fresh visitor token from Instagram (the anonymous `csrftoken` cookie
  * Instagram's web site sets before its first query) and asks the same post query with it, and
  * last the older page reply.
  *
  * Owner's phone tests: preview.72 (13 December 2026) failed on a made-up token and a phone
  * browser's name; preview.73 (14 December 2026) answered "info shape, web info html, gql 302,
- * open gql 401 login, open 404": the app host answered JSON that was not a post to a computer
- * browser's name, and the web query moved away from a GET. Failure codes now carry Instagram's
- * own short reason and where a redirect pointed (never the address itself), so the next phone
- * test says why. The session cookies go only to [appBase] and [base], both Instagram's own
+ * open gql 401 login, open 404"; preview.74 (14 December 2026) said why: "info shape were sorry
+ * but something went wr, web info html, gql 302 to /, gql post 302 to /". Instagram sent every
+ * signed-in query back to its home page because only three of the sign-in page's cookies went
+ * with it, under another browser's name. Failure codes carry Instagram's own short reason and
+ * where a redirect pointed (never the address itself). The session cookies go only to [appBase] and [base], both Instagram's own
  * hosts, and no request follows a redirect, so they never reach another host. A dropped
  * connection, a rate limit or a server error throws [IOException] and is retried.
  */
@@ -31,7 +32,21 @@ class IgSource(
     private val base: String,
     private val cookies: IgCookies?,
     private val appBase: String = base,
+    private val browserAgent: String? = null,
 ) {
+    /** The browser name and Instagram web app id one request goes out with. */
+    private data class Agent(val userAgent: String, val appId: String)
+
+    private val desktop = Agent(USER_AGENT, WEB_APP_ID)
+
+    /**
+     * Signed in, the web routes go out as the browser that made the sign-in: [browserAgent] (the
+     * phone's Chrome name the sign-in page used) with the app id of Instagram's phone web site.
+     * Without it, a computer's Chrome name and the computer web app id.
+     */
+    private val signedInWeb: Agent =
+        browserAgent?.takeIf { it.isNotBlank() }?.let { Agent(it, MOBILE_WEB_APP_ID) } ?: desktop
+
     private sealed interface Step {
         data class Done(val result: IgResolution) : Step
         data class Next(val code: String, val soft: IgError? = null, val forbidden: Boolean = false) : Step
@@ -68,17 +83,23 @@ class IgSource(
         if (cookies != null) {
             val pass = Pass(sessionCookieHeader(cookies), cookies.csrfToken)
             if (pk != null) {
+                tryRoute("web info", true) { apiRequest("$base/api/v1/media/$pk/info/", pass, signedInWeb).build() }?.let { return it }
                 tryRoute("info", true) { appRequest("$appBase/api/v1/media/$pk/info/", pass, cookies.userId) }?.let { return it }
-                tryRoute("web info", true) { apiRequest("$base/api/v1/media/$pk/info/", pass).build() }?.let { return it }
             }
-            DOC_IDS.forEach { doc -> tryRoute("gql", true) { graphqlRequest(doc, code, pass) }?.let { return it } }
-            DOC_IDS.forEach { doc -> tryRoute("gql post", true) { graphqlPost(doc, code, pass) }?.let { return it } }
+            DOC_IDS.forEach { doc -> tryRoute("gql", true) { graphqlRequest(doc, code, pass, signedInWeb) }?.let { return it } }
+            DOC_IDS.forEach { doc -> tryRoute("gql post", true) { graphqlPost(doc, code, pass, signedInWeb) }?.let { return it } }
         }
 
         val visitor = visitorPass(pk, code)
         DOC_IDS.forEach { doc -> tryRoute("open gql", false) { graphqlRequest(doc, code, visitor) }?.let { return it } }
         tryRoute("open", false) { apiRequest(pageUrl(code), null).build() }?.let { return it }
 
+        // A sign-in saved before preview.75 kept only the session cookies, which Instagram no longer
+        // takes (owner's preview.74 test); only a new sign-in keeps the rest.
+        if (cookies != null && cookies.browserCookies.isBlank()) {
+            codes += "old sign-in"
+            return IgResolution.Failed(IgError.SESSION_EXPIRED, codes.joinToString(", "))
+        }
         val joined = codes.joinToString(", ")
         return when {
             soft != null -> IgResolution.Failed(soft!!, joined)
@@ -171,20 +192,22 @@ class IgSource(
 
     private fun pageUrl(code: String): String = "$base/p/$code/?__a=1&__d=dis"
 
+    /** Every cookie the sign-in page had: the browser's own cookies, then the session ones. */
     private fun sessionCookieHeader(session: IgCookies): String = buildList {
+        if (session.browserCookies.isNotBlank()) add(session.browserCookies)
         add("${IgSessionStore.CSRF_COOKIE}=${session.csrfToken}")
         if (session.userId.isNotBlank()) add("${IgSessionStore.USER_COOKIE}=${session.userId}")
         add("${IgSessionStore.SESSION_COOKIE}=${session.sessionId}")
     }.joinToString("; ")
 
     /** The headers Instagram's web site sends on its own API calls, with the cookies of [pass] if any. */
-    private fun apiRequest(url: String, pass: Pass?): Request.Builder {
+    private fun apiRequest(url: String, pass: Pass?, agent: Agent = desktop): Request.Builder {
         val b = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", agent.userAgent)
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-IG-App-ID", WEB_APP_ID)
+            .header("X-IG-App-ID", agent.appId)
             .header("X-ASBD-ID", ASBD_ID)
             .header("X-IG-WWW-Claim", "0")
             .header("X-Requested-With", "XMLHttpRequest")
@@ -224,13 +247,13 @@ class IgSource(
     }
 
     /** The web post query as Instagram's web site sends it: a form POST with the session. */
-    private fun graphqlPost(docId: String, code: String, pass: Pass): Request {
+    private fun graphqlPost(docId: String, code: String, pass: Pass, agent: Agent): Request {
         val form = FormBody.Builder()
             .add("variables", postVariables(code))
             .add("doc_id", docId)
             .add("server_timestamps", "true")
             .build()
-        return apiRequest("$base/graphql/query", pass)
+        return apiRequest("$base/graphql/query", pass, agent)
             .header("Referer", "$base/p/$code/")
             .header("X-FB-Friendly-Name", "PolarisPostActionLoadPostQueryQuery")
             .header("Sec-Fetch-Site", "same-origin")
@@ -242,12 +265,12 @@ class IgSource(
     private fun postVariables(code: String): String =
         """{"shortcode":"$code","child_comment_count":3,"fetch_comment_count":40,"parent_comment_count":24,"has_threaded_comments":true}"""
 
-    private fun graphqlRequest(docId: String, code: String, pass: Pass): Request {
+    private fun graphqlRequest(docId: String, code: String, pass: Pass, agent: Agent = desktop): Request {
         val url = "$base/graphql/query/".toHttpUrl().newBuilder()
             .addQueryParameter("doc_id", docId)
             .addQueryParameter("variables", postVariables(code))
             .build()
-        return apiRequest(url.toString(), pass)
+        return apiRequest(url.toString(), pass, agent)
             .header("Referer", "$base/p/$code/")
             .header("Sec-Fetch-Site", "same-origin")
             .header("Sec-Fetch-Mode", "cors")
@@ -261,6 +284,9 @@ class IgSource(
         /** Ids of Instagram's web post query (`PolarisPostActionLoadPostQueryQuery`). Instagram rotates them. */
         val DOC_IDS = listOf("8845758582119845")
         private const val ASBD_ID = "198387"
+
+        /** The public app id Instagram's phone web site sends. Not a secret of the user. */
+        const val MOBILE_WEB_APP_ID = "1217981644879628"
 
         /** The public app id Instagram's own iPhone app sends. Not a secret of the user. */
         const val IPHONE_APP_ID = "124024574287414"
