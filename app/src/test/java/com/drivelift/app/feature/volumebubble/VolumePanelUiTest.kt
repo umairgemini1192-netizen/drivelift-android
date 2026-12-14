@@ -9,13 +9,12 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.ui.DriveLiftTheme
-import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +28,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The volume bubble's panel with screen brightness (owner request, 14 December 2026: "Add screen
  * brightness level in volume picker, along with auto, 50% 80% 90%"), at normal text, 1.5x text and
- * a 320 dp phone. Images go to `build/outputs/screenshots/volume-panel/`.
+ * a 320 dp phone. No screenshots: a Roborazzi capture of this panel stalled CI for 20 minutes
+ * twice (14 December 2026), so the panel is checked by its semantics only.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -37,8 +37,6 @@ import org.robolectric.annotation.GraphicsMode
 class VolumePanelUiTest {
     @get:Rule
     val compose = createEmptyComposeRule()
-
-    private val record = System.getProperty("roborazzi.test.record") == "true"
 
     private enum class Variant(val qualifiers: String, val fontScale: Float) {
         STANDARD("w360dp-h780dp-xhdpi", 1f),
@@ -98,22 +96,20 @@ class VolumePanelUiTest {
         }
     }
 
+    @After
+    fun resetDisplay() {
+        RuntimeEnvironment.setFontScale(1f)
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+    }
+
     @Test
     fun brightnessShowsTheLevelAndItsPresets() {
-        if (record) java.io.File("build/outputs/screenshots/volume-panel").mkdirs()
         for (variant in Variant.entries) {
             val brightness = FakeBrightness(allowed = true, level = 80)
             show(variant, brightness) {
                 compose.onNodeWithTag("volume-row-brightness", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("80%")
                 compose.onNodeWithTag("volume-brightness-80").assertIsSelected()
-                // Captured before any tap: a tap's ripple keeps the render thread animating, and a
-                // capture taken during it can wait forever on CI.
-                if (record) {
-                    compose.onRoot().captureRoboImage(
-                        "build/outputs/screenshots/volume-panel/volume-panel-brightness-${variant.name.lowercase()}.png",
-                    )
-                }
                 compose.onNodeWithTag("volume-brightness-90").performClick()
                 pump(6, stepMs = 200)
                 compose.onNodeWithTag("volume-brightness-level", useUnmergedTree = true).assertTextEquals("90%")
@@ -129,17 +125,11 @@ class VolumePanelUiTest {
 
     @Test
     fun withoutPermissionATapAsksAndChangesNothing() {
-        if (record) java.io.File("build/outputs/screenshots/volume-panel").mkdirs()
         for (variant in Variant.entries) {
             var asked = 0
             val brightness = FakeBrightness(allowed = false, auto = true)
             show(variant, brightness, onAllow = { asked++ }) {
                 compose.onNodeWithTag("volume-brightness-allow").performScrollTo().assertIsDisplayed()
-                if (record) {
-                    compose.onRoot().captureRoboImage(
-                        "build/outputs/screenshots/volume-panel/volume-panel-brightness-allow-${variant.name.lowercase()}.png",
-                    )
-                }
                 compose.onNodeWithTag("volume-brightness-50").performClick()
                 pump(6, stepMs = 200)
                 assertEquals(1, asked)
