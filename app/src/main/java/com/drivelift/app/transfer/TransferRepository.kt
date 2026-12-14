@@ -145,6 +145,8 @@ class TransferRepository(
 
     private val removalLock = kotlinx.coroutines.sync.Mutex()
     private val openRemovals = LinkedHashMap<Long, OpenRemoval>()
+    /** Verified rows whose last check was inconclusive; later passes try them after the others. */
+    private val deferredRows = LinkedHashSet<Long>()
     private var nextRemovalId = 1L
 
     /**
@@ -174,10 +176,30 @@ class TransferRepository(
      *   cleanup can keep them, and no other removal request can include them while it is open.
      *   Requests open for longer than [STALE_REMOVAL_MS] are taken as abandoned and released.
      */
-    suspend fun prepareRemoval(limit: Int): RemovalBatch = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    suspend fun prepareRemoval(limit: Int): RemovalBatch {
+        // The request id, once opened. If the caller is cancelled as this returns, the result is
+        // dropped on the way back, so the request is released here rather than left reserved until
+        // the stale timeout (issue #36).
+        val opened = java.util.concurrent.atomic.AtomicLong(0L)
+        try {
+            return openRemovalRequest(limit) { opened.set(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            opened.get().takeIf { it != 0L }?.let { id ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { removalFinished(id) }
+            }
+            throw e
+        }
+    }
+
+    private suspend fun openRemovalRequest(limit: Int, onOpened: (Long) -> Unit): RemovalBatch = kotlinx.coroutines.withContext(Dispatchers.IO) {
         media.refresh()
         val present = media.items.value.mapTo(HashSet()) { it.uri.toString() }
-        val rows = dao.byStatus(TransferStatus.VERIFIED.name, limit)
+        // Rows that could not be checked on an earlier pass go last, so one unreadable or unreachable
+        // file cannot hold back every newer verified file from each bounded pass.
+        val deferredNow = synchronized(deferredRows) { deferredRows.toSet() }
+        val rows = dao.byStatus(TransferStatus.VERIFIED.name, limit + deferredNow.size.coerceAtMost(2_000))
+            .sortedBy { it.id in deferredNow }
+            .take(limit)
         val visibility = if (media.lastScanComplete) MediaAccess.visibility(context) else MediaVisibility.PARTIAL
         val (onPhone, unlisted) = splitForRemoval(
             verified = rows.map { it.mediaUri },
@@ -190,7 +212,11 @@ class TransferRepository(
         val unchecked = ArrayList<String>()
         var changed = 0
         val matching = candidates.filter { row ->
-            when (val result = removalCheck.check(row)) {
+            val result = removalCheck.check(row)
+            synchronized(deferredRows) {
+                if (result is Recheck.Unknown) deferredRows += row.id else deferredRows -= row.id
+            }
+            when (result) {
                 Recheck.Match -> true
                 is Recheck.Changed -> {
                     changed += dao.keepBothCopies(row.id, result.reason)
@@ -224,6 +250,7 @@ class TransferRepository(
             if (uris.isEmpty()) return@withLock RemovalBatch(0L, emptyList(), note, unchecked.size)
             val id = nextRemovalId++
             openRemovals[id] = OpenRemoval(uris, uris.mapNotNull { copyOf[it] }, now)
+            onOpened(id)
             RemovalBatch(id, uris, note, unchecked.size)
         }
     }

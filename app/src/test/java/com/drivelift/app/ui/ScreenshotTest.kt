@@ -1710,6 +1710,39 @@ class ScreenshotTest {
     }
 
     /**
+     * Codex review on #158 [P2]: a file that cannot be checked now (Drive unreachable, or too big
+     * and unreadable) goes to the back of the next pass, so newer verified files are still offered,
+     * and a pass with nothing offered says how many files were left unchecked.
+     */
+    @Test
+    fun anUncheckableFileDoesNotHoldBackTheNextPass() {
+        grantMedia()
+        val vm = AppViewModel(app)
+        pump(12)
+        val transfers = Graph.get(app).transfers
+        seedTransfers(
+            driveRow(1, "IMG_0001.jpg", "d1", TransferStatus.VERIFIED),
+            driveRow(2, "IMG_0002.jpg", "d2", TransferStatus.VERIFIED),
+        )
+        transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck { row ->
+            if (row.driveFileId == "d1") com.drivelift.app.transfer.Recheck.Unknown("Google Drive could not be reached")
+            else com.drivelift.app.transfer.Recheck.Match
+        }
+        try {
+            val first = runBlocking { transfers.prepareRemoval(1) }
+            assertEquals(emptyList<String>(), first.uris)
+            assertEquals(1, first.unchecked)
+            val second = runBlocking { transfers.prepareRemoval(1) }
+            assertEquals(listOf("content://media/external/images/media/2"), second.uris)
+            runBlocking { transfers.removalFinished(second.id) }
+        } finally {
+            transfers.removalCheck = com.drivelift.app.transfer.RemovalCheck.TRUSTING
+            runBlocking { transfers.removalFinished() }
+        }
+        vm.hashCode()
+    }
+
+    /**
      * ChatGPT review on 92a1ba6 [P2]: while a copy is being trashed, the Transfers removal query
      * leaves out the phone file that relies on it, even when the copy turned VERIFIED during the
      * request; and while a removal request is open, the trash leaves its copies alone.
