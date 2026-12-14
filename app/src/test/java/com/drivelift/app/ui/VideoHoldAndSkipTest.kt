@@ -244,8 +244,10 @@ class VideoHoldAndSkipTest {
                 pump(); pump()
                 assertEquals(listOf(forward to true), holds)
                 // The controls go away with the finger still down: no lift ever arrives.
-                shown.value = false
-                pump()
+                scenario.onActivity { shown.value = false }
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                pump(); pump()
+                assertEquals("$tag: the controls are gone", 0, compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size)
                 assertEquals("$tag: the hold must end when the controls leave", listOf(forward to true, forward to false), holds)
                 pump()
                 assertEquals("$tag: the hold must end only once", 2, holds.size)
