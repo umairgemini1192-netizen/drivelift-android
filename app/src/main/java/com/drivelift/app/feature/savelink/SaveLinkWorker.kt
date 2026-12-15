@@ -137,8 +137,22 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
             ?: throw PermanentSaveException(IgError.SITE_CHANGED.text + " (code share link)")
         val session = graph.igSession.load()
         val agent = session?.userAgent?.takeIf { it.isNotBlank() } ?: signInBrowserName()
-        val source = IgSource(client, graph.igApiBase, session, graph.igAppApiBase, agent)
-        when (val result = withContext(Dispatchers.IO) { source.resolve(code) }) {
+        // First the way a browser sees the post: Instagram's own page, opened unseen (owner's phone
+        // tests of preview.72 to 76: every query built by hand was turned away). Then those queries.
+        val page = if (graph.igApiBase == IgPageReader.PAGE_ORIGIN) {
+            IgPageReader(applicationContext).read(code, session, agent)
+        } else null
+        val result = (page as? IgPageReader.Outcome.Found)?.result ?: run {
+            val source = IgSource(client, graph.igApiBase, session, graph.igAppApiBase, agent)
+            when (val direct = withContext(Dispatchers.IO) { source.resolve(code) }) {
+                is IgResolution.Failed -> {
+                    val pageCode = (page as? IgPageReader.Outcome.Missed)?.code
+                    direct.copy(code = listOfNotNull(pageCode, direct.code).joinToString(", ").ifEmpty { null })
+                }
+                is IgResolution.Found -> direct
+            }
+        }
+        when (result) {
             is IgResolution.Failed -> throw PermanentSaveException(result.message)
             is IgResolution.Found -> {
                 val rest = result.media.drop(1).map {
