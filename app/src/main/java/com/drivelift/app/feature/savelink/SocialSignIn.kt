@@ -617,6 +617,9 @@ fun <T : Any> SignInWebView(
         val session = readSession(CookieManager.getInstance().getCookie(site.cookieUrl))
         if (session != null) {
             onSessionFound(session)
+        } else if (result.data?.getBooleanExtra(SignInPlainActivity.EXTRA_PASSWORD_PAGE, false) == true) {
+            // Its passkey bar's Password page button: the next way, clean, at once.
+            nextAttempt()
         } else {
             ownPageStatus = result.data?.getStringExtra(SignInPlainActivity.EXTRA_STATUS)
             if (result.data?.getBooleanExtra(SignInPlainActivity.EXTRA_BLANK, false) == true) screen = SignInScreenState.BLANK

@@ -68,6 +68,7 @@ class SignInPlainActivity : ComponentActivity() {
     private lateinit var hasSession: (String?) -> Boolean
     private lateinit var status: TextView
     private lateinit var hint: TextView
+    private lateinit var passkeyRow: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,6 +123,30 @@ class SignInPlainActivity : ComponentActivity() {
             visibility = android.view.View.GONE
         }
         root.addView(hint)
+        // Shown while the page asks for a passkey (preview.78): the text, then the button under it.
+        passkeyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(6))
+            visibility = android.view.View.GONE
+            tag = "${site.tag}-plain-passkey"
+            addView(
+                TextView(this@SignInPlainActivity).apply {
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    text = "${site.name} is asking for a passkey, which can't work inside DriveLift. " +
+                        "Tap Password page to start again on ${site.name}'s password form."
+                },
+            )
+            addView(
+                Button(this@SignInPlainActivity).apply {
+                    text = "Password page"
+                    minimumHeight = dp(48)
+                    tag = "${site.tag}-plain-password-page"
+                    setOnClickListener { closeForPasswordPage() }
+                },
+            )
+        }
+        root.addView(passkeyRow)
 
         val view = WebView(this)
         web = view
@@ -216,6 +241,7 @@ class SignInPlainActivity : ComponentActivity() {
             val view = web ?: return
             view.evaluateJavascript(SIGN_IN_RENDER_PROBE) { answer ->
                 parseSignInRenderProbe(answer)?.let { probe = it }
+                showPasskeyRow(probe?.passkeyScreen == true)
                 showStatus()
             }
             checkSignInScreen(view) { result, colour ->
@@ -270,6 +296,22 @@ class SignInPlainActivity : ComponentActivity() {
         }
     }
 
+    internal fun showPasskeyRow(show: Boolean) {
+        if (!::passkeyRow.isInitialized) return
+        passkeyRow.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    /** Back to the sign-in screen, which opens the next way, clean. */
+    private fun closeForPasswordPage() {
+        if (finished) return
+        finished = true
+        setResult(
+            RESULT_CANCELED,
+            Intent().putExtra(EXTRA_STATUS, statusLine()).putExtra(EXTRA_PASSWORD_PAGE, true),
+        )
+        finish()
+    }
+
     private fun closeWithoutSession() {
         if (finished) return
         finished = true
@@ -294,6 +336,7 @@ class SignInPlainActivity : ComponentActivity() {
         const val EXTRA_ATTEMPT = "com.drivelift.app.signin.ATTEMPT"
         const val EXTRA_STATUS = "com.drivelift.app.signin.STATUS"
         const val EXTRA_BLANK = "com.drivelift.app.signin.BLANK"
+        const val EXTRA_PASSWORD_PAGE = "com.drivelift.app.signin.PASSWORD_PAGE"
         private const val LOG_TAG = "DriveLiftSignIn"
         private const val CHECK_EVERY_MS = 1_000L
     }

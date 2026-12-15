@@ -51,6 +51,25 @@ class SignInPlainActivityTest {
     }
 
     @Test
+    fun aPasskeyPageOffersThePasswordPageAndHandsThatBack() {
+        // preview.78: Facebook's passkey screen. Its Password page button returns so the next way opens clean.
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val intent = signInPlainIntent(context, FB_SIGN_IN_SITE, 1)
+        Robolectric.buildActivity(SignInPlainActivity::class.java, intent).setup().use { controller ->
+            val activity = controller.get()
+            shadowOf(Looper.getMainLooper()).idle()
+            val row = activity.window.decorView.findViewWithTag<android.view.View>("fb-plain-passkey")
+            assertEquals(android.view.View.GONE, row.visibility)
+            activity.showPasskeyRow(true)
+            assertEquals(android.view.View.VISIBLE, row.visibility)
+            activity.window.decorView.findViewWithTag<Button>("fb-plain-password-page").performClick()
+            assertTrue(activity.isFinishing)
+            assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).resultCode)
+            assertTrue(shadowOf(activity).resultIntent.getBooleanExtra(SignInPlainActivity.EXTRA_PASSWORD_PAGE, false))
+        }
+    }
+
+    @Test
     fun anUnknownSiteClosesAtOnce() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val intent = Intent(context, SignInPlainActivity::class.java).putExtra(SignInPlainActivity.EXTRA_SITE, "nope")
