@@ -39,7 +39,7 @@ class SignInPlainActivityTest {
             assertNotNull(web)
             assertEquals(FB_SIGN_IN_SITE.entryUrl(1), shadowOf(web!!).lastLoadedUrl)
             val status = activity.window.decorView.findViewWithTag<TextView>("fb-plain-status")
-            assertTrue(status.text.toString().contains("mode own page, standard, Chrome identity"))
+            assertTrue(status.text.toString().contains("mode own page, standard, computer Chrome identity"))
             assertFalse(web.settings.userAgentString.orEmpty().contains("; wv"))
 
             activity.window.decorView.findViewWithTag<Button>("fb-plain-close").performClick()
@@ -47,6 +47,25 @@ class SignInPlainActivityTest {
             assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).resultCode)
             val back: Intent = shadowOf(activity).resultIntent
             assertTrue(back.getStringExtra(SignInPlainActivity.EXTRA_STATUS).orEmpty().contains("mode own page"))
+        }
+    }
+
+    @Test
+    fun aPasskeyPageOffersThePasswordPageAndHandsThatBack() {
+        // preview.78: Facebook's passkey screen. Its Password page button returns so the next way opens clean.
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val intent = signInPlainIntent(context, FB_SIGN_IN_SITE, 1)
+        Robolectric.buildActivity(SignInPlainActivity::class.java, intent).setup().use { controller ->
+            val activity = controller.get()
+            shadowOf(Looper.getMainLooper()).idle()
+            val row = activity.window.decorView.findViewWithTag<android.view.View>("fb-plain-passkey")
+            assertEquals(android.view.View.GONE, row.visibility)
+            activity.showPasskeyRow(true)
+            assertEquals(android.view.View.VISIBLE, row.visibility)
+            activity.window.decorView.findViewWithTag<Button>("fb-plain-password-page").performClick()
+            assertTrue(activity.isFinishing)
+            assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).resultCode)
+            assertTrue(shadowOf(activity).resultIntent.getBooleanExtra(SignInPlainActivity.EXTRA_PASSWORD_PAGE, false))
         }
     }
 
