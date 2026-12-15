@@ -504,21 +504,34 @@ fun SignInFailedBar(site: SignInSite, diagnostic: String, alternative: String? =
  */
 @Composable
 fun SignInPasskeyBar(site: SignInSite, onPasswordPage: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small).testTag("${site.tag}-sign-in-passkey"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-    ) {
+    // Text and button stack at large font scales and on compact phones (design rule 8).
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE ||
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < Tokens.COMPACT_WIDTH_DP
+    val explanation: @Composable (Modifier) -> Unit = { modifier ->
         Text(
             "${site.name} is asking for a passkey, which can't work inside DriveLift. Tap Password page to start again on ${site.name}'s password form.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
+            modifier = modifier,
         )
+    }
+    val button: @Composable (Modifier) -> Unit = { modifier ->
         Button(
             onClick = onPasswordPage,
-            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("${site.tag}-sign-in-password-page"),
+            modifier = modifier.heightIn(min = Tokens.TouchTarget).testTag("${site.tag}-sign-in-password-page"),
         ) { Text("Password page") }
+    }
+    val outer = Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small).testTag("${site.tag}-sign-in-passkey")
+    if (stacked) {
+        Column(outer, verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+            explanation(Modifier.fillMaxWidth())
+            button(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(outer, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Medium)) {
+            explanation(Modifier.weight(1f))
+            button(Modifier)
+        }
     }
 }
 
