@@ -60,6 +60,10 @@ class SignInPageTest {
         assertEquals("under-divx", parseSignInRenderProbe("\"2,97,2,0,412,718,under-div<x>\"")?.firstFieldTop)
         assertNull(parseSignInRenderProbe("\"2,97,2,0,412,x,self\""))
         assertNull(parseSignInRenderProbe("null"))
+        // preview.78: the probe also says when the page asks for a passkey with no text box shown.
+        assertTrue(parseSignInRenderProbe("\"0,311,0,0,620,1050,none,1\"")!!.passkeyScreen)
+        assertFalse(parseSignInRenderProbe("\"4,830,2,0,448,743,self,0\"")!!.passkeyScreen)
+        assertFalse(parseSignInRenderProbe("\"2,97,2,0,412,718,self\"")!!.passkeyScreen)
         assertNull(parseSignInRenderProbe("\"a,b\""))
     }
 
@@ -85,19 +89,20 @@ class SignInPageTest {
         assertEquals("https://www.instagram.com/accounts/login/", first)
         assertTrue(second != first)
         assertEquals(first, IG_SIGN_IN_SITE.entryUrl(IG_SIGN_IN_SITE.entryUrls.size))
-        assertEquals("https://www.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
+        assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(0))
         // Every Instagram attempt opens a sign-in address, never the landing page (preview.70 showed
         // its "Open Instagram" page instead of the form).
         for (i in 0 until 3) assertTrue(IG_SIGN_IN_SITE.entryUrl(i).startsWith("https://www.instagram.com/accounts/login/"))
-        assertEquals("https://m.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(1))
+        assertEquals("https://www.facebook.com/login/", FB_SIGN_IN_SITE.entryUrl(1))
         for (i in 0 until 4) assertTrue(isFacebookAddress(FB_SIGN_IN_SITE.entryUrl(i)))
     }
 
     @Test
     fun facebookNeverOpensUnderTheWebViewsOwnName() {
         // preview.72 phone test: Facebook's phone page stopped with a script error under the web view's name.
-        assertEquals(SignInIdentity.CHROME_COMPUTER, FB_SIGN_IN_SITE.identity(0))
-        assertEquals(SignInIdentity.CHROME_PHONE, FB_SIGN_IN_SITE.identity(1))
+        // preview.78: the computer page looped on its passkey screen, so the phone page comes first.
+        assertEquals(SignInIdentity.CHROME_PHONE, FB_SIGN_IN_SITE.identity(0))
+        assertEquals(SignInIdentity.CHROME_COMPUTER, FB_SIGN_IN_SITE.identity(1))
         for (i in 0 until 4) assertTrue(FB_SIGN_IN_SITE.identity(i) != SignInIdentity.WEB_VIEW)
         assertNull(IG_SIGN_IN_SITE.identity(0))
         val webView = "Mozilla/5.0 (Linux; Android 16; Pixel 8 Pro Build/BP2A; wv) AppleWebKit/537.36 " +
@@ -135,5 +140,25 @@ class SignInPageTest {
         assertEquals(whole, signInShortError(whole))
         assertEquals("$whole (www.instagram.com)", signInScriptError(whole, "https://www.instagram.com/accounts/login/?next=x", 0))
         assertEquals(whole, signInScriptError(whole, null, 3))
+    }
+
+    @Test
+    fun facebookStartsEveryAttemptCleanAndTheProbeLooksForPasskeys() {
+        // preview.78: a remembered account sent Facebook straight to its passkey screen.
+        assertTrue(FB_SIGN_IN_SITE.startClean)
+        assertFalse(IG_SIGN_IN_SITE.startClean)
+        assertTrue(SIGN_IN_RENDER_PROBE.contains("/passkey/i"))
+        assertTrue(SIGN_IN_RENDER_PROBE.contains("s===0"))
+    }
+
+    @Test
+    fun anOldDrewBlankReadingIsLeftOutOnceThePageShows() {
+        // preview.78 showed "web view drew blank (our grey)" beside a page that was plainly drawn.
+        fun line(screen: SignInScreenState) = signInStatusLine(
+            "page finished", "m.facebook.com", 1344, 2229, null, screen, SignInRenderMode.STANDARD_WEBVIEW, "159",
+            webViewDrew = SignInScreenState.BLANK, webViewColour = "our grey: the page drew nothing",
+        )
+        assertFalse(line(SignInScreenState.VISIBLE).contains("web view drew blank"))
+        assertTrue(line(SignInScreenState.BLANK).contains("web view drew blank"))
     }
 }

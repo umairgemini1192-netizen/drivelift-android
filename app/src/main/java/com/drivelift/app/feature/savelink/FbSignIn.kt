@@ -65,21 +65,30 @@ fun isFacebookAddress(url: String?): Boolean {
 }
 
 /**
- * Facebook's sign-in page. Its phone page stops with a script error in an Android web view
- * (preview.72 phone test, 13 December 2026), so the first way is Facebook's computer page under a
- * computer Chrome's name, then its phone page under phone Chrome's name; Retry alternates them.
+ * Facebook's sign-in page. Its phone page stopped with a script error in an Android web view
+ * (preview.72 phone test, 13 December 2026), so preview.72 to preview.78 opened Facebook's computer
+ * page first. On preview.78 (15 December 2026) that computer page went to its passkey screen, and
+ * both Continue and "Try another way" led back to it. The phone page's script error came before the
+ * page helpers filled in the sign-in features a web view lacks, so the phone page under phone
+ * Chrome's name is first again, then the computer page under a computer Chrome's name; Retry and
+ * the passkey bar's Password page button alternate them.
  * The plain mbasic page is gone (it sends visitors to the phone page).
+ *
+ * Every attempt starts clean (preview.78 phone test, 15 December 2026): with cookies left from an
+ * earlier try, Facebook remembered the account and went straight to its passkey screen, which no
+ * app's sign-in page can answer. With them wiped it shows its email and password form.
  */
 val FB_SIGN_IN_SITE = SignInSite(
     name = "Facebook",
     tag = "fb",
     entryUrls = listOf(
-        "https://www.facebook.com/login/",
         "https://m.facebook.com/login/",
+        "https://www.facebook.com/login/",
     ),
     cookieUrl = "https://www.facebook.com",
     isOwnAddress = ::isFacebookAddress,
     identityFor = ::facebookSignInIdentity,
+    startClean = true,
 )
 
 /** Facebook's computer page under a computer Chrome's name, every other page under phone Chrome's. */

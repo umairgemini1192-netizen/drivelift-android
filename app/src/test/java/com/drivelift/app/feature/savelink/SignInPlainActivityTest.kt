@@ -39,7 +39,7 @@ class SignInPlainActivityTest {
             assertNotNull(web)
             assertEquals(FB_SIGN_IN_SITE.entryUrl(1), shadowOf(web!!).lastLoadedUrl)
             val status = activity.window.decorView.findViewWithTag<TextView>("fb-plain-status")
-            assertTrue(status.text.toString().contains("mode own page, standard, Chrome identity"))
+            assertTrue(status.text.toString().contains("mode own page, standard, computer Chrome identity"))
             assertFalse(web.settings.userAgentString.orEmpty().contains("; wv"))
 
             activity.window.decorView.findViewWithTag<Button>("fb-plain-close").performClick()

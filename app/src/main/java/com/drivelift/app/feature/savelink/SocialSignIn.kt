@@ -76,6 +76,11 @@ class SignInSite(
     val isOwnAddress: (String?) -> Boolean,
     /** The browser name a site's page is opened with, by its address; null keeps the render mode's own. */
     val identityFor: (String) -> SignInIdentity? = { null },
+    /**
+     * Whether every attempt starts with the sign-in web view's cookies and page stores wiped, so the
+     * site does not remember an account from an earlier try (see [FB_SIGN_IN_SITE]).
+     */
+    val startClean: Boolean = false,
 ) {
     /** The browser name for this attempt's page, or null for the render mode's own. */
     fun identity(attempt: Int): SignInIdentity? = identityFor(entryUrl(attempt))
@@ -109,7 +114,8 @@ private const val SIGN_IN_MIN_TEXT = 20
  * not see-through through any parent), the length of its visible text, whether the page thinks it
  * is hidden, the page's own width and height, and what lies on top at the middle of the first shown
  * text box ("self" when the box itself, "off" when outside the page's view, "under-" and the covering
- * element's tag and id otherwise). Never reads what anyone types.
+ * element's tag and id otherwise), and whether the page asks for a passkey with no text box shown
+ * (1, else 0). Never reads what anyone types.
  */
 internal const val SIGN_IN_RENDER_PROBE =
     "(function(){var b=document.body;var f=document.querySelectorAll('input');var s=0;var first=null;" +
@@ -121,7 +127,7 @@ internal const val SIGN_IN_RENDER_PROBE =
         "if(!t){top='nothing';}else if(t===first||first.contains(t)||(t.tagName==='LABEL'&&t.contains(first))){top='self';}" +
         "else{var n=t.tagName.toLowerCase();if(t.id)n+='#'+t.id;top='under-'+n.replace(/[^a-z0-9#_-]/gi,'').slice(0,28);}}}" +
         "return f.length+','+(b?b.innerText.trim().length:0)+','+s+','+(document.visibilityState==='hidden'?1:0)+','+" +
-        "innerWidth+','+innerHeight+','+top;})()"
+        "innerWidth+','+innerHeight+','+top+','+(s===0&&b&&/passkey/i.test(b.innerText)?1:0);})()"
 
 /** What [SIGN_IN_RENDER_PROBE] found on the page. */
 data class SignInProbe(
@@ -132,21 +138,24 @@ data class SignInProbe(
     val pageWidth: Int? = null,
     val pageHeight: Int? = null,
     val firstFieldTop: String? = null,
+    /** The page asks for a passkey and shows no text box: the screen a web view cannot get past by itself. */
+    val passkeyScreen: Boolean = false,
 )
 
 /**
- * Reads the probe's answer, "fields,letters", "fields,letters,shown,hidden" or
- * "fields,letters,shown,hidden,width,height,top"; null if it cannot be read.
+ * Reads the probe's answer, "fields,letters", "fields,letters,shown,hidden",
+ * "fields,letters,shown,hidden,width,height,top" or the same with ",passkey" after it; null if it cannot be read.
  */
 fun parseSignInRenderProbe(answer: String?): SignInProbe? {
     val raw = answer.orEmpty().trim('"').split(',').map { it.trim() }
-    val numbers = raw.take(if (raw.size == 7) 6 else raw.size).map { it.toIntOrNull() ?: return null }
+    val numbers = raw.take(if (raw.size >= 7) 6 else raw.size).map { it.toIntOrNull() ?: return null }
     return when (raw.size) {
         2 -> SignInProbe(numbers[0], numbers[1])
         4 -> SignInProbe(numbers[0], numbers[1], numbers[2], numbers[3] == 1)
-        7 -> SignInProbe(
+        7, 8 -> SignInProbe(
             numbers[0], numbers[1], numbers[2], numbers[3] == 1, numbers[4], numbers[5],
             raw[6].filter { it.isLetterOrDigit() || it in "#_-" }.take(40).ifEmpty { null },
+            passkeyScreen = raw.size == 8 && raw[7] == "1",
         )
         else -> null
     }
@@ -358,7 +367,9 @@ fun signInStatusLine(
     signInFieldTopLabel(probe?.firstFieldTop)?.let { add(it) }
     if (probe?.pageHidden == true) add("page thinks it is hidden")
     add(if (screen == SignInScreenState.BLANK && screenColour != null) "${screen.label} ($screenColour)" else screen.label)
-    when (webViewDrew) {
+    // The web view's own drawing is checked only while the screen shows nothing; once the screen shows
+    // the page, an older "drew blank" reading says nothing (preview.78 showed it beside a drawn page).
+    if (screen != SignInScreenState.VISIBLE) when (webViewDrew) {
         null, SignInScreenState.NOT_CHECKED -> Unit
         SignInScreenState.VISIBLE -> add("web view drew the page")
         SignInScreenState.BLANK -> add("web view drew blank" + (webViewColour?.let { " ($it)" } ?: ""))
@@ -486,6 +497,32 @@ fun SignInFailedBar(site: SignInSite, diagnostic: String, alternative: String? =
 }
 
 /**
+ * Shown while the site's page asks for a passkey (Facebook, preview.78 phone test, 15 December 2026:
+ * "Use face scan, fingerprint or screen lock"; Continue did nothing and "Try another way" came back to
+ * it). A passkey saved for a site works only in a browser or the site's own app, never inside another
+ * app's sign-in page, so this offers the site's other sign-in page, opened clean.
+ */
+@Composable
+fun SignInPasskeyBar(site: SignInSite, onPasswordPage: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small).testTag("${site.tag}-sign-in-passkey"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+    ) {
+        Text(
+            "${site.name} is asking for a passkey, which can't work inside DriveLift. Tap Password page to start again on ${site.name}'s password form.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Button(
+            onClick = onPasswordPage,
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("${site.tag}-sign-in-password-page"),
+        ) { Text("Password page") }
+    }
+}
+
+/**
  * The site's own sign-in page in a web view. The person types the password on the site's page;
  * DriveLift reads only the session cookies (through [readSession]) and never the page's fields.
  *
@@ -525,6 +562,9 @@ fun <T : Any> SignInWebView(
     var httpStatus by remember { mutableStateOf<Int?>(null) }
     var refused by remember { mutableStateOf<String?>(null) }
     var rendererGone by remember { mutableStateOf(false) }
+    // The first attempt's clean start (see [SignInSite.startClean]), before its web view loads; later
+    // attempts start clean in nextAttempt. Cookie changes reach the page loads that follow them.
+    remember { site.startClean.also { if (it) clearSignInWebCookies() } }
     val mode = signInRenderMode(attempt)
     val webViewVersion = remember { signInWebViewVersion() }
     val context = LocalContext.current
@@ -532,6 +572,30 @@ fun <T : Any> SignInWebView(
     fun note(what: String) {
         step = what
         Log.i(SIGN_IN_LOG_TAG, "${site.tag} attempt $attempt: $what (${host ?: "-"}, ${viewSize.first}x${viewSize.second}, ${screen.label})")
+    }
+
+    /** A new web view, built the next way, on the next sign-in address (Retry, or Password page). */
+    fun nextAttempt() {
+        web?.clearCache(true)
+        if (site.startClean) clearSignInWebCookies() else runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+        web = null
+        failed = false
+        loading = true
+        probe = null
+        scriptErrors = 0
+        lastScriptError = null
+        firstScriptError = null
+        screen = SignInScreenState.NOT_CHECKED
+        screenColour = null
+        webViewDrew = SignInScreenState.NOT_CHECKED
+        webViewColour = null
+        ownPageStatus = null
+        httpStatus = null
+        refused = null
+        rendererGone = false
+        host = null
+        attempt++
+        step = "retrying"
     }
 
     // The sign-in on its own plain screen (SignInPlainActivity): on its return the session is read
@@ -629,30 +693,9 @@ fun <T : Any> SignInWebView(
                         rendererGone = rendererGone,
                     ),
                     alternative = if (attempt >= 1) "You can still save public ${site.name} posts without signing in." else null,
-                ) {
-                    // A new web view, built the next way, on the next sign-in address.
-                    web?.clearCache(true)
-                    runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
-                    web = null
-                    failed = false
-                    loading = true
-                    probe = null
-                    scriptErrors = 0
-                    lastScriptError = null
-                    firstScriptError = null
-                    screen = SignInScreenState.NOT_CHECKED
-                    screenColour = null
-                    webViewDrew = SignInScreenState.NOT_CHECKED
-                    webViewColour = null
-                    ownPageStatus = null
-                    httpStatus = null
-                    refused = null
-                    rendererGone = false
-                    host = null
-                    attempt++
-                    step = "retrying"
-                }
+                ) { nextAttempt() }
             }
+            if (!failed && !mode.ownPage && probe?.passkeyScreen == true) SignInPasskeyBar(site) { nextAttempt() }
         }
         if (mode.ownPage && !failed) {
             Box(Modifier.weight(1f).fillMaxWidth().testTag("${site.tag}-sign-in-own-page"), contentAlignment = Alignment.Center) {
