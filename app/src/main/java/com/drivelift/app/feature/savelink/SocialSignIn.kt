@@ -856,16 +856,37 @@ internal fun checkSignInWebViewDrawing(view: WebView): Pair<SignInScreenState, I
 }
 
 /**
- * Small page helpers added before the sign-in page's own scripts. Facebook's page stopped on
- * preview.71 with "Cannot read properties of undefined (reading 'get…": Android's web view has no
- * navigator.credentials (Chrome's saved-sign-in helper). This fills it in, answering "nothing
- * saved", only where it is missing, so the page's script can go on and show its form.
+ * Small page helpers added before the sign-in page's own scripts.
+ *
+ * Facebook's page stopped on preview.71 with "Cannot read properties of undefined (reading 'get…":
+ * Android's web view had no navigator.credentials (Chrome's saved-sign-in helper). This fills it
+ * in, answering "nothing saved", only where it is missing, so the page's script can go on.
+ *
+ * Passkeys (preview.77, 15 December 2026): with Chrome's name, Facebook offered the saved passkey
+ * ("Use face scan, fingerprint or screen lock"), asked the web view for it, got "Error connecting
+ * to Credential Management service" and froze greyed out, Continue and Try another way included.
+ * A passkey is tied to the browser that made it, and Android lets only browsers it lists use one
+ * inside a web view, so DriveLift cannot. The helpers therefore say plainly that passkeys are not
+ * here: no PublicKeyCredential, and any passkey request is turned down at once as "not allowed"
+ * (what a cancelled prompt gives), so the site moves on to the password. Other credential
+ * requests go to the web view as before.
  */
 internal const val SIGN_IN_PAGE_HELPERS =
     "(function(){try{var n=navigator;if(!n.credentials){var none=function(){return Promise.resolve(null);};" +
         "Object.defineProperty(n,'credentials',{configurable:true,value:{get:none,create:none," +
         "store:function(c){return Promise.resolve(c);},preventSilentAccess:function(){return Promise.resolve();}}});}" +
-        "}catch(e){}})();"
+        "}catch(e){}" +
+        "try{var w=window;try{delete w.PublicKeyCredential;}catch(e){}" +
+        "if(w.PublicKeyCredential){Object.defineProperty(w,'PublicKeyCredential',{configurable:true,writable:true,value:undefined});}" +
+        "}catch(e){}" +
+        "try{var c=navigator.credentials;if(c){" +
+        "var no=function(){var e;try{e=new DOMException('Passkeys are not available in this app.','NotAllowedError');}" +
+        "catch(x){e=new Error('Passkeys are not available in this app.');e.name='NotAllowedError';}return Promise.reject(e);};" +
+        "var wrap=function(k){var f=c[k];if(typeof f!=='function')return;var o=f.bind(c);" +
+        "Object.defineProperty(c,k,{configurable:true,writable:true,value:function(a){" +
+        "if(a&&(a.publicKey||a.mediation==='conditional'))return no();return o.apply(null,arguments);}});};" +
+        "wrap('get');wrap('create');}}catch(e){}" +
+        "})();"
 
 /**
  * The settings every sign-in web view gets, in the app and on its own page: scripts, page storage

@@ -71,6 +71,10 @@ class SignInPageTest {
         assertNull(signInSiteForTag(null))
         assertFalse(signInSiteForTag("fb")!!.second(null))
         assertTrue(SIGN_IN_PAGE_HELPERS.contains("if(!n.credentials)"))
+        // Passkeys cannot work in the web view: the helper hides them and turns passkey requests down.
+        assertTrue(SIGN_IN_PAGE_HELPERS.contains("delete w.PublicKeyCredential"))
+        assertTrue(SIGN_IN_PAGE_HELPERS.contains("'NotAllowedError'"))
+        assertTrue(SIGN_IN_PAGE_HELPERS.contains("a.publicKey"))
         assertFalse(SIGN_IN_RENDER_PROBE.contains(".value"))
     }
 
