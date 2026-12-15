@@ -135,34 +135,59 @@ object IgPageCapture {
     }
 
     /**
-     * An app-style item, and every carousel child, that is a video must already list its video
-     * files: a block that only has the cover picture so far is not the post yet (Codex review),
-     * so the page keeps loading rather than a reel being saved as its thumbnail.
+     * A post is taken only once every part of it can be saved: a video, or video carousel slide,
+     * must already list its video files (else a reel is saved as its cover), and every carousel
+     * slide must list a picture or video file (else a slide still loading is silently left out).
+     * Until then the page keeps loading (Codex review).
      */
     private fun appItemComplete(item: JSONObject): Boolean {
-        if (appIsVideo(item) && !hasList(item, "video_versions")) return false
-        val children = item.optJSONArray("carousel_media") ?: return true
+        val children = item.optJSONArray("carousel_media")
+        if (children == null || children.length() == 0) {
+            return !appIsVideo(item) || hasUrl(item.optJSONArray("video_versions"), "url")
+        }
         for (i in 0 until children.length()) {
-            val child = children.optJSONObject(i) ?: continue
-            if (appIsVideo(child) && !hasList(child, "video_versions")) return false
+            val child = children.optJSONObject(i) ?: return false
+            if (!appChildUsable(child)) return false
         }
         return true
+    }
+
+    private fun appChildUsable(child: JSONObject): Boolean {
+        if (hasUrl(child.optJSONArray("video_versions"), "url")) return true
+        if (appIsVideo(child)) return false
+        return hasUrl(child.optJSONObject("image_versions2")?.optJSONArray("candidates"), "url")
     }
 
     private fun appIsVideo(item: JSONObject): Boolean =
         item.optInt("media_type") == 2 || item.optString("product_type") == "clips" || item.has("video_duration")
 
-    private fun hasList(item: JSONObject, key: String): Boolean = (item.optJSONArray(key)?.length() ?: 0) > 0
+    /** True when [list] has an entry whose [key] is a web address. */
+    private fun hasUrl(list: JSONArray?, key: String): Boolean {
+        if (list == null) return false
+        for (i in 0 until list.length()) {
+            if (isWeb(list.optJSONObject(i)?.optString(key))) return true
+        }
+        return false
+    }
 
-    /** The same for a web-style node: a video node, or video child, needs its `video_url`. */
+    private fun isWeb(text: String?): Boolean = text != null && text.startsWith("http", ignoreCase = true)
+
+    /** The same for a web-style node: a video needs its `video_url`, every slide a file. */
     private fun webNodeComplete(node: JSONObject): Boolean {
-        if (node.optBoolean("is_video") && node.optString("video_url").isBlank()) return false
-        val edges = node.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges") ?: return true
+        val edges = node.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+        if (edges == null || edges.length() == 0) {
+            return !node.optBoolean("is_video") || isWeb(node.optString("video_url"))
+        }
         for (i in 0 until edges.length()) {
-            val child = edges.optJSONObject(i)?.optJSONObject("node") ?: continue
-            if (child.optBoolean("is_video") && child.optString("video_url").isBlank()) return false
+            val child = edges.optJSONObject(i)?.optJSONObject("node") ?: return false
+            if (!webChildUsable(child)) return false
         }
         return true
+    }
+
+    private fun webChildUsable(child: JSONObject): Boolean {
+        if (child.optBoolean("is_video")) return isWeb(child.optString("video_url"))
+        return isWeb(child.optString("display_url")) || hasUrl(child.optJSONArray("display_resources"), "src")
     }
 
     /** Only Instagram's own web host may hand text over or be shown. */

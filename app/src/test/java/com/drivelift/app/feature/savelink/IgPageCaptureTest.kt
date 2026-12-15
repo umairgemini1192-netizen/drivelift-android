@@ -104,6 +104,34 @@ class IgPageCaptureTest {
     }
 
     @Test
+    fun aCarouselWithAPictureSlideStillMissingItsFilesIsNotTakenAndTheFullAnswerIsLaterOn() {
+        val partial = """
+            {"items":[{"code":"$code","carousel_media":[
+            {"image_versions2":{"candidates":[{"width":1080,"height":1350,"url":"https://scontent.cdninstagram.com/v/a.jpg"}]}},
+            {"media_type":1,"image_versions2":{"candidates":[]}}]}]}
+        """.trimIndent()
+        assertNull(IgPageCapture.find(partial, code, signedIn = false))
+        val full = """
+            {"items":[{"code":"$code","carousel_media":[
+            {"image_versions2":{"candidates":[{"width":1080,"height":1350,"url":"https://scontent.cdninstagram.com/v/a.jpg"}]}},
+            {"media_type":1,"image_versions2":{"candidates":[{"width":1080,"height":1350,"url":"https://scontent.cdninstagram.com/v/b.jpg"}]}}]}]}
+        """.trimIndent()
+        val found = IgPageCapture.findIn(listOf(partial, full), code, signedIn = false)
+        assertNotNull(found)
+        assertEquals(2, found!!.media.size)
+    }
+
+    @Test
+    fun aWebCarouselWithAPictureSlideWithoutAnAddressIsNotTaken() {
+        val node = """
+            {"data":{"xdt_shortcode_media":{"shortcode":"$code","edge_sidecar_to_children":{"edges":[
+            {"node":{"is_video":false,"display_url":"https://scontent.cdninstagram.com/v/a.jpg"}},
+            {"node":{"is_video":false,"display_url":""}}]}}}}
+        """.trimIndent()
+        assertNull(IgPageCapture.find(node, code, signedIn = false))
+    }
+
+    @Test
     fun aWebVideoNodeWithoutItsVideoAddressIsNotTaken() {
         val node = """
             {"data":{"xdt_shortcode_media":{"shortcode":"$code","is_video":true,
