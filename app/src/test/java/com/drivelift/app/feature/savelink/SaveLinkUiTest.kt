@@ -323,7 +323,10 @@ class SaveLinkUiTest {
             // The queue runs oldest first, so the oldest post (2) is the last row and starts folded away.
             compose.onNodeWithTag("save-link-progress-row-11", useUnmergedTree = true).assertExists()
             assertTrue(compose.onAllNodesWithTag("save-link-progress-row-2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-            compose.onNodeWithTag("save-link-progress-more").assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+            // At large text and on the small screen the button sits below the screen edge, so it is pressed by its action.
+            compose.onNodeWithTag("save-link-progress-more")
+                .assertHeightIsAtLeast(Tokens.TouchTarget)
+                .performSemanticsAction(SemanticsActions.OnClick)
             pump(6)
             compose.onNodeWithTag("save-link-progress-row-2", useUnmergedTree = true).assertExists()
             // With every row open the button sits below the screen edge, so it is pressed by its action.
