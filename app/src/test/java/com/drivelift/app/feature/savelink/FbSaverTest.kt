@@ -278,6 +278,25 @@ class FbSaverTest {
         assertEquals(2, FbModel.picturesIn(page).size)
     }
 
+    /** Codex review: a file's quality is read from its own entry, even when the quality comes first. */
+    @Test
+    fun aProgressiveFilesQualityIsReadFromItsOwnEntry() {
+        val page = """{"video":{"id":"1234567890","progressive_urls":[""" +
+            """{"metadata":{"quality":"SD"},"failure_reason":null,"progressive_url":"https:\/\/video.fbcdn.example\/v\/sd.mp4"},""" +
+            """{"metadata":{"quality":"HD"},"failure_reason":null,"progressive_url":"https:\/\/video.fbcdn.example\/v\/hd.mp4"}]}}"""
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", FbModel.hdVideoIn(page, "1234567890")?.url)
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", FbModel.videoIn(page, "1234567890")?.url)
+    }
+
+    /** Codex review: another photo's viewer_image is not taken for the linked photo. */
+    @Test
+    fun anotherPhotosViewerImageIsNotTakenForTheLinkedPhoto() {
+        val page = """{"a":{"id":"333333","viewer_image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/other.jpg","width":2048,"height":1536}},""" +
+            """"b":{"__typename":"Photo","id":"444444","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/mine.jpg","width":1080,"height":1080}}}"""
+        assertEquals(listOf("https://scontent.fbcdn.example/p/mine.jpg"), FbModel.picturesIn(page, "444444").map { it.url })
+        assertEquals(listOf("https://scontent.fbcdn.example/p/other.jpg"), FbModel.picturesIn(page, "333333").map { it.url })
+    }
+
     companion object {
         private val PROGRESSIVE_PAGE = """
             {"data":{"video":{"id":"1234567890","videoDeliveryResponseFragment":{"videoDeliveryResponseResult":{

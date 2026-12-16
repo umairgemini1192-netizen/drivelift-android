@@ -270,15 +270,34 @@ object FbModel {
         Regex("\"progressive_url\":" + JSON_STRING).findAll(html).mapNotNull { m ->
             val url = decodeJson(m.groupValues[1])
             if (!url.startsWith("https://", ignoreCase = true)) return@mapNotNull null
-            val tail = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 1 + PROGRESSIVE_LOOKAHEAD))
-            val own = tail.substringBefore("\"progressive_url\"")
-            Hit(url, m.range.first) to own.contains("\"quality\":\"HD\"")
+            Hit(url, m.range.first) to (variantIsHd(html, m.range.first, m.range.last + 1) ?: lookaheadIsHd(html, m.range.last + 1))
         }.toList()
+
+    /**
+     * Whether the file object holding the `progressive_url` at [at] says HD, whatever order its
+     * fields come in (Codex review). Null when that object can't be told apart from its neighbours.
+     */
+    private fun variantIsHd(html: String, at: Int, after: Int): Boolean? {
+        val open = enclosingOpen(html, at) ?: return null
+        val close = matchingClose(html, open) ?: return null
+        val variant = html.substring(open, close + 1)
+        if (Regex("\"progressive_url\":").findAll(variant).count() != 1 || after > close) return null
+        return variant.contains("\"quality\":\"HD\"")
+    }
+
+    /** The older guess: the quality written after the URL, before the next file's URL. */
+    private fun lookaheadIsHd(html: String, after: Int): Boolean {
+        val tail = html.substring(after, minOf(html.length, after + PROGRESSIVE_LOOKAHEAD))
+        return tail.substringBefore("\"progressive_url\"").contains("\"quality\":\"HD\"")
+    }
 
     private fun pictures(html: String, photoId: String? = null): List<FbMedia> {
         val found = LinkedHashMap<String, FbMedia>()
+        // A photo link the page names takes only pictures held by that photo's own object (Codex review).
+        val named = photoId != null && html.contains("\"id\":\"$photoId\"")
         for (key in imageKeys) {
             Regex("\"" + key + "\":\\{([^{}]*)\\}").findAll(html).forEach { m ->
+                if (named && !ownedBy(html, m.range.first, photoId!!)) return@forEach
                 val body = m.groupValues[1]
                 val url = Regex("\"uri\":$JSON_STRING").find(body)?.groupValues?.get(1)?.let { decodeJson(it) } ?: return@forEach
                 if (!url.startsWith("http", ignoreCase = true)) return@forEach
@@ -315,7 +334,7 @@ object FbModel {
                 val id = topLevelValue(html, open, close, "id") ?: return@forEach
                 if (stringValue(html, id) != photoId) return@forEach
             }
-            val imageAt = topLevelValue(html, open, close, "image") ?: return@forEach
+            val imageAt = (listOf("image") + imageKeys).firstNotNullOfOrNull { topLevelValue(html, open, close, it) } ?: return@forEach
             if (html[imageAt] != '{') return@forEach
             val imageEnd = matchingClose(html, imageAt) ?: return@forEach
             val body = html.substring(imageAt + 1, imageEnd)
@@ -330,6 +349,14 @@ object FbModel {
             else if (w.toLong() * h > out[at].width.toLong() * out[at].height) out[at] = FbMedia(url, MediaKind.IMAGE, w, h)
         }
         return out
+    }
+
+    /** Whether the object holding the key at [at] has [id] as its own id. */
+    private fun ownedBy(html: String, at: Int, id: String): Boolean {
+        val open = enclosingOpen(html, at) ?: return false
+        val close = matchingClose(html, open) ?: return false
+        val value = topLevelValue(html, open, close, "id") ?: return false
+        return stringValue(html, value) == id
     }
 
     /** Whether the quote at [i] is escaped by an odd run of backslashes before it. */
