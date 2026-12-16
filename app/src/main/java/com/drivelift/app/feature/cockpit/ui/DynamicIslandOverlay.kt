@@ -1500,6 +1500,14 @@ private fun ExpandedCockpitCardContent(
                 .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)
                 .testTag("cockpit-expanded-card"),
         ) {
+            // A call, screen recording or navigation keeps its whole collapsed pill, so the heat
+            // warning has to show here when the island opens (same shared tracker as the chip).
+            rememberIslandBatteryChip()
+                ?.takeIf { it.mode == IslandBatteryChipMode.HEAT_WARNING }
+                ?.let {
+                    IslandHeatWarningBanner(state = it)
+                    Spacer(Modifier.height(Tokens.Medium))
+                }
             DedicatedActivityCard(
                 slotState = slotState,
                 callAudio = callAudio,
