@@ -55,6 +55,27 @@ class FbPageCaptureTest {
         assertEquals(MediaKind.IMAGE, found.media.single().kind)
     }
 
+    /** Codex review: video data that never names the linked reel is another reel's, not a save. */
+    @Test
+    fun anotherReelsVideoIsNeverSavedForTheLinkedReel() {
+        assertNull(FbPageCapture.findIn(listOf(otherReel, FbPageCapture.DONE), "1234567890", null, done = true))
+    }
+
+    /** Codex review: photos sent in separate answers are all kept, and a photo link finds its own photo. */
+    @Test
+    fun picturesFromEverySentTextAreKeptAndALinkedPhotoIsFoundWherever() {
+        val second = coverPicture.replace("\"id\":\"9\"", "\"id\":\"10\"").replace("cover.jpg", "second.jpg")
+        val texts = listOf(coverPicture, second, FbPageCapture.DONE)
+        assertEquals(
+            listOf("https://scontent.fbcdn.example/p/cover.jpg", "https://scontent.fbcdn.example/p/second.jpg"),
+            FbPageCapture.findIn(texts, null, null, done = true)!!.media.map { it.url },
+        )
+        assertEquals(
+            listOf("https://scontent.fbcdn.example/p/second.jpg"),
+            FbPageCapture.findIn(texts, null, "10", done = true)!!.media.map { it.url },
+        )
+    }
+
     @Test
     fun thePagesOpenGraphTagsAreTheLastResort() {
         val og = "<og><meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg?a=1&amp;b=2\">"

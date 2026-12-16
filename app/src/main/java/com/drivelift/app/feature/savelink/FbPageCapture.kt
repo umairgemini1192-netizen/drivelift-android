@@ -107,16 +107,20 @@ object FbPageCapture {
         val named = if (videoId == null) videos else videos.filter { it.contains("\"$videoId\"") }
         for (text in named) FbModel.videoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
         if (!done) return null
-        // Once loaded, a page whose video data does not repeat the id still gives its video.
-        if (videoId != null) for (text in videos) FbModel.videoIn(text, null)?.let { return FbResolution.Found(listOf(it)) }
+        // The page's own Open Graph tags describe the post the page shows. Video data that never
+        // names the linked reel is not taken: it may be another reel's (Codex review).
         val og = data.filter { it.startsWith(OG_PREFIX) }.joinToString("")
         if (og.isNotEmpty()) FbModel.videoIn(og, null)?.let { return FbResolution.Found(listOf(it)) }
         // A reel or video link is never saved as its cover picture.
         if (videoId != null) return null
-        for (text in videos) {
-            val pictures = FbModel.picturesIn(text, photoId)
-            if (pictures.isNotEmpty()) return FbResolution.Found(pictures)
+        // Pictures come from every text the page sent, not the first with any (Codex review): a
+        // photo link takes its own photo wherever it arrived; otherwise every large picture, once each.
+        val sources = if (photoId != null) videos.filter { it.contains("\"id\":\"$photoId\"") }.ifEmpty { videos } else videos
+        val pictures = LinkedHashMap<String, FbMedia>()
+        for (text in sources) {
+            for (picture in FbModel.picturesIn(text, photoId)) pictures.putIfAbsent(picture.url.substringBefore('?'), picture)
         }
+        if (pictures.isNotEmpty()) return FbResolution.Found(pictures.values.take(MAX_PICTURES))
         if (og.isNotEmpty()) FbModel.picturesIn(og).takeIf { it.isNotEmpty() }?.let { return FbResolution.Found(it) }
         return null
     }
@@ -131,4 +135,5 @@ object FbPageCapture {
     }
 
     private const val OG_PREFIX = "<og>"
+    private const val MAX_PICTURES = 30
 }
