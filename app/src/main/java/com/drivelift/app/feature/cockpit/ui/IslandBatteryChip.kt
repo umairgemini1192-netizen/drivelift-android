@@ -1,10 +1,14 @@
 package com.drivelift.app.feature.cockpit.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,6 +38,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.drivelift.app.Graph
@@ -71,6 +77,9 @@ enum class IslandBatteryChipMode {
 
     /** Drawing more than the owner's threshold for over 10 s: amber, pulsing, with the mA figure. */
     DRAIN_WARNING,
+
+    /** Battery at 40 °C or more: red warning sign with the temperature, ahead of everything else. */
+    HEAT_WARNING,
 }
 
 /** The battery chip at one moment: two short lines beside a small battery. */
@@ -82,6 +91,8 @@ data class IslandBatteryChipState(
     val level: Float,
     val isCharging: Boolean,
     val spokenDescription: String,
+    /** The battery temperature in tenths of a degree, set while [mode] is HEAT_WARNING. */
+    val temperatureTenthsC: Int? = null,
 )
 
 /**
@@ -116,6 +127,12 @@ object IslandBatteryChipModel {
         return step - Math.floorMod(nowMs, step)
     }
 
+    /** "43°": the temperature in whole degrees, at most four characters. */
+    fun heatText(tenthsC: Int): String = "${(tenthsC / 10.0).roundToInt().coerceIn(-9, 99)}\u00B0"
+
+    /** "42.6 °C" for the expanded warning and for TalkBack. */
+    fun celsiusText(tenthsC: Int): String = String.format(Locale.US, "%.1f \u00B0C", tenthsC / 10.0)
+
     /** At most four characters per line, the same as the speed figures. */
     const val MAX_CHARS = 4
 
@@ -148,11 +165,24 @@ object IslandBatteryChipModel {
         nowMs: Long,
         minutesLeftOnBattery: Long?,
         drainWarning: Boolean,
+        heatWarning: Boolean = false,
     ): IslandBatteryChipState? {
         val percent = details.percent ?: return null
         val level = (percent / 100f).coerceIn(0f, 1f)
         val onCharger = BatteryHistoryModel.isOnCharger(details)
         val full = onCharger && (details.status == BatteryChargeStatus.FULL || percent >= 100)
+        val temperature = details.temperatureTenthsC
+        if (heatWarning && temperature != null) {
+            return IslandBatteryChipState(
+                mode = IslandBatteryChipMode.HEAT_WARNING,
+                topText = heatText(temperature),
+                bottomText = "hot",
+                level = level,
+                isCharging = onCharger && details.isCharging,
+                spokenDescription = "Warning, phone battery is hot, ${celsiusText(temperature)}, battery $percent percent",
+                temperatureTenthsC = temperature,
+            )
+        }
         if (drainWarning && !onCharger) {
             val drain = -(details.currentMilliAmps ?: 0)
             return IslandBatteryChipState(
@@ -256,6 +286,34 @@ class DrainWarningTracker(private val holdMs: Long = DEFAULT_HOLD_MS) {
 }
 
 /**
+ * Turns the heat warning on once the battery reaches [onTenthsC] (40 °C, owner request,
+ * 16 December 2026) and off only once it falls below [offTenthsC], so a battery sitting at about
+ * 40 °C does not make the sign flicker on and off. It uses the temperature from the battery reading
+ * the chip already takes, so it adds no reading of its own.
+ */
+class HeatWarningTracker(
+    private val onTenthsC: Int = HEAT_ON_TENTHS_C,
+    private val offTenthsC: Int = HEAT_OFF_TENTHS_C,
+) {
+    var isHot: Boolean = false
+        private set
+
+    fun update(temperatureTenthsC: Int?): Boolean {
+        isHot = when {
+            temperatureTenthsC == null -> false
+            isHot -> temperatureTenthsC >= offTenthsC
+            else -> temperatureTenthsC >= onTenthsC
+        }
+        return isHot
+    }
+
+    companion object {
+        const val HEAT_ON_TENTHS_C = 400
+        const val HEAT_OFF_TENTHS_C = 390
+    }
+}
+
+/**
  * Previews and tests fix the battery chip here. While set, its [state] is used as is (null means
  * no chip), and the phone's battery is not read.
  */
@@ -282,9 +340,11 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
     val threshold by (store?.drainWarningMilliAmps ?: remember { MutableStateFlow(BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA) })
         .collectAsState()
     val tracker = remember { DrainWarningTracker() }
+    val heatTracker = remember { HeatWarningTracker() }
     var details by remember { mutableStateOf<BatteryDetails?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var warning by remember { mutableStateOf(false) }
+    var hot by remember { mutableStateOf(false) }
     // The island stays composed while the screen is off (it is only hidden), so the reading stops
     // there by hand: reading the battery every second all night was the island's main background cost.
     val screenOnFlow = remember(context) {
@@ -299,6 +359,7 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
             if (read != null) {
                 details = read
                 warning = tracker.update(now, read, threshold)
+                hot = heatTracker.update(read.temperatureTenthsC)
                 withContext(Dispatchers.Default) { runCatching { store?.record(now, read) } }
             }
             nowMs = now
@@ -312,6 +373,7 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
         nowMs = nowMs,
         minutesLeftOnBattery = BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, current),
         drainWarning = warning,
+        heatWarning = hot,
     )
 }
 
@@ -322,6 +384,7 @@ private const val CHIP_MOTION_REST_PHASE = 0.25f
 internal fun islandBatteryChipTint(state: IslandBatteryChipState): Color = when (state.mode) {
     IslandBatteryChipMode.FULL -> GlassPalette.SuccessGreen
     IslandBatteryChipMode.DRAIN_WARNING -> GlassPalette.HudAmber
+    IslandBatteryChipMode.HEAT_WARNING -> GlassPalette.DestructiveRed
     IslandBatteryChipMode.TIME_LEFT -> CockpitLivePalette.White
     IslandBatteryChipMode.CHARGING -> GlassPalette.SuccessGreen
 }
@@ -340,7 +403,8 @@ internal fun IslandBatteryChip(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val tint = islandBatteryChipTint(state)
-    val animate = !reducedMotion && (state.mode == IslandBatteryChipMode.DRAIN_WARNING || state.isCharging)
+    val warns = state.mode == IslandBatteryChipMode.DRAIN_WARNING || state.mode == IslandBatteryChipMode.HEAT_WARNING
+    val animate = !reducedMotion && (warns || state.isCharging)
     // The wave and the amber pulse run a few times when the chip starts charging or warns, then hold
     // still, so the island is not redrawn nonstop while you charge or draw a lot of power.
     val phase by rememberBoundedLoopPhase(
@@ -350,7 +414,7 @@ internal fun IslandBatteryChip(
         restAt = CHIP_MOTION_REST_PHASE,
         restartKey = state.mode,
     )
-    val pulseAlpha = if (state.mode == IslandBatteryChipMode.DRAIN_WARNING && animate) {
+    val pulseAlpha = if (warns && animate) {
         0.55f + 0.45f * ((sin(phase * 2f * PI) + 1.0) / 2.0).toFloat()
     } else {
         1f
@@ -371,12 +435,16 @@ internal fun IslandBatteryChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
     ) {
-        IslandBatteryGlyph(
-            level = state.level,
-            tint = tint,
-            bolt = state.isCharging && state.mode != IslandBatteryChipMode.DRAIN_WARNING,
-            wavePhase = if (animate && state.mode != IslandBatteryChipMode.DRAIN_WARNING) phase else null,
-        )
+        if (state.mode == IslandBatteryChipMode.HEAT_WARNING) {
+            IslandHeatWarningGlyph(tint = tint, wide = showText)
+        } else {
+            IslandBatteryGlyph(
+                level = state.level,
+                tint = tint,
+                bolt = state.isCharging && !warns,
+                wavePhase = if (animate && !warns) phase else null,
+            )
+        }
         if (showText) {
             Column(
                 horizontalAlignment = Alignment.Start,
@@ -399,6 +467,79 @@ internal fun IslandBatteryChip(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * The heat warning sign: a filled red triangle with a dark exclamation mark. With text beside it,
+ * it takes the battery's width plus one character, since "43°" is one character shorter than the
+ * chip's four, so the pill keeps its width; alone it fits the battery's own space.
+ */
+@Composable
+internal fun IslandHeatWarningGlyph(tint: Color, wide: Boolean, modifier: Modifier = Modifier) {
+    val mark = CockpitLivePalette.Oled
+    val width = if (wide) {
+        Tokens.Cockpit.IslandBatteryGlyphWidth + Tokens.Cockpit.IdleStackedRateCharWidth
+    } else {
+        Tokens.Cockpit.IslandBatteryGlyphWidth
+    }
+    Canvas(
+        modifier = modifier
+            .size(width, Tokens.Cockpit.IslandBatteryGlyphHeight)
+            .testTag("cockpit-island-heat-glyph"),
+    ) {
+        val w = size.width
+        val h = size.height
+        val triangle = Path().apply {
+            moveTo(w / 2f, h * 0.06f)
+            lineTo(w * 0.98f, h * 0.94f)
+            lineTo(w * 0.02f, h * 0.94f)
+            close()
+        }
+        drawPath(triangle, color = tint)
+        val barWidth = w * 0.12f
+        drawRoundRect(
+            color = mark,
+            topLeft = Offset(w / 2f - barWidth / 2f, h * 0.36f),
+            size = Size(barWidth, h * 0.32f),
+            cornerRadius = CornerRadius(barWidth / 2f),
+        )
+        drawCircle(color = mark, radius = barWidth * 0.62f, center = Offset(w / 2f, h * 0.80f))
+    }
+}
+
+/**
+ * The expanded island's heat warning: the red sign, the temperature and a plain line on what to do,
+ * across the full width so it cannot be missed.
+ */
+@Composable
+internal fun IslandHeatWarningBanner(state: IslandBatteryChipState, modifier: Modifier = Modifier) {
+    val temperature = state.temperatureTenthsC ?: return
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(Tokens.Cockpit.QuickDeckShape)
+            .background(GlassPalette.DestructiveGlow)
+            .border(Tokens.Hairline, GlassPalette.DestructiveRed, Tokens.Cockpit.QuickDeckShape)
+            .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
+            .semantics(mergeDescendants = true) {}
+            .testTag("cockpit-heat-warning"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        IslandHeatWarningGlyph(tint = GlassPalette.DestructiveRed, wide = true)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Phone is hot: ${IslandBatteryChipModel.celsiusText(temperature)}",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = GlassPalette.DestructiveRed,
+            )
+            Text(
+                text = "The battery is above 40 \u00B0C. Let the phone cool before fast charging or heavy use.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

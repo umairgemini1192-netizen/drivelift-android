@@ -1745,6 +1745,12 @@ private fun ExpandedCockpitCardContent(
             is CockpitLiveActivity.IdleQuickDockActivity -> Unit
         }
 
+        // Heat warning (owner request, 16 December 2026): a red sign with the temperature while the
+        // battery is at 40 °C or more. It shares the collapsed chip's reading, so it adds none.
+        rememberIslandBatteryChip()
+            ?.takeIf { it.mode == IslandBatteryChipMode.HEAT_WARNING }
+            ?.let { IslandHeatWarningBanner(state = it) }
+
         // Aligned 2-column Quick Deck Grid:
         // Row 1: Wi-Fi (marquee SSID) + Mobile Data (monthly usage)
         // Row 2: Bluetooth (connected count) + Sound (3-state ringer)

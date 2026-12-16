@@ -7,18 +7,31 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.hardware.PrivateDnsController
 import com.drivelift.app.feature.cockpit.hardware.PrivateDnsMode
 import com.drivelift.app.feature.cockpit.hardware.PrivateDnsModel
 import com.drivelift.app.feature.cockpit.hardware.PrivateDnsToggleResult
+import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.hardware.BatteryHealth
+import com.drivelift.app.feature.cockpit.hardware.BatteryPlug
 import com.drivelift.app.feature.cockpit.overlay.rememberBoundedLoopPhase
+import com.drivelift.app.feature.cockpit.ui.HeatWarningTracker
+import com.drivelift.app.feature.cockpit.ui.IslandBatteryChip
+import com.drivelift.app.feature.cockpit.ui.IslandBatteryChipMode
 import com.drivelift.app.feature.cockpit.ui.IslandBatteryChipModel
+import com.drivelift.app.feature.cockpit.ui.IslandHeatWarningBanner
+import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.Tokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -155,6 +168,77 @@ class IslandDnsAndBatteryCostTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("glow should have moved, was $moving", moving > 0f && moving < 1f)
             assertEquals(0.25f, seen, 0.001f)
+        }
+    }
+
+    private val hotOnBattery = BatteryDetails(
+        percent = 72,
+        status = BatteryChargeStatus.DISCHARGING,
+        plug = BatteryPlug.NONE,
+        currentMilliAmps = -3_530,
+        voltageMilliVolts = 3_980,
+        temperatureTenthsC = 426,
+        health = BatteryHealth.GOOD,
+        technology = "Li-ion",
+        chargeMilliAmpHours = 3_600,
+        cycleCount = 300,
+        systemChargeTimeRemainingMs = null,
+    )
+
+    @Test
+    fun heatWarningComesOnAtFortyAndClearsOnlyBelowThirtyNine() {
+        val tracker = HeatWarningTracker()
+        assertFalse(tracker.update(399))
+        assertTrue(tracker.update(400))
+        assertTrue(tracker.update(395))
+        assertTrue(tracker.update(390))
+        assertFalse(tracker.update(389))
+        assertFalse(tracker.update(395))
+        assertTrue(tracker.update(426))
+        assertFalse(tracker.update(null))
+    }
+
+    @Test
+    fun hotBatteryShowsTheRedSignAheadOfTheDrainWarning() {
+        val chip = IslandBatteryChipModel.state(
+            details = hotOnBattery,
+            nowMs = 30_000L,
+            minutesLeftOnBattery = 90L,
+            drainWarning = true,
+            heatWarning = true,
+        )
+        assertNotNull(chip)
+        assertEquals(IslandBatteryChipMode.HEAT_WARNING, chip!!.mode)
+        assertEquals("43\u00B0", chip.topText)
+        assertEquals("hot", chip.bottomText)
+        assertEquals(426, chip.temperatureTenthsC)
+        assertTrue(chip.topText.length <= IslandBatteryChipModel.MAX_CHARS)
+        assertTrue(chip.spokenDescription.startsWith("Warning, phone battery is hot, 42.6 \u00B0C"))
+        val cool = IslandBatteryChipModel.state(hotOnBattery, 30_000L, 90L, drainWarning = true, heatWarning = false)
+        assertEquals(IslandBatteryChipMode.DRAIN_WARNING, cool?.mode)
+    }
+
+    @Test
+    fun collapsedChipAndExpandedBannerShowTheWarningSign() {
+        val chip = IslandBatteryChipModel.state(hotOnBattery, 30_000L, null, drainWarning = false, heatWarning = true)!!
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        androidx.compose.foundation.layout.Column {
+                            IslandBatteryChip(state = chip, showText = true, onTap = {})
+                            IslandHeatWarningBanner(state = chip)
+                        }
+                    }
+                }
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(8_000)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.onNodeWithTag("cockpit-island-battery-heat_warning").assertIsDisplayed()
+            compose.onNodeWithTag("cockpit-heat-warning").assertIsDisplayed()
+            compose.onNodeWithText("Phone is hot: 42.6 \u00B0C").assertIsDisplayed()
         }
     }
 }
