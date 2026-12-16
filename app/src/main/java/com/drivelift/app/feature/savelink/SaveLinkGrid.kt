@@ -607,6 +607,8 @@ private fun SaveTile(
                 } else {
                     Text("Waiting", style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.align(Alignment.Center))
                 }
+                // The live speed in the corner opposite the resolution, so both fit on a small tile.
+                tile.speedText?.let { TileTag(it, Modifier.align(Alignment.BottomEnd).testTag("save-link-speed-${item.id}")) }
             }
             TileKind.FAILED, TileKind.CANCELLED -> ErrorBadge(cancelled = tile.kind == TileKind.CANCELLED)
             TileKind.SAVED -> if (tile.isVideo) {

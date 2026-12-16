@@ -23,10 +23,11 @@ class DownloadIslandModelTest {
     fun thePillShowsTimeLeftOnTheLeftAndSizeLeftOverTheTotalOnTheRight() {
         val pill = DownloadIslandModel.pill("clip.mp4", figures)
         assertEquals("1m 12s", pill.leftText)
+        assertEquals("2.1 MB/s", pill.leftBottomText)
         assertEquals("36 MB left", pill.rightTopText)
         assertEquals("of 48 MB", pill.rightBottomText)
         assertEquals(
-            "Downloading clip.mp4, 25 percent, 36 MB left of 48 MB, about 1 minute 12 seconds left",
+            "Downloading clip.mp4, 25 percent, 36 MB left of 48 MB, about 1 minute 12 seconds left, at 2.1 MB/s",
             pill.spoken,
         )
     }
@@ -36,6 +37,7 @@ class DownloadIslandModelTest {
         val unknown = CockpitLiveActivity.DownloadFigures(bytesDone = 5_400_000L, bytesPerSecond = 850_000L)
         val pill = DownloadIslandModel.pill("page", unknown)
         assertEquals("", pill.leftText)
+        assertEquals("", pill.leftBottomText)
         assertEquals("5.4 MB", pill.rightTopText)
         assertEquals("850 KB/s", pill.rightBottomText)
         assertNull(unknown.fraction)
@@ -63,10 +65,32 @@ class DownloadIslandModelTest {
 
     @Test
     fun bothSidesFitTheirFiguresAtLargeText() {
-        val pill = DownloadIslandModel.pill("clip.mp4", figures)
-        // Each side of the camera can grow to about 92 dp in the 224 dp pill.
-        assertTrue(DownloadIslandModel.leftNeedDp(pill, 1.5f) <= 92f)
+        // The longest figures: an hour-long time, a three-digit speed and a size in GB.
+        val long = CockpitLiveActivity.DownloadFigures(
+            bytesDone = 800_000_000L,
+            bytesTotal = 2_800_000_000L,
+            bytesPerSecond = 850_000L,
+            secondsLeft = 13_140L,
+        )
+        val pill = DownloadIslandModel.pill("clip.mp4", long)
+        assertEquals("3h 39m", pill.leftText)
+        assertEquals("850 KB/s", pill.leftBottomText)
+        // Each side of the camera can grow to about 92 dp in the 224 dp pill. At normal text the
+        // time, the speed and the heat sign all fit; at large text the speed gives way first and the
+        // time left still fits. The heat sign always keeps its place.
+        assertTrue(DownloadIslandModel.leftNeedDp(pill, 1f, hot = true) <= 92f)
+        assertEquals(DownloadIslandModel.LeftFit.ALL, DownloadIslandModel.leftFit(pill, 92f, 1f, hot = true))
+        assertEquals(DownloadIslandModel.LeftFit.TOP_ONLY, DownloadIslandModel.leftFit(pill, 92f, 1.5f))
+        assertEquals(DownloadIslandModel.LeftFit.RING_ONLY, DownloadIslandModel.leftFit(pill, 30f, 1f))
         assertTrue(DownloadIslandModel.rightNeedDp(pill, 1.5f) <= 92f)
+    }
+
+    @Test
+    fun theHeatSignAddsItsWidthToTheLeftSide() {
+        val pill = DownloadIslandModel.pill("clip.mp4", figures)
+        val cool = DownloadIslandModel.leftNeedDp(pill)
+        val hot = DownloadIslandModel.leftNeedDp(pill, hot = true)
+        assertEquals(15f, hot - cool, 0.01f)
     }
 
     @Test

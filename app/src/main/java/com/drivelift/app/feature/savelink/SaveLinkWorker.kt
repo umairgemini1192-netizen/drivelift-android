@@ -248,9 +248,10 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val target = sink.create(kind, name, mime)
             ?: throw PermanentSaveException("Android would not create the file in $folder. Check that the phone has free storage.")
         var written = 0L
-        // Speed is measured between reports, so it follows the real rate rather than the whole average.
+        // Speed is measured over the last few seconds, so it follows the real rate without jumping
+        // with every short pause on a weak connection.
         var reportedAt = SystemClock.elapsedRealtime()
-        var reportedBytes = 0L
+        val meter = DownloadSpeedMeter().apply { start(reportedAt) }
         var speed = 0L
         try {
             val out = target.open() ?: throw IOException("Android would not open the new file.")
@@ -263,14 +264,13 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     written += read
                     val now = SystemClock.elapsedRealtime()
                     if (now - reportedAt >= REPORT_MS) {
-                        speed = (written - reportedBytes) * 1000 / (now - reportedAt)
+                        speed = meter.update(now, written)
                         reportedAt = now
-                        reportedBytes = written
                         if (dao.get(item.id)?.status == DownloadStatus.CANCELLED.name) {
                             throw CancellationException("Cancelled by the user")
                         }
                         dao.setBytes(item.id, written)
-                        val left = if (speed > 0 && total > 0) (total - written) / speed else -1L
+                        val left = DownloadSpeedMeter.secondsLeft(total, written, speed)
                         SaveProgress.state.value = SaveProgress.State(item.id, name, written, total, speed, left, folder)
                         val percent = if (total > 0) (written * 100 / total).toInt() else -1
                         Notifications.updateSaving(

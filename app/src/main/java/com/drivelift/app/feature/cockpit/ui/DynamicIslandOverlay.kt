@@ -649,8 +649,12 @@ private fun RowScope.CollapsedPillBody(
         primary is CockpitLiveActivity.MapsNavActivity ||
         download != null
     // The battery chip shows on the idle pill and beside other activities, but never beside a
-    // call, screen recording or navigation, which keep the whole pill for themselves.
-    val batteryChip = if (preservesActivityRightCluster) null else rememberIslandBatteryChip()
+    // call, screen recording or navigation, which keep the whole pill for themselves. A download
+    // keeps the pill too, but still reads the battery so the heat warning shows beside its ring
+    // (owner report, 16 December 2026: "No heating warning either").
+    val chipState = if (preservesActivityRightCluster && download == null) null else rememberIslandBatteryChip()
+    val batteryChip = if (preservesActivityRightCluster) null else chipState
+    val downloadHeat = chipState?.takeIf { download != null && it.mode == IslandBatteryChipMode.HEAT_WARNING }
     if (primary is CockpitLiveActivity.IdleQuickDockActivity) {
         CollapsedIdleNetworkContent(
             cutoutWidthDp = cutoutWidthDp,
@@ -704,6 +708,8 @@ private fun RowScope.CollapsedPillBody(
             batteryChip != null,
             stretchMaxContentWidth,
             downloadPill?.leftText,
+            downloadPill?.leftBottomText,
+            downloadHeat != null,
             downloadPill?.rightTopText,
             downloadPill?.rightBottomText,
         ) {
@@ -725,7 +731,7 @@ private fun RowScope.CollapsedPillBody(
                 IdlePillLayoutMath.ensureLeftRoom(
                     layout = base,
                     needDp = maxOf(
-                        DownloadIslandModel.leftNeedDp(downloadPill, fontScale),
+                        DownloadIslandModel.leftNeedDp(downloadPill, fontScale, hot = downloadHeat != null),
                         DownloadIslandModel.rightNeedDp(downloadPill, fontScale),
                     ),
                     maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
@@ -767,7 +773,13 @@ private fun RowScope.CollapsedPillBody(
                     figures = download,
                     pill = downloadPill,
                     tint = accent,
-                    showText = layout.leftContentWidthDp + 0.01f >= DownloadIslandModel.leftNeedDp(downloadPill, fontScale),
+                    fit = DownloadIslandModel.leftFit(
+                        pill = downloadPill,
+                        roomDp = layout.leftContentWidthDp,
+                        fontScale = fontScale,
+                        hot = downloadHeat != null,
+                    ),
+                    heat = downloadHeat,
                 )
             } else if (useCluster) {
                 IslandLeftCluster(

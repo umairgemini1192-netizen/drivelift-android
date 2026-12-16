@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import com.drivelift.app.data.MediaItem
+import com.drivelift.app.feature.cockpit.ui.DownloadIslandModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -43,6 +44,11 @@ data class TileContent(
     val thumbnail: String?,
     /** What TalkBack reads for the tile. */
     val description: String,
+    /**
+     * The live speed of a saving file, for example "1.3 MB/s", the same figure the island shows;
+     * null while it is not saving or the speed is not known yet (owner report, 16 December 2026).
+     */
+    val speedText: String? = null,
 )
 
 object SaveTiles {
@@ -75,6 +81,9 @@ object SaveTiles {
     ): TileContent {
         val kind = kindOf(item.status)
         val video = media?.isVideo ?: isVideo(item)
+        val speed = if (kind == TileKind.SAVING && progress.id == item.id && progress.bytesPerSecond > 0) {
+            DownloadIslandModel.rateText(progress.bytesPerSecond)
+        } else null
         val fraction = if (kind == TileKind.SAVING) {
             val live = progress.id == item.id
             val total = if (live && progress.total > 0) progress.total else item.total
@@ -92,7 +101,8 @@ object SaveTiles {
             append(
                 when (kind) {
                     TileKind.SAVED -> ", saved"
-                    TileKind.SAVING -> if (fraction != null) ", saving, ${(fraction * 100).toInt()} percent" else ", saving"
+                    TileKind.SAVING -> (if (fraction != null) ", saving, ${(fraction * 100).toInt()} percent" else ", saving") +
+                        (speed?.let { ", at $it" } ?: "")
                     TileKind.WAITING -> ", waiting"
                     TileKind.FAILED -> ", could not be saved"
                     TileKind.CANCELLED -> ", cancelled"
@@ -107,6 +117,7 @@ object SaveTiles {
             resolution = resolution,
             thumbnail = thumbnail,
             description = description,
+            speedText = speed,
         )
     }
 

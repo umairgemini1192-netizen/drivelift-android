@@ -23,7 +23,7 @@ data class EnqueueResult(val added: Int, val alreadyQueued: Int, val unsupported
 
 /** Live byte progress of the file being saved, in memory only; the database holds the real state. */
 object SaveProgress {
-    /** [bytesPerSecond] and [secondsLeft] (-1 when unknown) are measured between the worker's reports. */
+    /** [bytesPerSecond] and [secondsLeft] (-1 when unknown) are measured over the last few seconds ([DownloadSpeedMeter]). */
     data class State(
         val id: Long = -1,
         val name: String = "",

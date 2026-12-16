@@ -106,6 +106,20 @@ class SaveLinkTilesTest {
         assertNull(tile.thumbnail)
     }
 
+    /** Owner report, 16 December 2026: "While downloading speed is not visible". */
+    @Test
+    fun aSavingTileShowsTheSameSpeedAsTheIslandAndOnlyForItsOwnFile() {
+        val item = row(DownloadStatus.DOWNLOADING, width = 1920, height = 1080, bytes = 10, total = 40)
+        val live = SaveProgress.State(id = 1, name = "clip.mp4", bytes = 20, total = 40, bytesPerSecond = 1_300_000)
+        val tile = SaveTiles.content(item, live, media = null)
+        assertEquals("1.3 MB/s", tile.speedText)
+        assertTrue(tile.description.endsWith("saving, 50 percent, at 1.3 MB/s"))
+        // Another file's speed, no speed yet, or a waiting tile shows none.
+        assertNull(SaveTiles.content(item, live.copy(id = 2), media = null).speedText)
+        assertNull(SaveTiles.content(item, live.copy(bytesPerSecond = 0), media = null).speedText)
+        assertNull(SaveTiles.content(row(DownloadStatus.QUEUED), live, media = null).speedText)
+    }
+
     @Test
     fun aSavingItemWithAnUnknownTotalShowsAnEndlessRing() {
         val tile = SaveTiles.content(row(DownloadStatus.DOWNLOADING, bytes = 5, total = -1), SaveProgress.State(), media = null)
