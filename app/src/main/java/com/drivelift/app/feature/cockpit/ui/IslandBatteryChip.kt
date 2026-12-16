@@ -340,7 +340,11 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
     val threshold by (store?.drainWarningMilliAmps ?: remember { MutableStateFlow(BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA) })
         .collectAsState()
     val tracker = remember { DrainWarningTracker() }
-    val heatTracker = remember { HeatWarningTracker() }
+    // One heat tracker for the whole island, so the collapsed chip and the expanded banner keep the
+    // same on and off state and opening the island never clears the warning early.
+    val heatTracker = remember(context) {
+        runCatching { Graph.get(context).cockpit.heatWarningTracker }.getOrNull() ?: HeatWarningTracker()
+    }
     var details by remember { mutableStateOf<BatteryDetails?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var warning by remember { mutableStateOf(false) }

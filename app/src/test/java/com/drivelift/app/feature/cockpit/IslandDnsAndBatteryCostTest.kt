@@ -199,6 +199,17 @@ class IslandDnsAndBatteryCostTest {
     }
 
     @Test
+    fun collapsedChipAndExpandedBannerShareOneHeatState() {
+        val module = com.drivelift.app.Graph.get(ApplicationProvider.getApplicationContext()).cockpit
+        val shared = module.heatWarningTracker
+        assertTrue(shared === module.heatWarningTracker)
+        assertTrue(shared.update(401))
+        // Opening the island reads 39.5 °C: the warning stays on until it falls below 39 °C.
+        assertTrue(module.heatWarningTracker.update(395))
+        assertFalse(module.heatWarningTracker.update(385))
+    }
+
+    @Test
     fun hotBatteryShowsTheRedSignAheadOfTheDrainWarning() {
         val chip = IslandBatteryChipModel.state(
             details = hotOnBattery,

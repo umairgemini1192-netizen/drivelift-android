@@ -214,6 +214,11 @@ class CockpitModule(
     /** Charges and recent drain kept on the phone for the island and the Battery screen. */
     val batteryHistory: BatteryHistoryStore by lazy { BatteryHistoryStore(app) }
 
+    /** The island's heat warning state, shared by the collapsed chip and the expanded banner. */
+    val heatWarningTracker: com.drivelift.app.feature.cockpit.ui.HeatWarningTracker by lazy {
+        com.drivelift.app.feature.cockpit.ui.HeatWarningTracker()
+    }
+
     /** The system alert the island is showing, after the user's switch and call priority are applied. */
     val activeSystemAlert: StateFlow<CockpitSystemAlert?>
         get() = coordinator.activeSystemAlert
