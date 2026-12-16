@@ -148,6 +148,7 @@ class NetworkCallTripwireTest {
 
     @Test
     fun systemPropertyAndListenerRecordCaughtFailureWithoutRule() {
+        val initialDepth = NetworkCallTripwire.installDepth()
         val prevEnabled = System.getProperty(NetworkCallTripwire.SYSTEM_PROPERTY)
         val prevReport = System.getProperty(NetworkCallTripwire.REPORT_PATH_PROPERTY)
         val reportFile = File.createTempFile("tripwire-report", ".txt")
@@ -167,13 +168,17 @@ class NetworkCallTripwireTest {
                 }
                 val identifier = TestIdentifier.from(descriptor)
 
-                listener.executionStarted(identifier)
                 try {
-                    Socket().use { it.connect(InetSocketAddress("1.1.1.1", 80), 500) }
-                } catch (_: Throwable) {
-                    // Simulate a test without NetworkCallTripwireRule swallowing the failure.
+                    listener.executionStarted(identifier)
+                    try {
+                        Socket().use { it.connect(InetSocketAddress("1.1.1.1", 80), 500) }
+                    } catch (_: Throwable) {
+                        // Simulate a test without NetworkCallTripwireRule swallowing the failure.
+                    }
+                    listener.executionFinished(identifier, TestExecutionResult.successful())
+                } finally {
+                    listener.finishTestPlan()
                 }
-                listener.executionFinished(identifier, TestExecutionResult.successful())
 
                 assertTrue(reportFile.exists())
                 val reportText = reportFile.readText()
@@ -183,6 +188,83 @@ class NetworkCallTripwireTest {
                 NetworkCallTripwire.uninstall()
                 NetworkCallTripwire.clearViolations()
             }
+            assertEquals(initialDepth, NetworkCallTripwire.installDepth())
+        } finally {
+            if (prevEnabled == null) {
+                System.clearProperty(NetworkCallTripwire.SYSTEM_PROPERTY)
+            } else {
+                System.setProperty(NetworkCallTripwire.SYSTEM_PROPERTY, prevEnabled)
+            }
+            if (prevReport == null) {
+                System.clearProperty(NetworkCallTripwire.REPORT_PATH_PROPERTY)
+            } else {
+                System.setProperty(NetworkCallTripwire.REPORT_PATH_PROPERTY, prevReport)
+            }
+            reportFile.delete()
+        }
+    }
+
+    @Test
+    fun listenerRecordsContainerLifecycleViolationsWithoutDuplicatingChildTests() {
+        val initialDepth = NetworkCallTripwire.installDepth()
+        val prevEnabled = System.getProperty(NetworkCallTripwire.SYSTEM_PROPERTY)
+        val prevReport = System.getProperty(NetworkCallTripwire.REPORT_PATH_PROPERTY)
+        val reportFile = File.createTempFile("tripwire-container-report", ".txt")
+        reportFile.delete()
+        try {
+            System.setProperty(NetworkCallTripwire.SYSTEM_PROPERTY, "true")
+            System.setProperty(NetworkCallTripwire.REPORT_PATH_PROPERTY, reportFile.absolutePath)
+
+            val listener = TripwireTestExecutionListener()
+            val containerDescriptor = object : AbstractTestDescriptor(
+                UniqueId.forEngine("junit-vintage").append("class", "SampleTestClass"),
+                "SampleTestClass",
+            ) {
+                override fun getType(): TestDescriptor.Type = TestDescriptor.Type.CONTAINER
+            }
+            val testDescriptor = object : AbstractTestDescriptor(
+                containerDescriptor.uniqueId.append("method", "passingTest"),
+                "passingTest",
+            ) {
+                override fun getType(): TestDescriptor.Type = TestDescriptor.Type.TEST
+            }
+            val containerId = TestIdentifier.from(containerDescriptor)
+            val testId = TestIdentifier.from(testDescriptor)
+
+            try {
+                listener.executionStarted(containerId)
+                try {
+                    Socket().use { it.connect(InetSocketAddress("1.1.1.1", 80), 500) }
+                } catch (_: Throwable) {
+                    // Simulate a caught network call in @BeforeClass.
+                }
+
+                listener.executionStarted(testId)
+                try {
+                    URL("https://example.com/").openConnection().connect()
+                } catch (_: Throwable) {
+                    // Simulate a caught network call in @Test.
+                }
+                listener.executionFinished(testId, TestExecutionResult.successful())
+
+                try {
+                    Socket().use { it.connect(InetSocketAddress("9.9.9.9", 80), 500) }
+                } catch (_: Throwable) {
+                    // Simulate a caught network call in @AfterClass.
+                }
+                listener.executionFinished(containerId, TestExecutionResult.successful())
+            } finally {
+                listener.finishTestPlan()
+                NetworkCallTripwire.clearViolations()
+            }
+
+            assertEquals(initialDepth, NetworkCallTripwire.installDepth())
+            assertTrue(reportFile.exists())
+            val lines = reportFile.readLines().filter { it.isNotBlank() }
+            assertEquals(3, lines.size)
+            assertTrue(lines.any { it.contains("passingTest") && it.contains("example.com") })
+            assertTrue(lines.any { it.contains("SampleTestClass") && it.contains("1.1.1.1") })
+            assertTrue(lines.any { it.contains("SampleTestClass") && it.contains("9.9.9.9") })
         } finally {
             if (prevEnabled == null) {
                 System.clearProperty(NetworkCallTripwire.SYSTEM_PROPERTY)

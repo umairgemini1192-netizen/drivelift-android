@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.security.Permission
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Thrown when a unit or Robolectric test attempts to reach a non-loopback network host.
@@ -32,8 +33,11 @@ object NetworkCallTripwire {
     const val SYSTEM_PROPERTY = "jarvis.network.tripwire"
     const val REPORT_PATH_PROPERTY = "jarvis.network.tripwire.report"
 
+    internal data class ViolationEntry(val id: Long, val uri: URI)
+
     private val lock = Any()
-    private val recordedViolations = CopyOnWriteArrayList<URI>()
+    private val nextViolationId = AtomicLong(0L)
+    private val recordedViolations = CopyOnWriteArrayList<ViolationEntry>()
     private var previousSelector: ProxySelector? = null
     private var previousSecurityManager: SecurityManager? = null
     private var localHostNames: Set<String> = emptySet()
@@ -77,15 +81,25 @@ object NetworkCallTripwire {
 
     fun isInstalled(): Boolean = synchronized(lock) { installDepth > 0 }
 
-    fun violations(): List<URI> = recordedViolations.toList()
+    internal fun installDepth(): Int = synchronized(lock) { installDepth }
+
+    fun violations(): List<URI> = recordedViolations.map { it.uri }
 
     fun violationCount(): Int = recordedViolations.size
 
     fun violationsSince(startIndex: Int): List<URI> {
         val snapshot = recordedViolations.toList()
-        if (startIndex <= 0) return snapshot
+        if (startIndex <= 0) return snapshot.map { it.uri }
         if (startIndex >= snapshot.size) return emptyList()
-        return snapshot.subList(startIndex, snapshot.size)
+        return snapshot.subList(startIndex, snapshot.size).map { it.uri }
+    }
+
+    internal fun entriesSnapshot(): List<ViolationEntry> = recordedViolations.toList()
+
+    internal fun currentSequenceId(): Long = nextViolationId.get()
+
+    private fun recordViolation(uri: URI) {
+        recordedViolations.add(ViolationEntry(nextViolationId.getAndIncrement(), uri))
     }
 
     fun clearViolations() {
@@ -147,7 +161,7 @@ object NetworkCallTripwire {
         if (isLoopbackHost(host)) return
 
         val uri = buildSocketUri(host, port)
-        recordedViolations.add(uri)
+        recordViolation(uri)
         throw RealNetworkCallBlockedException(uri)
     }
 
@@ -166,7 +180,7 @@ object NetworkCallTripwire {
     ) : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> {
             if (uri != null && !isAllowedUri(uri)) {
-                recordedViolations.add(uri)
+                recordViolation(uri)
                 throw RealNetworkCallBlockedException(uri)
             }
             return delegate?.select(uri) ?: listOf(Proxy.NO_PROXY)
