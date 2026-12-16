@@ -129,6 +129,18 @@ class FbPageCaptureTest {
         assertEquals(listOf("https://scontent.fbcdn.example/p/cover.jpg?stp=s1080"), found.media.map { it.url })
     }
 
+    /** Codex review: a photo link whose photo no text names takes no other photo, only the page's own tags. */
+    @Test
+    fun aPhotoLinkNeverTakesAnotherPhotoWhenItsOwnIsAbsent() {
+        val other = coverPicture.replace("\"id\":\"9\"", "\"id\":\"999999\"")
+        assertNull(FbPageCapture.findIn(listOf(other, FbPageCapture.DONE), null, "123456", done = true))
+        val og = "<og><meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg\">"
+        assertEquals(
+            listOf("https://scontent.fbcdn.example/p/og.jpg"),
+            FbPageCapture.findIn(listOf(other, og, FbPageCapture.DONE), null, "123456", done = true)!!.media.map { it.url },
+        )
+    }
+
     @Test
     fun thePagesOpenGraphTagsAreTheLastResort() {
         val og = "<og><meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg?a=1&amp;b=2\">"

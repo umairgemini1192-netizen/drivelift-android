@@ -127,7 +127,9 @@ object FbPageCapture {
         if (videoId != null) return null
         // Pictures come from every text the page sent, not the first with any (Codex review): a
         // photo link takes its own photo wherever it arrived; otherwise every large picture, once each.
-        val sources = if (photoId != null) videos.filter { it.contains("\"id\":\"$photoId\"") }.ifEmpty { videos } else videos
+        // A photo link never falls back to other photos the page loaded: when no text names its photo,
+        // only the page's own Open Graph tags may stand in for it (Codex review).
+        val sources = if (photoId != null) videos.filter { it.contains("\"id\":\"$photoId\"") } else videos
         val pictures = LinkedHashMap<String, FbMedia>()
         for (text in sources) {
             for (picture in FbModel.picturesIn(text, photoId)) {
