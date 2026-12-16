@@ -6,6 +6,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
@@ -324,7 +326,10 @@ class SaveLinkUiTest {
             compose.onNodeWithTag("save-link-progress-more").assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
             pump(6)
             compose.onNodeWithTag("save-link-progress-row-2", useUnmergedTree = true).assertExists()
-            compose.onNodeWithTag("save-link-progress-less").performClick()
+            // With every row open the button sits below the screen edge, so it is pressed by its action.
+            compose.onNodeWithTag("save-link-progress-less")
+                .assertHeightIsAtLeast(Tokens.TouchTarget)
+                .performSemanticsAction(SemanticsActions.OnClick)
             pump(6)
             assertTrue(compose.onAllNodesWithTag("save-link-progress-row-2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         }
