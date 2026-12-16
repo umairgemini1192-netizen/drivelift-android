@@ -260,6 +260,13 @@ fun AppRoot(vm: AppViewModel) {
             showCockpit = false
             showAppLock = false
             showSettings = false
+            // Every screen drawn ahead of Auto Mode closes, so the setup is what shows.
+            showFavorites = false
+            explorerCategoryName = null
+            showSaveLink = false
+            showWhatsAppQuickSender = false
+            showStorageIntelligence = false
+            showIntelligence = false
             openBucket = NO_BUCKET
             vm.tab.value = AppViewModel.TAB_PHONE
             showAutoMode = true
