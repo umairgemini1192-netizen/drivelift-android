@@ -137,7 +137,20 @@ class DriveLiftActionInventoryTest {
                 JarvisActionCategory.CACHE_AND_TEMP,
                 action.category,
             )
+            assertFalse(
+                "General SafeStorageCleanupExecutor must not be tagged automatic-ok (${action.id})",
+                "SafeStorageCleanupExecutor" in action.codeAnchor,
+            )
         }
+
+        val desktopDropShare = DriveLiftActionInventory.byId("desktop_drop.share_items")
+        assertNotNull("desktop_drop.share_items must exist", desktopDropShare)
+        assertEquals(JarvisActionCategory.SEND_MESSAGE_OR_SHARE, desktopDropShare!!.category)
+        assertEquals(JarvisActionTag.NEVER_AUTOMATIC, desktopDropShare.tag)
+
+        val driveliftCache = DriveLiftActionInventory.byId("cleaner.clear_drivelift_cache")
+        assertNotNull("cleaner.clear_drivelift_cache must exist", driveliftCache)
+        assertEquals(JarvisActionTag.ASK, driveliftCache!!.tag)
 
         val badAutomatic = JarvisActionSpec(
             id = "test.auto_move",
