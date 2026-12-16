@@ -164,6 +164,8 @@ object FbModel {
     private const val MAX_PICTURES = 30
     private const val PROGRESSIVE_LOOKAHEAD = 600
     private const val PHOTO_LOOKAHEAD = 4000
+    private const val TYPENAME_REACH = 40
+    private const val VIDEO_TYPE = "\"__typename\":\"Video\""
 
     /**
      * Reads a post's page. A video is returned alone (the one named by [videoId] when the page holds
@@ -211,15 +213,21 @@ object FbModel {
         val anchors: List<Int> = if (videoId == null) emptyList() else {
             Regex("\"(?:id|video_id|videoId)\":\"" + Regex.escape(videoId) + "\"").findAll(html).map { it.range.first }.toList()
         }
-        // A video's files follow its id in Facebook's page data, so the nearest file after the id wins.
+        // Where other videos are named in the same text, a file belongs to the video whose id comes
+        // last before it (or, with none before it, first after it); only the requested video's files
+        // are taken (Codex review: another video's HD file must not win over this video's SD file).
+        val others: List<Int> = if (videoId == null) emptyList() else otherVideoAnchors(html, videoId)
+        val owners = (anchors.map { it to true } + others.map { it to false }).sortedBy { it.first }
+        fun owned(hit: Hit): Int? {
+            val before = owners.lastOrNull { it.first <= hit.at }
+            val owner = before ?: owners.firstOrNull { it.first > hit.at } ?: return null
+            return if (owner.second) kotlin.math.abs(hit.at - owner.first) else null
+        }
+        // A video's files follow its id in Facebook's page data, so the nearest owned file wins.
         fun pick(list: List<Hit>): Hit? {
             if (list.isEmpty()) return null
             if (anchors.isEmpty()) return list.minByOrNull { it.at }
-            val after = list.mapNotNull { hit ->
-                anchors.filter { it <= hit.at }.maxOrNull()?.let { anchor -> hit to (hit.at - anchor) }
-            }
-            return after.minByOrNull { it.second }?.first
-                ?: list.minByOrNull { hit -> anchors.minOf { kotlin.math.abs(it - hit.at) } }
+            return list.mapNotNull { hit -> owned(hit)?.let { hit to it } }.minByOrNull { it.second }?.first
         }
         val progressive = progressiveHits(html)
         if (hdOnly) {
@@ -231,6 +239,26 @@ object FbModel {
         if (chosen != null) return FbMedia(chosen.url, MediaKind.VIDEO)
         val og = meta(html, "og:video:secure_url") ?: meta(html, "og:video:url") ?: meta(html, "og:video")
         return og?.let { FbMedia(it, MediaKind.VIDEO) }
+    }
+
+    /**
+     * Where other videos' data starts in [html]: their `video_id` / `videoId`, and an `id` that is
+     * such a video's or sits right beside `"__typename":"Video"`. An owner's or a page's `id` is not one.
+     */
+    private fun otherVideoAnchors(html: String, videoId: String): List<Int> {
+        val videoKeyed = Regex("\"(?:video_id|videoId)\":\"(\\d{5,25})\"").findAll(html)
+            .filter { it.groupValues[1] != videoId }.toList()
+        val videoIds = videoKeyed.map { it.groupValues[1] }.toSet()
+        val typed = Regex("\"id\":\"(\\d{5,25})\"").findAll(html).filter { m ->
+            val id = m.groupValues[1]
+            if (id == videoId) return@filter false
+            if (id in videoIds) return@filter true
+            // Only the object's own type: `"__typename":"Video"` right before or right after the id.
+            val before = html.substring(maxOf(0, m.range.first - TYPENAME_REACH), m.range.first).trimEnd().removeSuffix(",").trimEnd()
+            val after = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 1 + TYPENAME_REACH)).trimStart().removePrefix(",").trimStart()
+            before.endsWith(VIDEO_TYPE) || after.startsWith(VIDEO_TYPE)
+        }
+        return (videoKeyed.map { it.range.first } + typed.map { it.range.first }).sorted()
     }
 
     /**

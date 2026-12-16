@@ -42,6 +42,24 @@ class FbPageCaptureTest {
         assertEquals("https://video.fbcdn.example/v/sd.mp4", onlySd.media.single().url)
     }
 
+    /** Codex review: one answer naming two videos; the other video's HD file is not this reel's. */
+    @Test
+    fun anotherVideosHdFileInTheSameAnswerIsNotTaken() {
+        val mixed = """
+            {"a":{"__typename":"Video","id":"1234567890","owner":{"id":"77700011"},"progressive_urls":[
+            {"progressive_url":"https:\/\/video.fbcdn.example\/v\/mine-sd.mp4","failure_reason":null,"metadata":{"quality":"SD"}}]},
+            "b":{"__typename":"Video","id":"555000111","progressive_urls":[
+            {"progressive_url":"https:\/\/video.fbcdn.example\/v\/theirs-hd.mp4","failure_reason":null,"metadata":{"quality":"HD"}}]}}
+        """.trimIndent()
+        assertNull(FbModel.hdVideoIn(mixed, "1234567890"))
+        assertNull(FbPageCapture.findIn(listOf(mixed), "1234567890", null, done = false))
+        val done = FbPageCapture.findIn(listOf(mixed, FbPageCapture.DONE), "1234567890", null, done = true)!!
+        assertEquals("https://video.fbcdn.example/v/mine-sd.mp4", done.media.single().url)
+        // The same with the other video named by its videoId key.
+        val keyed = mixed.replace("\"__typename\":\"Video\",\"id\":\"555000111\"", "\"videoId\":\"555000111\"")
+        assertEquals("https://video.fbcdn.example/v/mine-sd.mp4", FbModel.videoIn(keyed, "1234567890")!!.url)
+    }
+
     @Test
     fun theScriptKeepsAnswersThatShareTheirStart() {
         assertTrue(FbPageCapture.captureScript().contains("Math.imul"))
