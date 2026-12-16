@@ -163,7 +163,7 @@ object FbModel {
     private const val MIN_PICTURE_SIDE = 200
     private const val MAX_PICTURES = 30
     private const val PROGRESSIVE_LOOKAHEAD = 600
-    private const val PHOTO_LOOKAHEAD = 4000
+    private const val OBJECT_REACH = 200_000
     private const val TYPENAME_REACH = 40
     private const val VIDEO_TYPE = "\"__typename\":\"Video\""
 
@@ -300,18 +300,25 @@ object FbModel {
 
     /**
      * A signed-in post page names its photos as `{"__typename":"Photo",…,"image":{"uri":…}}` and has
-     * no Open Graph tags, so the picture right after each photo's type is taken, if large enough.
-     * Such a page also names photos of other posts, so for a photo link ([photoId]) only that photo
-     * is taken when the page names it.
+     * no Open Graph tags, so each Photo object's own picture is taken, if large enough. Such a page
+     * also names photos of other posts, so for a photo link ([photoId]) only that photo is taken when
+     * the page names it. The id and the picture are read from the same Photo object, whatever order
+     * its fields come in (Codex review).
      */
     private fun photoImages(html: String, photoId: String?): List<FbMedia> {
         val out = ArrayList<FbMedia>()
+        val named = photoId != null && html.contains("\"id\":\"$photoId\"")
         Regex("\"__typename\":\"Photo\"").findAll(html).forEach { typed ->
-            val window = html.substring(typed.range.last + 1, minOf(html.length, typed.range.last + 1 + PHOTO_LOOKAHEAD))
-                .substringBefore("\"__typename\":\"Photo\"")
-            if (photoId != null && html.contains("\"id\":\"$photoId\"") && !window.contains("\"id\":\"$photoId\"")) return@forEach
-            val m = Regex("\"image\":\\{([^{}]*)\\}").find(window) ?: return@forEach
-            val body = m.groupValues[1]
+            val open = enclosingOpen(html, typed.range.first) ?: return@forEach
+            val close = matchingClose(html, open) ?: return@forEach
+            if (named) {
+                val id = topLevelValue(html, open, close, "id") ?: return@forEach
+                if (stringValue(html, id) != photoId) return@forEach
+            }
+            val imageAt = topLevelValue(html, open, close, "image") ?: return@forEach
+            if (html[imageAt] != '{') return@forEach
+            val imageEnd = matchingClose(html, imageAt) ?: return@forEach
+            val body = html.substring(imageAt + 1, imageEnd)
             val url = Regex("\"uri\":$JSON_STRING").find(body)?.groupValues?.get(1)?.let { decodeJson(it) } ?: return@forEach
             if (!url.startsWith("http", ignoreCase = true)) return@forEach
             val w = Regex("\"width\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -323,6 +330,85 @@ object FbModel {
             else if (w.toLong() * h > out[at].width.toLong() * out[at].height) out[at] = FbMedia(url, MediaKind.IMAGE, w, h)
         }
         return out
+    }
+
+    /** Whether the quote at [i] is escaped by an odd run of backslashes before it. */
+    private fun escaped(text: String, i: Int): Boolean {
+        var n = 0
+        var j = i - 1
+        while (j >= 0 && text[j] == '\\') { n++; j-- }
+        return n % 2 == 1
+    }
+
+    /** The `{` of the JSON object holding [at], which stands outside any string. */
+    private fun enclosingOpen(text: String, at: Int): Int? {
+        var depth = 0
+        var inString = false
+        var i = at - 1
+        val stop = maxOf(0, at - OBJECT_REACH)
+        while (i >= stop) {
+            val c = text[i]
+            if (c == '"' && !escaped(text, i)) inString = !inString
+            else if (!inString) {
+                if (c == '}' || c == ']') depth++
+                else if (c == '{' || c == '[') {
+                    if (depth == 0) return if (c == '{') i else null
+                    depth--
+                }
+            }
+            i--
+        }
+        return null
+    }
+
+    /** The `}` that closes the object opened at [open]. */
+    private fun matchingClose(text: String, open: Int): Int? {
+        var depth = 0
+        var inString = false
+        val stop = minOf(text.length, open + OBJECT_REACH)
+        var i = open
+        while (i < stop) {
+            val c = text[i]
+            if (inString) {
+                if (c == '\\') i++ else if (c == '"') inString = false
+            } else when (c) {
+                '"' -> inString = true
+                '{', '[' -> depth++
+                '}', ']' -> { depth--; if (depth == 0) return if (c == '}') i else null }
+            }
+            i++
+        }
+        return null
+    }
+
+    /** Where the value of the object's own [key] starts, not a key of an object inside it. */
+    private fun topLevelValue(text: String, open: Int, close: Int, key: String): Int? {
+        val name = "\"$key\":"
+        var depth = 0
+        var inString = false
+        var i = open + 1
+        while (i < close) {
+            val c = text[i]
+            if (inString) {
+                if (c == '\\') i++ else if (c == '"') inString = false
+            } else when (c) {
+                '"' -> {
+                    if (depth == 0 && text.startsWith(name, i)) return (i + name.length).takeIf { it < close }
+                    inString = true
+                }
+                '{', '[' -> depth++
+                '}', ']' -> depth--
+            }
+            i++
+        }
+        return null
+    }
+
+    /** The JSON string that starts at [at], or null when the value there is not a string. */
+    private fun stringValue(text: String, at: Int): String? {
+        if (at >= text.length || text[at] != '"') return null
+        val m = Regex(JSON_STRING).find(text, at)?.takeIf { it.range.first == at } ?: return null
+        return decodeJson(m.groupValues[1])
     }
 
     /** The content of a `<meta property="NAME">` (or `name=`) tag, with HTML entities decoded. */

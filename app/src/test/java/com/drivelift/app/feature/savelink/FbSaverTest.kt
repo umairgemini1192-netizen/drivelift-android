@@ -268,6 +268,16 @@ class FbSaverTest {
         assertEquals(listOf("https://scontent.fbcdn.example/p/big.jpg?stp=1"), FbModel.picturesIn(two, "56").map { it.url })
     }
 
+    /** Codex review: a photo's id and picture come from the same Photo object, whatever the field order. */
+    @Test
+    fun aPhotoIdBeforeItsTypeStillTakesItsOwnPicture() {
+        val page = """{"a":{"id":"111111","__typename":"Photo","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/first.jpg","width":1080,"height":1080}},""" +
+            """"b":{"id":"222222","owner":{"id":"9","name":"x"},"__typename":"Photo","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/second.jpg","width":1080,"height":1080}}}"""
+        assertEquals(listOf("https://scontent.fbcdn.example/p/second.jpg"), FbModel.picturesIn(page, "222222").map { it.url })
+        assertEquals(listOf("https://scontent.fbcdn.example/p/first.jpg"), FbModel.picturesIn(page, "111111").map { it.url })
+        assertEquals(2, FbModel.picturesIn(page).size)
+    }
+
     companion object {
         private val PROGRESSIVE_PAGE = """
             {"data":{"video":{"id":"1234567890","videoDeliveryResponseFragment":{"videoDeliveryResponseResult":{
