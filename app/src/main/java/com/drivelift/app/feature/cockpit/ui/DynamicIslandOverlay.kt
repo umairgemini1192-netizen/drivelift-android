@@ -2439,7 +2439,8 @@ private fun QuickDeckSection(
 
         // Row 4: Private DNS switch (owner's request, 16 December 2026). Tap turns it off, or back
         // on to the provider hostname used last; long press opens network settings. Full width so
-        // a long hostname such as a filtering provider's still reads.
+        // a long hostname such as a filtering provider's still reads; it does not scroll, since a
+        // looping marquee would redraw the island nonstop.
         val dns = quickControls.privateDns
         QuickDeckTile(
             icon = Icons.Outlined.Dns,
@@ -2455,7 +2456,6 @@ private fun QuickDeckSection(
             },
             onLongClick = onLongPressDns,
             longClickLabel = "Open network settings",
-            marqueeSubtitle = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("cockpit-tile-dns"),
