@@ -9,19 +9,22 @@ import java.util.Locale
  * Text the Dynamic Island shows for a file being saved through the Downloader (owner request,
  * 14 December 2026: "island pill should show dynamic working animations & eta total size & left").
  *
- * Collapsed pill: an animated progress ring and the time left on the left of the camera; the size
- * left over the total size on the right, for example "36 MB left" over "of 48 MB". Expanded island:
- * one line with all four figures. Sizes use decimal units, as Android's own file-size text does,
- * so they match the Downloader screen.
+ * Collapsed pill: an animated progress ring with the time left over the speed on the left of the
+ * camera, for example "1m 12s" over "2.1 MB/s" (owner report, 16 December 2026: "While downloading
+ * speed is not visible"); the size left over the total size on the right, for example "36 MB left"
+ * over "of 48 MB". Expanded island: one line with all four figures. Sizes use decimal units, as
+ * Android's own file-size text does, so they match the Downloader screen.
  */
 internal object DownloadIslandModel {
 
     data class Pill(
-        /**
-         * Short time left, for example "1m 12s", or empty while the time is unknown: the left of the
-         * camera then shows the ring alone, because a speed such as "2.1 MB/s" does not fit there.
-         */
+        /** Short time left, for example "1m 12s", or empty while the time is unknown. */
         val leftText: String,
+        /**
+         * The speed under the time left, for example "2.1 MB/s", or empty while the speed is unknown
+         * or the total is unknown (the speed then sits on the right, under the size so far).
+         */
+        val leftBottomText: String,
         /** Upper right line, for example "36 MB left", or "12 MB" while the total is unknown. */
         val rightTopText: String,
         /** Lower right line, for example "of 48 MB", the speed while the total is unknown, or "so far". */
@@ -33,20 +36,51 @@ internal object DownloadIslandModel {
         val left = if (figures.secondsLeft >= 0L) etaText(figures.secondsLeft) else ""
         val top: String
         val bottom: String
+        val rate = if (figures.bytesPerSecond > 0L) rateText(figures.bytesPerSecond) else ""
+        val leftBottom: String
         if (figures.hasTotal) {
             top = "${sizeText(figures.bytesLeft)} left"
             bottom = "of ${sizeText(figures.bytesTotal)}"
+            leftBottom = rate
         } else {
             top = sizeText(figures.bytesDone)
-            bottom = if (figures.bytesPerSecond > 0L) rateText(figures.bytesPerSecond) else "so far"
+            bottom = rate.ifEmpty { "so far" }
+            leftBottom = ""
         }
-        return Pill(left, top, bottom, spoken(name, figures))
+        return Pill(left, leftBottom, top, bottom, spoken(name, figures))
     }
 
-    /** Room in dp the left of the camera needs: the ring, a gap and the time left. */
-    fun leftNeedDp(pill: Pill, fontScale: Float = 1f): Float =
-        if (pill.leftText.isEmpty()) Tokens.IconSmall.value else Tokens.IconSmall.value + Tokens.Snug.value +
-            (pill.leftText.length * Tokens.Cockpit.IdleRateCharWidth.value * fontScale.coerceAtLeast(0.5f))
+    /** The lines beside the ring on the left of the camera, top first; empty lines are left out. */
+    fun leftLines(pill: Pill): List<String> = listOf(pill.leftText, pill.leftBottomText).filter { it.isNotEmpty() }
+
+    /**
+     * Room in dp the left of the camera needs: the heat sign when [hot], the ring, a gap and the
+     * longer of its lines. Two lines use the small stacked font, as the right side does.
+     */
+    fun leftNeedDp(pill: Pill, fontScale: Float = 1f, hot: Boolean = false): Float {
+        val scale = fontScale.coerceAtLeast(0.5f)
+        val heat = if (hot) Tokens.Cockpit.IslandBatteryGlyphWidth.value + Tokens.Snug.value else 0f
+        val lines = leftLines(pill)
+        val text = when (lines.size) {
+            0 -> return heat + Tokens.IconSmall.value
+            1 -> lines[0].length * Tokens.Cockpit.IdleRateCharWidth.value * scale
+            else -> lines.maxOf { it.length } * Tokens.Cockpit.IdleStackedRateCharWidth.value * scale
+        }
+        return heat + Tokens.IconSmall.value + Tokens.Snug.value + text
+    }
+
+    /** How much of the left side fits: everything, the time left alone, or the ring alone. */
+    enum class LeftFit { ALL, TOP_ONLY, RING_ONLY }
+
+    /** What fits in [roomDp] on the left of the camera, dropping the speed first, then the time left. */
+    fun leftFit(pill: Pill, roomDp: Float, fontScale: Float = 1f, hot: Boolean = false): LeftFit = when {
+        roomDp + FIT_SLACK_DP >= leftNeedDp(pill, fontScale, hot) -> LeftFit.ALL
+        pill.leftText.isNotEmpty() &&
+            roomDp + FIT_SLACK_DP >= leftNeedDp(pill.copy(leftBottomText = ""), fontScale, hot) -> LeftFit.TOP_ONLY
+        else -> LeftFit.RING_ONLY
+    }
+
+    private const val FIT_SLACK_DP = 0.01f
 
     /** Room in dp the right of the camera needs for the longer of its two lines. */
     fun rightNeedDp(pill: Pill, fontScale: Float = 1f): Float =
@@ -76,6 +110,7 @@ internal object DownloadIslandModel {
             parts += "${sizeText(figures.bytesDone)} so far"
         }
         if (figures.secondsLeft >= 0L) parts += "about ${spokenDuration(figures.secondsLeft)} left"
+        if (figures.bytesPerSecond > 0L) parts += "at ${rateText(figures.bytesPerSecond)}"
         return parts.joinToString(", ")
     }
 

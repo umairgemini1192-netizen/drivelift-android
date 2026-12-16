@@ -112,23 +112,37 @@ internal fun DownloadProgressRing(
     }
 }
 
-/** Left of the camera: the animated ring and the time left. */
+/**
+ * Left of the camera: the heat sign while the phone is hot ([heat], owner report, 16 December 2026:
+ * "No heating warning either"), the animated ring, and the time left over the speed. [fit] says how
+ * much of the text has room; the speed goes first, then the time left.
+ */
 @Composable
 internal fun CollapsedDownloadLeft(
     figures: CockpitLiveActivity.DownloadFigures,
     pill: DownloadIslandModel.Pill,
     tint: Color,
-    showText: Boolean,
+    fit: DownloadIslandModel.LeftFit,
+    heat: IslandBatteryChipState? = null,
 ) {
+    val spoken = if (heat != null) "${heat.spokenDescription}. ${pill.spoken}" else pill.spoken
     Row(
-        modifier = Modifier.semantics { contentDescription = pill.spoken },
+        modifier = Modifier.semantics { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
     ) {
+        if (heat != null) {
+            IslandHeatWarningGlyph(tint = GlassPalette.DestructiveRed, wide = false)
+        }
         DownloadProgressRing(fraction = figures.fraction, tint = tint)
-        if (showText && pill.leftText.isNotEmpty()) {
+        val lines = when (fit) {
+            DownloadIslandModel.LeftFit.ALL -> DownloadIslandModel.leftLines(pill)
+            DownloadIslandModel.LeftFit.TOP_ONLY -> listOf(pill.leftText).filter { it.isNotEmpty() }
+            DownloadIslandModel.LeftFit.RING_ONLY -> emptyList()
+        }
+        if (lines.size == 1) {
             Text(
-                text = pill.leftText,
+                text = lines[0],
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = TABULAR_DIGITS,
@@ -137,8 +151,29 @@ internal fun CollapsedDownloadLeft(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                modifier = Modifier.testTag("cockpit-download-eta"),
+                modifier = Modifier.testTag(
+                    if (lines[0] == pill.leftText) "cockpit-download-eta" else "cockpit-download-speed",
+                ),
             )
+        } else if (lines.size == 2) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically)) {
+                lines.forEachIndexed { index, line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                            lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                            fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Medium,
+                            fontFeatureSettings = TABULAR_DIGITS,
+                        ),
+                        color = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.testTag(if (index == 0) "cockpit-download-eta" else "cockpit-download-speed"),
+                    )
+                }
+            }
         }
     }
 }

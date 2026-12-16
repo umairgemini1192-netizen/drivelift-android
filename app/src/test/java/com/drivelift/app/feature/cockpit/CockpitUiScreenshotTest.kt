@@ -88,6 +88,10 @@ import com.drivelift.app.feature.cockpit.ui.computeSafePillMaxWidthDp
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
 import com.drivelift.app.feature.cockpit.ui.LocalCockpitNowMs
 import com.drivelift.app.feature.cockpit.ui.LocalIdleNetworkOverride
+import com.drivelift.app.feature.cockpit.ui.IslandBatteryChipMode
+import com.drivelift.app.feature.cockpit.ui.IslandBatteryChipOverride
+import com.drivelift.app.feature.cockpit.ui.IslandBatteryChipState
+import com.drivelift.app.feature.cockpit.ui.LocalIslandBatteryChipOverride
 import com.drivelift.app.feature.cockpit.ui.LocalIslandWifiSignalOverride
 import com.drivelift.app.feature.cockpit.ui.ManeuverIconContrast
 import com.drivelift.app.feature.cockpit.ui.ManeuverIconStyle
@@ -1097,23 +1101,60 @@ class CockpitUiScreenshotTest {
             ),
         )
 
-    /** Owner request, 14 December 2026: a download shows a moving ring, time left, size left and total size. */
+    /**
+     * Owner request, 14 December 2026: a download shows a moving ring, time left, size left and total
+     * size. Owner report, 16 December 2026: the speed shows under the time left, and the heat warning
+     * still shows beside the ring while the phone is hot.
+     */
     @Test
     fun v3DownloadPillShowsRingTimeLeftSizeLeftAndTotal() {
         val known = v3Slot(listOf(v3Download()))
         val unknown = v3Slot(listOf(v3Download(total = -1L)))
+        val hot = IslandBatteryChipState(
+            mode = IslandBatteryChipMode.HEAT_WARNING,
+            topText = "43\u00B0",
+            bottomText = "hot",
+            level = 0.6f,
+            isCharging = false,
+            spokenDescription = "Warning, phone battery is hot, 42.6 \u00B0C, battery 60 percent",
+            temperatureTenthsC = 426,
+        )
         launchAndAssert(
             name = "cockpit-v3-download",
             directory = v3Directory,
             content = {
-                V3Frame {
-                    V3Section("Collapsed pill: ring, time left, size left of total") { V3Pill(known) }
-                    V3Section("Collapsed pill: the server sent no size") { V3Pill(unknown) }
-                    V3Section("Expanded card") { V3Card(known) }
+                CompositionLocalProvider(LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null)) {
+                    V3Frame {
+                        V3Section("Collapsed pill: ring, time left over speed, size left of total") { V3Pill(known) }
+                        V3Section("Collapsed pill: the server sent no size") { V3Pill(unknown) }
+                        V3Section("Collapsed pill: phone is hot") {
+                            CompositionLocalProvider(
+                                LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(hot),
+                            ) { V3Pill(known) }
+                        }
+                        V3Section("Expanded card") { V3Card(known) }
+                    }
                 }
             },
-            verify = {
+            verify = { variant ->
+                // At 1.5x text the left side has no room for a second line: the speed gives way first,
+                // and on the hot pill the heat sign keeps its place before the time left does.
+                val large = variant.fontScale >= 1.5f
                 compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[0].assertIsDisplayed()
+                if (!large) {
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].assert(hasText("2.1 MB/s"))
+                    assertAlertTitleInFull(
+                        compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0], "2.1 MB/s",
+                    )
+                }
+                // Only the hot pill carries the warning sign, and it sits before the ring.
+                compose.onAllNodesWithTag("cockpit-island-heat-glyph", useUnmergedTree = true).assertCountEquals(1)
+                val sign = compose.onAllNodesWithTag("cockpit-island-heat-glyph", useUnmergedTree = true)[0].getBoundsInRoot()
+                val hotRing = compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[2].getBoundsInRoot()
+                assertTrue("the heat sign must end before the ring", sign.right <= hotRing.left)
+                if (!large) {
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                }
                 compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].assert(hasText("1m 12s"))
                 assertAlertTitleInFull(
                     compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0], "1m 12s",
@@ -1124,7 +1165,8 @@ class CockpitUiScreenshotTest {
                 )
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
-                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(1)
+                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(if (large) 1 else 2)
+                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(if (large) 0 else 2)
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
@@ -1135,6 +1177,11 @@ class CockpitUiScreenshotTest {
                 val eta = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot()
                 val left = compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0].getBoundsInRoot()
                 assertTrue("time left must end before the size left", eta.right <= left.left)
+                if (!large) {
+                    val speed = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].getBoundsInRoot()
+                    assertTrue("the speed must end before the size left", speed.right <= left.left)
+                    assertTrue("the speed sits under the time left", speed.top >= eta.bottom)
+                }
             },
         )
     }
