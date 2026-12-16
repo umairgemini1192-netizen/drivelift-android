@@ -252,4 +252,33 @@ class SaveLinkQueueTest {
         }
         context.deleteDatabase(name)
     }
+
+    /**
+     * Codex review of PR #173: the list reads at most 200 rows, waiting ones first, so in a batch of more than
+     * 200 files the first finished file fell off it and the panel showed Done 0. The panel now reads the batch
+     * from the database with no row limit, keeping the start while files finish.
+     */
+    @Test
+    fun theProgressPanelCountsEveryFileOfABatchLongerThanTheList(): Unit = runBlocking {
+        dao.insertAll(
+            (1..205).map {
+                DownloadEntity(source = "https://example.com/$it.jpg", name = "$it.jpg", createdAt = 1_000L + it, total = 100)
+            },
+        )
+        val first = dao.nextPending()!!.id
+        dao.markDownloading(first)
+        dao.markSaved(first, "content://media/1", 100)
+        // The list's own limit leaves the finished file out.
+        assertTrue(dao.observeRecent(200).first().none { it.id == first })
+        // The screen saw the batch start at the first file; the database moved on to the second.
+        val starts = kotlinx.coroutines.flow.flowOf(1_001L, dao.observeOldestPending().first())
+        val rows = SaveBatchModel.batchRows(starts) { dao.observeSince(it) }.first { it.isNotEmpty() }
+        assertEquals(205, rows.size)
+        val summary = SaveBatchModel.summary(rows, SaveProgress.State(), 1_001L)!!
+        assertEquals(1, summary.done)
+        assertEquals(204, summary.waiting)
+        // Once nothing waits or saves the start resets and the panel goes away.
+        assertNull(SaveBatchModel.keepStart(1_001L, null))
+        assertEquals(1_001L, SaveBatchModel.keepStart(1_001L, 1_002L))
+    }
 }

@@ -46,6 +46,10 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
 
     fun observe(limit: Int = 200): Flow<List<DownloadEntity>> = dao.observeRecent(limit)
 
+    /** The rows of the batch now saving, with no row limit, for the Downloader's progress panel. */
+    fun observeBatch(): Flow<List<DownloadEntity>> =
+        SaveBatchModel.batchRows(dao.observeOldestPending()) { dao.observeSince(it) }
+
     /** Set when a notification asks for the Save to DriveLift screen; the screen clears it once shown. */
     val openPending = MutableStateFlow(false)
 

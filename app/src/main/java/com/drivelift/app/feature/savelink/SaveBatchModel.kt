@@ -1,6 +1,12 @@
 package com.drivelift.app.feature.savelink
 
 import com.drivelift.app.feature.cockpit.ui.DownloadIslandModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.scan
 
 /**
  * The Downloader's progress panel, worked out from the download rows so it can be tested without a
@@ -61,8 +67,33 @@ object SaveBatchModel {
      */
     fun batchStart(items: List<DownloadEntity>, previous: Long?): Long? {
         val oldest = items.filter { it.status in active }.minOfOrNull { it.createdAt } ?: return null
-        return if (previous == null) oldest else minOf(previous, oldest)
+        return keepStart(previous, oldest)
     }
+
+    /**
+     * The batch's start from one moment to the next: the oldest pending time, kept from [previous] while
+     * anything waits or saves, null once nothing does. Same rule as [batchStart], fed by the database.
+     */
+    fun keepStart(previous: Long?, oldestPending: Long?): Long? = when {
+        oldestPending == null -> null
+        previous == null -> oldestPending
+        else -> minOf(previous, oldestPending)
+    }
+
+    /**
+     * Every row of the batch on screen, read without the list's row limit, so a batch of more than 200
+     * files still counts its finished files in Done and the totals (Codex review). Empty when nothing
+     * waits or saves.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun batchRows(
+        oldestPending: Flow<Long?>,
+        rowsSince: (Long) -> Flow<List<DownloadEntity>>,
+    ): Flow<List<DownloadEntity>> =
+        oldestPending
+            .scan(null as Long?) { previous, oldest -> keepStart(previous, oldest) }
+            .distinctUntilChanged()
+            .flatMapLatest { start -> if (start == null) flowOf(emptyList()) else rowsSince(start) }
 
     /**
      * The panel for [items], or null when nothing is waiting or saving. [since] is the start kept by
