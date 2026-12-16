@@ -91,8 +91,23 @@ fun TransfersScreen(vm: AppViewModel) {
     val settledBytes = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) + bytes(TransferStatus.REMOVED)
     val totalBytes = settledBytes + bytes(TransferStatus.QUEUED) + bytes(TransferStatus.UPLOADING)
     val uploading = live.phase == LiveProgress.Phase.UPLOADING
-    val doneBytes = (settledBytes + if (uploading) live.sent else 0L).coerceAtMost(totalBytes)
+    // The gauge used to add live.sent on top of the settled bytes. Once a file was marked uploaded
+    // its bytes were in both until the next file started (the arc jumped ahead, then fell back), and
+    // a verify publishing in between dropped the file in flight (the arc fell, then jumped). Keep the
+    // last upload seen and count it only while that file is still uploading.
+    var lastUpload by remember { mutableStateOf<LiveProgress.State?>(null) }
+    LaunchedEffect(live) { if (live.phase == LiveProgress.Phase.UPLOADING) lastUpload = live }
+    val upload = lastUpload
+    val uploadStillRunning = upload != null && (
+        transfers.firstOrNull { it.id == upload.itemId }?.let { it.status == TransferStatus.UPLOADING.name }
+            ?: (count(TransferStatus.UPLOADING) > 0)
+        )
+    val doneBytes = transferDoneBytes(settledBytes, totalBytes, upload, uploadStillRunning)
     val fraction = if (totalBytes > 0) doneBytes.toFloat() / totalBytes else 0f
+    // Inner arc: the file being uploaded or checked right now.
+    val fileFraction = live.takeIf {
+        (it.phase == LiveProgress.Phase.UPLOADING || it.phase == LiveProgress.Phase.VERIFYING) && it.total > 0
+    }?.let { (it.sent.toFloat() / it.total).coerceIn(0f, 1f) }
     val idle = live.phase == LiveProgress.Phase.IDLE && pending == 0 && uploaded == 0
 
     val now by produceState(System.currentTimeMillis(), live.phase) {
@@ -253,6 +268,8 @@ fun TransfersScreen(vm: AppViewModel) {
                     fraction = fraction,
                     label = "${(fraction * 100).toInt()}%",
                     modifier = Modifier.align(Alignment.CenterHorizontally),
+                    fileFraction = fileFraction,
+                    active = fileFraction != null && !paused,
                 )
                 Text(
                     status,
@@ -434,4 +451,20 @@ private tailrec fun android.content.Context.hostActivity(): Activity? = when (th
     is Activity -> this
     is android.content.ContextWrapper -> baseContext.hostActivity()
     else -> null
+}
+
+/**
+ * Bytes done for the Transfers gauge: everything settled, plus the part of the file in flight while
+ * that file is still uploading. Never more than the batch total.
+ */
+internal fun transferDoneBytes(
+    settledBytes: Long,
+    totalBytes: Long,
+    lastUpload: LiveProgress.State?,
+    uploadStillRunning: Boolean,
+): Long {
+    val partial = if (lastUpload != null && uploadStillRunning) {
+        lastUpload.sent.coerceIn(0L, lastUpload.total.coerceAtLeast(0L))
+    } else 0L
+    return (settledBytes + partial).coerceAtMost(totalBytes).coerceAtLeast(0L)
 }

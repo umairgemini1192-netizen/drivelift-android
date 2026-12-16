@@ -131,6 +131,7 @@ fun SaveLinkContent(
         if (onDensityChange != null) onDensityChange(next) else localDensity = next
     }
     var query by rememberSaveable { mutableStateOf("") }
+    val batch = remember(items, progress) { SaveBatchModel.summary(items, progress) }
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }
@@ -291,6 +292,13 @@ fun SaveLinkContent(
                             text = ""
                         },
                     )
+                }
+                // Owner request, 16 December 2026: the same progress view as Transfers while files are
+                // waiting or saving: gauge, totals, counts and each file's size, speed and folder.
+                if (batch != null) {
+                    item(key = "progress", span = { GridItemSpan(maxLineSpan) }) {
+                        SaveBatchPanel(summary = batch, onCancel = onCancel, onRetry = onRetry)
+                    }
                 }
                 if (items.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {

@@ -6,6 +6,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -204,7 +208,9 @@ class SaveLinkUiTest {
                 }
                 if (rowsCheck != null) {
                     // Rows start below the paste panel, which fills the screen at large text: scroll to them.
-                    compose.onNodeWithTag("save-link-list").performScrollToIndex(scrollTo)
+                    // The progress panel sits right under the paste row while anything is waiting or saving.
+                    val panel = if (SaveBatchModel.summary(items, progress) != null) 1 else 0
+                    compose.onNodeWithTag("save-link-list").performScrollToIndex(scrollTo + panel)
                     pump(6)
                     rowsCheck()
                     if (record) {
@@ -272,6 +278,53 @@ class SaveLinkUiTest {
             },
         ) {
             compose.onNodeWithTag("save-link-message").assertIsDisplayed()
+        }
+    }
+
+    /**
+     * Owner request, 16 December 2026: "Same kind of progress in downloader with complete details", with
+     * his 2:06 AM screen (one 2.8 GB video saving, ten X posts waiting). The Downloader now opens with the
+     * Transfers style panel: the two-arc gauge, the totals, the counts and the files.
+     */
+    @Test
+    fun downloaderShowsTheTransfersStyleProgressPanel() {
+        val video = item(
+            1, "VJ_WWirggZVHRNKM.mp4", "https://x.com/someone/status/1", DownloadStatus.DOWNLOADING,
+            1_300_000_000, 2_800_000_000, "video/mp4",
+        )
+        val posts = (2L..11L).map { item(it, "X post 21328165205$it", "https://x.com/someone/status/$it", DownloadStatus.QUEUED) }
+        val live = SaveProgress.State(
+            id = 1, name = "VJ_WWirggZVHRNKM.mp4", bytes = 1_300_000_000, total = 2_800_000_000,
+            bytesPerSecond = 1_300_000, secondsLeft = 1_154, folder = "Movies/DriveLift",
+        )
+        capture(
+            "save-link-progress", listOf(video) + posts,
+            progress = live,
+            variants = Variant.entries,
+            rowsCheck = { compose.onNodeWithTag("save-link-row-1").assertExists() },
+        ) {
+            compose.onNodeWithTag("save-link-list").performScrollToKey("progress")
+            pump(6)
+            compose.onNodeWithTag("save-link-progress").assertExists()
+            compose.onNodeWithTag("save-link-progress-status", useUnmergedTree = true)
+                .assertTextEquals("Saving VJ_WWirggZVHRNKM.mp4")
+            compose.onNodeWithTag("save-link-progress-detail", useUnmergedTree = true)
+                .assertTextEquals("1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left")
+            // Outer arc: the whole batch. Inner arc: the video saving now (46 percent).
+            compose.onNodeWithTag("progress-gauge-split", useUnmergedTree = true)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Overall 4 percent, this file 46 percent"))
+            compose.onNodeWithTag("save-link-progress-counts", useUnmergedTree = true).assertExists()
+            // Three files show first, so the tiles stay near the top; the rest open on a tap.
+            compose.onNodeWithTag("save-link-progress-row-1", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("save-link-progress-line-1", useUnmergedTree = true)
+                .assertTextEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Movies/DriveLift")
+            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-5", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithTag("save-link-progress-more").assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+            pump(6)
+            compose.onNodeWithTag("save-link-progress-row-11", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("save-link-progress-less").performClick()
+            pump(6)
+            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-11", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         }
     }
 
