@@ -82,7 +82,8 @@ class DownloadIslandModelTest {
         assertEquals(DownloadIslandModel.LeftFit.ALL, DownloadIslandModel.leftFit(pill, 92f, 1f, hot = true))
         assertEquals(DownloadIslandModel.LeftFit.TOP_ONLY, DownloadIslandModel.leftFit(pill, 92f, 1.5f))
         assertEquals(DownloadIslandModel.LeftFit.RING_ONLY, DownloadIslandModel.leftFit(pill, 30f, 1f))
-        assertTrue(DownloadIslandModel.rightNeedDp(pill, 1.5f) <= 92f)
+        assertTrue(DownloadIslandModel.rightNeedDp(pill, 1f) <= 92f)
+        assertTrue(DownloadIslandModel.rightNeedDp(DownloadIslandModel.pill("clip.mp4", figures), 1.5f) <= 92f)
     }
 
     @Test

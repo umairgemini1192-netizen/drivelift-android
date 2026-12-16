@@ -1136,18 +1136,25 @@ class CockpitUiScreenshotTest {
                     }
                 }
             },
-            verify = {
+            verify = { variant ->
+                // At 1.5x text the left side has no room for a second line: the speed gives way first,
+                // and on the hot pill the heat sign keeps its place before the time left does.
+                val large = variant.fontScale >= 1.5f
                 compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[0].assertIsDisplayed()
-                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].assert(hasText("2.1 MB/s"))
-                assertAlertTitleInFull(
-                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0], "2.1 MB/s",
-                )
+                if (!large) {
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].assert(hasText("2.1 MB/s"))
+                    assertAlertTitleInFull(
+                        compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0], "2.1 MB/s",
+                    )
+                }
                 // Only the hot pill carries the warning sign, and it sits before the ring.
                 compose.onAllNodesWithTag("cockpit-island-heat-glyph", useUnmergedTree = true).assertCountEquals(1)
                 val sign = compose.onAllNodesWithTag("cockpit-island-heat-glyph", useUnmergedTree = true)[0].getBoundsInRoot()
                 val hotRing = compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[2].getBoundsInRoot()
                 assertTrue("the heat sign must end before the ring", sign.right <= hotRing.left)
-                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                if (!large) {
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                }
                 compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].assert(hasText("1m 12s"))
                 assertAlertTitleInFull(
                     compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0], "1m 12s",
@@ -1158,8 +1165,8 @@ class CockpitUiScreenshotTest {
                 )
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
-                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(2)
-                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(2)
+                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(if (large) 1 else 2)
+                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(if (large) 0 else 2)
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
@@ -1168,11 +1175,13 @@ class CockpitUiScreenshotTest {
                 compose.onNodeWithTag("cockpit-expanded-open-app")
                     .assert(hasContentDescription("Open Downloader"))
                 val eta = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot()
-                val speed = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].getBoundsInRoot()
                 val left = compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0].getBoundsInRoot()
                 assertTrue("time left must end before the size left", eta.right <= left.left)
-                assertTrue("the speed must end before the size left", speed.right <= left.left)
-                assertTrue("the speed sits under the time left", speed.top >= eta.bottom)
+                if (!large) {
+                    val speed = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].getBoundsInRoot()
+                    assertTrue("the speed must end before the size left", speed.right <= left.left)
+                    assertTrue("the speed sits under the time left", speed.top >= eta.bottom)
+                }
             },
         )
     }
