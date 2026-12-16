@@ -259,6 +259,16 @@ object Tokens {
         val HudTileShape = RoundedCornerShape(HudTileRadius)
 
         const val RIM_PULSE_MS = 3_600
+
+        /**
+         * The island's edge glow sweeps this many times when a live activity starts or changes, then
+         * holds still. A glow that never stopped redrew the island at the display's full refresh rate
+         * all day (owner's battery and heat report, 16 December 2026).
+         */
+        const val RIM_SWEEPS = 2
+
+        /** Where the edge glow rests once it stops: the same look the idle pill always had. */
+        const val RIM_REST_PHASE = 0.25f
         const val EXPAND_SWIPE_COLLAPSE_PX = -44f
         const val COLLAPSED_SWIPE_DISMISS_PX = -24f
         const val CYCLE_SWIPE_THRESHOLD_PX = 48f
@@ -354,6 +364,16 @@ object Tokens {
 
         /** One pulse of the amber high-drain warning on the battery chip. */
         const val ISLAND_DRAIN_PULSE_MS = 700
+
+        /**
+         * On battery the chip reads the battery every 5 s, on the 5 s marks, instead of every second;
+         * it still reads every second on the charger, where the W and mA figures swap. Nothing is read
+         * while the screen is off (owner's battery report, 16 December 2026).
+         */
+        const val ISLAND_BATTERY_IDLE_TICK_MS = 5_000L
+
+        /** The charging wave and the amber drain pulse run this many times, then hold still. */
+        const val ISLAND_CHIP_MOTION_CYCLES = 3
     }
 
     /** Consolidated tokens for Cleaner Dashboard, Sleep Mode, and Guided Island Pill. */

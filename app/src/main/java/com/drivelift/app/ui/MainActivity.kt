@@ -156,6 +156,11 @@ class MainActivity : FragmentActivity() {
             ) == true ->
                 Graph.get(this).appLock.requestOpenManager()
             intent?.getBooleanExtra(
+                com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_AUTO_MODE,
+                false,
+            ) == true ->
+                Graph.get(this).cockpit.requestOpenAutoMode()
+            intent?.getBooleanExtra(
                 com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_COCKPIT,
                 false,
             ) == true || intent?.action == android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES -> {
@@ -248,6 +253,29 @@ fun AppRoot(vm: AppViewModel) {
             Graph.get(context).cockpit.consumeOpenHubRequest()
         }
     }
+    val openAutoModePending by remember(context) { Graph.get(context).cockpit.openAutoModePending }.collectAsStateWithLifecycle()
+    LaunchedEffect(openAutoModePending) {
+        // The island's Private DNS tile asked for Auto Mode's one-time setup: show Auto Mode over the Phone tab.
+        if (openAutoModePending) {
+            showCockpit = false
+            showAppLock = false
+            showSettings = false
+            // Every screen drawn ahead of Auto Mode closes, so the setup is what shows.
+            showFavorites = false
+            explorerCategoryName = null
+            showSaveLink = false
+            showWhatsAppQuickSender = false
+            showStorageIntelligence = false
+            showIntelligence = false
+            // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
+            pickingDestination = false
+            showDestination = false
+            openBucket = NO_BUCKET
+            vm.tab.value = AppViewModel.TAB_PHONE
+            showAutoMode = true
+            Graph.get(context).cockpit.consumeOpenAutoModeRequest()
+        }
+    }
     val openAppLockPending by remember(context) { Graph.get(context).appLock.openManagerPending }.collectAsStateWithLifecycle()
     LaunchedEffect(openAppLockPending) {
         if (openAppLockPending) {
@@ -266,7 +294,9 @@ fun AppRoot(vm: AppViewModel) {
     val inStorageIntelligence = tab == AppViewModel.TAB_PHONE && showStorageIntelligence && openBucket == NO_BUCKET && hasPermission
     val inCleaner = tab == AppViewModel.TAB_PHONE && showCleaner && openBucket == NO_BUCKET && hasPermission
     val inSleepMode = tab == AppViewModel.TAB_PHONE && showSleepMode && openBucket == NO_BUCKET && hasPermission
-    val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET && hasPermission
+    // Auto Mode needs no photo access: the island's Private DNS tile sends people here for setup, and
+    // that must work even when media access was revoked.
+    val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET
     val inWhatsAppQuickSender = tab == AppViewModel.TAB_PHONE && showWhatsAppQuickSender && openBucket == NO_BUCKET && hasPermission
     val inSaveLink = tab == AppViewModel.TAB_PHONE && showSaveLink && openBucket == NO_BUCKET && hasPermission
     val inIntelligence = tab == AppViewModel.TAB_PHONE && showIntelligence && openBucket == NO_BUCKET && hasPermission
@@ -430,6 +460,10 @@ fun AppRoot(vm: AppViewModel) {
                             },
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
+                            // Without media access only Auto Mode shows; it needs none.
+                            inAutoMode && !hasPermission -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
+                                onBack = { showAutoMode = false },
+                            )
                             !hasPermission -> PermissionGate(
                                 onGrant = { permissionLauncher.launch(MediaAccess.runtimePermissions()) },
                                 onOpenSettings = { showSettings = true },

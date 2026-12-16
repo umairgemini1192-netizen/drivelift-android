@@ -2,15 +2,13 @@ package com.drivelift.app.feature.cockpit.overlay
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -51,6 +49,10 @@ fun Color.toWideGamutP3(): Color = runCatching {
  * Applies an HDR+ Display-P3 luminous specular rim around the Dynamic Island pill or card.
  * Uses an AGSL [RuntimeShader] on API 33+ hardware surfaces, with a crisp linear-gradient
  * border fallback on API < 33 and Robolectric JVM renders.
+ *
+ * With [animateOnActive] the glow sweeps [Tokens.Cockpit.RIM_SWEEPS] times, again whenever
+ * [restartKey] changes, and then rests. It used to sweep forever, which redrew the island at the
+ * display's refresh rate for as long as a live activity showed.
  */
 @Composable
 fun Modifier.cockpitSpecularRim(
@@ -60,26 +62,21 @@ fun Modifier.cockpitSpecularRim(
     intensity: Float = 0.85f,
     strokeWidth: Dp = Tokens.Hairline,
     animateOnActive: Boolean = false,
+    restartKey: Any? = null,
 ): Modifier {
     val reducedMotion = LocalReducedMotion.current
     val p3Primary = remember(primaryAccent) { primaryAccent.toWideGamutP3() }
     val p3Secondary = remember(secondaryAccent) { secondaryAccent.toWideGamutP3() }
 
-    val phase = if (animateOnActive && !reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "cockpit_rim_glow")
-        val animated by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = Tokens.Cockpit.RIM_PULSE_MS, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "phase",
-        )
-        animated
-    } else {
-        0.25f
-    }
+    // A sweep runs a few times when the activity starts or changes, then holds still. The phase is
+    // read only while drawing, so the sweep redraws the rim without recomposing the island.
+    val phase = rememberBoundedLoopPhase(
+        active = animateOnActive && !reducedMotion,
+        periodMs = Tokens.Cockpit.RIM_PULSE_MS,
+        cycles = Tokens.Cockpit.RIM_SWEEPS,
+        restAt = Tokens.Cockpit.RIM_REST_PHASE,
+        restartKey = restartKey,
+    )
 
     val runtimeShader = remember(Build.VERSION.SDK_INT) {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -106,7 +103,7 @@ fun Modifier.cockpitSpecularRim(
         val outline = shape.createOutline(size, layoutDirection, this)
         val brush = runCatching {
             runtimeShader.setFloatUniform("uResolution", size.width, size.height)
-            runtimeShader.setFloatUniform("uPhase", phase)
+            runtimeShader.setFloatUniform("uPhase", phase.value)
             runtimeShader.setFloatUniform("uIntensity", intensity.coerceIn(0f, 1.5f))
             runtimeShader.setColorUniform(
                 "uPrimaryColor",
@@ -140,4 +137,38 @@ fun Modifier.cockpitSpecularRim(
             )
         }
     }
+}
+
+/**
+ * A phase from 0 to 1 that loops [cycles] times while [active], starting again whenever
+ * [restartKey] changes, and then settles at [restAt]. Inactive, it sits at [restAt]. This replaces
+ * endless loops in the island, which kept the screen redrawing even when nothing changed.
+ */
+@Composable
+internal fun rememberBoundedLoopPhase(
+    active: Boolean,
+    periodMs: Int,
+    cycles: Int,
+    restAt: Float,
+    restartKey: Any? = null,
+): State<Float> {
+    val phase = remember { Animatable(restAt) }
+    LaunchedEffect(active, restartKey, periodMs, cycles, restAt) {
+        if (!active || cycles <= 0 || periodMs <= 0) {
+            phase.snapTo(restAt)
+            return@LaunchedEffect
+        }
+        repeat(cycles) {
+            phase.snapTo(0f)
+            phase.animateTo(1f, tween(durationMillis = periodMs, easing = LinearEasing))
+        }
+        phase.snapTo(0f)
+        val settleMs = (periodMs * restAt.coerceIn(0f, 1f)).toInt()
+        if (settleMs > 0) {
+            phase.animateTo(restAt, tween(durationMillis = settleMs, easing = LinearEasing))
+        } else {
+            phase.snapTo(restAt)
+        }
+    }
+    return phase.asState()
 }

@@ -87,12 +87,13 @@ data class CockpitQuickControlsState(
     val mobileData: MobileDataTileState = MobileDataTileState(),
     val bluetooth: BluetoothTileState = BluetoothTileState(),
     val ringer: RingerTileState = RingerTileState(),
+    val privateDns: PrivateDnsTileState = PrivateDnsTileState(),
     val statusConfirmation: String? = null,
 )
 
 /**
  * Observes and controls the 5-Control Tactile Glass Quick Deck inside the expanded Dynamic Island:
- * Wi-Fi SSID (via `NetworkCallback(FLAG_INCLUDE_LOCATION_INFO)`), Monthly Mobile Data
+ * Wi-Fi SSID (read once per Wi-Fi network, see [refreshWifiState]), Monthly Mobile Data
  * (`NetworkStatsManager`), Bluetooth connected count, Ringer mode (`AudioManager` + DND check),
  * and deep-links to system settings panels with graceful degradation when permissions are ungranted.
  */
@@ -136,6 +137,7 @@ class CockpitQuickControlsController(
             null
         }
     },
+    private val privateDnsController: PrivateDnsController = PrivateDnsController(context),
 ) {
     private val appContext = context.applicationContext
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
@@ -174,6 +176,13 @@ class CockpitQuickControlsController(
 
     @Volatile
     private var latestWifiConnected: Boolean = false
+
+    /**
+     * True once the Wi-Fi name was looked up for the current network. Android counts every name
+     * lookup as a location access, so it happens once per network instead of on every signal change.
+     */
+    @Volatile
+    private var ssidLookedUp: Boolean = false
 
     fun start() {
         if (started) {
@@ -224,8 +233,9 @@ class CockpitQuickControlsController(
         if (wifiCallback == null) {
             registerWifiCallback()
         }
+        val activeNetwork = runCatching { connectivityManager?.activeNetwork }.getOrNull()
         val activeCaps = activeCapabilitiesProvider()
-        handleDefaultNetworkCapabilities(activeCaps)
+        handleDefaultNetworkCapabilities(activeCaps, network = activeNetwork)
         refreshBluetoothState()
         refreshRingerState()
         refreshMonthlyMobileData()
@@ -256,6 +266,40 @@ class CockpitQuickControlsController(
         refreshBluetoothState()
         refreshRingerState()
         refreshMonthlyMobileData()
+        refreshPrivateDnsState()
+    }
+
+    /**
+     * Switches Private DNS off, or back on to the last provider hostname. Returns
+     * [PrivateDnsToggleResult.NEEDS_SETUP] when Auto Mode has not granted the permission yet, so the
+     * island can send the owner there; the island also says why.
+     */
+    fun togglePrivateDns(): PrivateDnsToggleResult {
+        CockpitHaptics.performClick(appContext)
+        val result = runCatching { privateDnsController.toggle() }.getOrDefault(PrivateDnsToggleResult.FAILED)
+        val state = refreshPrivateDnsState()
+        postStatusConfirmation(
+            when (result) {
+                PrivateDnsToggleResult.SWITCHED -> PrivateDnsModel.confirmation(state)
+                PrivateDnsToggleResult.NEEDS_SETUP -> PrivateDnsModel.SETUP_MESSAGE
+                PrivateDnsToggleResult.FAILED -> "Private DNS could not be switched"
+            },
+        )
+        return result
+    }
+
+    fun openPrivateDnsSettings() {
+        CockpitHaptics.performClick(appContext)
+        val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { appContext.startActivity(intent); true }.getOrDefault(false)) {
+            postStatusConfirmation("Network settings opened")
+        }
+    }
+
+    private fun refreshPrivateDnsState(): PrivateDnsTileState {
+        val dns = runCatching { privateDnsController.read() }.getOrDefault(PrivateDnsTileState())
+        _state.update { it.copy(privateDns = dns) }
+        return dns
     }
 
     fun openInternetPanel() {
@@ -373,51 +417,29 @@ class CockpitQuickControlsController(
 
     private fun registerWifiCallback() {
         val cm = connectivityManager ?: return
-        val callback = if (Build.VERSION.SDK_INT >= 31) {
-            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    handleDefaultNetworkCapabilities(networkCapabilities, network = network)
-                }
-
-                override fun onAvailable(network: Network) {
-                    val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
-                    handleDefaultNetworkCapabilities(caps, network = network)
-                }
-
-                override fun onLost(network: Network) {
-                    latestWifiInfoSsid = null
-                    latestWifiNetwork = null
-                    val active = runCatching { cm.activeNetwork }.getOrNull()
-                    val caps = if (active != null && active != network) {
-                        runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    handleDefaultNetworkCapabilities(caps, network = active?.takeIf { it != network })
-                }
+        // No FLAG_INCLUDE_LOCATION_INFO: with it, Android checks (and shows) a location access on
+        // every Wi-Fi signal change, which kept "Location: In use by DriveLift" on all day. The name
+        // is looked up once per network in refreshWifiState instead.
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                handleDefaultNetworkCapabilities(networkCapabilities, network = network)
             }
-        } else {
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    handleDefaultNetworkCapabilities(networkCapabilities, network = network)
-                }
 
-                override fun onAvailable(network: Network) {
-                    val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
-                    handleDefaultNetworkCapabilities(caps, network = network)
-                }
+            override fun onAvailable(network: Network) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                handleDefaultNetworkCapabilities(caps, network = network)
+            }
 
-                override fun onLost(network: Network) {
-                    latestWifiInfoSsid = null
-                    latestWifiNetwork = null
-                    val active = runCatching { cm.activeNetwork }.getOrNull()
-                    val caps = if (active != null && active != network) {
-                        runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
-                    } else {
-                        null
-                    }
-                    handleDefaultNetworkCapabilities(caps, network = active?.takeIf { it != network })
+            override fun onLost(network: Network) {
+                latestWifiInfoSsid = null
+                latestWifiNetwork = null
+                val active = runCatching { cm.activeNetwork }.getOrNull()
+                val caps = if (active != null && active != network) {
+                    runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
+                } else {
+                    null
                 }
+                handleDefaultNetworkCapabilities(caps, network = active?.takeIf { it != network })
             }
         }
         wifiCallback = callback
@@ -425,9 +447,20 @@ class CockpitQuickControlsController(
     }
 
     /**
+     * Reads the Wi-Fi name from WifiManager at most once per network, and only while the screen is
+     * on. Android records each read as a location access, so repeated reads would keep the privacy
+     * panel saying DriveLift is using location.
+     */
+    private fun lookUpSsidOnce(): String? {
+        if (ssidLookedUp || !isScreenInteractive()) return null
+        ssidLookedUp = true
+        return extractValidSsid(wifiManagerSsidProvider()).also { latestWifiInfoSsid = it }
+    }
+
+    /**
      * Single-source-of-truth default network transition handler:
-     * - When Wi-Fi is active, immediately replaces any cached SSID with the new network's valid
-     *   SSID (never storing a redacted `<unknown ssid>` sentinel so the WifiManager fallback works).
+     * - When Wi-Fi is active on a new network, forgets the old SSID so the new one is looked up once
+     *   (a redacted `<unknown ssid>` sentinel is never stored, and never replaces a name already read).
      * - When Wi-Fi is lost or absent on the default network, immediately clears any cached SSID,
      *   switches the Wi-Fi tile to `"Wi-Fi Off"`, and notifies the Dynamic Island pill.
      */
@@ -437,17 +470,20 @@ class CockpitQuickControlsController(
     ) {
         val hasWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         if (hasWifi) {
-            if (network != null && network != latestWifiNetwork) {
+            if (network == null || network != latestWifiNetwork) {
+                // A new (or unknown) network: forget the old name so it is looked up again.
                 latestWifiInfoSsid = null
+                ssidLookedUp = false
                 latestWifiNetwork = network
             }
             latestWifiConnected = true
-            // Always replace with validated SSID (or null when redacted/absent so WifiManager fallback runs).
-            latestWifiInfoSsid = extractValidSsid(transportSsidExtractor(capabilities))
+            // A readable name replaces the cached one; a redacted one keeps the name already looked up.
+            latestWifiInfoSsid = extractValidSsid(transportSsidExtractor(capabilities)) ?: latestWifiInfoSsid
         } else {
             latestWifiConnected = false
             latestWifiInfoSsid = null
             latestWifiNetwork = null
+            ssidLookedUp = false
         }
         refreshWifiState(defaultNetworkHasWifiOverride = hasWifi)
         onDefaultNetworkChanged?.invoke(capabilities)
@@ -537,13 +573,14 @@ class CockpitQuickControlsController(
             ?: (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
 
         if (defaultNetworkHasWifiOverride == null && defaultHasWifi) {
-            latestWifiInfoSsid = extractValidSsid(transportSsidExtractor(activeCaps))
+            latestWifiInfoSsid = extractValidSsid(transportSsidExtractor(activeCaps)) ?: latestWifiInfoSsid
         }
 
         if (!wifiEnabled || !defaultHasWifi) {
             latestWifiConnected = false
             latestWifiInfoSsid = null
             latestWifiNetwork = null
+            ssidLookedUp = false
         }
         val connected = wifiEnabled && defaultHasWifi
         val (hasFineLocation, locationEnabled) = locationAccessProvider()
@@ -552,12 +589,13 @@ class CockpitQuickControlsController(
         if (connected && !hasFullLocationAccess) {
             // Never keep a stale SSID when location permission or services are turned off.
             latestWifiInfoSsid = null
+            ssidLookedUp = false
         }
 
         val rawSsid = if (!connected || !hasFullLocationAccess) {
             null
         } else {
-            extractValidSsid(latestWifiInfoSsid) ?: extractValidSsid(wifiManagerSsidProvider())
+            extractValidSsid(latestWifiInfoSsid) ?: lookUpSsidOnce()
         }
         val displayLabel = sanitizeSsid(
             rawSsid = rawSsid,

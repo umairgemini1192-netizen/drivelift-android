@@ -51,6 +51,7 @@ import com.drivelift.app.feature.cockpit.CockpitModule
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.TripDistanceFormat
 import com.drivelift.app.feature.cockpit.hardware.CockpitHaptics
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsToggleResult
 import com.drivelift.app.feature.cockpit.notifications.CockpitNotificationListener
 import com.drivelift.app.feature.cockpit.ui.CockpitActivityActions
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
@@ -739,6 +740,18 @@ internal class CockpitOverlayWindowController(
                                 onLongPressMobileData = { cockpit.quickControlsController.openDataUsageSettings() },
                                 onTapBluetooth = { cockpit.quickControlsController.openBluetoothSettings() },
                                 onCycleRingerMode = { cockpit.quickControlsController.cycleRingerMode() },
+                                onTapDns = {
+                                    val result = cockpit.quickControlsController.togglePrivateDns()
+                                    if (result == PrivateDnsToggleResult.NEEDS_SETUP) {
+                                        cockpit.coordinator.setExpanded(false)
+                                        runCatching {
+                                            serviceContext.startActivity(
+                                                CockpitOverlayService.autoModeIntent(serviceContext),
+                                            )
+                                        }
+                                    }
+                                },
+                                onLongPressDns = { cockpit.quickControlsController.openPrivateDnsSettings() },
                                 onToggleTorch = {
                                     CockpitHaptics.performClick(serviceContext)
                                     cockpit.torchController.toggleTorch()

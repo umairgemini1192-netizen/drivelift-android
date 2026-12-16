@@ -55,6 +55,7 @@ import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -171,7 +172,13 @@ fun LiveChargingIslandCard(
     }
     val history = historyFlow?.collectAsState()?.value
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(context) {
+    // The island is only hidden with the screen off, so stop reading the battery there by hand.
+    val screenOnFlow = remember(context) {
+        runCatching { Graph.get(context).cockpit.telemetryMonitor.isScreenOn }.getOrNull()
+    }
+    val screenOn by (screenOnFlow ?: remember { MutableStateFlow(true) }).collectAsState()
+    LaunchedEffect(context, screenOn) {
+        if (!screenOn) return@LaunchedEffect
         while (true) {
             delay(Tokens.Cockpit.CHARGING_ISLAND_REFRESH_MS)
             details = withContext(Dispatchers.Default) {

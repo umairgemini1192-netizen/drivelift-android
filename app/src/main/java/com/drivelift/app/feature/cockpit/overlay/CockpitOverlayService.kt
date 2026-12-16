@@ -228,6 +228,14 @@ class CockpitOverlayService :
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_OPEN_COCKPIT, true)
                 .putExtra(EXTRA_OPEN_BATTERY, true)
+
+        /** Opens DriveLift's Auto Mode screen, whose one-time setup lets the island switch Private DNS. */
+        const val EXTRA_OPEN_AUTO_MODE = "open_auto_mode"
+
+        fun autoModeIntent(context: android.content.Context): android.content.Intent =
+            android.content.Intent(context, com.drivelift.app.ui.MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_OPEN_AUTO_MODE, true)
         const val ACTION_START = "com.drivelift.app.action.COCKPIT_START"
         const val ACTION_STOP = "com.drivelift.app.action.COCKPIT_STOP"
 

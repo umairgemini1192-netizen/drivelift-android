@@ -214,6 +214,11 @@ class CockpitModule(
     /** Charges and recent drain kept on the phone for the island and the Battery screen. */
     val batteryHistory: BatteryHistoryStore by lazy { BatteryHistoryStore(app) }
 
+    /** The island's heat warning state, shared by the collapsed chip and the expanded banner. */
+    val heatWarningTracker: com.drivelift.app.feature.cockpit.ui.HeatWarningTracker by lazy {
+        com.drivelift.app.feature.cockpit.ui.HeatWarningTracker()
+    }
+
     /** The system alert the island is showing, after the user's switch and call priority are applied. */
     val activeSystemAlert: StateFlow<CockpitSystemAlert?>
         get() = coordinator.activeSystemAlert
@@ -303,6 +308,19 @@ class CockpitModule(
 
     fun consumeOpenBatteryRequest() {
         _openBatteryPending.value = false
+    }
+
+    private val _openAutoModePending = MutableStateFlow(false)
+
+    /** The island's Private DNS tile needs Auto Mode's one-time setup; DriveLift opens Auto Mode. */
+    val openAutoModePending: StateFlow<Boolean> = _openAutoModePending.asStateFlow()
+
+    fun requestOpenAutoMode() {
+        _openAutoModePending.value = true
+    }
+
+    fun consumeOpenAutoModeRequest() {
+        _openAutoModePending.value = false
     }
 
     fun setDynamicIslandEnabled(enabled: Boolean): Boolean {

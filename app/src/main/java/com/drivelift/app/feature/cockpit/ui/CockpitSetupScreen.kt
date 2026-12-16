@@ -124,6 +124,7 @@ import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmFormatter
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsToggleResult
 import com.drivelift.app.feature.cockpit.hardware.TorchUiState
 import com.drivelift.app.feature.cockpit.notifications.CallAudioOutput
 import com.drivelift.app.feature.cockpit.notifications.CallAudioUiState
@@ -375,6 +376,13 @@ fun CockpitSetupScreen(
         onLongPressMobileData = { cockpit.quickControlsController.openDataUsageSettings() },
         onTapBluetooth = { cockpit.quickControlsController.openBluetoothSettings() },
         onCycleRingerMode = { cockpit.quickControlsController.cycleRingerMode() },
+        onTapDns = {
+            // Without the Auto Mode grant the switch cannot write the setting, so open Auto Mode.
+            if (cockpit.quickControlsController.togglePrivateDns() == PrivateDnsToggleResult.NEEDS_SETUP) {
+                cockpit.requestOpenAutoMode()
+            }
+        },
+        onLongPressDns = { cockpit.quickControlsController.openPrivateDnsSettings() },
         onTapAlarm = { CockpitGlanceWidget.launchGoogleClockAlarms(context) },
         onOpenBattery = { showBattery = true },
         modifier = modifier,
@@ -446,6 +454,8 @@ fun CockpitSetupContent(
     onLongPressMobileData: () -> Unit = {},
     onTapBluetooth: () -> Unit = {},
     onCycleRingerMode: () -> Unit = {},
+    onTapDns: () -> Unit = {},
+    onLongPressDns: () -> Unit = {},
     onTapAlarm: () -> Unit = {},
     onToggleSystemAlerts: (Boolean) -> Unit = {},
     onToggleLedFlash: (Boolean) -> Unit = {},
@@ -616,6 +626,8 @@ fun CockpitSetupContent(
                             onLongPressMobileData = onLongPressMobileData,
                             onTapBluetooth = onTapBluetooth,
                             onCycleRingerMode = onCycleRingerMode,
+                            onTapDns = onTapDns,
+                            onLongPressDns = onLongPressDns,
                             onToggleTorch = onToggleTorch,
                             onTorchBrightnessChange = onTorchBrightnessChange,
                             onToggleTorchSos = onToggleTorchSos,
@@ -721,8 +733,8 @@ fun CockpitSetupContent(
                             tag = "cockpit-perm-notifications",
                         )
                         PermissionRow(
-                            title = "Unrestricted battery",
-                            body = "Keeps the cutout pill responsive across idle states.",
+                            title = "Unrestricted battery (optional)",
+                            body = "Not needed for the island. Optimised runs cooler, and the island already pauses while the screen is off.",
                             granted = hasBatteryExemption,
                             onGrant = onGrantBattery,
                             tag = "cockpit-perm-battery",
