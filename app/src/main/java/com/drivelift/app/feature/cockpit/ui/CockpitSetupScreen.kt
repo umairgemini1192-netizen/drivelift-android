@@ -721,8 +721,8 @@ fun CockpitSetupContent(
                             tag = "cockpit-perm-notifications",
                         )
                         PermissionRow(
-                            title = "Unrestricted battery",
-                            body = "Keeps the cutout pill responsive across idle states.",
+                            title = "Unrestricted battery (optional)",
+                            body = "Not needed for the island. Optimised runs cooler, and the island already pauses while the screen is off.",
                             granted = hasBatteryExemption,
                             onGrant = onGrantBattery,
                             tag = "cockpit-perm-battery",
