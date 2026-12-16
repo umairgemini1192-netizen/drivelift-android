@@ -31,6 +31,22 @@ class FbPageCaptureTest {
         assertEquals(MediaKind.VIDEO, found.media.single().kind)
     }
 
+    /** Codex review: a smaller file sent first does not end the read before the HD one arrives. */
+    @Test
+    fun anSdFileWaitsForTheHdFileUntilThePageIsDone() {
+        val sdOnly = reelData.replace("\"quality\":\"HD\"", "\"quality\":\"SD2\"").replace("hd.mp4", "sd2.mp4")
+        assertNull(FbPageCapture.findIn(listOf(sdOnly), "1234567890", null, done = false))
+        val both = FbPageCapture.findIn(listOf(sdOnly, reelData), "1234567890", null, done = false)!!
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", both.media.single().url)
+        val onlySd = FbPageCapture.findIn(listOf(sdOnly, FbPageCapture.DONE), "1234567890", null, done = true)!!
+        assertEquals("https://video.fbcdn.example/v/sd.mp4", onlySd.media.single().url)
+    }
+
+    @Test
+    fun theScriptKeepsAnswersThatShareTheirStart() {
+        assertTrue(FbPageCapture.captureScript().contains("Math.imul"))
+    }
+
     @Test
     fun theLinkedReelWinsOverOtherReelsOnThePage() {
         val found = FbPageCapture.findIn(listOf(otherReel, reelData), "1234567890", null, done = false)!!

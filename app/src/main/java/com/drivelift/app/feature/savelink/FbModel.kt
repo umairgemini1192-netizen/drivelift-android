@@ -201,10 +201,13 @@ object FbModel {
     /** The post's video in one piece of page text, or null. See [parsePage] for which one is taken. */
     fun videoIn(html: String, videoId: String?): FbMedia? = video(html, videoId)
 
+    /** Like [videoIn], but only the HD file; null when the text lists no HD file. */
+    fun hdVideoIn(html: String, videoId: String?): FbMedia? = video(html, videoId, hdOnly = true)
+
     /** The post's large pictures in one piece of page text (the Open Graph picture last), or none. */
     fun picturesIn(html: String, photoId: String? = null): List<FbMedia> = pictures(html, photoId)
 
-    private fun video(html: String, videoId: String?): FbMedia? {
+    private fun video(html: String, videoId: String?, hdOnly: Boolean = false): FbMedia? {
         val anchors: List<Int> = if (videoId == null) emptyList() else {
             Regex("\"(?:id|video_id|videoId)\":\"" + Regex.escape(videoId) + "\"").findAll(html).map { it.range.first }.toList()
         }
@@ -219,6 +222,10 @@ object FbModel {
                 ?: list.minByOrNull { hit -> anchors.minOf { kotlin.math.abs(it - hit.at) } }
         }
         val progressive = progressiveHits(html)
+        if (hdOnly) {
+            val hd = pick(hits(html, hdKeys)) ?: pick(progressive.filter { it.second }.map { it.first })
+            return hd?.let { FbMedia(it.url, MediaKind.VIDEO) }
+        }
         val chosen = pick(hits(html, hdKeys)) ?: pick(progressive.filter { it.second }.map { it.first })
             ?: pick(hits(html, sdKeys)) ?: pick(progressive.map { it.first })
         if (chosen != null) return FbMedia(chosen.url, MediaKind.VIDEO)

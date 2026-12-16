@@ -53,7 +53,9 @@ object FbPageCapture {
       var hit = false;
       for (var i = 0; i < marks.length; i++) { if (t.indexOf(marks[i]) >= 0) { hit = true; break; } }
       if (!hit) return;
-      var key = t.length + ':' + t.slice(0, 64);
+      var h = 2166136261;
+      for (var j = 0; j < t.length; j++) { h ^= t.charCodeAt(j); h = Math.imul(h, 16777619) >>> 0; }
+      var key = t.length + ':' + h;
       if (seen[key]) return; seen[key] = true;
       post(t);
     } catch (e) {}
@@ -97,16 +99,18 @@ object FbPageCapture {
     }
 
     /**
-     * What the page texts so far come to. A video is taken as soon as one is found (the one named
-     * [videoId] where the page holds several). Pictures are taken only once [done], so a video post
-     * still loading is not saved as its cover picture.
+     * What the page texts so far come to. Before [done] only an HD video is taken (the one named
+     * [videoId] where the page holds several): a smaller file may come first and the HD one later
+     * (Codex review). Once [done], the best video across every text, then pictures, so a video post
+     * still loading is never saved as its cover picture.
      */
     fun findIn(texts: List<String>, videoId: String?, photoId: String?, done: Boolean): FbResolution.Found? {
         val data = texts.filter { it != DONE }
         val videos = data.filterNot { it.startsWith(OG_PREFIX) }
         val named = if (videoId == null) videos else videos.filter { it.contains("\"$videoId\"") }
-        for (text in named) FbModel.videoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
+        for (text in named) FbModel.hdVideoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
         if (!done) return null
+        for (text in named) FbModel.videoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
         // The page's own Open Graph tags describe the post the page shows. Video data that never
         // names the linked reel is not taken: it may be another reel's (Codex review).
         val og = data.filter { it.startsWith(OG_PREFIX) }.joinToString("")
