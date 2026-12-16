@@ -294,7 +294,9 @@ fun AppRoot(vm: AppViewModel) {
     val inStorageIntelligence = tab == AppViewModel.TAB_PHONE && showStorageIntelligence && openBucket == NO_BUCKET && hasPermission
     val inCleaner = tab == AppViewModel.TAB_PHONE && showCleaner && openBucket == NO_BUCKET && hasPermission
     val inSleepMode = tab == AppViewModel.TAB_PHONE && showSleepMode && openBucket == NO_BUCKET && hasPermission
-    val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET && hasPermission
+    // Auto Mode needs no photo access: the island's Private DNS tile sends people here for setup, and
+    // that must work even when media access was revoked.
+    val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET
     val inWhatsAppQuickSender = tab == AppViewModel.TAB_PHONE && showWhatsAppQuickSender && openBucket == NO_BUCKET && hasPermission
     val inSaveLink = tab == AppViewModel.TAB_PHONE && showSaveLink && openBucket == NO_BUCKET && hasPermission
     val inIntelligence = tab == AppViewModel.TAB_PHONE && showIntelligence && openBucket == NO_BUCKET && hasPermission
@@ -458,6 +460,10 @@ fun AppRoot(vm: AppViewModel) {
                             },
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
+                            // Without media access only Auto Mode shows; it needs none.
+                            inAutoMode && !hasPermission -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
+                                onBack = { showAutoMode = false },
+                            )
                             !hasPermission -> PermissionGate(
                                 onGrant = { permissionLauncher.launch(MediaAccess.runtimePermissions()) },
                                 onOpenSettings = { showSettings = true },
