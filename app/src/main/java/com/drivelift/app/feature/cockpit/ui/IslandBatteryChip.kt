@@ -425,6 +425,8 @@ internal fun IslandBatteryChip(
     }
     Row(
         modifier = modifier
+            // The tag goes ahead of clearAndSetSemantics, which would otherwise clear it.
+            .testTag("cockpit-island-battery-${state.mode.name.lowercase(Locale.US)}")
             .graphicsLayer { alpha = pulseAlpha }
             .clickable(onClickLabel = "Open the battery card", role = Role.Button, onClick = onTap)
             .clearAndSetSemantics {
@@ -434,8 +436,7 @@ internal fun IslandBatteryChip(
                     onTap()
                     true
                 }
-            }
-            .testTag("cockpit-island-battery-${state.mode.name.lowercase(Locale.US)}"),
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
     ) {
