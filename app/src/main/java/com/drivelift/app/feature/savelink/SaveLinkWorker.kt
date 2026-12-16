@@ -179,10 +179,31 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
      * session and as a visitor when there is not. A video is saved as the HD file Facebook plays
      * (it carries the sound); a photo post saves every large picture, the first in this row and
      * the others as rows of their own.
+     *
+     * First the way a browser sees the post: Facebook's own page, opened unseen (owner's preview.80
+     * test, 16 December 2026: read outside a browser, a signed-in post page had no video or photo).
+     * Then the page as read outside a browser, as before.
      */
     private suspend fun saveFacebookPost(item: DownloadEntity) {
-        val source = FbSource(client, graph.fbApiBase, graph.fbSession.load())
-        when (val result = withContext(Dispatchers.IO) { source.resolve(item.source) }) {
+        val session = graph.fbSession.load()
+        val page = if (graph.fbApiBase == FbPageReader.PAGE_ORIGIN) {
+            FbPageReader(applicationContext).read(item.source, session)
+        } else null
+        val result = (page as? FbPageReader.Outcome.Found)?.result ?: run {
+            val source = FbSource(client, graph.fbApiBase, session)
+            when (val direct = withContext(Dispatchers.IO) { source.resolve(item.source) }) {
+                is FbResolution.Failed -> {
+                    val missed = page as? FbPageReader.Outcome.Missed
+                    // Facebook sent its own page to log-in: the sign-in no longer works, whatever the second read said.
+                    val error = if (missed?.login == true && session != null && direct.error == FbError.SITE_CHANGED) {
+                        FbError.SESSION_EXPIRED
+                    } else direct.error
+                    FbResolution.Failed(error, listOfNotNull(missed?.code, direct.code).joinToString(", ").ifEmpty { null })
+                }
+                is FbResolution.Found -> direct
+            }
+        }
+        when (result) {
             is FbResolution.Failed -> throw PermanentSaveException(result.message)
             is FbResolution.Found -> {
                 val rest = result.media.drop(1).map {

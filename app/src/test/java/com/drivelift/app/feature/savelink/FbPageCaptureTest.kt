@@ -1,0 +1,91 @@
+package com.drivelift.app.feature.savelink
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Owner's preview.80 test (16 December 2026): signed in, a Facebook post saved nothing ("desktop no
+ * media, phone no media"). The post is now read from what Facebook's own page loads in a web view
+ * nobody sees, like Instagram's since preview.77. These check what is taken from that page's texts.
+ */
+class FbPageCaptureTest {
+    private val reelData = """
+        {"data":{"video":{"id":"1234567890","videoDeliveryResponseFragment":{"videoDeliveryResponseResult":{
+        "progressive_urls":[
+        {"progressive_url":"https:\/\/video.fbcdn.example\/v\/sd.mp4","failure_reason":null,"metadata":{"quality":"SD"}},
+        {"progressive_url":"https:\/\/video.fbcdn.example\/v\/hd.mp4","failure_reason":null,"metadata":{"quality":"HD"}}
+        ]}}}}}
+    """.trimIndent()
+
+    private val otherReel = reelData.replace("1234567890", "555000111").replace("/hd.mp4", "/other-hd.mp4")
+
+    private val coverPicture = """{"__typename":"Photo","id":"9","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/cover.jpg","width":1080,"height":1920}}"""
+
+    @Test
+    fun aVideoIsTakenAsSoonAsItArrives() {
+        val found = FbPageCapture.findIn(listOf(reelData), "1234567890", null, done = false)!!
+        assertEquals(listOf("https://video.fbcdn.example/v/hd.mp4"), found.media.map { it.url })
+        assertEquals(MediaKind.VIDEO, found.media.single().kind)
+    }
+
+    @Test
+    fun theLinkedReelWinsOverOtherReelsOnThePage() {
+        val found = FbPageCapture.findIn(listOf(otherReel, reelData), "1234567890", null, done = false)!!
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", found.media.single().url)
+    }
+
+    @Test
+    fun picturesWaitForTheDoneMarkSoAVideoPostIsNotSavedAsItsCover() {
+        assertNull(FbPageCapture.findIn(listOf(coverPicture), "1234567890", null, done = false))
+        val later = FbPageCapture.findIn(listOf(coverPicture, reelData), "1234567890", null, done = false)!!
+        assertEquals(MediaKind.VIDEO, later.media.single().kind)
+        // A reel link whose page never sent its video gives nothing rather than the cover.
+        assertNull(FbPageCapture.findIn(listOf(coverPicture, FbPageCapture.DONE), "1234567890", null, done = true))
+    }
+
+    @Test
+    fun aPhotoPostGivesItsPictureOnceThePageIsDone() {
+        val texts = listOf(coverPicture, FbPageCapture.DONE)
+        assertTrue(FbPageCapture.isDone(texts))
+        val found = FbPageCapture.findIn(texts, null, null, done = true)!!
+        assertEquals(listOf("https://scontent.fbcdn.example/p/cover.jpg"), found.media.map { it.url })
+        assertEquals(MediaKind.IMAGE, found.media.single().kind)
+    }
+
+    @Test
+    fun thePagesOpenGraphTagsAreTheLastResort() {
+        val og = "<og><meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg?a=1&amp;b=2\">"
+        val found = FbPageCapture.findIn(listOf(og, FbPageCapture.DONE), null, null, done = true)!!
+        assertEquals("https://scontent.fbcdn.example/p/og.jpg?a=1&b=2", found.media.single().url)
+        val video = "<og><meta property=\"og:video\" content=\"https://video.fbcdn.example/v/og.mp4\">" +
+            "<meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg\">"
+        assertEquals(MediaKind.VIDEO, FbPageCapture.findIn(listOf(video), null, null, done = true)!!.media.single().kind)
+    }
+
+    @Test
+    fun aPageWithNothingGivesNothing() {
+        assertNull(FbPageCapture.findIn(emptyList(), null, null, done = true))
+        assertNull(FbPageCapture.findIn(listOf("{\"data\":{}}", FbPageCapture.DONE), "1", null, done = true))
+    }
+
+    @Test
+    fun onlyFacebooksOwnHostsMayHandTextOver() {
+        assertTrue(FbPageCapture.isPageHost("www.facebook.com"))
+        assertTrue(FbPageCapture.isPageHost("m.facebook.com"))
+        assertFalse(FbPageCapture.isPageHost("facebook.com.evil.example"))
+        assertFalse(FbPageCapture.isPageHost("evilfacebook.com"))
+        assertFalse(FbPageCapture.isPageHost(null))
+    }
+
+    @Test
+    fun theScriptNamesItsChannelAndDoneMark() {
+        val script = FbPageCapture.captureScript()
+        assertTrue(script.contains(FbPageCapture.CHANNEL))
+        assertTrue(script.contains(FbPageCapture.DONE))
+        assertTrue(script.contains("progressive_url"))
+        assertTrue(script.contains("'\"__typename\":\"Photo\"'"))
+    }
+}

@@ -48,6 +48,7 @@ object FbModel {
     private val postPattern = Regex(
         """^/(?:[^/]+/posts/[^/]+|groups/[^/]+/(?:posts|permalink)/[^/]+|permalink\.php|story\.php|photo\.php|photo|watch|[^/]+/photos/.+)/?$""",
     )
+    private val photoPathPattern = Regex("""^/[^/]+/photos/(?:[^/]+/)?(\d{5,25})/?$""")
     private val keptParams = listOf("v", "fbid", "story_fbid", "id", "set")
 
     private fun uri(url: String): URI? = runCatching { URI(url.trim()) }.getOrNull()
@@ -73,6 +74,17 @@ object FbModel {
         videoPattern.find(path)?.let { return it.groupValues[1] }
         if (path.trimEnd('/') == "/watch") return query(u)["v"]?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         return null
+    }
+
+    /** A photo's numeric id, from `/photo/?fbid=ID`, `/photo.php?fbid=ID` or `/NAME/photos/ALBUM/ID`; or null. */
+    fun photoId(url: String): String? {
+        val u = uri(url) ?: return null
+        if (host(u) !in pageHosts) return null
+        val path = u.path.orEmpty()
+        if (path.trimEnd('/') in setOf("/photo", "/photo.php")) {
+            return query(u)["fbid"]?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        }
+        return photoPathPattern.find(path)?.groupValues?.get(1)
     }
 
     /** A link that only says its post once Facebook redirects it (`fb.watch/...`, `/share/r/...`). */
@@ -150,15 +162,17 @@ object FbModel {
     private val metaPattern = Regex("""<meta\s+[^>]*>""", RegexOption.IGNORE_CASE)
     private const val MIN_PICTURE_SIDE = 200
     private const val MAX_PICTURES = 30
+    private const val PROGRESSIVE_LOOKAHEAD = 600
+    private const val PHOTO_LOOKAHEAD = 4000
 
     /**
      * Reads a post's page. A video is returned alone (the one named by [videoId] when the page holds
      * several, as a reel page does), else every large picture of the post. A page that only shows
      * Facebook's log-in form asks for a sign-in.
      */
-    fun parsePage(html: String, signedIn: Boolean, videoId: String? = null): FbResolution {
+    fun parsePage(html: String, signedIn: Boolean, videoId: String? = null, photoId: String? = null): FbResolution {
         video(html, videoId)?.let { return FbResolution.Found(listOf(it)) }
-        val pictures = pictures(html)
+        val pictures = pictures(html, photoId)
         if (pictures.isNotEmpty()) return FbResolution.Found(pictures)
         val loginError = if (signedIn) FbError.SESSION_EXPIRED else FbError.NEEDS_SIGN_IN
         if (showsLoginForm(html)) return FbResolution.Failed(loginError, "login form")
@@ -184,6 +198,12 @@ object FbModel {
         }.toList()
     }
 
+    /** The post's video in one piece of page text, or null. See [parsePage] for which one is taken. */
+    fun videoIn(html: String, videoId: String?): FbMedia? = video(html, videoId)
+
+    /** The post's large pictures in one piece of page text (the Open Graph picture last), or none. */
+    fun picturesIn(html: String, photoId: String? = null): List<FbMedia> = pictures(html, photoId)
+
     private fun video(html: String, videoId: String?): FbMedia? {
         val anchors: List<Int> = if (videoId == null) emptyList() else {
             Regex("\"(?:id|video_id|videoId)\":\"" + Regex.escape(videoId) + "\"").findAll(html).map { it.range.first }.toList()
@@ -198,13 +218,29 @@ object FbModel {
             return after.minByOrNull { it.second }?.first
                 ?: list.minByOrNull { hit -> anchors.minOf { kotlin.math.abs(it - hit.at) } }
         }
-        val chosen = pick(hits(html, hdKeys)) ?: pick(hits(html, sdKeys))
+        val progressive = progressiveHits(html)
+        val chosen = pick(hits(html, hdKeys)) ?: pick(progressive.filter { it.second }.map { it.first })
+            ?: pick(hits(html, sdKeys)) ?: pick(progressive.map { it.first })
         if (chosen != null) return FbMedia(chosen.url, MediaKind.VIDEO)
         val og = meta(html, "og:video:secure_url") ?: meta(html, "og:video:url") ?: meta(html, "og:video")
         return og?.let { FbMedia(it, MediaKind.VIDEO) }
     }
 
-    private fun pictures(html: String): List<FbMedia> {
+    /**
+     * Facebook's newer video data (2025 on) lists files as `progressive_urls`, each
+     * `{"progressive_url":"…","failure_reason":null,"metadata":{"quality":"HD"}}`, and leaves
+     * `browser_native_hd_url` empty. Each hit says whether it is the HD file.
+     */
+    private fun progressiveHits(html: String): List<Pair<Hit, Boolean>> =
+        Regex("\"progressive_url\":" + JSON_STRING).findAll(html).mapNotNull { m ->
+            val url = decodeJson(m.groupValues[1])
+            if (!url.startsWith("https://", ignoreCase = true)) return@mapNotNull null
+            val tail = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 1 + PROGRESSIVE_LOOKAHEAD))
+            val own = tail.substringBefore("\"progressive_url\"")
+            Hit(url, m.range.first) to own.contains("\"quality\":\"HD\"")
+        }.toList()
+
+    private fun pictures(html: String, photoId: String? = null): List<FbMedia> {
         val found = LinkedHashMap<String, FbMedia>()
         for (key in imageKeys) {
             Regex("\"" + key + "\":\\{([^{}]*)\\}").findAll(html).forEach { m ->
@@ -220,10 +256,35 @@ object FbModel {
             }
             if (found.isNotEmpty()) break
         }
+        if (found.isEmpty()) photoImages(html, photoId).forEach { found.putIfAbsent(it.url.substringBefore('?'), it) }
         if (found.isEmpty()) {
             meta(html, "og:image")?.let { found[it.substringBefore('?')] = FbMedia(it, MediaKind.IMAGE) }
         }
         return found.values.take(MAX_PICTURES)
+    }
+
+    /**
+     * A signed-in post page names its photos as `{"__typename":"Photo",…,"image":{"uri":…}}` and has
+     * no Open Graph tags, so the picture right after each photo's type is taken, if large enough.
+     * Such a page also names photos of other posts, so for a photo link ([photoId]) only that photo
+     * is taken when the page names it.
+     */
+    private fun photoImages(html: String, photoId: String?): List<FbMedia> {
+        val out = ArrayList<FbMedia>()
+        Regex("\"__typename\":\"Photo\"").findAll(html).forEach { typed ->
+            val window = html.substring(typed.range.last + 1, minOf(html.length, typed.range.last + 1 + PHOTO_LOOKAHEAD))
+                .substringBefore("\"__typename\":\"Photo\"")
+            if (photoId != null && html.contains("\"id\":\"$photoId\"") && !window.contains("\"id\":\"$photoId\"")) return@forEach
+            val m = Regex("\"image\":\\{([^{}]*)\\}").find(window) ?: return@forEach
+            val body = m.groupValues[1]
+            val url = Regex("\"uri\":$JSON_STRING").find(body)?.groupValues?.get(1)?.let { decodeJson(it) } ?: return@forEach
+            if (!url.startsWith("http", ignoreCase = true)) return@forEach
+            val w = Regex("\"width\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val h = Regex("\"height\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            if (w in 1 until MIN_PICTURE_SIDE && h in 1 until MIN_PICTURE_SIDE) return@forEach
+            if (out.none { it.url.substringBefore('?') == url.substringBefore('?') }) out += FbMedia(url, MediaKind.IMAGE, w, h)
+        }
+        return out
     }
 
     /** The content of a `<meta property="NAME">` (or `name=`) tag, with HTML entities decoded. */
