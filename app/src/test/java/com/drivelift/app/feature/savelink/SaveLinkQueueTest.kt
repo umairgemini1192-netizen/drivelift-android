@@ -9,6 +9,7 @@ import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,9 +271,10 @@ class SaveLinkQueueTest {
         dao.markSaved(first, "content://media/1", 100)
         // The list's own limit leaves the finished file out.
         assertTrue(dao.observeRecent(200).first().none { it.id == first })
-        // The screen saw the batch start at the first file; the database moved on to the second.
-        val starts = kotlinx.coroutines.flow.flowOf(1_001L, dao.observeOldestPending().first())
-        val rows = SaveBatchModel.batchRows(starts) { dao.observeSince(it) }.first { it.isNotEmpty() }
+        // The batch began at the first file; the database's oldest pending file is now the second.
+        assertEquals(1_002L, dao.observeOldestPending().first())
+        val start = kotlinx.coroutines.flow.MutableStateFlow<Long?>(1_001L)
+        val rows = SaveBatchModel.batchRows(start) { dao.observeSince(it) }.first { it.isNotEmpty() }
         assertEquals(205, rows.size)
         val summary = SaveBatchModel.summary(rows, SaveProgress.State(), 1_001L)!!
         assertEquals(1, summary.done)
@@ -280,5 +282,36 @@ class SaveLinkQueueTest {
         // Once nothing waits or saves the start resets and the panel goes away.
         assertNull(SaveBatchModel.keepStart(1_001L, null))
         assertEquals(1_001L, SaveBatchModel.keepStart(1_001L, 1_002L))
+    }
+
+    /**
+     * Codex review of PR #177: the screen's subscription stops a few seconds after the app goes to the
+     * background. The batch start is kept outside it, so a file that finishes meanwhile stays in the batch
+     * when the screen subscribes again.
+     */
+    @Test
+    fun theBatchStartSurvivesTheScreenLeavingAndComingBack(): Unit = runBlocking {
+        dao.insertAll(
+            (1..3).map {
+                DownloadEntity(source = "https://example.com/b$it.jpg", name = "b$it.jpg", createdAt = 2_000L + it, total = 100)
+            },
+        )
+        val start = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+        val tracker = launch(kotlinx.coroutines.Dispatchers.IO) { SaveBatchModel.trackStart(dao.observeOldestPending(), start) }
+        kotlinx.coroutines.withTimeout(5_000) { start.first { it == 2_001L } }
+        // The screen reads the batch, then leaves.
+        assertEquals(3, SaveBatchModel.batchRows(start) { dao.observeSince(it) }.first { it.isNotEmpty() }.size)
+        // While nobody watches the screen, the first file finishes.
+        val first = dao.nextPending()!!.id
+        dao.markDownloading(first)
+        dao.markSaved(first, "content://media/b1", 100)
+        kotlinx.coroutines.delay(300)
+        // Coming back, the finished file is still part of the batch.
+        val rows = SaveBatchModel.batchRows(start) { dao.observeSince(it) }.first { it.isNotEmpty() }
+        assertEquals(1, SaveBatchModel.summary(rows, SaveProgress.State(), start.value)!!.done)
+        // Once the batch is over the start clears.
+        dao.cancelAllPending()
+        kotlinx.coroutines.withTimeout(5_000) { start.first { it == null } }
+        tracker.cancel()
     }
 }

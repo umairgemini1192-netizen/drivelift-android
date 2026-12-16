@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.scan
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The Downloader's progress panel, worked out from the download rows so it can be tested without a
@@ -81,19 +81,27 @@ object SaveBatchModel {
     }
 
     /**
-     * Every row of the batch on screen, read without the list's row limit, so a batch of more than 200
+     * Keeps [start] up to date from the database for as long as it runs: the oldest pending time, held while
+     * files finish, cleared once nothing waits or saves. It runs beside the queue rather than inside the
+     * screen's subscription, so leaving the app mid-batch does not reset the batch (Codex review).
+     */
+    suspend fun trackStart(oldestPending: Flow<Long?>, start: MutableStateFlow<Long?>) {
+        oldestPending.collect { oldest -> start.value = keepStart(start.value, oldest) }
+    }
+
+    /**
+     * Every row of the batch from [start] on, read without the list's row limit, so a batch of more than 200
      * files still counts its finished files in Done and the totals (Codex review). Empty when nothing
      * waits or saves.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun batchRows(
-        oldestPending: Flow<Long?>,
+        start: Flow<Long?>,
         rowsSince: (Long) -> Flow<List<DownloadEntity>>,
     ): Flow<List<DownloadEntity>> =
-        oldestPending
-            .scan(null as Long?) { previous, oldest -> keepStart(previous, oldest) }
+        start
             .distinctUntilChanged()
-            .flatMapLatest { start -> if (start == null) flowOf(emptyList()) else rowsSince(start) }
+            .flatMapLatest { from -> if (from == null) flowOf(emptyList()) else rowsSince(from) }
 
     /**
      * The panel for [items], or null when nothing is waiting or saving. [since] is the start kept by
