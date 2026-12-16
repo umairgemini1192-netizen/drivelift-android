@@ -90,6 +90,15 @@ android {
                     it.outputs.dir(layout.buildDirectory.dir("outputs/screenshots"))
                         .withPropertyName("roborazziScreenshots")
                 }
+                // Network-call tripwire: ./gradlew testDebugUnitTest -PnetworkTripwire
+                if (project.hasProperty("networkTripwire")) {
+                    it.systemProperty("jarvis.network.tripwire", "true")
+                    it.systemProperty("http.proxyHost", "127.0.0.1")
+                    it.systemProperty("http.proxyPort", "1")
+                    it.systemProperty("https.proxyHost", "127.0.0.1")
+                    it.systemProperty("https.proxyPort", "1")
+                    it.systemProperty("http.nonProxyHosts", "localhost|127.0.0.1|[::1]")
+                }
             }
         }
     }

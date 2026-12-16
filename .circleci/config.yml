@@ -4,6 +4,7 @@ workflows:
   android-ci:
     jobs:
       - android-build
+      - jarvis-harness-test
       # Makes the three evidence contact sheets from the screenshots android-build recorded and,
       # when CircleCI has a push token, publishes them to the evidence branch under the head SHA.
       - ui-evidence-sheets:
@@ -106,6 +107,43 @@ jobs:
           root: app/build/outputs/apk/debug
           paths:
             - app-debug.apk
+
+  jarvis-harness-test:
+    docker:
+      - image: cimg/android:2024.11.1
+    resource_class: large
+    environment:
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process"
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "app/build.gradle.kts" }}
+            - gradle-v1-
+      - restore_cache:
+          keys:
+            - robolectric-jars-linux-{{ checksum "app/build.gradle.kts" }}
+            - robolectric-jars-linux-
+      - run:
+          name: Unit tests and screenshots with network tripwire
+          no_output_timeout: 20m
+          command: ./gradlew testDebugUnitTest -PrecordScreenshots -PnetworkTripwire --max-workers=1
+      - store_test_results:
+          path: app/build/test-results/testDebugUnitTest
+      - run:
+          name: Require unit tests and screenshots
+          command: |
+            expected=331
+            actual=$(ls app/build/outputs/screenshots/*.png 2>/dev/null | wc -l)
+            echo "screenshots: $actual of $expected"
+            test "$actual" -eq "$expected"
+            tests=$(cat app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | grep -o '<testsuite [^>]*tests="[0-9]*"' | grep -o 'tests="[0-9]*"' | tr -dc '0-9\n' | awk '{s+=$1} END {print s+0}')
+            echo "unit tests run: $tests"
+            test "$tests" -gt 0
+      - store_artifacts:
+          path: app/build/reports/tests/testDebugUnitTest
+          destination: jarvis-harness-test-report
+          when: on_fail
 
   android-launch-smoke:
     machine:
