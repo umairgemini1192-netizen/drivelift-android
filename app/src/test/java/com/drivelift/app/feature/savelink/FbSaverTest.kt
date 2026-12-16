@@ -230,6 +230,28 @@ class FbSaverTest {
         assertEquals("https://video.fbcdn.example/v/prog-sd.mp4", FbModel.videoIn(sdOnly, "1234567890")!!.url)
     }
 
+    /**
+     * Owner's test link, 16 December 2026: a `/share/v/…` link that Facebook sends to
+     * `/reel/ID/?rdid=…&share_url=…`, whose page lists only the newer `progressive_urls`.
+     */
+    @Test
+    fun aShareVideoLinkFollowsItsRedirectToTheReelsProgressiveVideo() {
+        val reelId = "4274714792819360"
+        val reelPage = "<html><body><script type=\"application/json\">" +
+            PROGRESSIVE_PAGE.replace("1234567890", reelId) + "</script></body></html>"
+        answer { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/share/v/19TestShare/" -> MockResponse().setResponseCode(302)
+                    .setHeader("Location", "/reel/$reelId/?rdid=abc&share_url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fv%2F19TestShare%2F")
+                "/reel/$reelId/" -> page(reelPage)
+                else -> page("", 404)
+            }
+        }
+        val found = resolve(cookies = session, link = "https://www.facebook.com/share/v/19TestShare/") as FbResolution.Found
+        assertEquals("https://video.fbcdn.example/v/prog-hd.mp4?x=1&y=2", found.media.single().url)
+        assertEquals(reelId, FbModel.videoId("https://www.facebook.com/reel/$reelId/?rdid=abc"))
+    }
+
     /** A signed-in photo page names its photo as `"__typename":"Photo"` and has no Open Graph tags. */
     @Test
     fun aSignedInPhotoPageGivesItsLargePhoto() {

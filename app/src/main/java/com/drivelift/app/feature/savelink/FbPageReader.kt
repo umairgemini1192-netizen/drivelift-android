@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -55,8 +56,9 @@ class FbPageReader(private val context: Context) {
         ) return Outcome.Missed("page old web view")
         val address = FbModel.canonical(link)
         if (!FbModel.isPostLink(address)) return Outcome.Missed("page link")
-        val videoId = FbModel.videoId(address)
-        val photoId = FbModel.photoId(address)
+        // A share link (`/share/v/…`, fb.watch) names its post only once Facebook redirects it
+        // (owner's test link, 16 December 2026: /share/v/… opened /reel/ID/), so the ids follow the page.
+        val ids = PostIds(AtomicReference(FbModel.videoId(address)), AtomicReference(FbModel.photoId(address)))
         val texts = Collections.synchronizedList(ArrayList<String>())
         val ownJar = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         // Without a jar of its own the reader goes signed out: a public post still loads.
@@ -70,13 +72,13 @@ class FbPageReader(private val context: Context) {
             val login = AtomicBoolean(false)
             try {
                 jar = if (ownJar) ProfileStore.getInstance().getOrCreateProfile(READER_PROFILE).cookieManager else null
-                val view = newWebView(pageSession, userAgent, texts, jar, gone, login)
+                val view = newWebView(pageSession, userAgent, texts, jar, gone, login, ids)
                 web = view
                 view.loadUrl(address)
-                val found = withTimeoutOrNull(timeoutMs) { awaitPost(texts, videoId, photoId, gone, login) }
+                val found = withTimeoutOrNull(timeoutMs) { awaitPost(texts, ids, gone, login) }
                     ?: snapshot(texts).takeUnless { FbPageCapture.isDone(it) }?.let { sofar ->
                         // Out of time before the page said it was done: what it sent so far, pictures included.
-                        withContext(Dispatchers.Default) { FbPageCapture.findIn(sofar, videoId, photoId, done = true) }
+                        withContext(Dispatchers.Default) { FbPageCapture.findIn(sofar, ids.video.get(), ids.photo.get(), done = true) }
                     }
                 when {
                     found != null -> Outcome.Found(found)
@@ -99,6 +101,15 @@ class FbPageReader(private val context: Context) {
         }
     }
 
+    /** The post's video and photo ids, as the page's address says them so far. */
+    private class PostIds(val video: AtomicReference<String?>, val photo: AtomicReference<String?>) {
+        fun follow(url: String?) {
+            val address = url ?: return
+            FbModel.videoId(address)?.let { video.set(it) }
+            FbModel.photoId(address)?.let { photo.set(it) }
+        }
+    }
+
     private fun snapshot(texts: MutableList<String>): List<String> = synchronized(texts) { texts.toList() }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -109,6 +120,7 @@ class FbPageReader(private val context: Context) {
         jar: CookieManager?,
         gone: AtomicBoolean,
         login: AtomicBoolean,
+        ids: PostIds,
     ): WebView {
         if (jar != null) {
             jar.setAcceptCookie(true)
@@ -147,13 +159,17 @@ class FbPageReader(private val context: Context) {
                     login.set(true)
                     return true
                 }
-                return !(request.url.scheme == "https" && FbPageCapture.isPageHost(request.url.host))
+                val allowed = request.url.scheme == "https" && FbPageCapture.isPageHost(request.url.host)
+                if (allowed && request.isForMainFrame) ids.follow(request.url.toString())
+                return !allowed
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (FbModel.isLoginAddress(url)) {
                     login.set(true)
                     view.stopLoading()
+                } else if (FbPageCapture.isPageHost(runCatching { Uri.parse(url.orEmpty()).host }.getOrNull())) {
+                    ids.follow(url)
                 }
             }
 
@@ -186,8 +202,7 @@ class FbPageReader(private val context: Context) {
      */
     private suspend fun awaitPost(
         texts: MutableList<String>,
-        videoId: String?,
-        photoId: String?,
+        ids: PostIds,
         gone: AtomicBoolean,
         login: AtomicBoolean,
     ): FbResolution.Found? {
@@ -196,13 +211,13 @@ class FbPageReader(private val context: Context) {
             val now = snapshot(texts)
             if (FbPageCapture.isDone(now)) {
                 // Everything the page sent, now that pictures may be taken too.
-                return withContext(Dispatchers.Default) { FbPageCapture.findIn(now, videoId, photoId, done = true) }
+                return withContext(Dispatchers.Default) { FbPageCapture.findIn(now, ids.video.get(), ids.photo.get(), done = true) }
             }
             // Until then only the texts not yet looked at, for a video.
             val fresh = now.drop(checked)
             checked = now.size
             if (fresh.isNotEmpty()) {
-                withContext(Dispatchers.Default) { FbPageCapture.findIn(fresh, videoId, photoId, done = false) }?.let { return it }
+                withContext(Dispatchers.Default) { FbPageCapture.findIn(fresh, ids.video.get(), ids.photo.get(), done = false) }?.let { return it }
             }
             if (gone.get() || login.get()) return null
             delay(POLL_MS)
