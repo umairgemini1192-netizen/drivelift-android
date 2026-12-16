@@ -44,7 +44,8 @@ class FbSignInActivity : ComponentActivity() {
                 FbSignInScreen(
                     signedIn = store.isSignedIn(),
                     onSessionFound = { cookies ->
-                        store.save(cookies)
+                        val agent = lastSignInUserAgent?.replace("\n", "")?.take(MAX_FB_SIGN_IN_AGENT).orEmpty()
+                        store.save(cookies.copy(userAgent = agent))
                         clearSignInWebCookies()
                         setResult(RESULT_OK)
                         finish()
@@ -55,6 +56,8 @@ class FbSignInActivity : ComponentActivity() {
         }
     }
 }
+
+private const val MAX_FB_SIGN_IN_AGENT = 512
 
 /** Whether a page address belongs to Facebook, the only place the sign-in web view may go. */
 fun isFacebookAddress(url: String?): Boolean {

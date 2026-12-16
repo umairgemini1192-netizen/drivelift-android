@@ -92,7 +92,7 @@ class FbSource(
                     !response.isSuccessful -> return FbResolution.Failed(FbError.SITE_CHANGED, "$label $status")
                     else -> {
                         val html = response.body?.string() ?: throw IOException("Facebook sent nothing.")
-                        val parsed = FbModel.parsePage(html, signedIn, videoIdOf(address) ?: videoIdOf(start))
+                        val parsed = FbModel.parsePage(html, signedIn, videoIdOf(address) ?: videoIdOf(start), photoIdOf(address) ?: photoIdOf(start))
                         return when (parsed) {
                             is FbResolution.Found -> parsed
                             is FbResolution.Failed -> FbResolution.Failed(parsed.error, "$label ${parsed.code ?: parsed.error.name.lowercase()}")
@@ -111,6 +111,11 @@ class FbSource(
         return FbModel.videoId("https://www.facebook.com${url.encodedPath}$query")
     }
 
+    private fun photoIdOf(url: HttpUrl): String? {
+        val query = url.encodedQuery?.let { "?$it" }.orEmpty()
+        return FbModel.photoId("https://www.facebook.com${url.encodedPath}$query")
+    }
+
     private fun builder(url: HttpUrl, agent: String): Request.Builder {
         val b = Request.Builder()
             .url(url)
@@ -121,7 +126,7 @@ class FbSource(
             .header("Sec-Fetch-Dest", "document")
         val session = cookies
         if (session != null && mayCarrySession(url)) {
-            b.header("Cookie", "${FbSessionStore.USER_COOKIE}=${session.userId}; ${FbSessionStore.SESSION_COOKIE}=${session.xs}")
+            b.header("Cookie", FbSessionStore.cookiePairs(session).joinToString("; ") { "${it.first}=${it.second}" })
         }
         return b
     }
