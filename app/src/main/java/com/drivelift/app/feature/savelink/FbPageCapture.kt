@@ -102,19 +102,27 @@ object FbPageCapture {
      * What the page texts so far come to. Before [done] only an HD video is taken (the one named
      * [videoId] where the page holds several): a smaller file may come first and the HD one later
      * (Codex review). Once [done], the best video across every text, then pictures, so a video post
-     * still loading is never saved as its cover picture.
+     * still loading is never saved as its cover picture. A photo link ([photoId] without [videoId])
+     * never takes a video.
      */
     fun findIn(texts: List<String>, videoId: String?, photoId: String?, done: Boolean): FbResolution.Found? {
         val data = texts.filter { it != DONE }
         val videos = data.filterNot { it.startsWith(OG_PREFIX) }
-        val named = if (videoId == null) videos else videos.filter { it.contains("\"$videoId\"") }
+        // A photo link is a picture post: a video the page loads beside it (a suggestion, say) is
+        // never searched for, so it can't be saved in the photo's place (Codex review).
+        val photoLink = videoId == null && photoId != null
+        val named = when {
+            photoLink -> emptyList()
+            videoId == null -> videos
+            else -> videos.filter { it.contains("\"$videoId\"") }
+        }
         for (text in named) FbModel.hdVideoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
         if (!done) return null
         for (text in named) FbModel.videoIn(text, videoId)?.let { return FbResolution.Found(listOf(it)) }
         // The page's own Open Graph tags describe the post the page shows. Video data that never
         // names the linked reel is not taken: it may be another reel's (Codex review).
         val og = data.filter { it.startsWith(OG_PREFIX) }.joinToString("")
-        if (og.isNotEmpty()) FbModel.videoIn(og, null)?.let { return FbResolution.Found(listOf(it)) }
+        if (og.isNotEmpty() && !photoLink) FbModel.videoIn(og, null)?.let { return FbResolution.Found(listOf(it)) }
         // A reel or video link is never saved as its cover picture.
         if (videoId != null) return null
         // Pictures come from every text the page sent, not the first with any (Codex review): a
@@ -122,7 +130,12 @@ object FbPageCapture {
         val sources = if (photoId != null) videos.filter { it.contains("\"id\":\"$photoId\"") }.ifEmpty { videos } else videos
         val pictures = LinkedHashMap<String, FbMedia>()
         for (text in sources) {
-            for (picture in FbModel.picturesIn(text, photoId)) pictures.putIfAbsent(picture.url.substringBefore('?'), picture)
+            for (picture in FbModel.picturesIn(text, photoId)) {
+                // The same picture may come in several sizes across answers: keep the largest (Codex review).
+                val key = picture.url.substringBefore('?')
+                val known = pictures[key]
+                if (known == null || picture.width.toLong() * picture.height > known.width.toLong() * known.height) pictures[key] = picture
+            }
         }
         if (pictures.isNotEmpty()) return FbResolution.Found(pictures.values.take(MAX_PICTURES))
         if (og.isNotEmpty()) FbModel.picturesIn(og).takeIf { it.isNotEmpty() }?.let { return FbResolution.Found(it) }

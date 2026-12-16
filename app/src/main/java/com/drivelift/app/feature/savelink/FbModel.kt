@@ -317,7 +317,10 @@ object FbModel {
             val w = Regex("\"width\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val h = Regex("\"height\":(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             if (w in 1 until MIN_PICTURE_SIDE && h in 1 until MIN_PICTURE_SIDE) return@forEach
-            if (out.none { it.url.substringBefore('?') == url.substringBefore('?') }) out += FbMedia(url, MediaKind.IMAGE, w, h)
+            // The same picture named twice keeps its largest size.
+            val at = out.indexOfFirst { it.url.substringBefore('?') == url.substringBefore('?') }
+            if (at < 0) out += FbMedia(url, MediaKind.IMAGE, w, h)
+            else if (w.toLong() * h > out[at].width.toLong() * out[at].height) out[at] = FbMedia(url, MediaKind.IMAGE, w, h)
         }
         return out
     }

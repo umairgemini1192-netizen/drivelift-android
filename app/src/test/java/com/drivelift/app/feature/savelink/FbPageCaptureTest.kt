@@ -110,6 +110,25 @@ class FbPageCaptureTest {
         )
     }
 
+    /** Codex review: a photo link never saves a video the page loads beside the photo. */
+    @Test
+    fun aPhotoLinkNeverTakesAVideoLoadedBesideIt() {
+        val photo = coverPicture.replace("\"id\":\"9\"", "\"id\":\"56\"").replace("cover.jpg", "photo56.jpg")
+        assertNull(FbPageCapture.findIn(listOf(reelData, photo), null, "56", done = false))
+        val found = FbPageCapture.findIn(listOf(reelData, photo, FbPageCapture.DONE), null, "56", done = true)!!
+        assertEquals(listOf("https://scontent.fbcdn.example/p/photo56.jpg"), found.media.map { it.url })
+        assertEquals(MediaKind.IMAGE, found.media.single().kind)
+    }
+
+    /** Codex review: the same picture sent small first and large later is saved at its larger size. */
+    @Test
+    fun theLargestSizeOfAPictureIsKeptAcrossAnswers() {
+        val small = coverPicture.replace("cover.jpg", "cover.jpg?stp=s320").replace("\"width\":1080,\"height\":1920", "\"width\":320,\"height\":569")
+        val large = coverPicture.replace("cover.jpg", "cover.jpg?stp=s1080")
+        val found = FbPageCapture.findIn(listOf(small, large, FbPageCapture.DONE), null, null, done = true)!!
+        assertEquals(listOf("https://scontent.fbcdn.example/p/cover.jpg?stp=s1080"), found.media.map { it.url })
+    }
+
     @Test
     fun thePagesOpenGraphTagsAreTheLastResort() {
         val og = "<og><meta property=\"og:image\" content=\"https://scontent.fbcdn.example/p/og.jpg?a=1&amp;b=2\">"
