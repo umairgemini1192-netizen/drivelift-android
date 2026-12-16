@@ -318,13 +318,15 @@ class SaveLinkUiTest {
             compose.onNodeWithTag("save-link-progress-row-1", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("save-link-progress-line-1", useUnmergedTree = true)
                 .assertTextEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Movies/DriveLift")
-            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-5", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            // The queue runs oldest first, so the oldest post (2) is the last row and starts folded away.
+            compose.onNodeWithTag("save-link-progress-row-11", useUnmergedTree = true).assertExists()
+            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("save-link-progress-more").assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
             pump(6)
-            compose.onNodeWithTag("save-link-progress-row-11", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("save-link-progress-row-2", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("save-link-progress-less").performClick()
             pump(6)
-            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-11", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            assertTrue(compose.onAllNodesWithTag("save-link-progress-row-2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         }
     }
 
@@ -362,6 +364,9 @@ class SaveLinkUiTest {
             compose.onNodeWithTag("save-link-save").performClick()
             pump(4)
             assertEquals("https://example.com/a.jpg", saved)
+            // The progress panel sits between the paste row and these buttons while a file is saving.
+            compose.onNodeWithTag("save-link-list").performScrollToKey("actions")
+            pump(4)
             compose.onNodeWithText("Retry failed").assertExists()
             compose.onNodeWithText("Clear finished").assertExists()
         }
