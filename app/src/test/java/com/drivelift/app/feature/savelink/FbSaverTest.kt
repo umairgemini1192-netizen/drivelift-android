@@ -261,7 +261,8 @@ class FbSaverTest {
         assertEquals(1440, found.media.single().width)
         // A photo link takes only its own photo when the page names it.
         assertEquals("56", FbModel.photoId("https://www.facebook.com/photo/?fbid=56&set=a.1"))
-        assertEquals("56", FbModel.photoId("https://www.facebook.com/someone/photos/a.12/56/"))
+        // Photo ids in a path are long numbers, so a short number there is not taken for one.
+        assertEquals("5600123456", FbModel.photoId("https://www.facebook.com/someone/photos/a.12/5600123456/"))
         val two = PHOTO_TYPED_PAGE.replace("thumb.jpg\",\"width\":120,\"height\":90", "other.jpg\",\"width\":1200,\"height\":900")
         assertEquals(2, FbModel.picturesIn(two).size)
         assertEquals(listOf("https://scontent.fbcdn.example/p/big.jpg?stp=1"), FbModel.picturesIn(two, "56").map { it.url })
