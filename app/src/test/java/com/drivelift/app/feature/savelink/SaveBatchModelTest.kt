@@ -71,6 +71,31 @@ class SaveBatchModelTest {
         assertEquals("The site answered 500.", summary.rows[1].problem)
     }
 
+    /**
+     * Codex review: files save oldest first, so once the oldest finished, a batch that started at the
+     * oldest pending file dropped it, and Done and the gauge fell back between files. The screen now
+     * keeps the start until nothing waits.
+     */
+    @Test
+    fun aFinishedFileStaysInTheBatchUntilTheBatchIsOver() {
+        val first = item(1, DownloadStatus.QUEUED, 1_000, total = 1_000_000, mime = "image/jpeg", name = "a.jpg")
+        val second = item(2, DownloadStatus.QUEUED, 2_000, total = 1_000_000, mime = "image/jpeg", name = "b.jpg")
+        val start = SaveBatchModel.batchStart(listOf(first, second), null)
+        assertEquals(1_000L, start)
+        // The first file is saved; the second is saving.
+        val now = listOf(
+            first.copy(status = DownloadStatus.SAVED.name, bytes = 1_000_000),
+            second.copy(status = DownloadStatus.DOWNLOADING.name),
+        )
+        val kept = SaveBatchModel.batchStart(now, start)
+        assertEquals(1_000L, kept)
+        val summary = SaveBatchModel.summary(now, SaveProgress.State(id = 2, bytes = 500_000, total = 1_000_000), kept)!!
+        assertEquals(1, summary.done)
+        assertEquals(0.75f, summary.fraction, 0.001f)
+        // Once nothing waits the start resets, so the next batch begins afresh.
+        assertNull(SaveBatchModel.batchStart(now.map { it.copy(status = DownloadStatus.SAVED.name) }, kept))
+    }
+
     @Test
     fun nothingWaitingOrSavingShowsNoPanel() {
         assertNull(SaveBatchModel.summary(emptyList(), SaveProgress.State()))

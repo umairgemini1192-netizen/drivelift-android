@@ -131,7 +131,12 @@ fun SaveLinkContent(
         if (onDensityChange != null) onDensityChange(next) else localDensity = next
     }
     var query by rememberSaveable { mutableStateOf("") }
-    val batch = remember(items, progress) { SaveBatchModel.summary(items, progress) }
+    // Codex review: the batch keeps its start while files finish one by one, so finished files stay in
+    // Done and the totals, and the gauge never falls back between files. It resets once nothing waits.
+    val batchStartHolder = rememberSaveable { longArrayOf(NO_BATCH) }
+    val batchStart = SaveBatchModel.batchStart(items, batchStartHolder[0].takeIf { it != NO_BATCH })
+    batchStartHolder[0] = batchStart ?: NO_BATCH
+    val batch = remember(items, progress, batchStart) { SaveBatchModel.summary(items, progress, batchStart) }
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }
@@ -772,3 +777,5 @@ private fun readClipboard(context: Context): String {
     if (clip.itemCount == 0) return ""
     return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
 }
+
+private const val NO_BATCH = Long.MIN_VALUE

@@ -54,11 +54,24 @@ object SaveBatchModel {
 
     private val active = setOf(DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name)
 
-    /** The panel for [items], or null when nothing is waiting or saving. */
-    fun summary(items: List<DownloadEntity>, progress: SaveProgress.State): Summary? {
+    /**
+     * Where the batch on screen starts: the oldest waiting or saving file's time, kept from [previous]
+     * while anything is still pending, so a file that finishes stays in the batch (and in Done and the
+     * totals) until the whole batch is over. Null once nothing waits or saves.
+     */
+    fun batchStart(items: List<DownloadEntity>, previous: Long?): Long? {
+        val oldest = items.filter { it.status in active }.minOfOrNull { it.createdAt } ?: return null
+        return if (previous == null) oldest else minOf(previous, oldest)
+    }
+
+    /**
+     * The panel for [items], or null when nothing is waiting or saving. [since] is the start kept by
+     * the screen ([batchStart]); without it the batch starts at the oldest pending file.
+     */
+    fun summary(items: List<DownloadEntity>, progress: SaveProgress.State, since: Long? = null): Summary? {
         val pending = items.filter { it.status in active }
         if (pending.isEmpty()) return null
-        val since = pending.minOf { it.createdAt }
+        val since = batchStart(items, since) ?: return null
         val batch = items.filter { it.createdAt >= since && it.status != DownloadStatus.CANCELLED.name }
         val waiting = batch.count { it.status == DownloadStatus.QUEUED.name }
         val saving = batch.filter { it.status == DownloadStatus.DOWNLOADING.name }
