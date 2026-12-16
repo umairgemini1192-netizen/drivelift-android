@@ -267,6 +267,9 @@ fun AppRoot(vm: AppViewModel) {
             showWhatsAppQuickSender = false
             showStorageIntelligence = false
             showIntelligence = false
+            // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
+            pickingDestination = false
+            showDestination = false
             openBucket = NO_BUCKET
             vm.tab.value = AppViewModel.TAB_PHONE
             showAutoMode = true
