@@ -90,15 +90,37 @@ android {
                     it.outputs.dir(layout.buildDirectory.dir("outputs/screenshots"))
                         .withPropertyName("roborazziScreenshots")
                 }
+                // Allow NetworkCallTripwire's SecurityManager boundary on JDK 18+ (default on JDK 17).
+                it.systemProperty("java.security.manager", "allow")
                 // Network-call tripwire: ./gradlew testDebugUnitTest -PnetworkTripwire
                 if (project.hasProperty("networkTripwire")) {
+                    val tripwireReport = layout.buildDirectory
+                        .file("reports/jarvis-network-tripwire-violations.txt")
+                        .get()
+                        .asFile
                     it.systemProperty("jarvis.network.tripwire", "true")
+                    it.systemProperty("jarvis.network.tripwire.report", tripwireReport.absolutePath)
                     it.systemProperty("http.proxyHost", "127.0.0.1")
                     it.systemProperty("http.proxyPort", "1")
                     it.systemProperty("https.proxyHost", "127.0.0.1")
                     it.systemProperty("https.proxyPort", "1")
                     it.systemProperty("http.nonProxyHosts", "localhost|127.0.0.1|[::1]")
+                    it.doFirst {
+                        tripwireReport.parentFile.mkdirs()
+                        tripwireReport.delete()
+                    }
+                    it.doLast {
+                        if (tripwireReport.exists()) {
+                            val violations = tripwireReport.readText().trim()
+                            if (violations.isNotEmpty()) {
+                                throw org.gradle.api.GradleException(
+                                    "NetworkCallTripwire detected real network call(s):\n$violations",
+                                )
+                            }
+                        }
+                    }
                 }
+                it.useJUnitPlatform()
             }
         }
     }
@@ -164,6 +186,9 @@ dependencies {
     implementation(libs.conscrypt.android)
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.vintage:junit-vintage-engine")
+    testImplementation("org.junit.platform:junit-platform-launcher")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

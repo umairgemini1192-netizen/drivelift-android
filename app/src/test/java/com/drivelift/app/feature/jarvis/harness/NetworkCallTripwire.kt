@@ -3,10 +3,13 @@ package com.drivelift.app.feature.jarvis.harness
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import java.io.IOException
+import java.net.InetAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.net.URISyntaxException
+import java.security.Permission
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -18,59 +21,101 @@ class RealNetworkCallBlockedException(
 ) : AssertionError("Real network call blocked by NetworkCallTripwire: $uri")
 
 /**
- * Process-wide tripwire that intercepts JVM [ProxySelector] lookups and fails any test
- * that touches a non-loopback network host, while allowing localhost/127.0.0.1/::1
- * so local [okhttp3.mockwebserver.MockWebServer] and Ktor tests continue to work.
+ * Process-wide tripwire that intercepts both JVM [ProxySelector] lookups and socket/DNS
+ * connections via [SecurityManager.checkConnect], failing any test that touches a non-loopback
+ * network host (including raw sockets and clients configured with [Proxy.NO_PROXY] or an
+ * explicit proxy) while allowing localhost/127.0.0.1/::1 so local
+ * [okhttp3.mockwebserver.MockWebServer] and Ktor tests continue to work.
  */
+@Suppress("DEPRECATION", "removal")
 object NetworkCallTripwire {
+    const val SYSTEM_PROPERTY = "jarvis.network.tripwire"
+    const val REPORT_PATH_PROPERTY = "jarvis.network.tripwire.report"
+
     private val lock = Any()
     private val recordedViolations = CopyOnWriteArrayList<URI>()
     private var previousSelector: ProxySelector? = null
-    private var installed: Boolean = false
+    private var previousSecurityManager: SecurityManager? = null
+    private var localHostNames: Set<String> = emptySet()
+    private var installDepth: Int = 0
+
+    fun isEnabledBySystemProperty(): Boolean =
+        System.getProperty(SYSTEM_PROPERTY)?.trim()?.equals("true", ignoreCase = true) == true
+
+    fun installIfEnabledFromSystemProperty(): Boolean {
+        if (!isEnabledBySystemProperty()) return false
+        install()
+        return true
+    }
 
     fun install() {
         synchronized(lock) {
-            if (installed) return
-            previousSelector = ProxySelector.getDefault()
-            ProxySelector.setDefault(TripwireProxySelector(previousSelector))
-            installed = true
+            if (installDepth == 0) {
+                localHostNames = resolveLocalHostNames()
+                previousSelector = ProxySelector.getDefault()
+                previousSecurityManager = System.getSecurityManager()
+                ProxySelector.setDefault(TripwireProxySelector(previousSelector))
+                System.setSecurityManager(TripwireSecurityManager(previousSecurityManager))
+            }
+            installDepth++
         }
     }
 
     fun uninstall() {
         synchronized(lock) {
-            if (!installed) return
-            ProxySelector.setDefault(previousSelector)
-            previousSelector = null
-            installed = false
+            if (installDepth == 0) return
+            installDepth--
+            if (installDepth == 0) {
+                ProxySelector.setDefault(previousSelector)
+                System.setSecurityManager(previousSecurityManager)
+                previousSelector = null
+                previousSecurityManager = null
+                localHostNames = emptySet()
+            }
         }
     }
 
-    fun isInstalled(): Boolean = synchronized(lock) { installed }
+    fun isInstalled(): Boolean = synchronized(lock) { installDepth > 0 }
 
     fun violations(): List<URI> = recordedViolations.toList()
+
+    fun violationCount(): Int = recordedViolations.size
+
+    fun violationsSince(startIndex: Int): List<URI> {
+        val snapshot = recordedViolations.toList()
+        if (startIndex <= 0) return snapshot
+        if (startIndex >= snapshot.size) return emptyList()
+        return snapshot.subList(startIndex, snapshot.size)
+    }
 
     fun clearViolations() {
         recordedViolations.clear()
     }
 
     fun assertNoNetworkCalls() {
-        val first = recordedViolations.firstOrNull()
+        assertNoNetworkCallsSince(0)
+    }
+
+    fun assertNoNetworkCallsSince(startIndex: Int) {
+        val first = violationsSince(startIndex).firstOrNull()
         if (first != null) {
             throw RealNetworkCallBlockedException(first)
         }
     }
 
     inline fun <T> runWithTripwire(block: () -> T): T {
-        clearViolations()
+        val wasAlreadyInstalled = isInstalled()
+        val startViolationCount = violationCount()
         install()
         return try {
             val result = block()
-            assertNoNetworkCalls()
+            assertNoNetworkCallsSince(startViolationCount)
             result
         } finally {
             uninstall()
-            clearViolations()
+            if (!wasAlreadyInstalled && !isInstalled()) {
+                clearViolations()
+            }
         }
     }
 
@@ -90,6 +135,32 @@ object NetworkCallTripwire {
         return IPV4_LOOPBACK_REGEX.matches(normalized)
     }
 
+    private fun resolveLocalHostNames(): Set<String> = runCatching {
+        val local = InetAddress.getLocalHost()
+        setOfNotNull(local.hostName?.lowercase(), local.hostAddress?.lowercase())
+    }.getOrDefault(emptySet())
+
+    private fun enforceConnect(host: String?, port: Int) {
+        if (host.isNullOrBlank()) return
+        val normalized = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+        if (port < 0 && normalized in localHostNames) return
+        if (isLoopbackHost(host)) return
+
+        val uri = buildSocketUri(host, port)
+        recordedViolations.add(uri)
+        throw RealNetworkCallBlockedException(uri)
+    }
+
+    private fun buildSocketUri(host: String, port: Int): URI {
+        val cleanHost = host.trim().removePrefix("[").removeSuffix("]")
+        val scheme = if (port < 0) "dns" else "socket"
+        return try {
+            URI(scheme, null, cleanHost, port, null, null, null)
+        } catch (_: URISyntaxException) {
+            URI.create("$scheme://blocked-host")
+        }
+    }
+
     private class TripwireProxySelector(
         private val delegate: ProxySelector?,
     ) : ProxySelector() {
@@ -106,6 +177,28 @@ object NetworkCallTripwire {
         }
     }
 
+    private class TripwireSecurityManager(
+        private val delegate: SecurityManager?,
+    ) : SecurityManager() {
+        override fun checkPermission(perm: Permission?) {
+            delegate?.checkPermission(perm)
+        }
+
+        override fun checkPermission(perm: Permission?, context: Any?) {
+            delegate?.checkPermission(perm, context)
+        }
+
+        override fun checkConnect(host: String?, port: Int) {
+            enforceConnect(host, port)
+            delegate?.checkConnect(host, port)
+        }
+
+        override fun checkConnect(host: String?, port: Int, context: Any?) {
+            enforceConnect(host, port)
+            delegate?.checkConnect(host, port, context)
+        }
+    }
+
     private val NON_NETWORK_SCHEMES = setOf("file", "jar", "content", "data", "android.resource")
     private val IPV4_LOOPBACK_REGEX = Regex("""^127\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$""")
 }
@@ -115,17 +208,21 @@ object NetworkCallTripwire {
  * if any real network call was attempted, even if caught by production code.
  */
 class NetworkCallTripwireRule : TestWatcher() {
+    private var startViolationCount: Int = 0
+
     override fun starting(description: Description) {
-        NetworkCallTripwire.clearViolations()
+        startViolationCount = NetworkCallTripwire.violationCount()
         NetworkCallTripwire.install()
     }
 
     override fun succeeded(description: Description) {
-        NetworkCallTripwire.assertNoNetworkCalls()
+        NetworkCallTripwire.assertNoNetworkCallsSince(startViolationCount)
     }
 
     override fun finished(description: Description) {
         NetworkCallTripwire.uninstall()
-        NetworkCallTripwire.clearViolations()
+        if (!NetworkCallTripwire.isInstalled()) {
+            NetworkCallTripwire.clearViolations()
+        }
     }
 }
