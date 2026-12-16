@@ -839,11 +839,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.79 (build 71)",
+            "DriveLift 1.0.0-preview.80 (build 72)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.79 (build 71 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.80 (build 72 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }

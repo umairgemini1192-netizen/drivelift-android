@@ -3069,7 +3069,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.79 (build 71)",
+            "build-id", expect = "DriveLift 1.0.0-preview.80 (build 72)",
             capture = false,
             act = {
                 openSettingsFromMain()
