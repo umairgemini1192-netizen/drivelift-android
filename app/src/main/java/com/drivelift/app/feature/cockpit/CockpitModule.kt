@@ -305,6 +305,19 @@ class CockpitModule(
         _openBatteryPending.value = false
     }
 
+    private val _openAutoModePending = MutableStateFlow(false)
+
+    /** The island's Private DNS tile needs Auto Mode's one-time setup; DriveLift opens Auto Mode. */
+    val openAutoModePending: StateFlow<Boolean> = _openAutoModePending.asStateFlow()
+
+    fun requestOpenAutoMode() {
+        _openAutoModePending.value = true
+    }
+
+    fun consumeOpenAutoModeRequest() {
+        _openAutoModePending.value = false
+    }
+
     fun setDynamicIslandEnabled(enabled: Boolean): Boolean {
         if (enabled && !hasAnyOverlayPermission()) {
             prefsRepo.setMasterEnabledAsync(false)

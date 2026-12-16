@@ -156,6 +156,11 @@ class MainActivity : FragmentActivity() {
             ) == true ->
                 Graph.get(this).appLock.requestOpenManager()
             intent?.getBooleanExtra(
+                com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_AUTO_MODE,
+                false,
+            ) == true ->
+                Graph.get(this).cockpit.requestOpenAutoMode()
+            intent?.getBooleanExtra(
                 com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService.EXTRA_OPEN_COCKPIT,
                 false,
             ) == true || intent?.action == android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES -> {
@@ -246,6 +251,19 @@ fun AppRoot(vm: AppViewModel) {
         if (openCockpitPending) {
             showCockpit = true
             Graph.get(context).cockpit.consumeOpenHubRequest()
+        }
+    }
+    val openAutoModePending by remember(context) { Graph.get(context).cockpit.openAutoModePending }.collectAsStateWithLifecycle()
+    LaunchedEffect(openAutoModePending) {
+        // The island's Private DNS tile asked for Auto Mode's one-time setup: show Auto Mode over the Phone tab.
+        if (openAutoModePending) {
+            showCockpit = false
+            showAppLock = false
+            showSettings = false
+            openBucket = NO_BUCKET
+            vm.tab.value = AppViewModel.TAB_PHONE
+            showAutoMode = true
+            Graph.get(context).cockpit.consumeOpenAutoModeRequest()
         }
     }
     val openAppLockPending by remember(context) { Graph.get(context).appLock.openManagerPending }.collectAsStateWithLifecycle()

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Directions
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.FlashlightOff
 import androidx.compose.material.icons.outlined.FlashlightOn
@@ -291,6 +292,8 @@ fun DynamicIslandOverlay(
     onLongPressMobileData: () -> Unit = {},
     onTapBluetooth: () -> Unit = {},
     onCycleRingerMode: () -> Unit = {},
+    onTapDns: () -> Unit = {},
+    onLongPressDns: () -> Unit = {},
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
     onTurnOffTorch: () -> Unit = {},
@@ -489,6 +492,7 @@ fun DynamicIslandOverlay(
                 secondaryAccent = secondaryAccent,
                 intensity = 0.95f,
                 animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
+                restartKey = primary::class,
             )
             .then(settleSizeModifier),
         contentAlignment = Alignment.TopCenter,
@@ -556,6 +560,8 @@ fun DynamicIslandOverlay(
                     onLongPressMobileData = onLongPressMobileData,
                     onTapBluetooth = onTapBluetooth,
                     onCycleRingerMode = onCycleRingerMode,
+                    onTapDns = onTapDns,
+                    onLongPressDns = onLongPressDns,
                     onToggleTorch = onToggleTorch,
                     onTorchBrightnessChange = onTorchBrightnessChange,
                     onToggleTorchSos = onToggleTorchSos,
@@ -1177,6 +1183,7 @@ fun CollapsedSplitIslandRow(
                             secondaryAccent = secondaryAccent,
                             intensity = if (primary is CockpitLiveActivity.IdleQuickDockActivity) 0.55f else 1.0f,
                             animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
+                            restartKey = primary::class,
                         )
                         .padding(horizontal = pillPadding),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1271,6 +1278,7 @@ fun CollapsedSplitIslandRow(
                             secondaryAccent = bubbleSecondary,
                             intensity = 0.95f,
                             animateOnActive = true,
+                            restartKey = bubbleActivity::class,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1320,6 +1328,8 @@ fun ExpandedCockpitCard(
     onLongPressMobileData: () -> Unit = {},
     onTapBluetooth: () -> Unit = {},
     onCycleRingerMode: () -> Unit = {},
+    onTapDns: () -> Unit = {},
+    onLongPressDns: () -> Unit = {},
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
 ) {
@@ -1350,6 +1360,7 @@ fun ExpandedCockpitCard(
                 secondaryAccent = secondaryAccent,
                 intensity = 0.95f,
                 animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
+                restartKey = primary::class,
             ),
     ) {
         ExpandedCockpitCardContent(
@@ -1378,6 +1389,8 @@ fun ExpandedCockpitCard(
             onLongPressMobileData = onLongPressMobileData,
             onTapBluetooth = onTapBluetooth,
             onCycleRingerMode = onCycleRingerMode,
+            onTapDns = onTapDns,
+            onLongPressDns = onLongPressDns,
             onToggleTorch = onToggleTorch,
             onTorchBrightnessChange = onTorchBrightnessChange,
             onToggleTorchSos = onToggleTorchSos,
@@ -1417,6 +1430,8 @@ private fun ExpandedCockpitCardContent(
     onLongPressMobileData: () -> Unit,
     onTapBluetooth: () -> Unit,
     onCycleRingerMode: () -> Unit,
+    onTapDns: () -> Unit,
+    onLongPressDns: () -> Unit,
     onToggleTorch: () -> Unit,
     onTorchBrightnessChange: (Int) -> Unit,
     onToggleTorchSos: () -> Unit,
@@ -1746,6 +1761,8 @@ private fun ExpandedCockpitCardContent(
             onLongPressMobileData = onLongPressMobileData,
             onTapBluetooth = onTapBluetooth,
             onCycleRingerMode = onCycleRingerMode,
+            onTapDns = onTapDns,
+            onLongPressDns = onLongPressDns,
             onToggleTorch = onToggleTorch,
             onTorchBrightnessChange = onTorchBrightnessChange,
             onToggleTorchSos = onToggleTorchSos,
@@ -2176,6 +2193,8 @@ private fun QuickDeckSection(
     onLongPressMobileData: () -> Unit,
     onTapBluetooth: () -> Unit,
     onCycleRingerMode: () -> Unit,
+    onTapDns: () -> Unit,
+    onLongPressDns: () -> Unit,
     onToggleTorch: () -> Unit,
     onTorchBrightnessChange: (Int) -> Unit,
     onToggleTorchSos: () -> Unit,
@@ -2416,6 +2435,30 @@ private fun QuickDeckSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("cockpit-torch-toggle"),
+        )
+
+        // Row 4: Private DNS switch (owner's request, 16 December 2026). Tap turns it off, or back
+        // on to the provider hostname used last; long press opens network settings. Full width so
+        // a long hostname such as a filtering provider's still reads.
+        val dns = quickControls.privateDns
+        QuickDeckTile(
+            icon = Icons.Outlined.Dns,
+            title = "Private DNS",
+            subtitle = if (dns.canSwitch) dns.label else "${dns.label} \u00B7 Set up",
+            active = dns.isOn,
+            accent = if (dns.canSwitch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            onClick = onTapDns,
+            clickLabel = when {
+                !dns.canSwitch -> "Set up Private DNS switching"
+                dns.isOn -> "Turn Private DNS off"
+                else -> "Turn Private DNS on"
+            },
+            onLongClick = onLongPressDns,
+            longClickLabel = "Open network settings",
+            marqueeSubtitle = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cockpit-tile-dns"),
         )
 
         // Torch ON smoothly reveals Liquid-Glass Pill Brightness Scrubber + SOS chip.

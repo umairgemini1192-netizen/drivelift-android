@@ -87,6 +87,7 @@ data class CockpitQuickControlsState(
     val mobileData: MobileDataTileState = MobileDataTileState(),
     val bluetooth: BluetoothTileState = BluetoothTileState(),
     val ringer: RingerTileState = RingerTileState(),
+    val privateDns: PrivateDnsTileState = PrivateDnsTileState(),
     val statusConfirmation: String? = null,
 )
 
@@ -136,6 +137,7 @@ class CockpitQuickControlsController(
             null
         }
     },
+    private val privateDnsController: PrivateDnsController = PrivateDnsController(context),
 ) {
     private val appContext = context.applicationContext
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
@@ -256,6 +258,40 @@ class CockpitQuickControlsController(
         refreshBluetoothState()
         refreshRingerState()
         refreshMonthlyMobileData()
+        refreshPrivateDnsState()
+    }
+
+    /**
+     * Switches Private DNS off, or back on to the last provider hostname. Returns
+     * [PrivateDnsToggleResult.NEEDS_SETUP] when Auto Mode has not granted the permission yet, so the
+     * island can send the owner there; the island also says why.
+     */
+    fun togglePrivateDns(): PrivateDnsToggleResult {
+        CockpitHaptics.performClick(appContext)
+        val result = runCatching { privateDnsController.toggle() }.getOrDefault(PrivateDnsToggleResult.FAILED)
+        val state = refreshPrivateDnsState()
+        postStatusConfirmation(
+            when (result) {
+                PrivateDnsToggleResult.SWITCHED -> PrivateDnsModel.confirmation(state)
+                PrivateDnsToggleResult.NEEDS_SETUP -> PrivateDnsModel.SETUP_MESSAGE
+                PrivateDnsToggleResult.FAILED -> "Private DNS could not be switched"
+            },
+        )
+        return result
+    }
+
+    fun openPrivateDnsSettings() {
+        CockpitHaptics.performClick(appContext)
+        val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { appContext.startActivity(intent); true }.getOrDefault(false)) {
+            postStatusConfirmation("Network settings opened")
+        }
+    }
+
+    private fun refreshPrivateDnsState(): PrivateDnsTileState {
+        val dns = runCatching { privateDnsController.read() }.getOrDefault(PrivateDnsTileState())
+        _state.update { it.copy(privateDns = dns) }
+        return dns
     }
 
     fun openInternetPanel() {
