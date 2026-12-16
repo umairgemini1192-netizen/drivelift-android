@@ -189,9 +189,9 @@ class FbSaverTest {
     }
 
     @Test
-    fun theSealedSessionRoundTripsAndOnlyTheSessionCookiesAreRead() {
-        val cookies = FbSessionStore.fromCookieHeader("datr=a; sb=b; c_user=100042; xs=12%3AabC; fr=z")
-        assertEquals(FbCookies("100042", "12%3AabC"), cookies)
+    fun theSealedSessionRoundTripsWithItsBrowserCookies() {
+        val cookies = FbSessionStore.fromCookieHeader("datr=a; sb=b; c_user=100042; xs=12%3AabC; fr=z; bad name=1")
+        assertEquals(FbCookies("100042", "12%3AabC", "datr=a; sb=b; fr=z"), cookies)
         assertNull(FbSessionStore.fromCookieHeader("datr=a; c_user=100042"))
         assertNull(FbSessionStore.fromCookieHeader("c_user=100042; xs=deleted"))
         val box = object : SecretBox {
@@ -199,13 +199,120 @@ class FbSaverTest {
             override fun open(sealed: ByteArray) = sealed.reversedArray()
         }
         val store = FbSessionStore(org.robolectric.RuntimeEnvironment.getApplication(), box)
-        store.save(cookies!!)
-        assertEquals(cookies, store.load())
+        store.save(cookies!!.copy(userAgent = "Mozilla/5.0 Test"))
+        assertEquals(cookies.copy(userAgent = "Mozilla/5.0 Test"), store.load())
+        // A sign-in kept by preview.80 or earlier (two lines) still opens.
+        store.save(FbCookies("100042", "OLD"))
+        assertEquals(FbCookies("100042", "OLD"), store.load())
         store.signOut()
         assertNull(store.load())
     }
 
+    @Test
+    fun theBrowserCookiesGoWithTheSessionAndTheSessionCookiesWin() {
+        val full = FbCookies("100042", "XSSECRET", "datr=D1; sb=S1; xs=STALE")
+        assertEquals(
+            listOf("datr" to "D1", "sb" to "S1", "c_user" to "100042", "xs" to "XSSECRET"),
+            FbSessionStore.cookiePairs(full),
+        )
+        answer { page(REEL_PAGE) }
+        resolve(cookies = full) as FbResolution.Found
+        assertEquals("datr=D1; sb=S1; c_user=100042; xs=XSSECRET", server.takeRequest().getHeader("Cookie"))
+    }
+
+    /** Owner's preview.80 test (16 December 2026): Facebook's newer video data lists `progressive_urls`. */
+    @Test
+    fun theNewerProgressiveVideoListGivesTheHdFile() {
+        val video = FbModel.videoIn(PROGRESSIVE_PAGE, "1234567890")!!
+        assertEquals(MediaKind.VIDEO, video.kind)
+        assertEquals("https://video.fbcdn.example/v/prog-hd.mp4?x=1&y=2", video.url)
+        val sdOnly = PROGRESSIVE_PAGE.replace("\"quality\":\"HD\"", "\"quality\":\"SD2\"")
+        assertEquals("https://video.fbcdn.example/v/prog-sd.mp4", FbModel.videoIn(sdOnly, "1234567890")!!.url)
+    }
+
+    /**
+     * Owner's test link, 16 December 2026: a `/share/v/…` link that Facebook sends to
+     * `/reel/ID/?rdid=…&share_url=…`, whose page lists only the newer `progressive_urls`.
+     */
+    @Test
+    fun aShareVideoLinkFollowsItsRedirectToTheReelsProgressiveVideo() {
+        val reelId = "4274714792819360"
+        val reelPage = "<html><body><script type=\"application/json\">" +
+            PROGRESSIVE_PAGE.replace("1234567890", reelId) + "</script></body></html>"
+        answer { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/share/v/19TestShare/" -> MockResponse().setResponseCode(302)
+                    .setHeader("Location", "/reel/$reelId/?rdid=abc&share_url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fv%2F19TestShare%2F")
+                "/reel/$reelId/" -> page(reelPage)
+                else -> page("", 404)
+            }
+        }
+        val found = resolve(cookies = session, link = "https://www.facebook.com/share/v/19TestShare/") as FbResolution.Found
+        assertEquals("https://video.fbcdn.example/v/prog-hd.mp4?x=1&y=2", found.media.single().url)
+        assertEquals(reelId, FbModel.videoId("https://www.facebook.com/reel/$reelId/?rdid=abc"))
+    }
+
+    /** A signed-in photo page names its photo as `"__typename":"Photo"` and has no Open Graph tags. */
+    @Test
+    fun aSignedInPhotoPageGivesItsLargePhoto() {
+        val found = FbModel.parsePage(PHOTO_TYPED_PAGE, signedIn = true) as FbResolution.Found
+        assertEquals(listOf("https://scontent.fbcdn.example/p/big.jpg?stp=1"), found.media.map { it.url })
+        assertEquals(MediaKind.IMAGE, found.media.single().kind)
+        assertEquals(1440, found.media.single().width)
+        // A photo link takes only its own photo when the page names it.
+        assertEquals("56", FbModel.photoId("https://www.facebook.com/photo/?fbid=56&set=a.1"))
+        // Photo ids in a path are long numbers, so a short number there is not taken for one.
+        assertEquals("5600123456", FbModel.photoId("https://www.facebook.com/someone/photos/a.12/5600123456/"))
+        val two = PHOTO_TYPED_PAGE.replace("thumb.jpg\",\"width\":120,\"height\":90", "other.jpg\",\"width\":1200,\"height\":900")
+        assertEquals(2, FbModel.picturesIn(two).size)
+        assertEquals(listOf("https://scontent.fbcdn.example/p/big.jpg?stp=1"), FbModel.picturesIn(two, "56").map { it.url })
+    }
+
+    /** Codex review: a photo's id and picture come from the same Photo object, whatever the field order. */
+    @Test
+    fun aPhotoIdBeforeItsTypeStillTakesItsOwnPicture() {
+        val page = """{"a":{"id":"111111","__typename":"Photo","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/first.jpg","width":1080,"height":1080}},""" +
+            """"b":{"id":"222222","owner":{"id":"9","name":"x"},"__typename":"Photo","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/second.jpg","width":1080,"height":1080}}}"""
+        assertEquals(listOf("https://scontent.fbcdn.example/p/second.jpg"), FbModel.picturesIn(page, "222222").map { it.url })
+        assertEquals(listOf("https://scontent.fbcdn.example/p/first.jpg"), FbModel.picturesIn(page, "111111").map { it.url })
+        assertEquals(2, FbModel.picturesIn(page).size)
+    }
+
+    /** Codex review: a file's quality is read from its own entry, even when the quality comes first. */
+    @Test
+    fun aProgressiveFilesQualityIsReadFromItsOwnEntry() {
+        val page = """{"video":{"id":"1234567890","progressive_urls":[""" +
+            """{"metadata":{"quality":"SD"},"failure_reason":null,"progressive_url":"https:\/\/video.fbcdn.example\/v\/sd.mp4"},""" +
+            """{"metadata":{"quality":"HD"},"failure_reason":null,"progressive_url":"https:\/\/video.fbcdn.example\/v\/hd.mp4"}]}}"""
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", FbModel.hdVideoIn(page, "1234567890")?.url)
+        assertEquals("https://video.fbcdn.example/v/hd.mp4", FbModel.videoIn(page, "1234567890")?.url)
+    }
+
+    /** Codex review: another photo's viewer_image is not taken for the linked photo. */
+    @Test
+    fun anotherPhotosViewerImageIsNotTakenForTheLinkedPhoto() {
+        val page = """{"a":{"id":"333333","viewer_image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/other.jpg","width":2048,"height":1536}},""" +
+            """"b":{"__typename":"Photo","id":"444444","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/mine.jpg","width":1080,"height":1080}}}"""
+        assertEquals(listOf("https://scontent.fbcdn.example/p/mine.jpg"), FbModel.picturesIn(page, "444444").map { it.url })
+        assertEquals(listOf("https://scontent.fbcdn.example/p/other.jpg"), FbModel.picturesIn(page, "333333").map { it.url })
+    }
+
     companion object {
+        private val PROGRESSIVE_PAGE = """
+            {"data":{"video":{"id":"1234567890","videoDeliveryResponseFragment":{"videoDeliveryResponseResult":{
+            "progressive_urls":[
+            {"progressive_url":"https:\/\/video.fbcdn.example\/v\/prog-sd.mp4","failure_reason":null,"metadata":{"quality":"SD"}},
+            {"progressive_url":"https:\/\/video.fbcdn.example\/v\/prog-hd.mp4?x=1\u0026y=2","failure_reason":null,"metadata":{"quality":"HD"}}
+            ]}}}}}
+        """.trimIndent()
+
+        private val PHOTO_TYPED_PAGE = """
+            <html><head><title>Facebook</title></head><body>
+            <script type="application/json">{"node":{"__typename":"Photo","id":"55","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/thumb.jpg","width":120,"height":90}},
+            "next":{"__typename":"Photo","id":"56","accessibility_caption":"x","image":{"uri":"https:\/\/scontent.fbcdn.example\/p\/big.jpg?stp=1","width":1440,"height":1080}}}</script>
+            </body></html>
+        """.trimIndent()
+
         private val REEL_PAGE = """
             <html><head><meta property="og:video" content="https://video.fbcdn.example/og.mp4" /></head><body>
             <script type="application/json">{"video":{"id":"1234567890","videoDeliveryLegacyFields":{
