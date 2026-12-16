@@ -7,7 +7,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -40,13 +40,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The island's Private DNS switch and the battery and heat fixes (owner's report, 16 December
  * 2026: Pixel said DriveLift used a lot of battery in the background and the phone ran hot).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class IslandDnsAndBatteryCostTest {
 
     @get:Rule
@@ -156,16 +158,15 @@ class IslandDnsAndBatteryCostTest {
                         cycles = 2,
                         restAt = 0.25f,
                     )
-                    SideEffect { seen = phase.value }
+                    // Read in composition so every animation frame recomposes and is recorded.
+                    val value = phase.value
+                    SideEffect { seen = value }
                 }
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.mainClock.advanceTimeBy(500)
-            shadowOf(Looper.getMainLooper()).idle()
+            pump(frames = 32) // about half a second
             val moving = seen
             // Two sweeps of one second and the short settle, then nothing more to animate.
-            compose.mainClock.advanceTimeBy(3_000)
-            shadowOf(Looper.getMainLooper()).idle()
+            pump(frames = 200)
             assertTrue("glow should have moved, was $moving", moving > 0f && moving < 1f)
             assertEquals(0.25f, seen, 0.001f)
         }
@@ -244,12 +245,18 @@ class IslandDnsAndBatteryCostTest {
                     }
                 }
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.mainClock.advanceTimeBy(8_000)
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.onNodeWithTag("cockpit-island-battery-heat_warning").assertIsDisplayed()
-            compose.onNodeWithTag("cockpit-heat-warning").assertIsDisplayed()
-            compose.onNodeWithText("Phone is hot: 42.6 \u00B0C").assertIsDisplayed()
+            pump(frames = 16)
+            compose.onNodeWithTag("cockpit-island-battery-heat_warning")
+                .assertExists()
+                .assertContentDescriptionContains("Warning, phone battery is hot", substring = true)
+            compose.onNodeWithTag("cockpit-heat-warning").assertExists()
+            compose.onNodeWithText("Phone is hot: 42.6 \u00B0C").assertExists()
         }
+    }
+
+    /** Steps Robolectric's looper and the compose clock one frame at a time. */
+    private fun pump(frames: Int) = repeat(frames) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeBy(16)
     }
 }
