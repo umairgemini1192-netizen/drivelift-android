@@ -122,6 +122,11 @@ fun SaveLinkContent(
     density: GridDensity? = null,
     onDensityChange: ((GridDensity) -> Unit)? = null,
     onSizeKnown: (id: Long, width: Int, height: Int) -> Unit = { _, _, _ -> },
+    /**
+     * The whole batch for the progress panel, read without the list's row limit (Codex review); null
+     * counts from [items], which is enough when the queue is short (previews and tests).
+     */
+    batchItems: List<DownloadEntity>? = null,
 ) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -134,9 +139,10 @@ fun SaveLinkContent(
     // Codex review: the batch keeps its start while files finish one by one, so finished files stay in
     // Done and the totals, and the gauge never falls back between files. It resets once nothing waits.
     val batchStartHolder = rememberSaveable { longArrayOf(NO_BATCH) }
-    val batchStart = SaveBatchModel.batchStart(items, batchStartHolder[0].takeIf { it != NO_BATCH })
+    val batchSource = batchItems ?: items
+    val batchStart = SaveBatchModel.batchStart(batchSource, batchStartHolder[0].takeIf { it != NO_BATCH })
     batchStartHolder[0] = batchStart ?: NO_BATCH
-    val batch = remember(items, progress, batchStart) { SaveBatchModel.summary(items, progress, batchStart) }
+    val batch = remember(batchSource, progress, batchStart) { SaveBatchModel.summary(batchSource, progress, batchStart) }
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }

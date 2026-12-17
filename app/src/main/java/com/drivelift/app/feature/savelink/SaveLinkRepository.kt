@@ -46,6 +46,32 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
 
     fun observe(limit: Int = 200): Flow<List<DownloadEntity>> = dao.observeRecent(limit)
 
+    /** Where the batch now saving began; kept by [trackBatch] for the life of the app process. */
+    private val batchStart = MutableStateFlow<Long?>(null)
+    private var tracking = false
+
+    /** The rows of the batch now saving, with no row limit, for the Downloader's progress panel. */
+    fun observeBatch(): Flow<List<DownloadEntity>> {
+        trackBatch()
+        return SaveBatchModel.batchRows(batchStart) { dao.observeSince(it) }
+    }
+
+    /**
+     * Starts following the batch the first time the Downloader opens and keeps at it while the app runs,
+     * so the start survives the screen going to the background (Codex review). It only wakes when the
+     * downloads table changes.
+     */
+    private fun trackBatch() {
+        synchronized(this) {
+            if (tracking) return
+            tracking = true
+        }
+        scope.launch {
+            runCatching { SaveBatchModel.trackStart(dao.observeOldestPending(), batchStart) }
+            synchronized(this@SaveLinkRepository) { tracking = false }
+        }
+    }
+
     /** Set when a notification asks for the Save to DriveLift screen; the screen clears it once shown. */
     val openPending = MutableStateFlow(false)
 
