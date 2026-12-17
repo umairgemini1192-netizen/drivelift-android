@@ -51,6 +51,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -2383,6 +2384,65 @@ class CockpitUiScreenshotTest {
                 assertTrue("speeds start after the camera gap", speed.left >= gap.right)
                 assertTrue("signal stays inside the pill", arcs.left >= pill.left)
                 assertTrue("speeds stay inside the pill", speed.right <= pill.right)
+            },
+        )
+    }
+
+    /**
+     * Pixel 8 Pro report of 17 December 2026 on preview.82: charging at 3,469 mA on Wi-Fi at -68 dBm,
+     * the island showed the arcs, -68 and a bare battery with no mA or W. Short of room, the arcs now
+     * give way before the battery's figures.
+     */
+    @Test
+    fun islandKeepsTheChargingFiguresBesideTheWifiSignal() {
+        val quiet = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 0L,
+            downloadBytesPerSec = 0L,
+        )
+        val signal = WifiSignal(WifiSignalState.CONNECTED, -68)
+        val charging = IslandBatteryChipState(
+            mode = IslandBatteryChipMode.CHARGING,
+            topText = "3469",
+            bottomText = "mA",
+            level = 0.44f,
+            isCharging = true,
+            spokenDescription = "Charging, battery 44 percent, 3469 milliamps, 14.2 watts",
+        )
+        launchAndAssert(
+            name = "cockpit-island-charging-chip-with-wifi",
+            content = {
+                V3Frame {
+                    CompositionLocalProvider(
+                        LocalIdleNetworkOverride provides quiet,
+                        LocalIslandWifiSignalOverride provides signal,
+                        LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(charging),
+                    ) {
+                        V3Section("Charging on Wi-Fi at -68 dBm") {
+                            CollapsedSplitIslandRow(
+                                slotState = CockpitSlotState(),
+                                widthDeltaDp = 0,
+                                cutoutWidthDp = 34,
+                                onTapPrimary = {},
+                                onTapSecondary = {},
+                                onLongPressExpand = {},
+                                onCycleNext = {},
+                                onCyclePrevious = {},
+                            )
+                        }
+                    }
+                }
+            },
+            verify = { variant ->
+                val chip = compose.onAllNodesWithTag("cockpit-island-battery-charging", useUnmergedTree = true)[0]
+                    .assertIsDisplayed()
+                    .getBoundsInRoot()
+                // The chip's text is cleared from semantics, so its width tells the bare battery
+                // (9 dp) from the battery with its figures (about 37 dp at normal text size).
+                if (variant.fontScale <= 1f) {
+                    assertTrue("the chip keeps its mA figure beside the Wi-Fi signal", chip.width >= 30.dp)
+                }
             },
         )
     }

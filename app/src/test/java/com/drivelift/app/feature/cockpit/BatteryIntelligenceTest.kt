@@ -161,6 +161,54 @@ class BatteryIntelligenceTest {
     }
 
     @Test
+    fun aLowFigureAfterAHighPeakOrWhileWarmIsThePhoneNotTheCable() {
+        // Pixel 8 Pro report of 17 December 2026: 24 W charger, 5.8 W now after an 18.0 W peak, 38.4 °C, 44%.
+        fun pixel(tenthsC: Int, peak: Double?) = ChargerCheckModel.check(
+            details(44, BatteryChargeStatus.CHARGING, milliAmps = 1_450, tenthsC = tenthsC, chargerMa = 3_000, chargerMv = 8_000),
+            peak,
+        )!!
+        val warm = pixel(384, 18.0)
+        assertEquals(ChargerSpeed.OPTIMAL, warm.speed)
+        assertEquals("Optimal: slowed as the battery warms", warm.title)
+        assertTrue(warm.detail, warm.detail.contains("18.0 W earlier"))
+        assertTrue(warm.detail, !warm.detail.contains("cable,"))
+        val cool = pixel(330, 18.0)
+        assertEquals("Optimal: the phone slowed charging", cool.title)
+        assertTrue(cool.detail, cool.detail.contains("5.8 W is going in now"))
+        // A middling peak earlier makes it moderate, not slow.
+        assertEquals("Moderate: slower than earlier", pixel(330, 9.0).title)
+        // Only a charge that stayed low the whole time points at the cable.
+        val low = pixel(330, 6.0)
+        assertEquals(ChargerSpeed.SLOW, low.speed)
+        assertTrue(low.detail, low.detail.contains("Try another cable"))
+        // Without a rating: a fast peak earlier means the phone slowed it.
+        val unrated = ChargerCheckModel.check(
+            details(44, BatteryChargeStatus.CHARGING, milliAmps = 1_450, tenthsC = 330, chargerMa = null),
+            18.0,
+        )!!
+        assertEquals("Optimal: the phone slowed charging", unrated.title)
+    }
+
+    @Test
+    fun appsWithoutALabelGetAReadableName() {
+        assertEquals("Pixel Launcher", AppBatteryModel.fallbackLabel("com.google.android.apps.nexuslauncher"))
+        assertEquals("Notes", AppBatteryModel.fallbackLabel("com.example.notes"))
+        assertEquals("Plain", AppBatteryModel.fallbackLabel("plain"))
+    }
+
+    @Test
+    fun daysBeforeTheFirstReadingShowNoData() {
+        val levels = listOf(
+            LevelSample(noon - 26 * hour, 80, charging = false, screenOn = true),
+            LevelSample(noon - hour, 70, charging = false, screenOn = true),
+        )
+        val days = BatteryTimelineModel.daily(levels, noon, zone)
+        // The first reading was yesterday morning (UTC), so the five days before have no data.
+        assertEquals(listOf(false, false, false, false, false, true, true), days.map { it.hasData })
+        assertTrue(BatteryTimelineModel.daily(emptyList(), noon, zone).none { it.hasData })
+    }
+
+    @Test
     fun aChargeKeepsItsPeakAndChargerAndTheRecordSurvivesARestart() {
         var state = BatteryHistoryState()
         state = BatteryHistoryModel.onReading(state, noon, details(30, BatteryChargeStatus.CHARGING, milliAmps = 4_000), screenOn = false)

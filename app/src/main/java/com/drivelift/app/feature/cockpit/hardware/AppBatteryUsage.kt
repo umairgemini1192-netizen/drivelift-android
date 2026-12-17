@@ -178,6 +178,26 @@ object AppBatteryModel {
     /** Uids below 10000 (per user) belong to Android itself, not to an installed app. */
     fun isSystemUid(uid: Int): Boolean = uid % PER_USER_RANGE < FIRST_APPLICATION_UID
 
+    /** Names for system apps whose label Android may not share (Pixel 8 Pro report, 17 Dec 2026). */
+    private val KNOWN_NAMES = mapOf(
+        "com.google.android.apps.nexuslauncher" to "Pixel Launcher",
+        "com.android.launcher3" to "Launcher",
+        "com.android.systemui" to "System UI",
+        "com.google.android.googlequicksearchbox" to "Google",
+        "com.google.android.inputmethod.latin" to "Gboard",
+        "com.android.settings" to "Settings",
+    )
+
+    /**
+     * A readable name when Android gives no label: a known name, or the package's last part with a
+     * capital, so "com.example.notes" reads "Notes" rather than the whole package.
+     */
+    fun fallbackLabel(packageName: String): String {
+        KNOWN_NAMES[packageName]?.let { return it }
+        val last = packageName.substringAfterLast('.').takeIf { it.isNotBlank() } ?: return packageName
+        return last.replaceFirstChar { it.uppercase() }
+    }
+
     private const val PER_USER_RANGE = 100_000
     private const val FIRST_APPLICATION_UID = 10_000
 }
@@ -223,7 +243,9 @@ object AppUsageReader {
     fun label(context: Context, packageName: String): String = runCatching {
         val pm = context.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-    }.getOrDefault(packageName)
+            // A label equal to the package means Android had no name to give.
+            .takeIf { it.isNotBlank() && it != packageName } ?: AppBatteryModel.fallbackLabel(packageName)
+    }.getOrDefault(AppBatteryModel.fallbackLabel(packageName))
 
     /** The name for an Android battery uid: its app's label, or "Android system". */
     fun labelForUid(context: Context, uid: Int): String {

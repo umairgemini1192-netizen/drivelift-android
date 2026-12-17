@@ -262,8 +262,8 @@ internal fun WeekPanel(days: List<DayBucket>, today: LocalDate) {
         days.asReversed().forEach { day ->
             LabelValueRow(
                 title = BatteryIntelligenceText.dayTitle(day.date, today),
-                detail = "Charged ${day.chargedPercent}%",
-                value = "Used ${day.drainedPercent}%",
+                detail = if (day.hasData) "Charged ${day.chargedPercent}%" else "Before DriveLift was watching",
+                value = if (day.hasData) "Used ${day.drainedPercent}%" else "No data",
             )
         }
     }

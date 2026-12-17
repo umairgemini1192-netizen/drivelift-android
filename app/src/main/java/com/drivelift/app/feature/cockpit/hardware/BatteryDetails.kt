@@ -224,6 +224,29 @@ object BatteryDetailsModel {
         estimatedCapacityMilliAmpHours(details)?.let { String.format(Locale.US, "About %,d mAh", it) }
             ?: NOT_REPORTED
 
+    /**
+     * Battery size when new, in mAh, for phones whose maker publishes it. Android does not report
+     * it, so this is keyed by Build.MODEL (owner request, Pixel 8 Pro, 17 December 2026).
+     */
+    private val DESIGN_CAPACITY_MAH = mapOf(
+        "Pixel 9 Pro XL" to 5_060,
+        "Pixel 9 Pro" to 4_700,
+        "Pixel 9" to 4_700,
+        "Pixel 8 Pro" to 5_050,
+        "Pixel 8" to 4_575,
+        "Pixel 7 Pro" to 5_000,
+        "Pixel 7" to 4_355,
+    )
+
+    fun designCapacityMilliAmpHours(model: String?): Int? = model?.trim()?.let { DESIGN_CAPACITY_MAH[it] }
+
+    /** Capacity now as a share of the design size, rounded. Null when either is unknown. */
+    fun healthEstimatePercent(details: BatteryDetails, designMilliAmpHours: Int?): Int? {
+        val design = designMilliAmpHours?.takeIf { it > 0 } ?: return null
+        val capacity = estimatedCapacityMilliAmpHours(details) ?: return null
+        return (capacity * 100.0 / design).roundToInt().coerceIn(1, 100)
+    }
+
     fun cycleText(cycles: Int?): String = cycles?.let { String.format(Locale.US, "%,d", it) } ?: NOT_REPORTED
 
     fun technologyText(technology: String?): String = technology?.takeIf { it.isNotBlank() } ?: NOT_REPORTED

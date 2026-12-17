@@ -197,7 +197,7 @@ class BatteryDetailsUiScreenshotTest {
     fun batteryScreenWhileCharging() {
         launchAndAssert(
             name = "cockpit-battery-charging",
-            content = { BatteryDetailsContent(details = charging, onBack = {}) },
+            content = { BatteryDetailsContent(details = charging, onBack = {}, designCapacityMilliAmpHours = 5_050) },
             verify = {
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
                 compose.onNodeWithTag("battery-hero")
@@ -208,6 +208,9 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertExists()
                 scrollTo("battery")
                 compose.onNodeWithText("212").assertExists()
+                // 3,800 mAh at 76% is about 5,000 mAh, 99% of a Pixel 8 Pro's 5,050 mAh.
+                compose.onNodeWithText("Health estimate").assertExists()
+                compose.onNodeWithText("About 99%").assertExists()
                 scrollTo("hero")
             },
         )
