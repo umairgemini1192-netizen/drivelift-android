@@ -2441,7 +2441,7 @@ class CockpitUiScreenshotTest {
                 // The chip's text is cleared from semantics, so its width tells the bare battery
                 // (9 dp) from the battery with its figures (about 37 dp at normal text size).
                 if (variant.fontScale <= 1f) {
-                    assertTrue("the chip keeps its mA figure beside the Wi-Fi signal", chip.width >= 30.dp)
+                    assertTrue("the chip keeps its mA figure beside the Wi-Fi signal", chip.right - chip.left >= 30.dp)
                 }
             },
         )
