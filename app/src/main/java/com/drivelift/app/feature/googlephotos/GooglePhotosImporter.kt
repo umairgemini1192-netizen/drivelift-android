@@ -87,6 +87,15 @@ data class ImportResult(
 
 /** The Google Photos tile's status line, kept across restarts. */
 object GooglePhotosStatus {
+    /**
+     * A pick left open until it timed out. Nothing was lost, so the tile goes back to its usual line
+     * instead of keeping this one (owner's main screen, 17 December 2026).
+     */
+    const val PICKING_TIMED_OUT = "Picking timed out. Tap to pick again."
+
+    /** The line the tile keeps after an import: none for a timed-out pick. */
+    fun lineAfter(result: ImportResult): String? = if (result.problem == PICKING_TIMED_OUT) null else result.summary
+
     private const val PREFS = "google_photos"
     private const val KEY = "status"
     private val flow = MutableStateFlow<String?>(null)
@@ -96,6 +105,7 @@ object GooglePhotosStatus {
         if (!loaded) {
             loaded = true
             flow.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+                ?.takeUnless { it == PICKING_TIMED_OUT }
         }
         return flow
     }
@@ -150,7 +160,7 @@ class GooglePhotosImporter(
                 null
             }
             if (session?.mediaItemsSet == true) break
-            if (now() >= deadline) return@withContext ImportResult(0, 0, 0, "Picking timed out. Tap to pick again.")
+            if (now() >= deadline) return@withContext ImportResult(0, 0, 0, GooglePhotosStatus.PICKING_TIMED_OUT)
             pause(pollMs)
         }
         val items = try {

@@ -338,13 +338,19 @@ class PhoneExplorerAndDriveTilesTest {
             compose.onNodeWithTag("bento-automode-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
             // The encrypted vault has its own tile in the grid, not only a chip off the screen's edge.
             compose.onNodeWithTag("bento-vault-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            // The vault is the big tile beside Favorites and All Files (owner request, 12 December 2026).
+            // Vault is a normal tile beside Favorites, and Battery sits under it beside All Files, so both
+            // columns have five equal tiles (owner requests, 12 and 17 December 2026).
             val vaultBounds = compose.onNodeWithTag("bento-vault-tile").fetchSemanticsNode().boundsInRoot
             val favoritesBounds = compose.onNodeWithTag("bento-favorites-tile").fetchSemanticsNode().boundsInRoot
             val filesBounds = compose.onNodeWithTag("bento-explorer-tile").fetchSemanticsNode().boundsInRoot
-            assertTrue(vaultBounds.height > favoritesBounds.height * 1.5f)
-            assertTrue(vaultBounds.top <= favoritesBounds.top + 1f && vaultBounds.bottom >= filesBounds.bottom - 1f)
+            compose.onNodeWithTag("bento-battery-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            val batteryBounds = compose.onNodeWithTag("bento-battery-tile").fetchSemanticsNode().boundsInRoot
+            assertTrue(kotlin.math.abs(vaultBounds.height - favoritesBounds.height) <= 1f)
+            assertTrue(kotlin.math.abs(vaultBounds.top - favoritesBounds.top) <= 1f)
             assertTrue(vaultBounds.right <= favoritesBounds.left)
+            assertTrue(batteryBounds.top >= vaultBounds.bottom - 1f)
+            assertTrue(kotlin.math.abs(batteryBounds.top - filesBounds.top) <= 1f)
+            assertTrue(batteryBounds.right <= filesBounds.left)
             // Downloader and Google Photos share a row above the vault, and the old "Save link" button in the
             // Folders heading is gone (owner requests, 14 December 2026).
             compose.onNodeWithTag("bento-downloader-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -357,6 +363,12 @@ class PhoneExplorerAndDriveTilesTest {
             assertTrue(compose.onAllNodesWithTag("save-link-entry").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("bento-downloader-tile").performClick()
             waitForTag("save-link-screen")
+            activity.onBackPressedDispatcher.onBackPressed()
+            waitForTag("phone-bento-grid")
+
+            // The Battery tile opens the full Battery screen, and Back returns to the main screen.
+            compose.onNodeWithTag("bento-battery-tile").performClick()
+            waitForTag("battery-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 

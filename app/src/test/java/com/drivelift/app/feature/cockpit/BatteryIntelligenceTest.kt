@@ -15,6 +15,7 @@ import com.drivelift.app.feature.cockpit.hardware.ChargerSpeed
 import com.drivelift.app.feature.cockpit.hardware.HourBucket
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.cockpit.ui.BatteryIntelligenceText
+import com.drivelift.app.feature.cockpit.ui.BatteryTileModel
 import com.drivelift.app.feature.cockpit.ui.androidFigureRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -187,6 +188,24 @@ class BatteryIntelligenceTest {
             18.0,
         )!!
         assertEquals("Optimal: the phone slowed charging", unrated.title)
+    }
+
+    @Test
+    fun theMainScreenTileShowsTheLevelThePowerAndTheCheck() {
+        // Charging at 3,469 mA (13.9 W) from a 27 W charger, 38.4 °C, 44%, after an 18.0 W peak.
+        val charging = details(44, BatteryChargeStatus.CHARGING, milliAmps = 3_469, tenthsC = 384)
+        val power = BatteryTileModel.text(charging, 18.0, nowMs = 0L)
+        assertEquals("Battery 44%", power.title)
+        assertEquals("13.9 W \u00B7 3,469 mA", power.subtitle)
+        assertTrue(power.isCharging)
+        // Every other five seconds the line shows the charger check and the temperature.
+        val check = BatteryTileModel.text(charging, 18.0, nowMs = BatteryTileModel.SWAP_MS)
+        assertEquals("Optimal \u00B7 38\u00B0C", check.subtitle)
+        val onBattery = details(60, BatteryChargeStatus.DISCHARGING, milliAmps = -500, tenthsC = 310)
+        assertEquals("Battery 60%", BatteryTileModel.text(onBattery, null, 0L).title)
+        assertTrue(BatteryTileModel.text(onBattery, null, 0L).subtitle.endsWith("left"))
+        assertEquals("500 mA \u00B7 31\u00B0C", BatteryTileModel.text(onBattery, null, BatteryTileModel.SWAP_MS).subtitle)
+        assertEquals(BatteryTileModel.IDLE_LINE, BatteryTileModel.text(BatteryDetails.Unknown, null, 0L).subtitle)
     }
 
     @Test
