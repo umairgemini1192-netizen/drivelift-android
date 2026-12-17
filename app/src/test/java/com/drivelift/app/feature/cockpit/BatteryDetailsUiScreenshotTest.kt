@@ -548,9 +548,10 @@ class BatteryDetailsUiScreenshotTest {
             verify = {
                 scrollTo("charger-check")
                 compose.onNodeWithTag("battery-charger-check").assertExists()
-                // 9.9 W into the battery from a 24.9 W charger at 76%: below its max, not near full.
+                // 9.9 W now from a 24.9 W charger, but this charge reached 18.4 W earlier: the phone
+                // slowed it, so the check credits the charger and cable (Pixel 8 Pro report, 17 Dec).
                 compose.onNodeWithTag("battery-charger-badge", useUnmergedTree = true)
-                    .assert(androidx.compose.ui.test.hasText("Moderate"))
+                    .assert(androidx.compose.ui.test.hasText("Optimal"))
                 compose.onNodeWithText("18.4 W", useUnmergedTree = true).assertExists()
                 compose.onNodeWithText("24.9 W", useUnmergedTree = true).assertExists()
                 scrollTo("day")

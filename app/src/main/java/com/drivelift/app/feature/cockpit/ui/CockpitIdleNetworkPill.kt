@@ -1223,15 +1223,16 @@ internal object IslandLeftClusterMath {
         val arcs = hasConnection
         val chipFull = if (hasChip) IslandChipFit.FULL else IslandChipFit.NONE
         val chipGlyph = if (hasChip) IslandChipFit.GLYPH else IslandChipFit.NONE
-        // The figure alone, without the arcs, keeps the chip's text where both do not fit.
-        val figureOnly = hasFigure
+        // The chip's text outranks the arcs: the figure alone, without the arcs, comes before the
+        // chip falls back to the bare battery (Pixel 8 Pro report, 17 December 2026).
         val candidates = listOf(
             IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipFull),
             IslandLeftClusterPlan(hasActivityIcon, arcs, hasFigure, hasFigure, chipFull),
+            IslandLeftClusterPlan(hasActivityIcon, arcs && !hasFigure, false, hasFigure, chipFull),
             IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, false, hasFigure, chipFull),
             IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, chipFull),
-            IslandLeftClusterPlan(false, arcs && !figureOnly, false, hasFigure, chipFull),
+            IslandLeftClusterPlan(false, arcs && !hasFigure, false, hasFigure, chipFull),
             IslandLeftClusterPlan(false, arcs, false, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, IslandChipFit.NONE),
