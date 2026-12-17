@@ -152,6 +152,22 @@ class DriveLiftActionInventoryTest {
         assertNotNull("cleaner.clear_drivelift_cache must exist", driveliftCache)
         assertEquals(JarvisActionTag.ASK, driveliftCache!!.tag)
 
+        val smartRuleNonDelete = DriveLiftActionInventory.byId("intelligence.run_smart_rule")
+        assertNotNull("intelligence.run_smart_rule must exist", smartRuleNonDelete)
+        assertEquals(JarvisActionCategory.FILE_ORGANIZATION, smartRuleNonDelete!!.category)
+        assertEquals(JarvisActionTag.ASK, smartRuleNonDelete.tag)
+
+        val smartRuleMove = DriveLiftActionInventory.byId("intelligence.move_smart_rule")
+        assertNotNull("intelligence.move_smart_rule must exist", smartRuleMove)
+        assertEquals(JarvisActionCategory.DELETE_USER_DATA, smartRuleMove!!.category)
+        assertEquals(JarvisActionTag.NEVER_AUTOMATIC, smartRuleMove.tag)
+
+        val cockpitInlineReply = DriveLiftActionInventory.byId("cockpit.send_inline_reply")
+        assertNotNull("cockpit.send_inline_reply must exist", cockpitInlineReply)
+        assertEquals(JarvisActionCategory.SEND_MESSAGE_OR_SHARE, cockpitInlineReply!!.category)
+        assertEquals(JarvisActionTag.NEVER_AUTOMATIC, cockpitInlineReply.tag)
+        assertEquals("CockpitNotificationListener.sendInlineReply", cockpitInlineReply.codeAnchor)
+
         val badAutomatic = JarvisActionSpec(
             id = "test.auto_move",
             feature = "Phone Files",
