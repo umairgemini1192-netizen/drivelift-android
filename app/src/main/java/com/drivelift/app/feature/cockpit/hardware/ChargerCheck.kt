@@ -39,6 +39,12 @@ object ChargerCheckModel {
     /** Charging is slowed on purpose from about 40 °C. */
     const val WARM_TENTHS_C = 400
 
+    /**
+     * From about 37 °C a Pixel already eases off (Pixel 8 Pro report of 17 December 2026: 5.8 W at
+     * 38.4 °C after an 18.0 W peak), so a low figure there is the phone's choice, not the cable.
+     */
+    const val WARMING_TENTHS_C = 370
+
     /** Without a rating, these absolute figures sort the charge instead. */
     const val PEAK_WATTS_WITHOUT_RATING = 15.0
     const val SLOW_WATTS_WITHOUT_RATING = 7.5
@@ -95,24 +101,47 @@ object ChargerCheckModel {
                 "Above $TAPER_PERCENT% the phone charges gently on purpose to protect the battery.",
             )
         }
+        val warming = (details.temperatureTenthsC ?: 0) >= WARMING_TENTHS_C
+        val earlier = peak?.takeIf { it > now + 0.05 }
+        fun eased(title: String) = make(
+            ChargerSpeed.OPTIMAL,
+            title,
+            buildString {
+                if (warming) append("The battery is ${BatteryDetailsModel.temperatureText(details.temperatureTenthsC)}, so the phone charges more gently to keep it cool. ")
+                if (earlier != null) append("This charge reached ${watts(earlier)} earlier, so the charger and cable can do more. ")
+                append("${watts(now)} is going in now.")
+            },
+        )
         if (rating == null) {
             return when {
                 now >= PEAK_WATTS_WITHOUT_RATING -> make(ChargerSpeed.PEAK, "Peak: fast charging", "The phone does not report the charger's rating, but ${watts(now)} is fast charging.")
-                now < SLOW_WATTS_WITHOUT_RATING -> make(ChargerSpeed.SLOW, "Slow charging", "Only ${watts(now)} is going in. A USB port, a weak charger or a worn cable can do this.")
+                warming -> eased("Optimal: slowed as the battery warms")
+                (peak ?: 0.0) >= PEAK_WATTS_WITHOUT_RATING -> eased("Optimal: the phone slowed charging")
+                (peak ?: now) < SLOW_WATTS_WITHOUT_RATING -> make(ChargerSpeed.SLOW, "Slow charging", "This charge has stayed at ${watts(peak ?: now)} or less. A USB port, a weak charger or a worn cable can do this.")
                 else -> make(ChargerSpeed.MODERATE, "Moderate charging", "${watts(now)} is going in. The phone does not report the charger's rating.")
             }
         }
         val share = now / rating
+        // Cable or charger advice only when the whole charge stayed low: a high peak earlier proves
+        // they can deliver, so a low figure now is the phone easing off.
+        val peakShare = (peak ?: now) / rating
         return when {
             share >= PEAK_SHARE -> make(
                 ChargerSpeed.PEAK,
                 "Peak: near the charger's max",
                 "${watts(now)} into the battery from a ${watts(rating)} charger. The charger gives a little more, as the phone also runs on it.",
             )
+            warming -> eased("Optimal: slowed as the battery warms")
+            peakShare >= PEAK_SHARE -> eased("Optimal: the phone slowed charging")
             share >= SLOW_SHARE -> make(
                 ChargerSpeed.MODERATE,
                 "Moderate: below the charger's max",
                 "${watts(now)} of the charger's ${watts(rating)}. Using the phone while it charges, or a long cable, takes some of it.",
+            )
+            peakShare >= SLOW_SHARE -> make(
+                ChargerSpeed.MODERATE,
+                "Moderate: slower than earlier",
+                "${watts(now)} now, after ${watts(peak ?: now)} earlier in this charge. The phone eases off as it fills and warms.",
             )
             details.plug == BatteryPlug.USB -> make(
                 ChargerSpeed.SLOW,
@@ -122,7 +151,7 @@ object ChargerCheckModel {
             else -> make(
                 ChargerSpeed.SLOW,
                 "Slow: well below the charger's max",
-                "Only ${watts(now)} of the charger's ${watts(rating)}. Try another cable, or check the charger.",
+                "This whole charge has stayed at ${watts(peak ?: now)} or less from a ${watts(rating)} charger. Try another cable, or check the charger.",
             )
         }
     }

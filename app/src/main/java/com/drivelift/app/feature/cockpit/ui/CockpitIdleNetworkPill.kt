@@ -1203,8 +1203,13 @@ internal object IslandLeftClusterMath {
         )
 
     /**
-     * The fullest plan that fits [roomDp]. Parts give way in this order: the chip's text, the
-     * activity icon, the wide gap beside the arcs, the chip's battery, the arcs, and last the figure.
+     * The fullest plan that fits [roomDp]. Parts give way in this order: the wide gap beside the
+     * arcs, then the arcs themselves (the figure keeps their colour), so the chip keeps its figures;
+     * only then the chip's text, the activity icon, the chip's battery, and last the figure.
+     *
+     * Pixel 8 Pro report, 17 December 2026: with the dBm figure and a charging chip the pill was a
+     * few dp short, so the chip dropped its watts and milliamps and showed only the battery. The
+     * charging figures now win over the Wi-Fi arcs when room runs short.
      */
     fun plan(
         roomDp: Float,
@@ -1218,10 +1223,16 @@ internal object IslandLeftClusterMath {
         val arcs = hasConnection
         val chipFull = if (hasChip) IslandChipFit.FULL else IslandChipFit.NONE
         val chipGlyph = if (hasChip) IslandChipFit.GLYPH else IslandChipFit.NONE
+        // The chip's text outranks the arcs: the figure alone, without the arcs, comes before the
+        // chip falls back to the bare battery (Pixel 8 Pro report, 17 December 2026).
         val candidates = listOf(
             IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipFull),
+            IslandLeftClusterPlan(hasActivityIcon, arcs, hasFigure, hasFigure, chipFull),
+            IslandLeftClusterPlan(hasActivityIcon, arcs && !hasFigure, false, hasFigure, chipFull),
             IslandLeftClusterPlan(hasActivityIcon, arcs, false, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, false, hasFigure, chipFull),
+            IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, chipFull),
+            IslandLeftClusterPlan(false, arcs && !hasFigure, false, hasFigure, chipFull),
             IslandLeftClusterPlan(false, arcs, false, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, chipGlyph),
             IslandLeftClusterPlan(false, arcs, hasFigure, hasFigure, IslandChipFit.NONE),

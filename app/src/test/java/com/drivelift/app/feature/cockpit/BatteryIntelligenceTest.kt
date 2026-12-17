@@ -15,6 +15,7 @@ import com.drivelift.app.feature.cockpit.hardware.ChargerSpeed
 import com.drivelift.app.feature.cockpit.hardware.HourBucket
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.cockpit.ui.BatteryIntelligenceText
+import com.drivelift.app.feature.cockpit.ui.BatteryTileModel
 import com.drivelift.app.feature.cockpit.ui.androidFigureRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -158,6 +159,72 @@ class BatteryIntelligenceTest {
         assertEquals(ChargerSpeed.PEAK, unrated.speed)
         assertNull(unrated.ratingWatts)
         assertNull(ChargerCheckModel.check(details(40, BatteryChargeStatus.DISCHARGING, milliAmps = -400), null))
+    }
+
+    @Test
+    fun aLowFigureAfterAHighPeakOrWhileWarmIsThePhoneNotTheCable() {
+        // Pixel 8 Pro report of 17 December 2026: 24 W charger, 5.8 W now after an 18.0 W peak, 38.4 °C, 44%.
+        fun pixel(tenthsC: Int, peak: Double?) = ChargerCheckModel.check(
+            details(44, BatteryChargeStatus.CHARGING, milliAmps = 1_450, tenthsC = tenthsC, chargerMa = 3_000, chargerMv = 8_000),
+            peak,
+        )!!
+        val warm = pixel(384, 18.0)
+        assertEquals(ChargerSpeed.OPTIMAL, warm.speed)
+        assertEquals("Optimal: slowed as the battery warms", warm.title)
+        assertTrue(warm.detail, warm.detail.contains("18.0 W earlier"))
+        assertTrue(warm.detail, !warm.detail.contains("cable,"))
+        val cool = pixel(330, 18.0)
+        assertEquals("Optimal: the phone slowed charging", cool.title)
+        assertTrue(cool.detail, cool.detail.contains("5.8 W is going in now"))
+        // A middling peak earlier makes it moderate, not slow.
+        assertEquals("Moderate: slower than earlier", pixel(330, 9.0).title)
+        // Only a charge that stayed low the whole time points at the cable.
+        val low = pixel(330, 6.0)
+        assertEquals(ChargerSpeed.SLOW, low.speed)
+        assertTrue(low.detail, low.detail.contains("Try another cable"))
+        // Without a rating: a fast peak earlier means the phone slowed it.
+        val unrated = ChargerCheckModel.check(
+            details(44, BatteryChargeStatus.CHARGING, milliAmps = 1_450, tenthsC = 330, chargerMa = null),
+            18.0,
+        )!!
+        assertEquals("Optimal: the phone slowed charging", unrated.title)
+    }
+
+    @Test
+    fun theMainScreenTileShowsTheLevelThePowerAndTheCheck() {
+        // Charging at 3,469 mA (13.9 W) from a 27 W charger, 38.4 °C, 44%, after an 18.0 W peak.
+        val charging = details(44, BatteryChargeStatus.CHARGING, milliAmps = 3_469, tenthsC = 384)
+        val power = BatteryTileModel.text(charging, 18.0, nowMs = 0L)
+        assertEquals("Battery 44%", power.title)
+        assertEquals("13.9 W \u00B7 3,469 mA", power.subtitle)
+        assertTrue(power.isCharging)
+        // Every other five seconds the line shows the charger check and the temperature.
+        val check = BatteryTileModel.text(charging, 18.0, nowMs = BatteryTileModel.SWAP_MS)
+        assertEquals("Optimal \u00B7 38\u00B0C", check.subtitle)
+        val onBattery = details(60, BatteryChargeStatus.DISCHARGING, milliAmps = -500, tenthsC = 310)
+        assertEquals("Battery 60%", BatteryTileModel.text(onBattery, null, 0L).title)
+        assertTrue(BatteryTileModel.text(onBattery, null, 0L).subtitle.endsWith("left"))
+        assertEquals("500 mA \u00B7 31\u00B0C", BatteryTileModel.text(onBattery, null, BatteryTileModel.SWAP_MS).subtitle)
+        assertEquals(BatteryTileModel.IDLE_LINE, BatteryTileModel.text(BatteryDetails.Unknown, null, 0L).subtitle)
+    }
+
+    @Test
+    fun appsWithoutALabelGetAReadableName() {
+        assertEquals("Pixel Launcher", AppBatteryModel.fallbackLabel("com.google.android.apps.nexuslauncher"))
+        assertEquals("Notes", AppBatteryModel.fallbackLabel("com.example.notes"))
+        assertEquals("Plain", AppBatteryModel.fallbackLabel("plain"))
+    }
+
+    @Test
+    fun daysBeforeTheFirstReadingShowNoData() {
+        val levels = listOf(
+            LevelSample(noon - 26 * hour, 80, charging = false, screenOn = true),
+            LevelSample(noon - hour, 70, charging = false, screenOn = true),
+        )
+        val days = BatteryTimelineModel.daily(levels, noon, zone)
+        // The first reading was yesterday morning (UTC), so the five days before have no data.
+        assertEquals(listOf(false, false, false, false, false, true, true), days.map { it.hasData })
+        assertTrue(BatteryTimelineModel.daily(emptyList(), noon, zone).none { it.hasData })
     }
 
     @Test

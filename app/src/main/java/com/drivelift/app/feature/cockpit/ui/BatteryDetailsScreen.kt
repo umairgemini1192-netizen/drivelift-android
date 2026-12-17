@@ -78,6 +78,7 @@ import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import java.util.Locale
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
@@ -203,6 +204,7 @@ fun BatteryDetailsContent(
     onReadAndroidFigures: () -> Unit = {},
     zone: ZoneId = ZoneId.systemDefault(),
     is24Hour: Boolean = false,
+    designCapacityMilliAmpHours: Int? = BatteryDetailsModel.designCapacityMilliAmpHours(android.os.Build.MODEL),
 ) {
     Column(modifier = modifier.fillMaxSize().testTag("battery-screen")) {
         TopAppBar(
@@ -303,6 +305,17 @@ fun BatteryDetailsContent(
                         "Worked out from the charge now and the percentage",
                         BatteryDetailsModel.capacityText(details),
                     )
+                    BatteryDetailsModel.healthEstimatePercent(details, designCapacityMilliAmpHours)?.let { percent ->
+                        LabelValueRow(
+                            "Health estimate",
+                            String.format(
+                                Locale.US,
+                                "Capacity now against the %,d mAh it had new. A rough guide that moves a little with each reading.",
+                                designCapacityMilliAmpHours,
+                            ),
+                            "About $percent%",
+                        )
+                    }
                     LabelValueRow("Temperature", null, BatteryDetailsModel.temperatureText(details.temperatureTenthsC))
                     LabelValueRow("Health", null, BatteryDetailsModel.healthLabel(details.health))
                     LabelValueRow(

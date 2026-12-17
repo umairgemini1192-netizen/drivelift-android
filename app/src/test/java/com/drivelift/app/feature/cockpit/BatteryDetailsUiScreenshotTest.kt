@@ -197,7 +197,7 @@ class BatteryDetailsUiScreenshotTest {
     fun batteryScreenWhileCharging() {
         launchAndAssert(
             name = "cockpit-battery-charging",
-            content = { BatteryDetailsContent(details = charging, onBack = {}) },
+            content = { BatteryDetailsContent(details = charging, onBack = {}, designCapacityMilliAmpHours = 5_050) },
             verify = {
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
                 compose.onNodeWithTag("battery-hero")
@@ -208,6 +208,9 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertExists()
                 scrollTo("battery")
                 compose.onNodeWithText("212").assertExists()
+                // 3,800 mAh at 76% is about 5,000 mAh, 99% of a Pixel 8 Pro's 5,050 mAh.
+                compose.onNodeWithText("Health estimate").assertExists()
+                compose.onNodeWithText("About 99%").assertExists()
                 scrollTo("hero")
             },
         )
@@ -545,9 +548,10 @@ class BatteryDetailsUiScreenshotTest {
             verify = {
                 scrollTo("charger-check")
                 compose.onNodeWithTag("battery-charger-check").assertExists()
-                // 9.9 W into the battery from a 24.9 W charger at 76%: below its max, not near full.
+                // 9.9 W now from a 24.9 W charger, but this charge reached 18.4 W earlier: the phone
+                // slowed it, so the check credits the charger and cable (Pixel 8 Pro report, 17 Dec).
                 compose.onNodeWithTag("battery-charger-badge", useUnmergedTree = true)
-                    .assert(androidx.compose.ui.test.hasText("Moderate"))
+                    .assert(androidx.compose.ui.test.hasText("Optimal"))
                 compose.onNodeWithText("18.4 W", useUnmergedTree = true).assertExists()
                 compose.onNodeWithText("24.9 W", useUnmergedTree = true).assertExists()
                 scrollTo("day")

@@ -33,6 +33,8 @@ data class DayBucket(
     val date: LocalDate,
     val chargedPercent: Int,
     val drainedPercent: Int,
+    /** False for a day before DriveLift's first battery reading, so the screen shows "No data". */
+    val hasData: Boolean = true,
 )
 
 /** How fast the battery drained on battery, split by screen state, over a window. */
@@ -142,7 +144,11 @@ object BatteryTimelineModel {
             val delta = after.percent - before.percent
             if (delta > 0) charged[i] += delta else drained[i] += -delta
         }
-        return dates.mapIndexed { i, d -> DayBucket(d, charged[i], drained[i]) }
+        // Days before the first reading were never watched: 0% there would read as an idle day.
+        val firstDate = levels.minOfOrNull { it.timeMs }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        return dates.mapIndexed { i, d ->
+            DayBucket(d, charged[i], drained[i], hasData = firstDate != null && !d.isBefore(firstDate))
+        }
     }
 
     /** Drain per hour with the screen on and off, on battery, over the [windowMs] before [nowMs]. */
