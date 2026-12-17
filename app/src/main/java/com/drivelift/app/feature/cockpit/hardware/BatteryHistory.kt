@@ -2,6 +2,7 @@ package com.drivelift.app.feature.cockpit.hardware
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.PowerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +23,10 @@ data class ChargeSession(
     val endPercent: Int,
     /** Average power going into the battery while it charged, when the phone reported it. */
     val averageWatts: Double?,
+    /** The most power that went into the battery during the charge. */
+    val peakWatts: Double? = null,
+    /** The charger's rating as the phone reported it, in watts. */
+    val chargerWatts: Double? = null,
 ) {
     val durationMinutes: Long get() = ((endMs - startMs).coerceAtLeast(0L) / 60_000L)
 }
@@ -34,6 +39,8 @@ data class OpenCharge(
     val lastMs: Long,
     val wattSum: Double = 0.0,
     val wattCount: Int = 0,
+    val peakWatts: Double? = null,
+    val chargerWatts: Double? = null,
 )
 
 /** The battery level at a moment on battery, kept to work out how fast it drains. */
@@ -49,6 +56,8 @@ data class BatteryHistoryState(
     val open: OpenCharge? = null,
     /** Oldest first, only since the last unplug. */
     val drain: List<DrainSample> = emptyList(),
+    /** Oldest first: the level, charger and screen state over the last week (battery intelligence). */
+    val levels: List<LevelSample> = emptyList(),
 )
 
 /**
@@ -75,11 +84,28 @@ object BatteryHistoryModel {
     fun isOnCharger(details: BatteryDetails): Boolean =
         details.isPluggedIn || details.isCharging || details.status == BatteryChargeStatus.FULL
 
-    /** Folds one battery reading taken at [nowMs] into [state]. */
-    fun onReading(state: BatteryHistoryState, nowMs: Long, details: BatteryDetails): BatteryHistoryState {
+    /**
+     * Folds one battery reading taken at [nowMs] into [state]. [screenOn] feeds the week's level
+     * record; null keeps the screen state of the last sample (off when there is none).
+     */
+    fun onReading(
+        state: BatteryHistoryState,
+        nowMs: Long,
+        details: BatteryDetails,
+        screenOn: Boolean? = null,
+    ): BatteryHistoryState {
+        val next = chargeAndDrain(state, nowMs, details)
+        val percent = details.percent ?: return next
+        val screen = screenOn ?: state.levels.lastOrNull()?.screenOn ?: false
+        val levels = BatteryTimelineModel.onLevel(state.levels, nowMs, percent, isOnCharger(details), screen)
+        return if (levels === next.levels) next else next.copy(levels = levels)
+    }
+
+    private fun chargeAndDrain(state: BatteryHistoryState, nowMs: Long, details: BatteryDetails): BatteryHistoryState {
         val percent = details.percent?.coerceIn(0, 100)
         if (isOnCharger(details)) {
-            val watts = if (details.isCharging) BatteryDetailsModel.powerWatts(details)?.takeIf { it > 0.0 } else null
+            val watts = ChargerCheckModel.nowWatts(details)?.takeIf { it > 0.0 }
+            val rating = ChargerCheckModel.ratingWatts(details)
             val open = state.open
             val next = if (open == null) {
                 OpenCharge(
@@ -89,6 +115,8 @@ object BatteryHistoryModel {
                     lastMs = nowMs,
                     wattSum = watts ?: 0.0,
                     wattCount = if (watts != null) 1 else 0,
+                    peakWatts = watts,
+                    chargerWatts = rating,
                 )
             } else {
                 open.copy(
@@ -97,6 +125,8 @@ object BatteryHistoryModel {
                     lastMs = nowMs,
                     wattSum = open.wattSum + (watts ?: 0.0),
                     wattCount = open.wattCount + if (watts != null) 1 else 0,
+                    peakWatts = listOfNotNull(open.peakWatts, watts).maxOrNull(),
+                    chargerWatts = rating ?: open.chargerWatts,
                 )
             }
             // Charging breaks the drain record: the next estimate starts from the next unplug.
@@ -115,6 +145,8 @@ object BatteryHistoryModel {
                     startPercent = start,
                     endPercent = end,
                     averageWatts = if (open.wattCount > 0) open.wattSum / open.wattCount else null,
+                    peakWatts = open.peakWatts,
+                    chargerWatts = open.chargerWatts,
                 )
                 sessions = (listOf(session) + sessions).take(MAX_SESSIONS)
             }
@@ -130,7 +162,7 @@ object BatteryHistoryModel {
                 kept
             }
         }
-        return BatteryHistoryState(sessions = sessions, open = null, drain = drain)
+        return state.copy(sessions = sessions, open = null, drain = drain)
     }
 
     fun lastCharge(state: BatteryHistoryState): ChargeSession? = state.sessions.firstOrNull()
@@ -189,6 +221,18 @@ object BatteryHistoryModel {
         session.averageWatts?.let { append(String.format(Locale.US, ", %.1f W average", it)) }
     }
 
+    /** "Peak 22.4 W from a 24 W charger", or null when neither was reported. */
+    fun sessionChargerText(session: ChargeSession): String? {
+        val peak = session.peakWatts
+        val charger = session.chargerWatts
+        return when {
+            peak != null && charger != null -> String.format(Locale.US, "Peak %.1f W from a %.0f W charger", peak, charger)
+            peak != null -> String.format(Locale.US, "Peak %.1f W", peak)
+            charger != null -> String.format(Locale.US, "%.0f W charger", charger)
+            else -> null
+        }
+    }
+
     /** One line of the charge list: "Today 8:10 AM · 23% to 100% · 1 h 35 min · 14.2 W". */
     fun sessionLine(
         session: ChargeSession,
@@ -215,6 +259,8 @@ object BatteryHistoryModel {
                     put("sp", s.startPercent)
                     put("ep", s.endPercent)
                     s.averageWatts?.let { put("w", it) }
+                    s.peakWatts?.let { put("pw", it) }
+                    s.chargerWatts?.let { put("cw", it) }
                 })
             }
         })
@@ -226,10 +272,22 @@ object BatteryHistoryModel {
                 put("l", o.lastMs)
                 put("ws", o.wattSum)
                 put("wc", o.wattCount)
+                o.peakWatts?.let { put("pw", it) }
+                o.chargerWatts?.let { put("cw", it) }
             })
         }
         root.put("drain", JSONArray().apply {
             state.drain.forEach { d -> put(JSONObject().apply { put("t", d.timeMs); put("p", d.percent) }) }
+        })
+        // Compact rows [time, percent, flags]: bit 1 charging, bit 2 screen on.
+        root.put("levels", JSONArray().apply {
+            state.levels.forEach { l ->
+                put(JSONArray().apply {
+                    put(l.timeMs)
+                    put(l.percent)
+                    put((if (l.charging) 1 else 0) or (if (l.screenOn) 2 else 0))
+                })
+            }
         })
         return root.toString()
     }
@@ -248,6 +306,8 @@ object BatteryHistoryModel {
                         startPercent = o.getInt("sp"),
                         endPercent = o.getInt("ep"),
                         averageWatts = if (o.has("w")) o.getDouble("w") else null,
+                        peakWatts = if (o.has("pw")) o.getDouble("pw") else null,
+                        chargerWatts = if (o.has("cw")) o.getDouble("cw") else null,
                     )
                 }
             }.orEmpty()
@@ -259,6 +319,8 @@ object BatteryHistoryModel {
                     lastMs = o.getLong("l"),
                     wattSum = o.optDouble("ws", 0.0),
                     wattCount = o.optInt("wc", 0),
+                    peakWatts = if (o.has("pw")) o.getDouble("pw") else null,
+                    chargerWatts = if (o.has("cw")) o.getDouble("cw") else null,
                 )
             }
             val drain = root.optJSONArray("drain")?.let { array ->
@@ -267,7 +329,17 @@ object BatteryHistoryModel {
                     DrainSample(o.getLong("t"), o.getInt("p"))
                 }
             }.orEmpty()
-            BatteryHistoryState(sessions = sessions.take(MAX_SESSIONS), open = open, drain = drain)
+            // A damaged level row is skipped on its own rather than losing the charge history.
+            val levels = root.optJSONArray("levels")?.let { array ->
+                (0 until array.length()).mapNotNull { i ->
+                    runCatching {
+                        val row = array.getJSONArray(i)
+                        val flags = row.getInt(2)
+                        LevelSample(row.getLong(0), row.getInt(1).coerceIn(0, 100), flags and 1 != 0, flags and 2 != 0)
+                    }.getOrNull()
+                }
+            }.orEmpty().sortedBy { it.timeMs }.takeLast(BatteryTimelineModel.MAX_SAMPLES)
+            BatteryHistoryState(sessions = sessions.take(MAX_SESSIONS), open = open, drain = drain, levels = levels)
         }.getOrDefault(BatteryHistoryState())
     }
 }
@@ -277,6 +349,7 @@ object BatteryHistoryModel {
  * drain warning threshold. Readings come from the battery broadcast while the Cockpit runs.
  */
 class BatteryHistoryStore(context: Context) {
+    private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
@@ -289,20 +362,25 @@ class BatteryHistoryStore(context: Context) {
     )
     val drainWarningMilliAmps: StateFlow<Int> = _drainWarningMilliAmps.asStateFlow()
 
-    fun record(nowMs: Long, details: BatteryDetails) {
+    fun record(nowMs: Long, details: BatteryDetails, screenOn: Boolean? = isScreenOn()) {
         synchronized(lock) {
             val before = _state.value
-            val after = BatteryHistoryModel.onReading(before, nowMs, details)
+            val after = BatteryHistoryModel.onReading(before, nowMs, details, screenOn)
             if (after == before) return
             _state.value = after
             // Write only when something lasting changed, not on every watt sample.
             val lasting = after.sessions != before.sessions ||
                 (after.open == null) != (before.open == null) ||
                 after.open?.lastPercent != before.open?.lastPercent ||
-                after.drain.size != before.drain.size
+                after.drain.size != before.drain.size ||
+                after.levels.lastOrNull() != before.levels.lastOrNull() ||
+                after.levels.size != before.levels.size
             if (lasting) prefs.edit().putString(KEY_HISTORY, BatteryHistoryModel.toJson(after)).apply()
         }
     }
+
+    private fun isScreenOn(): Boolean? =
+        runCatching { appContext.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull()
 
     fun setDrainWarningMilliAmps(milliAmps: Int) {
         val safe = milliAmps.coerceIn(MIN_DRAIN_WARNING_MA, MAX_DRAIN_WARNING_MA)

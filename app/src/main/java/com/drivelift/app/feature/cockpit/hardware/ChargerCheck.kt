@@ -1,0 +1,139 @@
+package com.drivelift.app.feature.cockpit.hardware
+
+import java.util.Locale
+
+/** How hard the phone is charging compared with what the charger can give. */
+enum class ChargerSpeed { PEAK, OPTIMAL, MODERATE, SLOW }
+
+/**
+ * The charger check on the Battery screen (owner request, 17 December 2026): is the phone charging
+ * at the charger's peak, at a deliberately gentler optimal rate, or slower than it should?
+ */
+data class ChargerCheck(
+    val speed: ChargerSpeed,
+    val title: String,
+    val detail: String,
+    /** Power going into the battery now, in watts. */
+    val nowWatts: Double?,
+    /** The charger's rating as the phone reports it. */
+    val ratingWatts: Double?,
+    /** The most power that went into the battery during this charge. */
+    val peakWatts: Double?,
+)
+
+/**
+ * Pure rules for [ChargerCheck]. The watts are what goes into the battery (current times voltage),
+ * so they sit a little under the charger's own output: the phone also runs on the charger and
+ * loses some power as heat. Near-peak therefore starts at 60% of the rating, not 100%.
+ */
+object ChargerCheckModel {
+    /** Into the battery at or above this share of the rating counts as charging at peak. */
+    const val PEAK_SHARE = 0.6
+
+    /** Below this share, with no reason the phone would slow on purpose, the charge is slow. */
+    const val SLOW_SHARE = 0.3
+
+    /** Pixel phones taper charging from about here to protect the battery. */
+    const val TAPER_PERCENT = 80
+
+    /** Charging is slowed on purpose from about 40 °C. */
+    const val WARM_TENTHS_C = 400
+
+    /** Without a rating, these absolute figures sort the charge instead. */
+    const val PEAK_WATTS_WITHOUT_RATING = 15.0
+    const val SLOW_WATTS_WITHOUT_RATING = 7.5
+
+    /** The charger's rating in watts, from the phone's max current and voltage, when reported. */
+    fun ratingWatts(details: BatteryDetails): Double? {
+        val ma = details.chargerMaxMilliAmps?.takeIf { it > 0 } ?: return null
+        val mv = details.chargerMaxMilliVolts?.takeIf { it > 0 } ?: return null
+        return ma.toLong() * mv / 1_000_000.0
+    }
+
+    /** Power going into the battery now, or null when nothing is going in. */
+    fun nowWatts(details: BatteryDetails): Double? {
+        if (!details.isCharging) return null
+        if ((details.currentMilliAmps ?: 0) <= 0) return null
+        return BatteryDetailsModel.powerWatts(details)
+    }
+
+    /** Null when the phone is not plugged in. [peakWatts] is the highest this charge, if known. */
+    fun check(details: BatteryDetails, peakWatts: Double?): ChargerCheck? {
+        if (!details.isPluggedIn && details.status != BatteryChargeStatus.CHARGING) return null
+        val rating = ratingWatts(details)
+        val now = nowWatts(details)
+        val peak = listOfNotNull(peakWatts, now).maxOrNull()
+        fun make(speed: ChargerSpeed, title: String, detail: String) =
+            ChargerCheck(speed, title, detail, now, rating, peak)
+
+        val percent = details.percent ?: 0
+        val warm = (details.temperatureTenthsC ?: 0) >= WARM_TENTHS_C
+        if (details.status == BatteryChargeStatus.FULL || percent >= 100) {
+            return make(ChargerSpeed.OPTIMAL, "Optimal: battery full", "The phone runs from the charger and tops up only when needed.")
+        }
+        if (!details.isCharging) {
+            return make(
+                ChargerSpeed.OPTIMAL,
+                "Optimal: charging paused by the phone",
+                "Plugged in but not charging. Adaptive Charging or charging optimisation usually holds the battery near 80% and finishes before you unplug.",
+            )
+        }
+        if (now == null) {
+            return make(ChargerSpeed.MODERATE, "Charging", "The phone does not report the power going in yet.")
+        }
+        if (warm) {
+            return make(
+                ChargerSpeed.OPTIMAL,
+                "Optimal: slowed by heat",
+                "The battery is ${BatteryDetailsModel.temperatureText(details.temperatureTenthsC)}, so the phone charges gently to protect it.",
+            )
+        }
+        if (percent >= TAPER_PERCENT) {
+            return make(
+                ChargerSpeed.OPTIMAL,
+                "Optimal: slowing near full",
+                "Above $TAPER_PERCENT% the phone charges gently on purpose to protect the battery.",
+            )
+        }
+        if (rating == null) {
+            return when {
+                now >= PEAK_WATTS_WITHOUT_RATING -> make(ChargerSpeed.PEAK, "Peak: fast charging", "The phone does not report the charger's rating, but ${watts(now)} is fast charging.")
+                now < SLOW_WATTS_WITHOUT_RATING -> make(ChargerSpeed.SLOW, "Slow charging", "Only ${watts(now)} is going in. A USB port, a weak charger or a worn cable can do this.")
+                else -> make(ChargerSpeed.MODERATE, "Moderate charging", "${watts(now)} is going in. The phone does not report the charger's rating.")
+            }
+        }
+        val share = now / rating
+        return when {
+            share >= PEAK_SHARE -> make(
+                ChargerSpeed.PEAK,
+                "Peak: near the charger's max",
+                "${watts(now)} into the battery from a ${watts(rating)} charger. The charger gives a little more, as the phone also runs on it.",
+            )
+            share >= SLOW_SHARE -> make(
+                ChargerSpeed.MODERATE,
+                "Moderate: below the charger's max",
+                "${watts(now)} of the charger's ${watts(rating)}. Using the phone while it charges, or a long cable, takes some of it.",
+            )
+            details.plug == BatteryPlug.USB -> make(
+                ChargerSpeed.SLOW,
+                "Slow: USB port",
+                "${watts(now)} of ${watts(rating)}. A computer's USB port gives far less than a wall charger.",
+            )
+            else -> make(
+                ChargerSpeed.SLOW,
+                "Slow: well below the charger's max",
+                "Only ${watts(now)} of the charger's ${watts(rating)}. Try another cable, or check the charger.",
+            )
+        }
+    }
+
+    /** "Peak", "Optimal", "Moderate" or "Slow", for the badge. */
+    fun badge(speed: ChargerSpeed): String = when (speed) {
+        ChargerSpeed.PEAK -> "Peak"
+        ChargerSpeed.OPTIMAL -> "Optimal"
+        ChargerSpeed.MODERATE -> "Moderate"
+        ChargerSpeed.SLOW -> "Slow"
+    }
+
+    fun watts(value: Double): String = String.format(Locale.US, "%.1f W", value)
+}

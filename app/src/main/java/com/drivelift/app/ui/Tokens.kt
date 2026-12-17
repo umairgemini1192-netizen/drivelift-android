@@ -337,11 +337,19 @@ object Tokens {
         val BatteryBubbleMaxRadius = 5.dp
         val BatteryStatusIcon = 18.dp
 
+        /** Battery intelligence (owner request, 17 December 2026): the 24-hour chart, its legend and the charger badge. */
+        val BatteryChartHeight = 132.dp
+        val BatteryLegendDot = 8.dp
+        val BatteryBadgeRadius = 8.dp
+
         /** One sweep of the charging wave; the bubbles rise once or twice per sweep. */
         const val BATTERY_WAVE_PERIOD_MS = 2_800
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+
+        /** How often the Battery screen reads app screen time again while it is open. */
+        const val BATTERY_APPS_REFRESH_MS = 60_000L
 
         /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
         val ChargeGlyphStroke = 1.5.dp
