@@ -39,7 +39,7 @@ data class BatteryTileText(
  * takes turns, every [SWAP_MS], between the live power and the charger check with the temperature.
  */
 object BatteryTileModel {
-    const val SWAP_MS = 5_000L
+    const val SWAP_MS = Tokens.Cockpit.BATTERY_TILE_SWAP_MS
     const val IDLE_LINE = "Charge, drain, apps"
 
     fun text(details: BatteryDetails, peakWatts: Double?, nowMs: Long): BatteryTileText {

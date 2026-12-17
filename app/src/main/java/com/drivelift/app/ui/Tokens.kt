@@ -347,6 +347,8 @@ object Tokens {
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+        /** The main screen's Battery tile swaps its second line this often. */
+        const val BATTERY_TILE_SWAP_MS = 5_000L
 
         /** How often the Battery screen reads app screen time again while it is open. */
         const val BATTERY_APPS_REFRESH_MS = 60_000L

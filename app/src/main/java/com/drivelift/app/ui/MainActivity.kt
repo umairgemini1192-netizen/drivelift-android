@@ -269,6 +269,7 @@ fun AppRoot(vm: AppViewModel) {
             showWhatsAppQuickSender = false
             showStorageIntelligence = false
             showIntelligence = false
+            showBattery = false
             // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
             pickingDestination = false
             showDestination = false
