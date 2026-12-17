@@ -65,6 +65,14 @@ object BatteryTimelineModel {
     /** A rate needs at least this much time in that screen state. */
     const val MIN_RATE_SPAN_MS = 15L * 60_000L
 
+    /**
+     * Readings from different places (the battery broadcast, screen changes, the island) are
+     * timed before they are recorded, so one can arrive a little after a newer one. A reading
+     * older than the last sample by up to this much is stale and ignored; only a bigger step back
+     * means the clock itself was set back.
+     */
+    const val CLOCK_RESET_MS = 10L * 60_000L
+
     /** Adds a reading to [levels] when the level, charger or screen state changed. Oldest first. */
     fun onLevel(
         levels: List<LevelSample>,
@@ -75,8 +83,12 @@ object BatteryTimelineModel {
     ): List<LevelSample> {
         val safe = percent.coerceIn(0, 100)
         val last = levels.lastOrNull()
-        // A clock set backwards would make intervals negative: start the record again from here.
-        if (last != null && nowMs < last.timeMs) return listOf(LevelSample(nowMs, safe, charging, screenOn))
+        if (last != null && nowMs < last.timeMs) {
+            // A reading that arrived after a newer one: keep the record as it is.
+            if (last.timeMs - nowMs <= CLOCK_RESET_MS) return levels
+            // A clock set well back would make intervals negative: start the record again from here.
+            return listOf(LevelSample(nowMs, safe, charging, screenOn))
+        }
         val kept = levels.filter { nowMs - it.timeMs <= KEEP_MS }
         if (last != null && last.percent == safe && last.charging == charging && last.screenOn == screenOn) {
             return if (kept.size == levels.size) levels else kept

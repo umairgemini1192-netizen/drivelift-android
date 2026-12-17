@@ -80,6 +80,9 @@ class BatteryIntelligenceTest {
         val later = noon + BatteryTimelineModel.KEEP_MS + 10 * minute
         levels = BatteryTimelineModel.onLevel(levels, later, 50, charging = false, screenOn = false)
         assertEquals(listOf(LevelSample(later, 50, false, false)), levels)
+        // A reading timed just before the last one arrived late: it is ignored, not a reset.
+        val late = BatteryTimelineModel.onLevel(levels, later - 30_000L, 49, charging = false, screenOn = true)
+        assertTrue(late === levels)
         // A clock set back starts the record again instead of making negative stretches.
         assertEquals(1, BatteryTimelineModel.onLevel(levels, later - hour, 50, charging = true, screenOn = true).size)
     }
