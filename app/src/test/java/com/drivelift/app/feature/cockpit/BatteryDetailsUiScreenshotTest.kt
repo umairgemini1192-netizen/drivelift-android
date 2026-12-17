@@ -555,7 +555,11 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithTag("battery-day-totals", useUnmergedTree = true)
                     .assert(androidx.compose.ui.test.hasText("Used 54% and charged 40% in the last 24 hours."))
                 compose.onNodeWithTag("battery-screen-rates", useUnmergedTree = true).assertExists()
-                compose.onNodeWithText("mostly YouTube", substring = true, useUnmergedTree = true).assertExists()
+                // The three busiest hours, each with the app most on screen in it.
+                assertEquals(
+                    3,
+                    compose.onAllNodesWithText("mostly YouTube", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+                )
                 scrollTo("apps")
                 // YouTube is in the estimate and in Android's own figures.
                 assertEquals(2, compose.onAllNodesWithText("YouTube", useUnmergedTree = true).fetchSemanticsNodes().size)
