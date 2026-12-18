@@ -1406,7 +1406,15 @@ internal object BalancedIslandMath {
         speedsDp: Float,
         fontScale: Float,
     ): BalancedIslandPlan {
-        val showReadout = hasReadout && leftRoomDp + 0.01f >= leftNeedDp(figureText, true, fontScale)
+        // The readout keeps its place over the Wi-Fi arcs: with the signal figure alone beside it
+        // (the figure keeps the arcs' colour) it still shows at large text sizes.
+        val minConnection = if (figureText != null) {
+            IdlePillLayoutMath.signalFigureWidthDp(figureText) * fontScale.coerceAtLeast(0.5f)
+        } else {
+            Tokens.IconSmall.value
+        }
+        val showReadout = hasReadout &&
+            leftRoomDp + 0.01f >= minConnection + gap + IslandPowerModel.readoutWidthDp(fontScale)
         val speedsPart = if (speedsDp > 0f) speedsDp + gap else 0f
         val showPercent = rightRoomDp + 0.01f >= speedsPart + IslandPowerModel.batteryWidthDp(fontScale, withPercent = true)
         val showBattery = showPercent ||

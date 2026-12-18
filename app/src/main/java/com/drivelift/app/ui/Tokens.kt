@@ -198,6 +198,9 @@ object Tokens {
         /** Album art in the collapsed island and in the expanded card while music plays. */
         val IslandMediaArt = 22.dp
         val ExpandedMediaArt = 56.dp
+
+        /** Room for a few words of the song title beside the art in the collapsed island. */
+        val IslandMediaTitleWidth = 72.dp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp

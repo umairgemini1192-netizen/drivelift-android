@@ -716,6 +716,7 @@ private fun RowScope.CollapsedPillBody(
             downloadHeat != null,
             downloadPill?.rightTopText,
             downloadPill?.rightBottomText,
+            primary::class,
         ) {
             val base = IdlePillLayoutMath.compute(
                 maxContentWidthDp = maxContentWidth.value,
@@ -745,6 +746,18 @@ private fun RowScope.CollapsedPillBody(
                     } else {
                         base.centerGapDp
                     },
+                )
+            } else if (primary is CockpitLiveActivity.MediaActivity) {
+                // Room for the album art and a few words of the title; the sound wave keeps the
+                // matching room on the other side of the camera.
+                val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+                IdlePillLayoutMath.ensureLeftRoom(
+                    layout = base,
+                    needDp = Tokens.Cockpit.IslandMediaArt.value + Tokens.Snug.value +
+                        (Tokens.Cockpit.IslandMediaTitleWidth.value * fontScale.coerceAtLeast(0.5f)),
+                    maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                    symmetric = effectiveCutout > 0f,
+                    minCenterGapDp = if (effectiveCutout > 0f) effectiveCutout + (Tokens.Tiny.value * 2f) else base.centerGapDp,
                 )
             } else if (!useCluster) {
                 base

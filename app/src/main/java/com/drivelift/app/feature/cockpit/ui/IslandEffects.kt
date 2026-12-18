@@ -62,8 +62,8 @@ private fun DrawScope.drawGlowSegment(
     val segment = Path()
     measure.getSegment(fromFraction * length, toFraction * length, segment, true)
     // A wide faint line under a thin bright one reads as a glow without a blur pass.
-    drawPath(segment, color.copy(alpha = 0.22f), style = Stroke(width = strokePx * 3.2f, cap = StrokeCap.Round))
-    drawPath(segment, color.copy(alpha = 0.45f), style = Stroke(width = strokePx * 1.8f, cap = StrokeCap.Round))
+    drawPath(segment, color.copy(alpha = 0.22f), style = Stroke(width = strokePx * 2.2f, cap = StrokeCap.Round))
+    drawPath(segment, color.copy(alpha = 0.45f), style = Stroke(width = strokePx * 1.5f, cap = StrokeCap.Round))
     drawPath(segment, color, style = Stroke(width = strokePx, cap = StrokeCap.Round))
 }
 
@@ -98,8 +98,11 @@ internal fun Modifier.islandProgressRing(
             },
         )
         .drawWithContent {
-            drawContent()
-            if (!running && fraction == null) return@drawWithContent
+            // The line is drawn under the pill's text, so it never covers the figures.
+            if (!running && fraction == null) {
+                drawContent()
+                return@drawWithContent
+            }
             val measure = PathMeasure().apply { setPath(islandPillOutline(size, strokeWidthPx), false) }
             // Faint track round the whole edge, so the share done reads against the rest.
             drawGlowSegment(measure, 0f, 1f, color.copy(alpha = 0.18f), strokeWidthPx * 0.6f)
@@ -118,6 +121,7 @@ internal fun Modifier.islandProgressRing(
                     drawGlowSegment(measure, 0f, end - 1f, color, strokeWidthPx)
                 }
             }
+            drawContent()
         }
 }
 
