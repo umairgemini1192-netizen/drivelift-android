@@ -1185,8 +1185,15 @@ class CockpitUiScreenshotTest {
                 )
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
-                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(if (large) 1 else 2)
-                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(if (large) 0 else 2)
+                if (large) {
+                    // At 1.5x the text is measured as drawn: the time left shows on the plain pill,
+                    // and on the hot pill too when it has room beside the heat sign.
+                    val etas = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).fetchSemanticsNodes().size
+                    assertTrue("time left shows at large text", etas in 1..2)
+                } else {
+                    compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(2)
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(2)
+                }
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)

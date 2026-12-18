@@ -153,10 +153,14 @@ internal fun CollapsedDownloadLeft(
                 ).toPx()
         }
         val lines = listOf(eta, speed).filter { it.isNotEmpty() }
-        val bothFit = lines.size == 2 && fixedPx + lines.maxOf { measurer.measure(it, stacked).size.width } <= roomPx + 0.5f
-        val oneFits = lines.isNotEmpty() && fixedPx + lines.maxOf { measurer.measure(it, single).size.width } <= roomPx + 0.5f
-        // Only one line has room: the time left and the speed take turns.
-        val time by rememberIslandTicker(active = lines.size == 2 && !bothFit && oneFits, fps = 1)
+        fun fitsStacked(line: String) = fixedPx + measurer.measure(line, stacked).size.width <= roomPx + 0.5f
+        fun fitsSingle(line: String) = fixedPx + measurer.measure(line, single).size.width <= roomPx + 0.5f
+        val bothFit = lines.size == 2 && lines.all(::fitsStacked)
+        // Each line on its own, measured separately (Codex review): a short time left still shows
+        // when only the longer speed lacks room.
+        val singles = if (bothFit) emptyList() else lines.filter(::fitsSingle)
+        // When both fit one at a time, they take turns.
+        val time by rememberIslandTicker(active = singles.size == 2, fps = 1)
         val turn = ((time / ALTERNATE_MS) % 2L).toInt()
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -167,8 +171,8 @@ internal fun CollapsedDownloadLeft(
             }
             DownloadProgressRing(fraction = figures.fraction, tint = tint)
             when {
-                lines.size == 1 && oneFits || (lines.size == 2 && !bothFit && oneFits) -> {
-                    val shown = if (lines.size == 1) lines[0] else lines[turn.coerceIn(0, 1)]
+                !bothFit && singles.isNotEmpty() -> {
+                    val shown = singles[if (singles.size == 2) turn.coerceIn(0, 1) else 0]
                     Text(
                         text = shown,
                         style = single,

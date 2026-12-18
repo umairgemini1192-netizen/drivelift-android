@@ -51,7 +51,14 @@ fun LockGate(lock: AppLock, authenticator: Authenticator, content: @Composable (
             state = state,
             onUnlock = ::start,
             onEnroll = { openBiometricEnrollment(context) },
-            onOpenWithoutLock = lock::onUnlocked,
+            // Codex review: a screen lock set up meanwhile must be asked for, not skipped.
+            onOpenWithoutLock = {
+                if (authenticator.availability(context) == BiometricAvailability.NO_SCREEN_LOCK) {
+                    lock.onUnlocked()
+                } else {
+                    start()
+                }
+            },
             onSetScreenLock = { openScreenLockSettings(context) },
         )
     }

@@ -20,6 +20,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import androidx.compose.ui.graphics.toArgb
+import com.drivelift.app.ui.CockpitLivePalette
+import com.drivelift.app.ui.GlassPalette
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -183,16 +186,19 @@ class VolumeKeyHud(private val context: Context) {
         var level: Float = 0f
         private val density = context.resources.displayMetrics.density
         val trackInset: Float = 10f * density
-        private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE60B0F24.toInt() }
+        // Colours come from the app's shared palette, so the slider follows the theme.
+        private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.SkyTop.copy(alpha = 0.92f).toArgb() }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.2f * density
-            color = 0x6600D4FF
+            color = GlassPalette.PrimaryCyan.copy(alpha = 0.4f).toArgb()
         }
-        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+        private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.Dim.toArgb() }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fillTop = GlassPalette.PrimaryCyan.toArgb()
+        private val fillBottom = GlassPalette.SuccessGreen.toArgb()
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
+            color = CockpitLivePalette.White.toArgb()
             textAlign = Paint.Align.CENTER
             textSize = 12f * density
             typeface = Typeface.DEFAULT_BOLD
@@ -214,7 +220,7 @@ class VolumeKeyHud(private val context: Context) {
             val radius = (right - left) / 2f
             canvas.drawRoundRect(rect, radius, radius, track)
             val fillTop = bottom - (bottom - top) * level.coerceIn(0f, 1f)
-            fill.shader = LinearGradient(0f, top, 0f, bottom, 0xFF00D4FF.toInt(), 0xFF34F5A0.toInt(), Shader.TileMode.CLAMP)
+            fill.shader = LinearGradient(0f, top, 0f, bottom, fillTop, fillBottom, Shader.TileMode.CLAMP)
             rect.set(left, fillTop, right, bottom)
             if (bottom - fillTop > 0.5f) canvas.drawRoundRect(rect, radius, radius, fill)
             canvas.drawText("${(level * 100f).roundToInt()}", w / 2f, trackInset + labelSpace * 0.7f, text)
