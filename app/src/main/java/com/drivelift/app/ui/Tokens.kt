@@ -201,6 +201,10 @@ object Tokens {
 
         /** Room for a few words of the song title beside the art in the collapsed island. */
         val IslandMediaTitleWidth = 72.dp
+
+        /** The download ring in the island, big enough for the percent done inside it. */
+        val DownloadRingSize = 22.dp
+        val DownloadRingPercentSize = 8.sp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
