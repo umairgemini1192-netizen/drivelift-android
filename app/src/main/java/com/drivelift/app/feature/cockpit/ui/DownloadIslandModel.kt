@@ -33,6 +33,11 @@ internal object DownloadIslandModel {
     )
 
     fun pill(name: String, figures: CockpitLiveActivity.DownloadFigures): Pill {
+        if (figures.reading) {
+            // Before the first byte: the turning ring on the left and "Reading link" on the right,
+            // so the island shows the save while an Instagram or Facebook post is still being read.
+            return Pill("", "", READING_TOP, READING_BOTTOM, spoken(name, figures))
+        }
         val left = if (figures.secondsLeft >= 0L) etaText(figures.secondsLeft) else ""
         val top: String
         val bottom: String
@@ -82,6 +87,10 @@ internal object DownloadIslandModel {
 
     private const val FIT_SLACK_DP = 0.01f
 
+    const val READING_TOP = "Reading"
+    const val READING_BOTTOM = "link"
+    const val READING_DETAIL = "Reading the link. The download starts next."
+
     /** Room in dp the right of the camera needs for the longer of its two lines. */
     fun rightNeedDp(pill: Pill, fontScale: Float = 1f): Float =
         maxOf(pill.rightTopText.length, pill.rightBottomText.length) *
@@ -89,6 +98,7 @@ internal object DownloadIslandModel {
 
     /** One line for the expanded island, for example "36 MB left of 48 MB · 1m 12s left · 2.1 MB/s". */
     fun detailLine(figures: CockpitLiveActivity.DownloadFigures): String {
+        if (figures.reading) return READING_DETAIL
         val parts = mutableListOf<String>()
         parts += if (figures.hasTotal) {
             "${sizeText(figures.bytesLeft)} left of ${sizeText(figures.bytesTotal)}"
@@ -102,6 +112,7 @@ internal object DownloadIslandModel {
 
     fun spoken(name: String, figures: CockpitLiveActivity.DownloadFigures): String {
         val what = name.ifBlank { "a file" }
+        if (figures.reading) return "Reading the link for $what. The download starts next"
         val parts = mutableListOf("Downloading $what")
         figures.fraction?.let { parts += "${(it * 100).toInt()} percent" }
         if (figures.hasTotal) {

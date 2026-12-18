@@ -111,4 +111,45 @@ class DownloadIslandModelTest {
         assertEquals(36_000_000L, activity.download!!.bytesLeft)
         assertEquals(17L, activity.download!!.secondsLeft)
     }
+
+    @Test
+    fun whileTheLinkIsReadTheIslandAlreadyShowsTheSave() {
+        // Owner report, 18 December 2026: "No video downloading visibility in the island". Reading
+        // an Instagram or Facebook post takes seconds before the first byte; the pill shows it.
+        val activity = DriveLiftTelemetryAdapter.downloadActivityFor(
+            SaveProgress.State(id = 9, name = "instagram.com", reading = true),
+            nowMs = 3L,
+        )!!
+        assertEquals(CockpitLiveActivity.ID_DOWNLOAD, activity.id)
+        assertEquals("instagram.com", activity.title)
+        assertEquals("Reading the link", activity.subtitle)
+        assertNull(activity.progressFraction)
+        val figures = activity.download!!
+        assertTrue(figures.reading)
+        assertNull(figures.fraction)
+
+        val pill = DownloadIslandModel.pill(activity.title, figures)
+        assertEquals("", pill.leftText)
+        assertEquals("", pill.leftBottomText)
+        assertEquals("Reading", pill.rightTopText)
+        assertEquals("link", pill.rightBottomText)
+        assertEquals("Reading the link for instagram.com. The download starts next", pill.spoken)
+        assertEquals("Reading the link. The download starts next.", DownloadIslandModel.detailLine(figures))
+        assertTrue(DownloadIslandModel.rightNeedDp(pill, 1.3f) < DownloadIslandModel.rightNeedDp(
+            DownloadIslandModel.pill("clip.mp4", this.figures), 1.3f,
+        ) + 0.01f)
+    }
+
+    @Test
+    fun onceBytesArriveTheReadingLinesGiveWayToTheFigures() {
+        val activity = DriveLiftTelemetryAdapter.downloadActivityFor(
+            SaveProgress.State(id = 9, name = "reel.mp4", bytes = 0, total = 48_000_000, folder = "Movies/DriveLift"),
+            nowMs = 4L,
+        )!!
+        assertTrue(!activity.download!!.reading)
+        assertEquals("0% to Movies/DriveLift", activity.subtitle)
+        val pill = DownloadIslandModel.pill(activity.title, activity.download!!)
+        assertEquals("48 MB left", pill.rightTopText)
+        assertEquals("of 48 MB", pill.rightBottomText)
+    }
 }
