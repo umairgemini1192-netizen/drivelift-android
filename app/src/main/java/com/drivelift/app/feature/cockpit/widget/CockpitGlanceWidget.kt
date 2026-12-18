@@ -254,7 +254,6 @@ object CockpitWidgetActions {
     const val SLOT_MEDIA_PREVIOUS = 15
     const val SLOT_MEDIA_PLAY_PAUSE = 16
     const val SLOT_MEDIA_NEXT = 17
-    const val SLOT_BATTERY_TREND = 18
 
     private const val REQUEST_CODE_STRIDE = 32
 
@@ -1559,17 +1558,6 @@ class CockpitGlanceWidget {
                     views.setViewVisibility(R.id.cockpit_widget_battery_spark, View.VISIBLE)
                 } else {
                     views.setViewVisibility(R.id.cockpit_widget_battery_spark, View.GONE)
-                }
-                if (attachPendingIntents) {
-                    views.setOnClickPendingIntent(
-                        R.id.cockpit_widget_battery_trend_card,
-                        CockpitWidgetActions.createBroadcastPendingIntent(
-                            context = context,
-                            appWidgetId = appWidgetId,
-                            slot = CockpitWidgetActions.SLOT_BATTERY_TREND,
-                            action = CockpitWidgetActions.ACTION_OPEN_DRIVELIFT,
-                        ),
-                    )
                 }
             }
 
