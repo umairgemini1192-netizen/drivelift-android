@@ -338,9 +338,10 @@ object Tokens {
         val BatteryStatusIcon = 18.dp
 
         /** Battery intelligence (owner request, 17 December 2026): the 24-hour chart, its legend and the charger badge. */
-        val BatteryChartHeight = 132.dp
+        val BatteryChartHeight = 220.dp
         val BatteryLegendDot = 8.dp
         val BatteryBadgeRadius = 8.dp
+        val BatteryLevelStroke = 2.dp
 
         /** One sweep of the charging wave; the bubbles rise once or twice per sweep. */
         const val BATTERY_WAVE_PERIOD_MS = 2_800

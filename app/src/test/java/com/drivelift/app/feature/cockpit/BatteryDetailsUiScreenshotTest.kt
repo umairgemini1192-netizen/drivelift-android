@@ -5,30 +5,33 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -37,15 +40,23 @@ import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
 import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.data.CockpitPrefsState
 import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
+import com.drivelift.app.feature.cockpit.hardware.AppBatteryEstimate
+import com.drivelift.app.feature.cockpit.hardware.AppUsageSnapshot
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryHealth
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
-import com.drivelift.app.feature.cockpit.hardware.ChargeSession
 import com.drivelift.app.feature.cockpit.hardware.BatteryPlug
+import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
+import com.drivelift.app.feature.cockpit.hardware.ChargeSession
+import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
+import com.drivelift.app.feature.cockpit.hardware.OpenCharge
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
+import com.drivelift.app.feature.cockpit.ui.AndroidFiguresState
+import com.drivelift.app.feature.cockpit.ui.AppsSectionState
 import com.drivelift.app.feature.cockpit.ui.BatteryDetailsContent
+import com.drivelift.app.feature.cockpit.ui.BatteryIntelligenceText
 import com.drivelift.app.feature.cockpit.ui.ChargingIslandCard
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
@@ -54,13 +65,6 @@ import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.drivelift.app.feature.cockpit.hardware.AppBatteryEstimate
-import com.drivelift.app.feature.cockpit.hardware.AppUsageSnapshot
-import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
-import com.drivelift.app.feature.cockpit.hardware.LevelSample
-import com.drivelift.app.feature.cockpit.hardware.OpenCharge
-import com.drivelift.app.feature.cockpit.ui.AndroidFiguresState
-import com.drivelift.app.feature.cockpit.ui.AppsSectionState
 import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -556,6 +560,8 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("24.9 W", useUnmergedTree = true).assertExists()
                 scrollTo("day")
                 compose.onNodeWithTag("battery-day-chart").assertExists()
+                // Until an hour is tapped, the readout says how to use the chart (owner report, 18 Dec).
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertExists()
                 compose.onNodeWithTag("battery-day-totals", useUnmergedTree = true)
                     .assert(androidx.compose.ui.test.hasText("Used 54% and charged 40% in the last 24 hours."))
                 compose.onNodeWithTag("battery-screen-rates", useUnmergedTree = true).assertExists()
@@ -581,6 +587,52 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithTag("battery-week").assertExists()
                 compose.onNodeWithText("Today", useUnmergedTree = true).assertExists()
                 scrollTo("charger-check")
+            },
+        )
+    }
+
+    /**
+     * Owner report, 18 December 2026 ("Chart is not cool, lack basic information, what should I do
+     * with these bars only"): the chart now has the battery level line with a % scale, hour labels,
+     * a Now marker, "No data" before the first reading, and a readout for the hour he taps or drags to.
+     */
+    @Test
+    fun dayChartShowsTheLevelLineAndReadsOutTheTappedHour() {
+        launchAndAssert(
+            name = "cockpit-battery-day-chart",
+            content = {
+                BatteryDetailsContent(
+                    details = charging,
+                    onBack = {},
+                    history = intelligenceHistory,
+                    nowMs = nowMs,
+                    apps = intelligenceApps,
+                    zone = ZoneOffset.UTC,
+                )
+            },
+            verify = {
+                scrollTo("day")
+                val canvas = compose.onNodeWithTag("battery-day-canvas")
+                canvas.assertIsDisplayed()
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertExists()
+                // The first three hours are before DriveLift's first reading in this record.
+                canvas.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.01f, height * 0.3f)) }
+                pump(4)
+                compose.onNodeWithTag("battery-hour-readout-detail", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("No readings for this hour", substring = true))
+                // Dragging moves the readout to the hour under the finger.
+                canvas.performTouchInput {
+                    swipe(
+                        androidx.compose.ui.geometry.Offset(width * 0.2f, height * 0.3f),
+                        androidx.compose.ui.geometry.Offset(width * 0.62f, height * 0.3f),
+                    )
+                }
+                pump(4)
+                compose.onNodeWithTag("battery-hour-readout-title", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("battery-hour-readout-detail", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("Battery ", substring = true))
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertDoesNotExist()
+                compose.onNodeWithText("Battery level", useUnmergedTree = true).assertExists()
             },
         )
     }

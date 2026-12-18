@@ -199,6 +199,28 @@ object BatteryTimelineModel {
             .sortedWith(compareByDescending<HourBucket> { it.drainedPercent }.thenByDescending { it.startMs })
             .take(count)
 
+    /**
+     * The battery level line for the chart (owner report, 18 December 2026: "bars only" told him
+     * nothing). The level that held at [startMs] is carried in as the first point, then every sample
+     * up to [nowMs], then the level at [nowMs]. Before DriveLift's first reading there is no point,
+     * so the chart can mark that stretch as "No data" instead of guessing a level.
+     */
+    fun levelLine(levels: List<LevelSample>, startMs: Long, nowMs: Long): List<LevelSample> {
+        if (nowMs < startMs) return emptyList()
+        val before = levels.lastOrNull { it.timeMs <= startMs }
+        val inside = levels.filter { it.timeMs in (startMs + 1)..nowMs }
+        val head = before?.let { listOf(it.copy(timeMs = startMs)) }.orEmpty()
+        val line = head + inside
+        val last = line.lastOrNull() ?: return emptyList()
+        return if (last.timeMs < nowMs) line + last.copy(timeMs = nowMs) else line
+    }
+
+    /** The level at [timeMs]: the last reading at or before it, or null before the first reading. */
+    fun levelAt(levels: List<LevelSample>, timeMs: Long): Int? = levels.lastOrNull { it.timeMs <= timeMs }?.percent
+
+    /** When DriveLift's first battery reading was taken, or null when it has none yet. */
+    fun firstReadingMs(levels: List<LevelSample>): Long? = levels.firstOrNull()?.timeMs
+
     /** Calls [block] for each pair of neighbouring samples whose level differs. */
     private inline fun forEachChange(levels: List<LevelSample>, block: (LevelSample, LevelSample) -> Unit) {
         for (i in 1 until levels.size) {
