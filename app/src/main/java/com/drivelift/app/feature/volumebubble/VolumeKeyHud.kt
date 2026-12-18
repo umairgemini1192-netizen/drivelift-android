@@ -23,6 +23,7 @@ import android.view.WindowManager
 import androidx.compose.ui.graphics.toArgb
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.Tokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -58,7 +59,7 @@ object VolumeKeyRules {
         (min + (max - min) * fraction.coerceIn(0f, 1f)).roundToInt().coerceIn(min, max)
 
     /** How long the slider stays after the last key press or touch. */
-    const val HIDE_AFTER_MS = 2_500L
+    const val HIDE_AFTER_MS = Tokens.VolumeKeyHud.HIDE_AFTER_MS
 }
 
 /**
@@ -115,14 +116,14 @@ class VolumeKeyHud(private val context: Context) {
         val hud = HudView(context)
         hud.contentDescription = "Media volume"
         val params = WindowManager.LayoutParams(
-            (WIDTH_DP * density).roundToInt(),
-            (HEIGHT_DP * density).roundToInt(),
+            (Tokens.VolumeKeyHud.Width.value * density).roundToInt(),
+            (Tokens.VolumeKeyHud.Height.value * density).roundToInt(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            x = (EDGE_DP * density).roundToInt()
+            x = (Tokens.VolumeKeyHud.EdgeInset.value * density).roundToInt()
             title = "DriveLift volume"
         }
         val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -187,8 +188,8 @@ class VolumeKeyHud(private val context: Context) {
     private class HudView(context: Context) : View(context) {
         var level: Float = 0f
         private val density = context.resources.displayMetrics.density
-        val trackInset: Float = 10f * density
-        val labelSpace: Float = 22f * density
+        val trackInset: Float = Tokens.VolumeKeyHud.TrackInset.value * density
+        val labelSpace: Float = Tokens.VolumeKeyHud.LabelSpace.value * density
 
         /** Top of the drawn track, below the percent label. */
         fun trackTop(): Float = trackInset + labelSpace
@@ -200,7 +201,7 @@ class VolumeKeyHud(private val context: Context) {
         private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.SkyTop.copy(alpha = 0.92f).toArgb() }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.2f * density
+            strokeWidth = Tokens.VolumeKeyHud.RimWidth.value * density
             color = GlassPalette.PrimaryCyan.copy(alpha = 0.4f).toArgb()
         }
         private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.Dim.toArgb() }
@@ -210,7 +211,7 @@ class VolumeKeyHud(private val context: Context) {
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = CockpitLivePalette.White.toArgb()
             textAlign = Paint.Align.CENTER
-            textSize = 12f * density
+            textSize = Tokens.VolumeKeyHud.LabelTextSize.value * density
             typeface = Typeface.DEFAULT_BOLD
         }
         private val rect = RectF()
@@ -221,8 +222,8 @@ class VolumeKeyHud(private val context: Context) {
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, w / 2f, w / 2f, body)
             canvas.drawRoundRect(rect, w / 2f, w / 2f, edge)
-            val left = w * 0.3f
-            val right = w * 0.7f
+            val left = w * Tokens.VolumeKeyHud.TRACK_START_FRACTION
+            val right = w * Tokens.VolumeKeyHud.TRACK_END_FRACTION
             val top = trackTop()
             val bottom = trackBottom(height)
             rect.set(left, top, right, bottom)
@@ -232,13 +233,8 @@ class VolumeKeyHud(private val context: Context) {
             fill.shader = LinearGradient(0f, top, 0f, bottom, fillTopColor, fillBottomColor, Shader.TileMode.CLAMP)
             rect.set(left, fillTop, right, bottom)
             if (bottom - fillTop > 0.5f) canvas.drawRoundRect(rect, radius, radius, fill)
-            canvas.drawText("${(level * 100f).roundToInt()}", w / 2f, trackInset + labelSpace * 0.7f, text)
+            val baseline = trackInset + labelSpace * Tokens.VolumeKeyHud.LABEL_BASELINE_FRACTION
+            canvas.drawText("${(level * 100f).roundToInt()}", w / 2f, baseline, text)
         }
-    }
-
-    private companion object {
-        const val WIDTH_DP = 52f
-        const val HEIGHT_DP = 200f
-        const val EDGE_DP = 12f
     }
 }
