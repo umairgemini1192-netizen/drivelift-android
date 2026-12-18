@@ -1145,14 +1145,14 @@ class CockpitUiScreenshotTest {
                                 LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(hot),
                             ) { V3Pill(known) }
                         }
-                        V3Section("Expanded card") { V3Card(known) }
                         // Owner report, 18 December 2026: the pill shows while the post is still read.
                         V3Section("Collapsed pill: reading the link, before the first byte") { V3Pill(reading) }
+                        V3Section("Expanded card") { V3Card(known) }
                     }
                 }
             },
             verify = { variant ->
-                compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertIsDisplayed()
                 // At 1.5x text the left side has no room for a second line: the speed gives way first,
                 // and on the hot pill the heat sign keeps its place before the time left does.
                 val large = variant.fontScale >= 1.5f
