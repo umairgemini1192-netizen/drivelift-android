@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,10 +91,10 @@ object IslandPowerModel {
     const val FAST_FROM_WATTS = 18.0
 
     /** On the charger the readout steps to its next figure this often. */
-    const val CHARGING_STEP_MS = 3_000L
+    const val CHARGING_STEP_MS = Tokens.Cockpit.READOUT_CHARGING_STEP_MS
 
     /** On battery the readout steps with each reading, every 5 s. */
-    const val BATTERY_STEP_MS = 5_000L
+    const val BATTERY_STEP_MS = Tokens.Cockpit.READOUT_BATTERY_STEP_MS
 
     /** The prayer countdown takes the readout in the last [PRAYER_LEAD_MS] before a prayer. */
     const val PRAYER_LEAD_MS = 10L * 60_000L
@@ -352,7 +353,8 @@ internal fun IslandPowerBattery(
 ) {
     val tint = islandPowerTint(display)
     // The wave runs only while energy goes in: on the charger the battery cost does not matter.
-    val time by rememberIslandTicker(active = display.isCharging)
+    // The clock is handed on unread, so only the drawing reads it and nothing recomposes per frame.
+    val clock = rememberIslandTicker(active = display.isCharging)
     Row(
         modifier = modifier
             .testTag("cockpit-island-power-${display.mode.name.lowercase(Locale.US)}")
@@ -386,14 +388,11 @@ internal fun IslandPowerBattery(
             level = display.level,
             tint = tint,
             bolt = display.isCharging,
-            wavePhase = if (display.isCharging) islandLoopPhase(time, WAVE_PERIOD_MS) else null,
-            bubblePhase = if (display.isCharging) islandLoopPhase(time, BUBBLE_PERIOD_MS) else null,
+            clock = if (display.isCharging) clock else null,
         )
     }
 }
 
-private const val WAVE_PERIOD_MS = 1_600L
-private const val BUBBLE_PERIOD_MS = 2_200L
 
 /** A sideways battery with a liquid fill, a moving surface and rising bubbles while charging. */
 @Composable
@@ -401,8 +400,7 @@ internal fun IslandLiquidBattery(
     level: Float,
     tint: Color,
     bolt: Boolean,
-    wavePhase: Float?,
-    bubblePhase: Float?,
+    clock: State<Long>?,
     modifier: Modifier = Modifier,
 ) {
     val outline = CockpitLivePalette.White.copy(alpha = 0.8f)
@@ -411,6 +409,10 @@ internal fun IslandLiquidBattery(
             .size(Tokens.Cockpit.IslandLiquidBatteryWidth, Tokens.Cockpit.IslandLiquidBatteryHeight)
             .testTag("cockpit-island-liquid-battery"),
     ) {
+        // Read here, in the drawing, so each tick redraws without recomposing.
+        val time = clock?.value
+        val wavePhase = time?.let { islandLoopPhase(it, Tokens.Cockpit.CHARGE_WAVE_PERIOD_MS) }
+        val bubblePhase = time?.let { islandLoopPhase(it, Tokens.Cockpit.CHARGE_BUBBLE_PERIOD_MS) }
         val stroke = 1.2f * density
         val nub = 2f * density
         val bodyWidth = size.width - nub - stroke
@@ -513,8 +515,9 @@ internal fun IslandMiddleReadout(display: IslandPowerDisplay, modifier: Modifier
             if (reducedMotion) {
                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             } else {
-                (slideInVertically(tween(READOUT_SLIDE_MS)) { it / 2 } + fadeIn(tween(READOUT_SLIDE_MS))) togetherWith
-                    (slideOutVertically(tween(READOUT_SLIDE_MS)) { -it / 2 } + fadeOut(tween(READOUT_SLIDE_MS)))
+                val slide = Tokens.Cockpit.READOUT_SLIDE_MS
+                (slideInVertically(tween(slide)) { it / 2 } + fadeIn(tween(slide))) togetherWith
+                    (slideOutVertically(tween(slide)) { -it / 2 } + fadeOut(tween(slide)))
             }
         },
         contentKey = { it.kind to it.unit },
@@ -556,4 +559,3 @@ internal fun IslandMiddleReadout(display: IslandPowerDisplay, modifier: Modifier
     }
 }
 
-private const val READOUT_SLIDE_MS = 260

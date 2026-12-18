@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import com.drivelift.app.Graph
 import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -22,10 +23,10 @@ import kotlinx.coroutines.isActive
  */
 internal object IslandMotion {
     /** The charging wave, the media bars and the download comet. */
-    const val SMOOTH_FPS = 24
+    const val SMOOTH_FPS = Tokens.Cockpit.ISLAND_SMOOTH_FPS
 
     /** Slow glows and pulses (heat, low battery, prayer). */
-    const val GLOW_FPS = 15
+    const val GLOW_FPS = Tokens.Cockpit.ISLAND_GLOW_FPS
 
     /** Milliseconds between frames at [fps], at least one frame at 60 Hz. */
     fun frameIntervalMs(fps: Int): Long = (1_000L / fps.coerceIn(1, 60)).coerceAtLeast(16L)

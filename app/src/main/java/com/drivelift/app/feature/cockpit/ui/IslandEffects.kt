@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.Tokens
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -82,7 +83,7 @@ internal fun Modifier.islandProgressRing(
     val target = fraction?.coerceIn(0f, 1f) ?: 0f
     val shown by animateFloatAsState(
         targetValue = target,
-        animationSpec = if (reducedMotion) tween(0) else tween(450),
+        animationSpec = if (reducedMotion) tween(0) else tween(Tokens.Cockpit.PROGRESS_RING_MS),
         label = "island-progress",
     )
     val comet = running && fraction == null
@@ -112,7 +113,7 @@ internal fun Modifier.islandProgressRing(
                 val head = measure.getPosition(shown.coerceIn(0f, 1f) * measure.length)
                 drawCircle(Color.White.copy(alpha = 0.85f), radius = strokeWidthPx * 0.9f, center = head)
             } else {
-                val start = islandLoopPhase(time, COMET_PERIOD_MS)
+                val start = islandLoopPhase(time, Tokens.Cockpit.COMET_PERIOD_MS)
                 val end = start + COMET_LENGTH
                 if (end <= 1f) {
                     drawGlowSegment(measure, start, end, color, strokeWidthPx)
@@ -125,7 +126,6 @@ internal fun Modifier.islandProgressRing(
         }
 }
 
-private const val COMET_PERIOD_MS = 1_800L
 private const val COMET_LENGTH = 0.18f
 
 /**
@@ -133,7 +133,7 @@ private const val COMET_LENGTH = 0.18f
  * prayer. It breathes at a gentle pace (at most [IslandMotion.GLOW_FPS] frames a second) and
  * holds steady with Reduce motion on or the screen off.
  */
-internal fun Modifier.islandAlertGlow(color: Color?, strokeWidthPx: Float, periodMs: Long = 1_400L): Modifier = composed {
+internal fun Modifier.islandAlertGlow(color: Color?, strokeWidthPx: Float, periodMs: Long = Tokens.Cockpit.ALERT_GLOW_PERIOD_MS): Modifier = composed {
     val time by rememberIslandTicker(active = color != null, fps = IslandMotion.GLOW_FPS)
     if (color == null) return@composed this
     this.drawWithContent {
@@ -163,7 +163,7 @@ internal fun Modifier.islandMorphPop(key: Any?): Modifier {
         }
         if (reducedMotion) return@LaunchedEffect
         scale.snapTo(1f)
-        scale.animateTo(MORPH_POP_SCALE, tween(110))
+        scale.animateTo(MORPH_POP_SCALE, tween(Tokens.Cockpit.MORPH_POP_IN_MS))
         scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
     }
     return this.graphicsLayer {

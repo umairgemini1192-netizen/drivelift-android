@@ -1289,12 +1289,12 @@ fun CollapsedSplitIslandRow(
                             animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
                             restartKey = primary::class,
                         )
-                        .islandAlertGlow(color = alertGlow, strokeWidthPx = with(density) { 1.6.dp.toPx() })
+                        .islandAlertGlow(color = alertGlow, strokeWidthPx = with(density) { Tokens.Cockpit.AlertGlowStroke.toPx() })
                         .islandProgressRing(
                             fraction = ringFraction,
                             running = ringRunning,
                             color = primaryAccent,
-                            strokeWidthPx = with(density) { 2.dp.toPx() },
+                            strokeWidthPx = with(density) { Tokens.Cockpit.ProgressRingStroke.toPx() },
                         )
                         // Placed inside the shape and fill, so the pill itself springs wider or
                         // narrower when its content changes, not only what is in it.

@@ -296,6 +296,29 @@ object Tokens {
         /** The collapsed pill's own width spring: a little bounce as it grows or shrinks. */
         const val PILL_MORPH_DAMPING = 0.62f
         const val PILL_MORPH_STIFFNESS = 320f
+
+        /** Edge line widths: the alert glow and the download progress line. */
+        val AlertGlowStroke = 1.6.dp
+        val ProgressRingStroke = 2.dp
+
+        /** Frame limits for the island's moving graphics: the smooth loops, then slow glows. */
+        const val ISLAND_SMOOTH_FPS = 24
+        const val ISLAND_GLOW_FPS = 15
+
+        /** Island motion, in milliseconds (owner request, 18 December 2026: more animation, but robust). */
+        const val PROGRESS_RING_MS = 450
+        const val COMET_PERIOD_MS = 1_800L
+        const val ALERT_GLOW_PERIOD_MS = 1_400L
+        const val MORPH_POP_IN_MS = 110
+        const val CHARGE_WAVE_PERIOD_MS = 1_600L
+        const val CHARGE_BUBBLE_PERIOD_MS = 2_200L
+        const val SOUND_BAR_PERIOD_MS = 1_300L
+        const val READOUT_SLIDE_MS = 260
+        const val DOWNLOAD_SPIN_MS = 1_200L
+
+        /** How long each figure stays in the island's middle readout, on the charger and on battery. */
+        const val READOUT_CHARGING_STEP_MS = 3_000L
+        const val READOUT_BATTERY_STEP_MS = 5_000L
         const val MORPH_SPRING_DAMPING = 0.80f
         const val MORPH_SPRING_STIFFNESS = 420f
         const val TELEMETRY_TICK_INTERVAL_MS = 2_000L

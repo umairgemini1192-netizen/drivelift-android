@@ -32,7 +32,6 @@ import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
 
-private const val DOWNLOAD_SPIN_MS = 1_200
 private const val INDETERMINATE_SWEEP = 90f
 private const val RING_STROKE_FRACTION = 0.12f
 
@@ -49,8 +48,8 @@ internal fun DownloadProgressRing(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
+    // The clock is read only while drawing, so the spin redraws without recomposing.
     val time by rememberIslandTicker(active = fraction == null)
-    val spinDegrees = islandLoopPhase(time, DOWNLOAD_SPIN_MS.toLong()) * 360f
     val track = GlassPalette.Dim
     val measurer = rememberTextMeasurer()
     val percentStyle = MaterialTheme.typography.labelSmall.copy(
@@ -84,6 +83,7 @@ internal fun DownloadProgressRing(
                 ),
             )
         } else {
+            val spinDegrees = islandLoopPhase(time, Tokens.Cockpit.DOWNLOAD_SPIN_MS) * 360f
             drawArc(
                 tint, spinDegrees - 90f, INDETERMINATE_SWEEP, false, topLeft, arcSize,
                 style = Stroke(strokeWidth, cap = StrokeCap.Round),

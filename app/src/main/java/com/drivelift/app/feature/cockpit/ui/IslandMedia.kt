@@ -85,7 +85,7 @@ internal fun IslandSoundBars(playing: Boolean, modifier: Modifier = Modifier) {
         val barWidth = Tokens.Cockpit.WaveformBarWidth.toPx()
         val gap = Tokens.Cockpit.WaveformGap.toPx()
         val minHeight = size.height * 0.18f
-        val phase = islandLoopPhase(time, SOUND_BAR_PERIOD_MS)
+        val phase = islandLoopPhase(time, Tokens.Cockpit.SOUND_BAR_PERIOD_MS)
         for (index in 0 until bars) {
             val wave = if (playing) {
                 val turn = 2f * PI.toFloat()
@@ -107,7 +107,6 @@ internal fun IslandSoundBars(playing: Boolean, modifier: Modifier = Modifier) {
 }
 
 private val SOUND_BAR_PHASES = floatArrayOf(0f, 0.37f, 0.71f, 0.19f, 0.55f)
-private const val SOUND_BAR_PERIOD_MS = 1_300L
 
 /** Previous, play or pause, and next for the playing app, in the expanded island. */
 @Composable
