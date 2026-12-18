@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -109,8 +110,8 @@ internal fun DownloadProgressRing(
  *
  * Owner report, 18 December 2026: the speed was dropped though the pill had room, and the time left
  * blanked out between estimates. The text is now measured as drawn, so both lines show whenever
- * they fit; when only one line fits, the time left and the speed take turns every few seconds; and
- * the last time left and speed stay on show until new ones arrive.
+ * they fit; when only one line fits (very large text), the time left stays and the speed moves to the
+ * expanded card; and the last time left and speed stay on show until new ones arrive.
  */
 @Composable
 internal fun CollapsedDownloadLeft(
@@ -154,14 +155,19 @@ internal fun CollapsedDownloadLeft(
         }
         val lines = listOf(eta, speed).filter { it.isNotEmpty() }
         fun fitsStacked(line: String) = fixedPx + measurer.measure(line, stacked).size.width <= roomPx + 0.5f
-        fun fitsSingle(line: String) = fixedPx + measurer.measure(line, single).size.width <= roomPx + 0.5f
         val bothFit = lines.size == 2 && lines.all(::fitsStacked)
-        // Each line on its own, measured separately (Codex review): a short time left still shows
-        // when only the longer speed lacks room.
-        val singles = if (bothFit) emptyList() else lines.filter(::fitsSingle)
-        // When both fit one at a time, they take turns.
-        val time by rememberIslandTicker(active = singles.size == 2, fps = 1)
-        val turn = ((time / ALTERNATE_MS) % 2L).toInt()
+        // One line only: the time left keeps its place and never blanks out. Each line is measured
+        // on its own (Codex review), so a short time left still shows when only the longer speed
+        // lacks room. The speed shows alone only when there is no time left yet.
+        val one: Pair<String, TextStyle>? = if (bothFit || lines.isEmpty()) {
+            null
+        } else {
+            lines.firstNotNullOfOrNull { line ->
+                listOf(single, stacked).firstOrNull { style ->
+                    fixedPx + measurer.measure(line, style).size.width <= roomPx + 0.5f
+                }?.let { line to it }
+            } ?: (lines.first() to stacked)
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
@@ -171,11 +177,11 @@ internal fun CollapsedDownloadLeft(
             }
             DownloadProgressRing(fraction = figures.fraction, tint = tint)
             when {
-                !bothFit && singles.isNotEmpty() -> {
-                    val shown = singles[if (singles.size == 2) turn.coerceIn(0, 1) else 0]
+                one != null -> {
+                    val (shown, style) = one
                     Text(
                         text = shown,
-                        style = single,
+                        style = style,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
@@ -204,7 +210,6 @@ internal fun CollapsedDownloadLeft(
     }
 }
 
-private const val ALTERNATE_MS = 3_000L
 
 /** Right of the camera: the size left over the total size, two short lines. */
 @Composable

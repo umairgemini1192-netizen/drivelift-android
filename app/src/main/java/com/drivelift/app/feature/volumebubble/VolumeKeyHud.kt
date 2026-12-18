@@ -195,8 +195,8 @@ class VolumeKeyHud(private val context: Context) {
         }
         private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.Dim.toArgb() }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val fillTop = GlassPalette.PrimaryCyan.toArgb()
-        private val fillBottom = GlassPalette.SuccessGreen.toArgb()
+        private val fillTopColor = GlassPalette.PrimaryCyan.toArgb()
+        private val fillBottomColor = GlassPalette.SuccessGreen.toArgb()
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = CockpitLivePalette.White.toArgb()
             textAlign = Paint.Align.CENTER
@@ -220,7 +220,7 @@ class VolumeKeyHud(private val context: Context) {
             val radius = (right - left) / 2f
             canvas.drawRoundRect(rect, radius, radius, track)
             val fillTop = bottom - (bottom - top) * level.coerceIn(0f, 1f)
-            fill.shader = LinearGradient(0f, top, 0f, bottom, fillTop, fillBottom, Shader.TileMode.CLAMP)
+            fill.shader = LinearGradient(0f, top, 0f, bottom, fillTopColor, fillBottomColor, Shader.TileMode.CLAMP)
             rect.set(left, fillTop, right, bottom)
             if (bottom - fillTop > 0.5f) canvas.drawRoundRect(rect, radius, radius, fill)
             canvas.drawText("${(level * 100f).roundToInt()}", w / 2f, trackInset + labelSpace * 0.7f, text)
