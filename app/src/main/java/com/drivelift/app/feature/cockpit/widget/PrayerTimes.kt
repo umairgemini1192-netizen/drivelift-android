@@ -3,6 +3,7 @@ package com.drivelift.app.feature.cockpit.widget
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -45,10 +46,8 @@ object PrayerTimesModel {
         date: LocalDate,
         latitude: Double = KARACHI_LATITUDE,
         longitude: Double = KARACHI_LONGITUDE,
-        zone: ZoneId = ZoneId.systemDefault(),
+        @Suppress("UNUSED_PARAMETER") zone: ZoneId = ZoneId.systemDefault(),
     ): List<PrayerTime> {
-        val dayStart = date.atStartOfDay(zone)
-        val offsetHours = zone.rules.getOffset(date.atTime(12, 0).atZone(zone).toInstant()).totalSeconds / 3600.0
         val jd = julianDay(date) - longitude / (15.0 * 24.0)
         fun midDay(portion: Double) = fixHour(12.0 - sun(jd + portion).equation)
         fun angleTime(angle: Double, portion: Double, beforeNoon: Boolean): Double {
@@ -61,7 +60,9 @@ object PrayerTimesModel {
             val angle = -Math.toDegrees(atan(1.0 / (HANAFI_SHADOW + tanDeg(abs(latitude - decl)))))
             return angleTime(angle, portion, beforeNoon = false)
         }
-        val shift = offsetHours - longitude / 15.0
+        // The hours above are local solar time; take away the longitude to get hours after UTC midnight,
+        // so the zone's offset (and any daylight-saving change that day) is applied only by the clock.
+        val shift = -longitude / 15.0
         val hours = listOf(
             Prayer.FAJR to angleTime(FAJR_ANGLE, 5.0 / 24.0, beforeNoon = true),
             Prayer.DHUHR to midDay(12.0 / 24.0),
@@ -69,7 +70,7 @@ object PrayerTimesModel {
             Prayer.MAGHRIB to angleTime(HORIZON_ANGLE, 18.0 / 24.0, beforeNoon = false),
             Prayer.ISHA to angleTime(ISHA_ANGLE, 18.0 / 24.0, beforeNoon = false),
         )
-        val startMs = dayStart.toInstant().toEpochMilli()
+        val startMs = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         return hours.map { (prayer, h) -> PrayerTime(prayer, startMs + ((h + shift) * 3_600_000.0).roundToLong()) }
     }
 

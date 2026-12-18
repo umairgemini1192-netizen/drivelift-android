@@ -757,7 +757,7 @@ class CockpitGlanceWidget {
                 networkOverride = networkOverride,
                 wifiSsidOverride = wifiSsidOverride,
                 haloMemo = haloMemo,
-                extras = if (variant.hasExtraRows) extras else null,
+                extras = if (variant.hasExtraRows) extras.forVariant(variant) else null,
             )
 
             return if (Build.VERSION.SDK_INT >= 31) {
@@ -781,7 +781,7 @@ class CockpitGlanceWidget {
             networkOverride: IdleNetworkSnapshot? = null,
             wifiSsidOverride: String? = null,
             haloMemo: MutableMap<String, Bitmap>? = null,
-            extras: WidgetExtrasData? = if (variant.hasExtraRows) readWidgetExtras(context, appWidgetId) else null,
+            extras: WidgetExtrasData? = if (variant.hasExtraRows) readWidgetExtras(context, appWidgetId).forVariant(variant) else null,
         ): RemoteViews {
             val graph = Graph.get(context)
             val cockpit = graph.cockpit
@@ -1403,7 +1403,7 @@ class CockpitGlanceWidget {
                     later = "Maghrib 5:46 \u00b7 Isha 7:08",
                     spoken = "Next prayer Asr 4:10 PM, in 42 min",
                 ),
-                batteryTrend = "About 9 h 10 min left",
+                batteryTrend = "Full in 35 min",
                 batteryLevels = listOf(
                     at(24, 58, false),
                     at(19, 31, false),
@@ -1431,7 +1431,22 @@ class CockpitGlanceWidget {
             val heightDp: Float?,
             /** The widget's width on the home screen, so the live speed shows only where it fits. */
             val widthDp: Float? = null,
-        )
+            /**
+             * Every size the launcher may show the widget at (portrait and landscape, width by
+             * height). Each layout takes the smallest of the sizes that select it.
+             */
+            val sizesDp: List<Pair<Float, Float>> = emptyList(),
+        ) {
+            /**
+             * The height and width for [variant]'s layout: the smallest of the sizes that select it,
+             * so a rotation that keeps the same layout at a shorter height never clips its rows.
+             */
+            fun forVariant(variant: WidgetSizeVariant): WidgetExtrasData {
+                val matching = sizesDp.filter { (w, h) -> selectWidgetSizeVariant(w, h) == variant }
+                if (matching.isEmpty()) return this
+                return copy(heightDp = matching.minOf { it.second }, widthDp = matching.minOf { it.first })
+            }
+        }
 
         internal fun readWidgetExtras(
             context: Context,
@@ -1447,6 +1462,15 @@ class CockpitGlanceWidget {
             fun option(key: String): Float? = options?.getInt(key)?.takeIf { it > 0 }?.toFloat()
             val heightDp = option(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             val widthDp = option(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val sizesDp = widgetSizesDp(options).ifEmpty {
+                // Older launchers: portrait is min width by max height, landscape max width by min height.
+                listOfNotNull(
+                    if (widthDp != null && heightDp != null) widthDp to heightDp else null,
+                    option(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)?.let { w ->
+                        option(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)?.let { h -> w to h }
+                    },
+                )
+            }
             return WidgetExtrasData(
                 prayer = readPrayerLine(context, nowMs),
                 batteryTrend = trend,
@@ -1455,7 +1479,17 @@ class CockpitGlanceWidget {
                 media = CockpitWidgetExtras.readMedia(context),
                 heightDp = heightDp,
                 widthDp = widthDp,
+                sizesDp = sizesDp,
             )
+        }
+
+        private fun widgetSizesDp(options: android.os.Bundle?): List<Pair<Float, Float>> {
+            if (options == null || Build.VERSION.SDK_INT < 31) return emptyList()
+            val sizes = runCatching {
+                @Suppress("DEPRECATION")
+                options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            }.getOrNull().orEmpty()
+            return sizes.filter { it.width > 0f && it.height > 0f }.map { it.width to it.height }
         }
 
         private fun readPrayerLine(context: Context, nowMs: Long): CockpitWidgetExtras.PrayerLine? = runCatching {

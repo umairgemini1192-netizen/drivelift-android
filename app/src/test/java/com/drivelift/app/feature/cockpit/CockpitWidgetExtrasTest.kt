@@ -68,6 +68,24 @@ class CockpitWidgetExtrasTest {
     }
 
     @Test
+    fun prayerTimesStayRightOnDaylightSavingChangeDays() {
+        // New York changes its clocks on 8 March and 1 November 2026; Dhuhr must follow the new clock.
+        val newYork = ZoneId.of("America/New_York")
+        fun dhuhr(date: LocalDate): LocalTime {
+            val time = PrayerTimesModel.forDay(date, 40.7128, -74.0060, newYork).first { it.prayer == Prayer.DHUHR }
+            return java.time.Instant.ofEpochMilli(time.timeMs).atZone(newYork).toLocalTime()
+        }
+        for ((date, want) in listOf(
+            LocalDate.of(2026, 3, 8) to LocalTime.of(13, 6),
+            LocalDate.of(2026, 11, 1) to LocalTime.of(11, 40),
+        )) {
+            val got = dhuhr(date)
+            val diff = abs(got.toSecondOfDay() - want.toSecondOfDay()) / 60
+            assertTrue("Dhuhr on $date at $got, expected about $want", diff <= 3)
+        }
+    }
+
+    @Test
     fun nextPrayerMovesThroughTheDayAndPastIshaToTomorrowsFajr() {
         assertEquals(Prayer.DHUHR, PrayerTimesModel.next(at(9, 0), zone = karachi).prayer)
         assertEquals(Prayer.ASR, PrayerTimesModel.next(at(15, 28), zone = karachi).prayer)
@@ -215,6 +233,35 @@ class CockpitWidgetExtrasTest {
         assertTrue(largeInfo > info)
         assertEquals(false to false, WidgetSizeVariant.NORMAL.extraRowsFit(500f, 1f))
         assertEquals(false to false, WidgetSizeVariant.COMPACT.extraRowsFit(null, 1f))
+    }
+
+    @Test
+    fun eachLayoutSizesItsRowsByTheSmallestSizeThatSelectsIt() {
+        val base = CockpitGlanceWidget.Companion.WidgetExtrasData(
+            prayer = null,
+            batteryTrend = CockpitWidgetExtras.TREND_UNKNOWN,
+            batteryLevels = emptyList(),
+            nowMs = 0L,
+            media = null,
+            heightDp = 420f,
+            widthDp = 406f,
+            // Portrait 406 x 420 picks the expanded layout; landscape 800 x 300 picks the tall one.
+            sizesDp = listOf(406f to 420f, 800f to 300f),
+        )
+        val expanded = base.forVariant(WidgetSizeVariant.EXPANDED)
+        assertEquals(420f, expanded.heightDp)
+        assertEquals(406f, expanded.widthDp)
+        val tall = base.forVariant(WidgetSizeVariant.TALL)
+        assertEquals(300f, tall.heightDp)
+        assertEquals(800f, tall.widthDp)
+        // At 300 dp the tall layout has no room for either row, so landscape never clips the dock.
+        assertEquals(false to false, WidgetSizeVariant.TALL.extraRowsFit(tall.heightDp, 1f))
+        // No size picks the normal layout, so its data stays as read.
+        assertEquals(base, base.forVariant(WidgetSizeVariant.NORMAL))
+        // Two sizes on the same layout: the shorter one decides.
+        val both = base.copy(sizesDp = listOf(406f to 348f, 760f to 300f)).forVariant(WidgetSizeVariant.TALL)
+        assertEquals(300f, both.heightDp)
+        assertEquals(406f, both.widthDp)
     }
 
     @Test

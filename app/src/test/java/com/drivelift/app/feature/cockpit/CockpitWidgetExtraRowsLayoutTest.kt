@@ -174,7 +174,7 @@ class CockpitWidgetExtraRowsLayoutTest {
         val prayer = root.findViewById<TextView>(R.id.cockpit_widget_prayer_title)
         assertEquals("Asr 4:10 PM · in 42 min", prayer.text.toString())
         assertEquals("Maghrib 5:46 · Isha 7:08", root.findViewById<TextView>(R.id.cockpit_widget_prayer_later).text.toString())
-        assertEquals("About 9 h 10 min left", root.findViewById<TextView>(R.id.cockpit_widget_battery_trend_text).text.toString())
+        assertEquals("Full in 35 min", root.findViewById<TextView>(R.id.cockpit_widget_battery_trend_text).text.toString())
         val spark = root.findViewById<ImageView>(R.id.cockpit_widget_battery_spark)
         assertEquals(View.VISIBLE, spark.visibility)
         assertTrue("sparkline has no picture", spark.drawable != null)
