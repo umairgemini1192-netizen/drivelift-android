@@ -607,30 +607,30 @@
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_previous"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Previous track"
-                android:padding="8dp"
+                android:padding="16dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_previous"
                 android:tint="@color/cockpit_on_surface" />
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_play"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Pause"
-                android:padding="6dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_pause"
                 android:tint="@color/cockpit_on_surface" />
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_next"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Next track"
-                android:padding="8dp"
+                android:padding="16dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_next"
                 android:tint="@color/cockpit_on_surface" />
@@ -816,12 +816,12 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_horizontal"
                 android:orientation="vertical"
-                android:paddingTop="4dp"
-                android:paddingBottom="6dp">
+                android:paddingTop="2dp"
+                android:paddingBottom="4dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="66dp"
+                    android:layout_height="60dp"
                     android:baselineAligned="false"
                     android:gravity="top"
                     android:orientation="horizontal">
@@ -836,7 +836,7 @@
                         android:paddingStart="8dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="22dp"
-                        android:paddingBottom="22dp"
+                        android:paddingBottom="16dp"
                         android:text="&#8249;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"
@@ -968,7 +968,7 @@
                         android:paddingStart="22dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="8dp"
-                        android:paddingBottom="22dp"
+                        android:paddingBottom="16dp"
                         android:text="&#8250;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"

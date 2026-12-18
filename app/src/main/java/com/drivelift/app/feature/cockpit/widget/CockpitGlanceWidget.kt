@@ -146,8 +146,9 @@ enum class WidgetSizeVariant(
     fun extraRowMinHeightsDp(fontScale: Float): Pair<Float, Float> {
         val large = fontScale >= LARGE_FONT_LAYOUT_THRESHOLD
         return when (this) {
-            TALL -> if (large) 356f to 392f else 312f to 344f
-            EXPANDED -> if (large) 392f to 428f else 336f to 368f
+            // The media row holds 48 dp touch targets, so it needs more room than the info row.
+            TALL -> if (large) 356f to 404f else 312f to 348f
+            EXPANDED -> if (large) 392f to 436f else 336f to 372f
             else -> Float.MAX_VALUE to Float.MAX_VALUE
         }
     }

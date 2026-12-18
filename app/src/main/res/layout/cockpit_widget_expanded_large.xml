@@ -642,30 +642,30 @@
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_previous"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Previous track"
-                android:padding="8dp"
+                android:padding="16dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_previous"
                 android:tint="@color/cockpit_on_surface" />
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_play"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Pause"
-                android:padding="6dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_pause"
                 android:tint="@color/cockpit_on_surface" />
 
             <ImageView
                 android:id="@+id/cockpit_widget_media_next"
-                android:layout_width="44dp"
-                android:layout_height="28dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Next track"
-                android:padding="8dp"
+                android:padding="16dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_cockpit_media_next"
                 android:tint="@color/cockpit_on_surface" />
