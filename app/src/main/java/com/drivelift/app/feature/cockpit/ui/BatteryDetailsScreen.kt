@@ -238,6 +238,8 @@ fun BatteryDetailsContent(
                     BatterySection("Last 24 hours") {
                         DayChartPanel(
                             hours = hours,
+                            levels = history.levels,
+                            nowMs = nowMs,
                             drain = BatteryTimelineModel.screenDrain(history.levels, nowMs),
                             busyHourApps = apps?.snapshot?.busiestHourApps.orEmpty(),
                             zone = zone,

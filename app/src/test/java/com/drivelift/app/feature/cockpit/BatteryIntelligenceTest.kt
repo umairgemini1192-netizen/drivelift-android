@@ -333,4 +333,55 @@ class BatteryIntelligenceTest {
         )
         assertNotNull(stats)
     }
+
+    // Owner report, 18 December 2026: the 24-hour chart was "bars only". It now draws the level line.
+    @Test
+    fun levelLineCarriesTheLevelInFromBeforeTheWindowAndEndsAtNow() {
+        val hour = BatteryTimelineModel.HOUR_MS
+        val now = 100 * hour
+        val start = now - 24 * hour
+        val levels = listOf(
+            LevelSample(start - 3 * hour, 80, charging = false, screenOn = false),
+            LevelSample(start + 2 * hour, 70, charging = true, screenOn = false),
+            LevelSample(now - hour, 95, charging = false, screenOn = true),
+        )
+        val line = BatteryTimelineModel.levelLine(levels, start, now)
+        assertEquals(listOf(start, start + 2 * hour, now - hour, now), line.map { it.timeMs })
+        assertEquals(listOf(80, 70, 95, 95), line.map { it.percent })
+        assertTrue(line[1].charging)
+        assertEquals(80, BatteryTimelineModel.levelAt(levels, start + hour))
+        assertEquals(70, BatteryTimelineModel.levelAt(levels, start + 2 * hour))
+        assertNull(BatteryTimelineModel.levelAt(levels, start - 4 * hour))
+    }
+
+    @Test
+    fun levelLineStartsAtTheFirstReadingWhenDriveLiftStartedInsideTheWindow() {
+        val hour = BatteryTimelineModel.HOUR_MS
+        val now = 100 * hour
+        val start = now - 24 * hour
+        val levels = listOf(LevelSample(start + 5 * hour, 60, charging = false, screenOn = false))
+        val line = BatteryTimelineModel.levelLine(levels, start, now)
+        assertEquals(listOf(start + 5 * hour, now), line.map { it.timeMs })
+        assertEquals(start + 5 * hour, BatteryTimelineModel.firstReadingMs(levels))
+        assertTrue(BatteryTimelineModel.levelLine(emptyList(), start, now).isEmpty())
+    }
+
+    @Test
+    fun hourReadoutSaysWhatTheHourDidInPlainWords() {
+        val busy = HourBucket(0L, chargedPercent = 0, drainedScreenOn = 5, drainedScreenOff = 1)
+        assertEquals(
+            "Battery 84% to 78%. Used 6%: 5% with the screen on, 1% with it off. Mostly YouTube on screen.",
+            BatteryIntelligenceText.hourReadout(busy, 84, 78, "YouTube", recorded = true),
+        )
+        val charge = HourBucket(0L, chargedPercent = 30, drainedScreenOn = 0, drainedScreenOff = 0)
+        assertEquals("Battery 62% to 92%. Charged 30%.", BatteryIntelligenceText.hourReadout(charge, 62, 92, "YouTube", recorded = true))
+        val quiet = HourBucket(0L, 0, 0, 0)
+        assertEquals("Battery stayed at 100%.", BatteryIntelligenceText.hourReadout(quiet, 100, 100, null, recorded = true))
+        val standby = HourBucket(0L, 0, 0, 2)
+        assertEquals("Battery 50% to 48%. Used 2%, all with the screen off.", BatteryIntelligenceText.hourReadout(standby, 50, 48, "Chrome", recorded = true))
+        assertEquals(
+            "No readings for this hour. DriveLift had not started recording yet.",
+            BatteryIntelligenceText.hourReadout(quiet, null, null, null, recorded = false),
+        )
+    }
 }
