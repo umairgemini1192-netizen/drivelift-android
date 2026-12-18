@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.cockpit.notifications
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -38,11 +40,13 @@ class CockpitNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        refreshWidgetIfMedia(sbn)
         handlePosted(sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        refreshWidgetIfMedia(sbn)
         cachedActions.remove(sbn.key)
         runCatching {
             val cockpit = Graph.get(applicationContext).cockpit
@@ -60,6 +64,15 @@ class CockpitNotificationListener : NotificationListenerService() {
         }
         if (activeInstance === this) activeInstance = null
         super.onListenerDisconnected()
+    }
+
+    /** The home screen widget's media row follows play, pause, track changes and stop. */
+    private fun refreshWidgetIfMedia(sbn: StatusBarNotification) {
+        runCatching {
+            if (sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) {
+                CockpitWidgetExtras.onMediaNotificationChanged(applicationContext)
+            }
+        }
     }
 
     private fun handlePosted(sbn: StatusBarNotification) {
