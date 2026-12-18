@@ -147,8 +147,8 @@ enum class WidgetSizeVariant(
         val large = fontScale >= LARGE_FONT_LAYOUT_THRESHOLD
         return when (this) {
             // The media row holds 48 dp touch targets, so it needs more room than the info row.
-            TALL -> if (large) 356f to 404f else 312f to 348f
-            EXPANDED -> if (large) 392f to 436f else 336f to 372f
+            TALL -> if (large) 364f to 412f else 312f to 348f
+            EXPANDED -> if (large) 400f to 444f else 336f to 372f
             else -> Float.MAX_VALUE to Float.MAX_VALUE
         }
     }

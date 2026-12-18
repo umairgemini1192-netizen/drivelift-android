@@ -475,7 +475,7 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp">
+                android:paddingVertical="3dp">
 
                 <ImageView
                     android:id="@+id/cockpit_alarm_icon"
@@ -543,7 +543,7 @@
                 android:gravity="center"
                 android:orientation="horizontal"
                 android:paddingHorizontal="7dp"
-                android:paddingVertical="4dp">
+                android:paddingVertical="3dp">
 
                 <TextView
                     android:id="@+id/cockpit_widget_net_speed"
@@ -816,12 +816,12 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_horizontal"
                 android:orientation="vertical"
-                android:paddingTop="2dp"
-                android:paddingBottom="4dp">
+                android:paddingTop="0dp"
+                android:paddingBottom="2dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="60dp"
+                    android:layout_height="59dp"
                     android:baselineAligned="false"
                     android:gravity="top"
                     android:orientation="horizontal">
@@ -836,7 +836,7 @@
                         android:paddingStart="8dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="22dp"
-                        android:paddingBottom="16dp"
+                        android:paddingBottom="15dp"
                         android:text="&#8249;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"
@@ -862,7 +862,7 @@
                             android:id="@+id/cockpit_widget_app_label_0"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
+                            android:layout_marginTop="1dp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
@@ -891,7 +891,7 @@
                             android:id="@+id/cockpit_widget_app_label_1"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
+                            android:layout_marginTop="1dp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
@@ -920,7 +920,7 @@
                             android:id="@+id/cockpit_widget_app_label_2"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
+                            android:layout_marginTop="1dp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
@@ -949,7 +949,7 @@
                             android:id="@+id/cockpit_widget_app_label_3"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
+                            android:layout_marginTop="1dp"
                             android:ellipsize="end"
                             android:includeFontPadding="false"
                             android:maxLines="1"
@@ -968,7 +968,7 @@
                         android:paddingStart="22dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="8dp"
-                        android:paddingBottom="16dp"
+                        android:paddingBottom="15dp"
                         android:text="&#8250;"
                         android:textColor="@color/cockpit_primary"
                         android:textSize="17sp"

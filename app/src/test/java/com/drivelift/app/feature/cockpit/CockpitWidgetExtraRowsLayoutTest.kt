@@ -114,7 +114,21 @@ class CockpitWidgetExtraRowsLayoutTest {
         order.zipWithNext().forEach { (upper, lower) ->
             if (bottomIn(upper, root) > topIn(lower, root)) problems += "${upper.id} overlaps ${lower.id}"
         }
+        // A row given less height than its content needs (the dock's page dots cut off, say) is clipped too.
+        (order + root.findViewById<View>(R.id.cockpit_widget_dock_apps_group)).forEach { row ->
+            if (squeezedBy(row) > 1) problems += "${row.id} squeezed by ${squeezedBy(row)}px"
+        }
         return problems
+    }
+
+    /** How many pixels taller [view] would be with all the height it asks for. */
+    private fun squeezedBy(view: View): Int {
+        val height = view.height
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        return view.measuredHeight - height
     }
 
     /** Smallest height, in dp, at which the rows [rowsForHeightDp] would show fit without clipping. */
