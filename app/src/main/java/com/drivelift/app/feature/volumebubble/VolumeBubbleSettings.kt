@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
 
@@ -84,6 +85,7 @@ fun VolumeBubbleSection() {
             Switch(checked = enabled && overlayAllowed, onCheckedChange = null)
         }
     }
+    VolumeKeysRow(prefs)
     if (explain) {
         AlertDialog(
             onDismissRequest = {
@@ -114,6 +116,57 @@ fun VolumeBubbleSection() {
             modifier = Modifier.testTag("volume-bubble-explain"),
         )
     }
+}
+
+/**
+ * "Volume keys open DriveLift's slider" (owner request, 18 December 2026). It works through the
+ * DriveLift Cockpit accessibility service, so turning it on without that service opens Android's
+ * accessibility settings.
+ */
+@Composable
+private fun VolumeKeysRow(prefs: VolumeBubblePrefs) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(prefs.volumeKeys) }
+    var serviceOn by remember { mutableStateOf(CockpitAccessibilityService.isServiceEnabled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        on = prefs.volumeKeys
+        serviceOn = CockpitAccessibilityService.isServiceEnabled(context)
+    }
+    GlassPanel(Modifier.fillMaxWidth().padding(top = Tokens.Small)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(value = on, role = Role.Switch) { wanted ->
+                    prefs.volumeKeys = wanted
+                    on = wanted
+                    if (wanted && !CockpitAccessibilityService.isServiceEnabled(context)) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                }
+                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Row)
+                .testTag("settings-volume-keys"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = Tokens.Gutter)) {
+                Text("Volume keys open DriveLift's slider", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    volumeKeysDescription(on, serviceOn),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = on, onCheckedChange = null)
+        }
+    }
+}
+
+internal fun volumeKeysDescription(on: Boolean, serviceOn: Boolean): String = when {
+    on && !serviceOn -> "Turn on DriveLift Cockpit in Android's accessibility settings so the keys can reach DriveLift."
+    on -> "The volume keys change media volume and show DriveLift's slider. Calls stay Android's. Tap the slider for every volume."
+    else -> "Android's own slider shows when you press the volume keys."
 }
 
 private fun openOverlaySettings(context: Context) {

@@ -1,6 +1,9 @@
 package com.drivelift.app.feature.cockpit.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.SharedPreferences
+import android.view.KeyEvent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -18,6 +21,8 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
+import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
+import com.drivelift.app.feature.volumebubble.VolumeKeyHud
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +48,8 @@ enum class AccessibilityHealth {
  * Privacy-strict AccessibilityService whose sole purpose is mounting the Dynamic Island overlay
  * via `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` so touches clear Pixel SystemUI's
  * top status-bar touch dead zone. Subscribes to zero accessibility events and reads zero window content.
+ * When the owner turns on "Volume keys open DriveLift's slider" it also asks for key events, and
+ * acts only on the two volume keys; every other key passes straight through.
  */
 class CockpitAccessibilityService :
     AccessibilityService(),
@@ -60,6 +67,11 @@ class CockpitAccessibilityService :
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
     private var telemetryAcquired = false
+    private var volumeKeyHud: VolumeKeyHud? = null
+    private var volumeKeysOn = false
+    private val volumePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == VolumeBubblePrefs.KEY_VOLUME_KEYS) applyVolumeKeys()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +104,8 @@ class CockpitAccessibilityService :
         }
         cockpit.syncOverlayService()
         Graph.get(applicationContext).appLock.syncMonitoringMode()
+        getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).registerOnSharedPreferenceChangeListener(volumePrefsListener)
+        applyVolumeKeys()
         serviceScope.launch {
             cockpit.prefsRepo.state.collect { prefs ->
                 applyEnabledState(prefs.masterEnabled)
@@ -106,6 +120,36 @@ class CockpitAccessibilityService :
                 packageName = event.packageName?.toString(),
                 className = event.className?.toString(),
             )
+        }
+    }
+
+    /**
+     * Volume keys (owner request, 18 December 2026): with the setting on, the keys change media
+     * volume and show DriveLift's slider. Calls, a ringing phone and the screen being off stay
+     * Android's. Keys are only seen at all while the setting is on (see [applyVolumeKeys]).
+     */
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null || !volumeKeysOn) return false
+        val hud = volumeKeyHud ?: VolumeKeyHud(this).also { volumeKeyHud = it }
+        return runCatching { hud.onKeyEvent(event, enabled = true) }.getOrDefault(false)
+    }
+
+    /** Asks Android for key events only while the volume keys setting is on. */
+    private fun applyVolumeKeys() {
+        val on = VolumeBubblePrefs(this).volumeKeys
+        volumeKeysOn = on
+        if (!on) volumeKeyHud?.remove()
+        runCatching {
+            val info = serviceInfo ?: return
+            val wanted = if (on) {
+                info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            } else {
+                info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+            }
+            if (wanted != info.flags) {
+                info.flags = wanted
+                serviceInfo = info
+            }
         }
     }
 
@@ -147,6 +191,10 @@ class CockpitAccessibilityService :
 
     private fun teardownActiveOverlay() {
         if (activeInstance === this) activeInstance = null
+        volumeKeyHud?.remove()
+        runCatching {
+            getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(volumePrefsListener)
+        }
         controller?.detach()
         Graph.get(applicationContext).cockpit.let { cockpit ->
             if (telemetryAcquired) {
