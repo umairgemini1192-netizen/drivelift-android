@@ -1111,6 +1111,18 @@ class CockpitUiScreenshotTest {
     fun v3DownloadPillShowsRingTimeLeftSizeLeftAndTotal() {
         val known = v3Slot(listOf(v3Download()))
         val unknown = v3Slot(listOf(v3Download(total = -1L)))
+        val reading = v3Slot(
+            listOf(
+                v3Download(total = -1L).let { activity ->
+                    activity.copy(
+                        title = "instagram.com",
+                        subtitle = "Reading the link",
+                        speedText = "",
+                        download = CockpitLiveActivity.DownloadFigures(bytesDone = 0L, reading = true),
+                    )
+                },
+            ),
+        )
         val hot = IslandBatteryChipState(
             mode = IslandBatteryChipMode.HEAT_WARNING,
             topText = "43\u00B0",
@@ -1134,10 +1146,13 @@ class CockpitUiScreenshotTest {
                             ) { V3Pill(known) }
                         }
                         V3Section("Expanded card") { V3Card(known) }
+                        // Owner report, 18 December 2026: the pill shows while the post is still read.
+                        V3Section("Collapsed pill: reading the link, before the first byte") { V3Pill(reading) }
                     }
                 }
             },
             verify = { variant ->
+                compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertExists()
                 // At 1.5x text the left side has no room for a second line: the speed gives way first,
                 // and on the hot pill the heat sign keeps its place before the time left does.
                 val large = variant.fontScale >= 1.5f

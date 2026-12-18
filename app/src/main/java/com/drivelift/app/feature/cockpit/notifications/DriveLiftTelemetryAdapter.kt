@@ -239,14 +239,19 @@ class DriveLiftTelemetryAdapter(
                 bytesTotal = state.total,
                 bytesPerSecond = state.bytesPerSecond.coerceAtLeast(0L),
                 secondsLeft = state.secondsLeft,
+                reading = state.reading,
             )
             val percent = figures.fraction?.let { "${(it * 100).toInt()}%" }
             return CockpitLiveActivity.TransferActivity(
                 id = CockpitLiveActivity.ID_DOWNLOAD,
                 title = state.name.ifBlank { "Download" },
-                subtitle = listOfNotNull(percent, state.folder.takeIf { it.isNotBlank() }?.let { "to $it" })
-                    .joinToString(" ")
-                    .ifBlank { "Downloading" },
+                subtitle = if (state.reading) {
+                    "Reading the link"
+                } else {
+                    listOfNotNull(percent, state.folder.takeIf { it.isNotBlank() }?.let { "to $it" })
+                        .joinToString(" ")
+                        .ifBlank { "Downloading" }
+                },
                 speedText = if (figures.bytesPerSecond > 0L) formatCompactRate(figures.bytesPerSecond) else "",
                 progressFraction = figures.fraction,
                 isDesktopDrop = false,

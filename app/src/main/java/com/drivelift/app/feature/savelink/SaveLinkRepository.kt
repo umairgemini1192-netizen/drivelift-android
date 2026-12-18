@@ -23,7 +23,11 @@ data class EnqueueResult(val added: Int, val alreadyQueued: Int, val unsupported
 
 /** Live byte progress of the file being saved, in memory only; the database holds the real state. */
 object SaveProgress {
-    /** [bytesPerSecond] and [secondsLeft] (-1 when unknown) are measured over the last few seconds ([DownloadSpeedMeter]). */
+    /**
+     * [bytesPerSecond] and [secondsLeft] (-1 when unknown) are measured over the last few seconds ([DownloadSpeedMeter]).
+     * [reading] is true while the link's page is still being read to find the file, before any
+     * byte arrives (owner report, 18 December 2026: "No video downloading visibility in the island").
+     */
     data class State(
         val id: Long = -1,
         val name: String = "",
@@ -32,6 +36,7 @@ object SaveProgress {
         val bytesPerSecond: Long = 0,
         val secondsLeft: Long = -1,
         val folder: String = "",
+        val reading: Boolean = false,
     )
 
     val state = MutableStateFlow(State())

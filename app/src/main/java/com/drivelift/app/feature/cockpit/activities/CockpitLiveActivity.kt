@@ -91,6 +91,8 @@ sealed interface CockpitLiveActivity {
         val bytesTotal: Long = -1L,
         val bytesPerSecond: Long = 0L,
         val secondsLeft: Long = -1L,
+        /** True while the link is still being read, before the file itself starts. */
+        val reading: Boolean = false,
     ) {
         val hasTotal: Boolean get() = bytesTotal > 0L
         val bytesLeft: Long get() = if (hasTotal) (bytesTotal - bytesDone).coerceAtLeast(0L) else -1L

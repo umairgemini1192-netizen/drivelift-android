@@ -76,6 +76,15 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun save(item: DownloadEntity) {
         dao.markDownloading(item.id)
+        // The island shows the save from its first moment. Reading an Instagram or Facebook post
+        // takes several seconds before the first byte, and a short video then arrives in a second
+        // or two, so publishing only from the byte loop left the island almost always empty
+        // (owner report, 18 December 2026: "No video downloading visibility in the island").
+        SaveProgress.state.value = SaveProgress.State(
+            id = item.id,
+            name = item.name.ifBlank { SaveLinkModel.displayHost(item.source) },
+            reading = !item.source.startsWith("file:"),
+        )
         if (item.source.startsWith("file:")) saveCachedFile(item) else saveLink(item)
     }
 
@@ -274,6 +283,8 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var reportedAt = SystemClock.elapsedRealtime()
         val meter = DownloadSpeedMeter().apply { start(reportedAt) }
         var speed = 0L
+        // The figures show as soon as the file opens, not only after the first report interval.
+        SaveProgress.state.value = SaveProgress.State(item.id, name, 0L, total, 0L, -1L, folder)
         try {
             val out = target.open() ?: throw IOException("Android would not open the new file.")
             out.use { sink ->
