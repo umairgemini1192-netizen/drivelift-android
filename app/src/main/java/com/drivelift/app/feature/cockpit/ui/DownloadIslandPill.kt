@@ -166,7 +166,13 @@ internal fun CollapsedDownloadLeft(
                 listOf(single, stacked).firstOrNull { style ->
                     fixedPx + measurer.measure(line, style).size.width <= roomPx + 0.5f
                 }?.let { line to it }
-            } ?: (lines.first() to stacked)
+            } ?: lines.first().let { line ->
+                // Nothing fits as set (very large text beside the heat sign): shrink the time left
+                // just enough to show it whole, rather than cut it off.
+                val natural = measurer.measure(line, stacked).size.width.toFloat()
+                val ratio = ((roomPx - fixedPx - 1f) / natural).coerceIn(MIN_SHRINK, 1f)
+                line to stacked.copy(fontSize = stacked.fontSize * ratio, lineHeight = stacked.lineHeight * ratio)
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -210,6 +216,8 @@ internal fun CollapsedDownloadLeft(
     }
 }
 
+
+private const val MIN_SHRINK = 0.7f
 
 /** Right of the camera: the size left over the total size, two short lines. */
 @Composable
