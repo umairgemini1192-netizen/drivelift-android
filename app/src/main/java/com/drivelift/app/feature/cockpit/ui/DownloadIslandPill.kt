@@ -156,19 +156,18 @@ internal fun CollapsedDownloadLeft(
         val lines = listOf(eta, speed).filter { it.isNotEmpty() }
         fun fitsStacked(line: String) = fixedPx + measurer.measure(line, stacked).size.width <= roomPx + 0.5f
         val bothFit = lines.size == 2 && lines.all(::fitsStacked)
-        // One line only: the time left keeps its place and never blanks out. Each line is measured
-        // on its own (Codex review), so a short time left still shows when only the longer speed
-        // lacks room. The speed shows alone only when there is no time left yet.
+        // One line only: the time left keeps its place and never blanks out.
         val one: Pair<String, TextStyle>? = if (bothFit || lines.isEmpty()) {
             null
         } else {
-            lines.firstNotNullOfOrNull { line ->
-                listOf(single, stacked).firstOrNull { style ->
-                    fixedPx + measurer.measure(line, style).size.width <= roomPx + 0.5f
-                }?.let { line to it }
-            } ?: lines.first().let { line ->
-                // Nothing fits as set (very large text beside the heat sign): shrink the time left
-                // just enough to show it whole, rather than cut it off.
+            // With a time left, it is the one line shown (Codex review): its own styles first, then
+            // shrunk to fit. The speed shows alone only while there is no time left yet.
+            val line = lines.first()
+            listOf(single, stacked).firstOrNull { style ->
+                fixedPx + measurer.measure(line, style).size.width <= roomPx + 0.5f
+            }?.let { line to it } ?: run {
+                // Nothing fits as set (very large text beside the heat sign): shrink the line just
+                // enough to show it whole, rather than cut it off.
                 val natural = measurer.measure(line, stacked).size.width.toFloat()
                 val ratio = ((roomPx - fixedPx - 1f) / natural).coerceIn(MIN_SHRINK, 1f)
                 line to stacked.copy(fontSize = stacked.fontSize * ratio, lineHeight = stacked.lineHeight * ratio)

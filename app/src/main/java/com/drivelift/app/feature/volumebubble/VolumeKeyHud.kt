@@ -154,9 +154,11 @@ class VolumeKeyHud(private val context: Context) {
 
     private fun setFromTouch(hud: HudView, y: Float, height: Int) {
         val am = audio ?: return
-        val pad = hud.trackInset
-        val usable = (height - pad * 2f).coerceAtLeast(1f)
-        val fraction = 1f - ((y - pad) / usable)
+        // The same track bounds the slider draws (Codex review), so the visible top is full volume.
+        val top = hud.trackTop()
+        val bottom = hud.trackBottom(height)
+        val usable = (bottom - top).coerceAtLeast(1f)
+        val fraction = (1f - ((y - top) / usable)).coerceIn(0f, 1f)
         val min = am.getStreamMinVolume(VolumeKeyRules.STREAM)
         val max = am.getStreamMaxVolume(VolumeKeyRules.STREAM)
         runCatching { am.setStreamVolume(VolumeKeyRules.STREAM, VolumeKeyRules.levelAt(fraction, min, max), 0) }
@@ -186,6 +188,14 @@ class VolumeKeyHud(private val context: Context) {
         var level: Float = 0f
         private val density = context.resources.displayMetrics.density
         val trackInset: Float = 10f * density
+        val labelSpace: Float = 22f * density
+
+        /** Top of the drawn track, below the percent label. */
+        fun trackTop(): Float = trackInset + labelSpace
+
+        /** Bottom of the drawn track for a view [viewHeight] pixels tall. */
+        fun trackBottom(viewHeight: Int): Float = viewHeight - trackInset
+
         // Colours come from the app's shared palette, so the slider follows the theme.
         private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassPalette.SkyTop.copy(alpha = 0.92f).toArgb() }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -211,11 +221,10 @@ class VolumeKeyHud(private val context: Context) {
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, w / 2f, w / 2f, body)
             canvas.drawRoundRect(rect, w / 2f, w / 2f, edge)
-            val labelSpace = 22f * density
             val left = w * 0.3f
             val right = w * 0.7f
-            val top = trackInset + labelSpace
-            val bottom = h - trackInset
+            val top = trackTop()
+            val bottom = trackBottom(height)
             rect.set(left, top, right, bottom)
             val radius = (right - left) / 2f
             canvas.drawRoundRect(rect, radius, radius, track)
