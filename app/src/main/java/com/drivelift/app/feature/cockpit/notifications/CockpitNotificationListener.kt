@@ -36,6 +36,7 @@ class CockpitNotificationListener : NotificationListenerService() {
         runCatching {
             activeNotifications?.forEach(::handlePosted)
         }
+        CockpitMediaIsland.onMediaNotificationChanged(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -61,6 +62,7 @@ class CockpitNotificationListener : NotificationListenerService() {
             val cockpit = Graph.get(applicationContext).cockpit
             cockpit.callActionsController.clearAll()
             cockpit.coordinator.clearNotificationBackedActivities()
+            cockpit.coordinator.removeActivity(CockpitLiveActivity.ID_MEDIA)
         }
         if (activeInstance === this) activeInstance = null
         super.onListenerDisconnected()
@@ -71,6 +73,7 @@ class CockpitNotificationListener : NotificationListenerService() {
         runCatching {
             if (sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) {
                 CockpitWidgetExtras.onMediaNotificationChanged(applicationContext)
+                CockpitMediaIsland.onMediaNotificationChanged(applicationContext)
             }
         }
     }

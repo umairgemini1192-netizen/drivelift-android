@@ -85,6 +85,10 @@ import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService
 import com.drivelift.app.feature.cockpit.ui.CockpitMasterWidgetCard
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
+import com.drivelift.app.feature.cockpit.ui.ChargeSpeed
+import com.drivelift.app.feature.cockpit.ui.IslandPowerDisplay
+import com.drivelift.app.feature.cockpit.ui.IslandPowerMode
+import com.drivelift.app.feature.cockpit.ui.IslandReadout
 import com.drivelift.app.feature.cockpit.ui.computeSafePillMaxWidthDp
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
 import com.drivelift.app.feature.cockpit.ui.LocalCockpitNowMs
@@ -2403,6 +2407,120 @@ class CockpitUiScreenshotTest {
         )
     }
 
+    private fun islandPower(
+        mode: IslandPowerMode,
+        percent: Int,
+        speed: ChargeSpeed? = null,
+        readout: IslandReadout? = null,
+    ) = IslandPowerDisplay(
+        mode = mode,
+        percent = percent,
+        level = percent / 100f,
+        isCharging = mode == IslandPowerMode.CHARGING,
+        speed = speed,
+        readouts = listOfNotNull(readout),
+        readout = readout,
+        spokenDescription = "Battery $percent percent",
+    )
+
+    /**
+     * Owner request, 18 December 2026: a balanced island (signal left, charge right, a live readout
+     * by the camera), a liquid battery coloured by charge speed, alert glows, media mode and a
+     * download line along the pill's edge.
+     */
+    @Test
+    fun islandBalancedLayoutAlertsMediaAndDownloadRing() {
+        val quiet = IdleNetworkSnapshot(kind = IdleNetworkKind.WIFI, label = "Wi-Fi", uploadBytesPerSec = 0L, downloadBytesPerSec = 0L)
+        val busy = IdleNetworkSnapshot(kind = IdleNetworkKind.WIFI, label = "Wi-Fi", uploadBytesPerSec = 24_000L, downloadBytesPerSec = 1_400_000L)
+        val signal = WifiSignal(WifiSignalState.CONNECTED, -68)
+        val onBattery = islandPower(
+            IslandPowerMode.ON_BATTERY, 64,
+            readout = IslandReadout("450", "mA", "drawing 450 milliamps", IslandReadout.Kind.CURRENT),
+        )
+        val fast = islandPower(
+            IslandPowerMode.CHARGING, 87, ChargeSpeed.FAST,
+            IslandReadout("1807", "mA", "1807 milliamps in", IslandReadout.Kind.CURRENT),
+        )
+        val slow = islandPower(
+            IslandPowerMode.CHARGING, 41, ChargeSpeed.SLOW,
+            IslandReadout("4.6", "W", "4.6 watts", IslandReadout.Kind.POWER),
+        )
+        val hot = islandPower(
+            IslandPowerMode.HEAT, 58,
+            readout = IslandReadout("41\u00B0", "hot", "battery is hot", IslandReadout.Kind.ALERT),
+        )
+        val low = islandPower(
+            IslandPowerMode.LOW, 14,
+            readout = IslandReadout("2h10", "left", "about 2 hours left", IslandReadout.Kind.TIME),
+        )
+        val prayer = islandPower(
+            IslandPowerMode.ON_BATTERY, 72,
+            readout = IslandReadout("8m", "Asr", "Asr in 8 minutes", IslandReadout.Kind.PRAYER),
+        )
+        val media = v3Slot(
+            listOf(
+                CockpitLiveActivity.MediaActivity(
+                    id = CockpitLiveActivity.ID_MEDIA,
+                    title = "Night Drive",
+                    artist = "Sample Artist",
+                    packageName = "com.example.music",
+                ),
+            ),
+        )
+        val download = v3Slot(listOf(v3Download().copy(download = v3Download().download?.copy(bytesDone = 30_000_000L))))
+        @androidx.compose.runtime.Composable
+        fun Pill(power: IslandPowerDisplay?, net: IdleNetworkSnapshot = quiet, slot: CockpitSlotState = CockpitSlotState()) {
+            CompositionLocalProvider(
+                LocalIdleNetworkOverride provides net,
+                LocalIslandWifiSignalOverride provides signal,
+                LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null, power),
+            ) {
+                CollapsedSplitIslandRow(
+                    slotState = slot,
+                    widthDeltaDp = 0,
+                    cutoutWidthDp = 34,
+                    onTapPrimary = {},
+                    onTapSecondary = {},
+                    onLongPressExpand = {},
+                    onCycleNext = {},
+                    onCyclePrevious = {},
+                )
+            }
+        }
+        launchAndAssert(
+            name = "cockpit-island-balanced",
+            content = {
+                V3Frame {
+                    V3Section("On battery: signal left, readout by the camera, battery right") { Pill(onBattery) }
+                    V3Section("Fast charging: cyan liquid, mA readout") { Pill(fast) }
+                    V3Section("Slow charging with live speeds: amber liquid") { Pill(slow, busy) }
+                    V3Section("Heat over 40 \u00B0C: red glow") { Pill(hot) }
+                    V3Section("Low battery: amber glow") { Pill(low) }
+                    V3Section("Last 10 minutes before a prayer") { Pill(prayer) }
+                    V3Section("Music playing: art and sound wave") { Pill(null, slot = media) }
+                    V3Section("Download: line along the edge") { Pill(null, slot = download) }
+                }
+            },
+            verify = { variant ->
+                val gaps = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)
+                val batteries = compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true)
+                assertEquals(6, batteries.fetchSemanticsNodes().size)
+                for (index in 0 until 6) {
+                    val gap = gaps[index].getBoundsInRoot()
+                    val battery = batteries[index].assertExists().getBoundsInRoot()
+                    assertTrue("battery $index is right of the camera", battery.left >= gap.right - 0.5.dp)
+                }
+                if (variant.fontScale <= 1f) {
+                    compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true)[0].assertExists()
+                }
+                compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true)[0].assertExists()
+            },
+        )
+    }
+
     /**
      * Pixel 8 Pro report of 17 December 2026 on preview.82: charging at 3,469 mA on Wi-Fi at -68 dBm,
      * the island showed the arcs, -68 and a bare battery with no mA or W. Short of room, the arcs now
@@ -2450,13 +2568,21 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = { variant ->
-                val chip = compose.onAllNodesWithTag("cockpit-island-battery-charging", useUnmergedTree = true)[0]
+                // Balanced island (owner request, 18 December 2026): the liquid battery sits right
+                // of the camera, the mA readout left of it beside the Wi-Fi signal.
+                val battery = compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true)[0]
                     .assertIsDisplayed()
                     .getBoundsInRoot()
-                // The chip's text is cleared from semantics, so its width tells the bare battery
-                // (9 dp) from the battery with its figures (about 37 dp at normal text size).
+                val gap = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)[0].getBoundsInRoot()
+                val signal = compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].getBoundsInRoot()
+                assertTrue("the battery is right of the camera", battery.left >= gap.right - 0.5.dp)
+                assertTrue("the signal is left of the camera", signal.right <= gap.left + 0.5.dp)
                 if (variant.fontScale <= 1f) {
-                    assertTrue("the chip keeps its mA figure beside the Wi-Fi signal", chip.right - chip.left >= 30.dp)
+                    val readout = compose.onAllNodesWithTag("cockpit-island-readout-value", useUnmergedTree = true)[0]
+                        .assertIsDisplayed()
+                        .getBoundsInRoot()
+                    assertTrue("the readout sits left of the camera", readout.right <= gap.left + 0.5.dp)
+                    compose.onAllNodesWithText("3469", useUnmergedTree = true)[0].assertIsDisplayed()
                 }
             },
         )

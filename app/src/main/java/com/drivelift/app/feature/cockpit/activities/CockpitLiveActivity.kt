@@ -118,6 +118,10 @@ sealed interface CockpitLiveActivity {
         override val category: CockpitActivityCategory = CockpitActivityCategory.TIMERS_AND_RECORDING
     }
 
+    /**
+     * Music or video playing in any app, from its media session (owner request, 18 December 2026:
+     * album art and a moving sound wave in the island while music plays).
+     */
     data class MediaActivity(
         override val id: String,
         val title: String,
@@ -125,6 +129,9 @@ sealed interface CockpitLiveActivity {
         val packageName: String,
         val notificationKey: String? = null,
         override val updatedAtMs: Long = 0L,
+        /** The album art, already scaled down small for the island; null when the app gives none. */
+        val art: android.graphics.Bitmap? = null,
+        val isPlaying: Boolean = true,
     ) : CockpitLiveActivity {
         override val priority: Int = PRIORITY_MEDIA
         override val category: CockpitActivityCategory? = null
@@ -209,6 +216,7 @@ sealed interface CockpitLiveActivity {
         const val ID_DESKTOP_DROP = "drivelift_desktop_drop"
         const val ID_DOWNLOAD = "drivelift_download"
         const val ID_MAPS = "google_maps_nav"
+        const val ID_MEDIA = "media_session"
         const val ID_IDLE = "idle_quick_dock"
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
         const val PKG_SYSTEM_UI = "com.android.systemui"

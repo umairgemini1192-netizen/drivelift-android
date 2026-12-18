@@ -190,6 +190,14 @@ object Tokens {
         val IslandBatteryGlyphWidth = 9.dp
         val IslandBatteryGlyphHeight = 15.dp
         val IslandBatteryGlyphCap = 2.dp
+
+        /** The sideways liquid battery at the right end of the island (owner request, 18 December 2026). */
+        val IslandLiquidBatteryWidth = 22.dp
+        val IslandLiquidBatteryHeight = 11.dp
+
+        /** Album art in the collapsed island and in the expanded card while music plays. */
+        val IslandMediaArt = 22.dp
+        val ExpandedMediaArt = 56.dp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
@@ -230,6 +238,11 @@ object Tokens {
         val IdleLabelWidth = 42.dp
         val WifiSsidMarqueeVelocity = 24.dp
         val PinnedScrollFadeWidth = 28.dp
+
+        /** Pinned apps in the expanded island: the narrowest grid cell, the icon well and icon. */
+        val PinnedAppCell = 64.dp
+        val PinnedAppWell = 40.dp
+        val PinnedAppIcon = 30.dp
         val NavProgressHairline = 2.dp
         val NavTripTextSize = 11.sp
         val WidgetClockTextSize = 34.sp
@@ -273,6 +286,9 @@ object Tokens {
         const val COLLAPSED_SWIPE_DISMISS_PX = -24f
         const val CYCLE_SWIPE_THRESHOLD_PX = 48f
         const val OVERLAY_BLUR_RADIUS_PX = 32
+        /** The collapsed pill's own width spring: a little bounce as it grows or shrinks. */
+        const val PILL_MORPH_DAMPING = 0.62f
+        const val PILL_MORPH_STIFFNESS = 320f
         const val MORPH_SPRING_DAMPING = 0.80f
         const val MORPH_SPRING_STIFFNESS = 420f
         const val TELEMETRY_TICK_INTERVAL_MS = 2_000L

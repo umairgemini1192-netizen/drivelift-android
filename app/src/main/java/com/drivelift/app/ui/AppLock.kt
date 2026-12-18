@@ -1,9 +1,11 @@
 package com.drivelift.app.ui
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -17,6 +19,12 @@ import kotlinx.coroutines.flow.update
 sealed interface LockProblem {
     data object Cancelled : LockProblem
     data object NotEnrolled : LockProblem
+
+    /**
+     * The phone has no screen lock (PIN, pattern or password) and no fingerprint or face, so there
+     * is nothing to check against. The locked screen offers to open DriveLift anyway.
+     */
+    data object NoScreenLock : LockProblem
     data object Unavailable : LockProblem
     data class Lockout(val permanent: Boolean) : LockProblem
     data class Error(val message: String) : LockProblem
@@ -70,7 +78,14 @@ class AppLock {
     fun onProblem(problem: LockProblem) = _state.update { it.copy(prompting = false, problem = problem) }
 }
 
-enum class BiometricAvailability { READY, NOT_ENROLLED, UNAVAILABLE }
+enum class BiometricAvailability {
+    READY,
+    NOT_ENROLLED,
+    UNAVAILABLE,
+
+    /** No screen lock and no biometric at all: the app opens with a note instead of staying locked. */
+    NO_SCREEN_LOCK,
+}
 
 /** Starts a biometric check. Results go to [AppLock], not to whoever asked. */
 interface Authenticator {
@@ -79,8 +94,12 @@ interface Authenticator {
 }
 
 /**
- * Android's own BiometricPrompt. DriveLift never sees, stores or sends biometric data, and there
- * is no fallback to the device PIN: the owner has not approved one.
+ * Android's own BiometricPrompt. DriveLift never sees, stores or sends biometric data.
+ *
+ * The prompt takes a fingerprint or face, or the phone's own PIN, pattern or password
+ * ([AUTHENTICATORS]). Owner report, 18 December 2026: on a OnePlus 7T Pro with no fingerprint set
+ * up the app asked for a biometric and could not be opened. A phone with no screen lock at all
+ * reports [BiometricAvailability.NO_SCREEN_LOCK], and the locked screen offers to open the app.
  */
 class BiometricAuthenticator(private val lock: AppLock) : Authenticator {
     // Held strongly for the activity's lifetime so retries and the prompt after a screen-off lock
@@ -106,11 +125,10 @@ class BiometricAuthenticator(private val lock: AppLock) : Authenticator {
     }
 
     override fun availability(context: Context): BiometricAvailability =
-        when (BiometricManager.from(context).canAuthenticate(BIOMETRIC_WEAK)) {
-            BiometricManager.BIOMETRIC_SUCCESS -> BiometricAvailability.READY
-            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricAvailability.NOT_ENROLLED
-            else -> BiometricAvailability.UNAVAILABLE
-        }
+        availabilityFor(
+            result = BiometricManager.from(context).canAuthenticate(AUTHENTICATORS),
+            deviceSecure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure ?: true,
+        )
 
     override fun authenticate(context: Context) {
         val current = prompt
@@ -123,8 +141,9 @@ class BiometricAuthenticator(private val lock: AppLock) : Authenticator {
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Unlock DriveLift")
                 .setSubtitle("Confirm it's you to see your files and transfers.")
-                .setNegativeButtonText("Cancel")
-                .setAllowedAuthenticators(BIOMETRIC_WEAK)
+                // With the screen lock allowed Android draws its own "Use PIN" button, and a
+                // negative button is not allowed.
+                .setAllowedAuthenticators(AUTHENTICATORS)
                 .setConfirmationRequired(false)
                 .build(),
         )
@@ -140,6 +159,22 @@ class BiometricAuthenticator(private val lock: AppLock) : Authenticator {
     }
 
     companion object {
+        /** A fingerprint or face, or the phone's PIN, pattern or password. */
+        const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+
+        /**
+         * What Android's answer for [AUTHENTICATORS] means. With the screen lock allowed,
+         * "none enrolled" means the phone has no screen lock and no biometric at all. Some phones
+         * (Maryam's OnePlus 7T Pro, 18 December 2026) answer "hardware unavailable" instead, which
+         * left the app on a dead end: whenever the phone has no screen lock ([deviceSecure] false)
+         * the app is treated as having nothing to check, whatever the biometric hardware reports.
+         */
+        fun availabilityFor(result: Int, deviceSecure: Boolean = true): BiometricAvailability = when {
+            result == BiometricManager.BIOMETRIC_SUCCESS -> BiometricAvailability.READY
+            result == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED || !deviceSecure -> BiometricAvailability.NO_SCREEN_LOCK
+            else -> BiometricAvailability.UNAVAILABLE
+        }
+
         fun problemFor(errorCode: Int, message: String): LockProblem = when (errorCode) {
             BiometricPrompt.ERROR_USER_CANCELED,
             BiometricPrompt.ERROR_NEGATIVE_BUTTON,
@@ -148,6 +183,7 @@ class BiometricAuthenticator(private val lock: AppLock) : Authenticator {
             BiometricPrompt.ERROR_LOCKOUT -> LockProblem.Lockout(permanent = false)
             BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> LockProblem.Lockout(permanent = true)
             BiometricPrompt.ERROR_NO_BIOMETRICS -> LockProblem.NotEnrolled
+            BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL -> LockProblem.NoScreenLock
             BiometricPrompt.ERROR_HW_NOT_PRESENT,
             BiometricPrompt.ERROR_HW_UNAVAILABLE -> LockProblem.Unavailable
             else -> LockProblem.Error(message)
