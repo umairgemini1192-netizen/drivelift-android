@@ -102,6 +102,8 @@ object CockpitWidgetExtras {
     ): Bitmap? {
         val start = nowMs - BatteryTimelineModel.DAY_MS
         val line = BatteryTimelineModel.levelLine(levels, start, nowMs)
+        // A single reading is stretched to now by levelLine; that flat line says nothing, so wait for a second one.
+        if (levels.count { it.timeMs <= nowMs } < 2) return null
         if (line.size < 2 || widthPx <= 0 || heightPx <= 0) return null
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
