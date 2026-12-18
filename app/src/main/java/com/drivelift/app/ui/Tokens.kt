@@ -190,6 +190,21 @@ object Tokens {
         val IslandBatteryGlyphWidth = 9.dp
         val IslandBatteryGlyphHeight = 15.dp
         val IslandBatteryGlyphCap = 2.dp
+
+        /** The sideways liquid battery at the right end of the island (owner request, 18 December 2026). */
+        val IslandLiquidBatteryWidth = 22.dp
+        val IslandLiquidBatteryHeight = 11.dp
+
+        /** Album art in the collapsed island and in the expanded card while music plays. */
+        val IslandMediaArt = 22.dp
+        val ExpandedMediaArt = 56.dp
+
+        /** Room for a few words of the song title beside the art in the collapsed island. */
+        val IslandMediaTitleWidth = 72.dp
+
+        /** The download ring in the island, big enough for the percent done inside it. */
+        val DownloadRingSize = 22.dp
+        val DownloadRingPercentSize = 8.sp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
@@ -230,6 +245,11 @@ object Tokens {
         val IdleLabelWidth = 42.dp
         val WifiSsidMarqueeVelocity = 24.dp
         val PinnedScrollFadeWidth = 28.dp
+
+        /** Pinned apps in the expanded island: the narrowest grid cell, the icon well and icon. */
+        val PinnedAppCell = 64.dp
+        val PinnedAppWell = 40.dp
+        val PinnedAppIcon = 30.dp
         val NavProgressHairline = 2.dp
         val NavTripTextSize = 11.sp
         val WidgetClockTextSize = 34.sp
@@ -273,6 +293,32 @@ object Tokens {
         const val COLLAPSED_SWIPE_DISMISS_PX = -24f
         const val CYCLE_SWIPE_THRESHOLD_PX = 48f
         const val OVERLAY_BLUR_RADIUS_PX = 32
+        /** The collapsed pill's own width spring: a little bounce as it grows or shrinks. */
+        const val PILL_MORPH_DAMPING = 0.62f
+        const val PILL_MORPH_STIFFNESS = 320f
+
+        /** Edge line widths: the alert glow and the download progress line. */
+        val AlertGlowStroke = 1.6.dp
+        val ProgressRingStroke = 2.dp
+
+        /** Frame limits for the island's moving graphics: the smooth loops, then slow glows. */
+        const val ISLAND_SMOOTH_FPS = 24
+        const val ISLAND_GLOW_FPS = 15
+
+        /** Island motion, in milliseconds (owner request, 18 December 2026: more animation, but robust). */
+        const val PROGRESS_RING_MS = 450
+        const val COMET_PERIOD_MS = 1_800L
+        const val ALERT_GLOW_PERIOD_MS = 1_400L
+        const val MORPH_POP_IN_MS = 110
+        const val CHARGE_WAVE_PERIOD_MS = 1_600L
+        const val CHARGE_BUBBLE_PERIOD_MS = 2_200L
+        const val SOUND_BAR_PERIOD_MS = 1_300L
+        const val READOUT_SLIDE_MS = 260
+        const val DOWNLOAD_SPIN_MS = 1_200L
+
+        /** How long each figure stays in the island's middle readout, on the charger and on battery. */
+        const val READOUT_CHARGING_STEP_MS = 3_000L
+        const val READOUT_BATTERY_STEP_MS = 5_000L
         const val MORPH_SPRING_DAMPING = 0.80f
         const val MORPH_SPRING_STIFFNESS = 420f
         const val TELEMETRY_TICK_INTERVAL_MS = 2_000L
@@ -441,6 +487,28 @@ object Tokens {
         const val KEY_SPRING_STIFFNESS = 520f
         const val SHAKE_STEP_MS = 55
         const val LOCKOUT_TICK_MS = 1_000L
+    }
+
+    /** The slider DriveLift shows when the volume keys are pressed. */
+    object VolumeKeyHud {
+        val Width = 52.dp
+        val Height = 200.dp
+        val EdgeInset = 12.dp
+        val TrackInset = 10.dp
+        val LabelSpace = 22.dp
+        val RimWidth = 1.2.dp
+        /** In dp, like the slider itself, so the label always fits its fixed space. */
+        val LabelTextSize = 12.dp
+
+        /** The track's left and right edges as fractions of the slider's width. */
+        const val TRACK_START_FRACTION = 0.3f
+        const val TRACK_END_FRACTION = 0.7f
+
+        /** Where the percent label's baseline sits within the label space. */
+        const val LABEL_BASELINE_FRACTION = 0.7f
+
+        /** The slider hides this long after the last key press or touch. */
+        const val HIDE_AFTER_MS = 2_500L
     }
 }
 

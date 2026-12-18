@@ -382,8 +382,14 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
             // Full SSID/status is present in the tile content description.
             compose.onNodeWithContentDescription("Wi-Fi, Wi-Fi connected").assertIsDisplayed()
 
-            // Overflowing pinned apps row shows the scroll chevron hint.
-            compose.onNodeWithTag("cockpit-pinned-scroll-hint", useUnmergedTree = true).assertIsDisplayed()
+            // Pinned apps wrap into a grid (owner report, 18 December 2026: the scrolling row cut
+            // the last app off at the right edge): every app sits whole inside the row's width.
+            val grid = compose.onNodeWithTag("cockpit-pinned-apps-row").getBoundsInRoot()
+            manyPinned.forEach { app ->
+                val tile = compose.onNodeWithTag("cockpit-pinned-${app.packageName}").assertExists().getBoundsInRoot()
+                assertTrue("${app.label} starts inside the grid", tile.left >= grid.left - 1.dp)
+                assertTrue("${app.label} ends inside the grid", tile.right <= grid.right + 1.dp)
+            }
         }
     }
 

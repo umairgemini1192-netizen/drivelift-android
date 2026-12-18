@@ -130,6 +130,14 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_RIGHT, true)
         set(value) = prefs.edit().putBoolean(KEY_RIGHT, value).apply()
 
+    /**
+     * True when the phone's volume keys open DriveLift's own slider instead of Android's (owner
+     * request, 18 December 2026). Works through DriveLift Cockpit's accessibility service.
+     */
+    var volumeKeys: Boolean
+        get() = prefs.getBoolean(KEY_VOLUME_KEYS, false)
+        set(value) = prefs.edit().putBoolean(KEY_VOLUME_KEYS, value).apply()
+
     /** The bubble's top, in pixels; -1 before it has been moved. */
     var y: Int
         get() = prefs.getInt(KEY_Y, -1)
@@ -140,6 +148,7 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_ENABLED = "enabled"
         const val KEY_RIGHT = "on_right"
         const val KEY_Y = "y"
+        const val KEY_VOLUME_KEYS = "volume_keys"
     }
 }
 

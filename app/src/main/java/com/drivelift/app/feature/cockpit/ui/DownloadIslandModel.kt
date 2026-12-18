@@ -67,11 +67,11 @@ internal object DownloadIslandModel {
         val heat = if (hot) Tokens.Cockpit.IslandBatteryGlyphWidth.value + Tokens.Snug.value else 0f
         val lines = leftLines(pill)
         val text = when (lines.size) {
-            0 -> return heat + Tokens.IconSmall.value
+            0 -> return heat + Tokens.Cockpit.DownloadRingSize.value
             1 -> lines[0].length * Tokens.Cockpit.IdleRateCharWidth.value * scale
             else -> lines.maxOf { it.length } * Tokens.Cockpit.IdleStackedRateCharWidth.value * scale
         }
-        return heat + Tokens.IconSmall.value + Tokens.Snug.value + text
+        return heat + Tokens.Cockpit.DownloadRingSize.value + Tokens.Snug.value + text
     }
 
     /** How much of the left side fits: everything, the time left alone, or the ring alone. */

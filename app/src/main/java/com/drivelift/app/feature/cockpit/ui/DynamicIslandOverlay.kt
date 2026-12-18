@@ -639,6 +639,7 @@ private fun RowScope.CollapsedPillBody(
     torchOn: Boolean = false,
     onTorchSideChanged: (atStart: Boolean) -> Unit = {},
     onOpenBatteryCard: () -> Unit = {},
+    batteryNow: IslandBatteryNow? = null,
 ) {
     val net = rememberIdleNetworkSnapshot()
     // Owner request, 14 December 2026: a download keeps the whole pill for its moving ring, time
@@ -647,12 +648,14 @@ private fun RowScope.CollapsedPillBody(
     val preservesActivityRightCluster = primary is CockpitLiveActivity.CallActivity ||
         primary is CockpitLiveActivity.ScreenRecordingActivity ||
         primary is CockpitLiveActivity.MapsNavActivity ||
+        primary is CockpitLiveActivity.MediaActivity ||
         download != null
     // The battery chip shows on the idle pill and beside other activities, but never beside a
     // call, screen recording or navigation, which keep the whole pill for themselves. A download
     // keeps the pill too, but still reads the battery so the heat warning shows beside its ring
     // (owner report, 16 December 2026: "No heating warning either").
-    val chipState = if (preservesActivityRightCluster && download == null) null else rememberIslandBatteryChip()
+    val now = if (preservesActivityRightCluster && download == null) null else batteryNow ?: rememberIslandBatteryNow()
+    val chipState = now?.chip
     val batteryChip = if (preservesActivityRightCluster) null else chipState
     val downloadHeat = chipState?.takeIf { download != null && it.mode == IslandBatteryChipMode.HEAT_WARNING }
     if (primary is CockpitLiveActivity.IdleQuickDockActivity) {
@@ -667,6 +670,7 @@ private fun RowScope.CollapsedPillBody(
             onTorchSideChanged = onTorchSideChanged,
             batteryChip = batteryChip,
             onBatteryChipTap = onOpenBatteryCard,
+            power = now?.power,
         )
         return
     }
@@ -712,6 +716,7 @@ private fun RowScope.CollapsedPillBody(
             downloadHeat != null,
             downloadPill?.rightTopText,
             downloadPill?.rightBottomText,
+            primary::class,
         ) {
             val base = IdlePillLayoutMath.compute(
                 maxContentWidthDp = maxContentWidth.value,
@@ -741,6 +746,18 @@ private fun RowScope.CollapsedPillBody(
                     } else {
                         base.centerGapDp
                     },
+                )
+            } else if (primary is CockpitLiveActivity.MediaActivity) {
+                // Room for the album art and a few words of the title; the sound wave keeps the
+                // matching room on the other side of the camera.
+                val effectiveCutout = (cutoutWidthDp + widthDeltaDp).coerceAtLeast(0).toFloat()
+                IdlePillLayoutMath.ensureLeftRoom(
+                    layout = base,
+                    needDp = Tokens.Cockpit.IslandMediaArt.value + Tokens.Snug.value +
+                        (Tokens.Cockpit.IslandMediaTitleWidth.value * fontScale.coerceAtLeast(0.5f)),
+                    maxContentWidthDp = maxOf(stretchMaxContentWidth.value, maxContentWidth.value),
+                    symmetric = effectiveCutout > 0f,
+                    minCenterGapDp = if (effectiveCutout > 0f) effectiveCutout + (Tokens.Tiny.value * 2f) else base.centerGapDp,
                 )
             } else if (!useCluster) {
                 base
@@ -832,6 +849,24 @@ private fun RowScope.CollapsedPillBody(
         is CockpitLiveActivity.CallActivity -> CollapsedCallContent(primary)
         is CockpitLiveActivity.ScreenRecordingActivity -> CollapsedRecordingContent(primary)
         is CockpitLiveActivity.MapsNavActivity -> CollapsedNavigationContent(primary, accent)
+        is CockpitLiveActivity.MediaActivity -> {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+            ) {
+                IslandMediaArt(media = primary, size = Tokens.Cockpit.IslandMediaArt, accent = accent)
+                Text(
+                    text = primary.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(Tokens.Small))
+            IslandSoundBars(playing = primary.isPlaying)
+        }
         else -> {
             Row(
                 modifier = Modifier.weight(1f, fill = false),
@@ -946,6 +981,27 @@ private fun CollapsedActivityLeftCluster(
                 }
             }
         }
+        is CockpitLiveActivity.MediaActivity -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = listOf(primary.title, primary.artist).filter { it.isNotBlank() }.joinToString(", ")
+                },
+            ) {
+                IslandMediaArt(media = primary, size = Tokens.Cockpit.IslandMediaArt, accent = accent)
+                if (showLabel) {
+                    Text(
+                        text = primary.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("cockpit-media-title"),
+                    )
+                }
+            }
+        }
         else -> {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -999,6 +1055,7 @@ private fun CollapsedActivityRightCluster(
                     .semantics { contentDescription = "Screen recording in progress" },
             )
         }
+        is CockpitLiveActivity.MediaActivity -> IslandSoundBars(playing = primary.isPlaying)
         is CockpitLiveActivity.MapsNavActivity -> {
             Text(
                 text = primary.etaText.ifEmpty { primary.distanceText },
@@ -1111,6 +1168,40 @@ fun CollapsedSplitIslandRow(
     var torchAtStart by remember { mutableStateOf(false) }
     val canSwipeUpDismiss = primary is CockpitLiveActivity.WhatsAppAlertActivity && alert == null
     val dragOffset = remember { Animatable(0f) }
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+
+    // One battery reading for the pill, shared by its battery side and its alert glow.
+    val readsBattery = alert == null &&
+        primary !is CockpitLiveActivity.CallActivity &&
+        primary !is CockpitLiveActivity.ScreenRecordingActivity &&
+        primary !is CockpitLiveActivity.MapsNavActivity &&
+        primary !is CockpitLiveActivity.MediaActivity
+    val batteryNow = if (readsBattery) rememberIslandBatteryNow() else null
+    val power = batteryNow?.power
+    // Alerts (owner request, 18 December 2026): red for heat over 40 °C, amber for low battery,
+    // green in the last 10 minutes before a prayer.
+    val alertGlow = when {
+        power == null -> null
+        power.mode == IslandPowerMode.HEAT -> GlassPalette.DestructiveRed
+        power.mode == IslandPowerMode.LOW -> GlassPalette.HudAmber
+        power.readout?.kind == IslandReadout.Kind.PRAYER -> CockpitLivePalette.Emerald
+        else -> null
+    }
+    // The download's progress traces the pill's edge.
+    val downloadFigures = (primary as? CockpitLiveActivity.TransferActivity)?.download?.takeIf { alert == null }
+    val ringFraction = downloadFigures?.fraction ?: (primary as? CockpitLiveActivity.TransferActivity)
+        ?.takeIf { alert == null && !it.isDesktopDrop }?.progressFraction
+    val ringRunning = downloadFigures != null
+    // The pill pops with a spring when what it shows changes kind: plugging in, a download or
+    // a call starting, an alert arriving.
+    val popKey = listOf(
+        alert?.let { it::class },
+        primary::class,
+        (primary as? CockpitLiveActivity.CallActivity)?.state,
+        power?.isCharging,
+        power?.mode == IslandPowerMode.HEAT,
+    )
 
     Row(
         modifier = modifier
@@ -1185,6 +1276,7 @@ fun CollapsedSplitIslandRow(
             ) {
                 Row(
                     modifier = Modifier
+                        .islandMorphPop(popKey)
                         .widthIn(min = minPillWidth, max = stretchedPillWidth)
                         .height(Tokens.Cockpit.PillHeight)
                         .clip(Tokens.PillShape)
@@ -1196,6 +1288,27 @@ fun CollapsedSplitIslandRow(
                             intensity = if (primary is CockpitLiveActivity.IdleQuickDockActivity) 0.55f else 1.0f,
                             animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
                             restartKey = primary::class,
+                        )
+                        .islandAlertGlow(color = alertGlow, strokeWidthPx = with(density) { Tokens.Cockpit.AlertGlowStroke.toPx() })
+                        .islandProgressRing(
+                            fraction = ringFraction,
+                            running = ringRunning,
+                            color = primaryAccent,
+                            strokeWidthPx = with(density) { Tokens.Cockpit.ProgressRingStroke.toPx() },
+                        )
+                        // Placed inside the shape and fill, so the pill itself springs wider or
+                        // narrower when its content changes, not only what is in it.
+                        .then(
+                            if (reducedMotion) {
+                                Modifier
+                            } else {
+                                Modifier.animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = Tokens.Cockpit.PILL_MORPH_DAMPING,
+                                        stiffness = Tokens.Cockpit.PILL_MORPH_STIFFNESS,
+                                    ),
+                                )
+                            },
                         )
                         .padding(horizontal = pillPadding),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1228,6 +1341,7 @@ fun CollapsedSplitIslandRow(
                                     torchOn = showTorch,
                                     onTorchSideChanged = { torchAtStart = it },
                                     onOpenBatteryCard = onOpenBatteryCard,
+                                    batteryNow = batteryNow,
                                 )
                             }
                         }
@@ -1551,6 +1665,74 @@ private fun ExpandedCockpitCardContent(
     val hasActiveDismiss = primary !is CockpitLiveActivity.IdleQuickDockActivity
     val hasRestore = slotState.dismissedCount > 0
     val liveNet = rememberIdleNetworkSnapshot()
+    val showsStopDrop = (primary is CockpitLiveActivity.TransferActivity && primary.canStop) ||
+        (primary is CockpitLiveActivity.IdleQuickDockActivity && telemetry.isDesktopDropRunning)
+    val showsReply = primary is CockpitLiveActivity.WhatsAppAlertActivity && primary.canInlineReply
+    val headerActionCount = 2 + listOf(canSwap, hasRestore, showsStopDrop, showsReply, hasActiveDismiss).count { it }
+    val inlineHeaderActions = headerActionCount <= 2 && !largeFontStack
+    val headerActions: @Composable () -> Unit = {
+        if (canSwap) {
+            CompactHeaderIconButton(
+                icon = Icons.Outlined.SwapHoriz,
+                contentDescription = "Swap activity (${slotState.activeIndex + 1} of ${slotState.visibleQueue.size})",
+                tint = MaterialTheme.colorScheme.primary,
+                tag = "cockpit-cycle-next",
+                onClick = onCycleNext,
+            )
+        }
+        if (hasRestore) {
+            CompactHeaderIconButton(
+                icon = Icons.Outlined.Restore,
+                contentDescription = "Restore hidden (${slotState.dismissedCount})",
+                tint = MaterialTheme.colorScheme.secondary,
+                tag = "cockpit-restore-hidden",
+                onClick = onRestoreDismissed,
+            )
+        }
+        CompactHeaderIconButton(
+            icon = Icons.AutoMirrored.Outlined.OpenInNew,
+            contentDescription = primaryOpenDescription,
+            tint = accent,
+            tag = "cockpit-expanded-open-app",
+            onClick = onPrimaryOpenClick,
+        )
+        if (showsStopDrop) {
+            CompactHeaderIconButton(
+                icon = Icons.Outlined.Stop,
+                contentDescription = "Stop Desktop Drop",
+                tint = MaterialTheme.colorScheme.error,
+                destructive = true,
+                tag = "cockpit-stop-drop",
+                onClick = onStopDesktopDrop,
+            )
+        }
+        if (showsReply) {
+            CompactHeaderIconButton(
+                icon = Icons.AutoMirrored.Outlined.Reply,
+                contentDescription = if (slotState.inlineReplyOpen) "Hide Reply" else "Reply",
+                tint = if (slotState.inlineReplyOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                highlighted = slotState.inlineReplyOpen,
+                tag = "cockpit-reply-toggle",
+                onClick = { onToggleInlineReply(!slotState.inlineReplyOpen) },
+            )
+        }
+        if (hasActiveDismiss) {
+            CompactHeaderIconButton(
+                icon = Icons.Outlined.Close,
+                contentDescription = "Dismiss activity",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tag = "cockpit-soft-dismiss",
+                onClick = { onSoftDismiss(primary.id) },
+            )
+        }
+        CompactHeaderIconButton(
+            icon = Icons.Outlined.KeyboardArrowUp,
+            contentDescription = "Collapse Dynamic Island",
+            tint = MaterialTheme.colorScheme.onSurface,
+            tag = "cockpit-collapse",
+            onClick = onCollapse,
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -1601,81 +1783,32 @@ private fun ExpandedCockpitCardContent(
                     modifier = Modifier.testTag("cockpit-expanded-subtitle"),
                 )
             }
+            if (inlineHeaderActions) {
+                Row(
+                    modifier = Modifier.testTag("cockpit-header-actions"),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    headerActions()
+                }
+            }
         }
 
         // Compact icon-only action row (Open, Stop/Reply, Swap, Restore, Close, Collapse).
-        // Uses FlowRow so normal widths stay on one compact row while narrow 320 dp phones with
-        // all six buttons wrap cleanly instead of fighting parent horizontal swipe gestures.
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cockpit-header-actions"),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-        ) {
-            if (canSwap) {
-                CompactHeaderIconButton(
-                    icon = Icons.Outlined.SwapHoriz,
-                    contentDescription = "Swap activity (${slotState.activeIndex + 1} of ${slotState.visibleQueue.size})",
-                    tint = MaterialTheme.colorScheme.primary,
-                    tag = "cockpit-cycle-next",
-                    onClick = onCycleNext,
-                )
-            }
-            if (hasRestore) {
-                CompactHeaderIconButton(
-                    icon = Icons.Outlined.Restore,
-                    contentDescription = "Restore hidden (${slotState.dismissedCount})",
-                    tint = MaterialTheme.colorScheme.secondary,
-                    tag = "cockpit-restore-hidden",
-                    onClick = onRestoreDismissed,
-                )
-            }
-            CompactHeaderIconButton(
-                icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                contentDescription = primaryOpenDescription,
-                tint = accent,
-                tag = "cockpit-expanded-open-app",
-                onClick = onPrimaryOpenClick,
-            )
-            if ((primary is CockpitLiveActivity.TransferActivity && primary.canStop) ||
-                (primary is CockpitLiveActivity.IdleQuickDockActivity && telemetry.isDesktopDropRunning)
+        // With two buttons or fewer at normal text size they sit in the header row, beside the
+        // title, so no empty strip is left beside them (owner report, 18 December 2026). More
+        // buttons use FlowRow so narrow 320 dp phones wrap cleanly instead of fighting parent
+        // horizontal swipe gestures.
+        if (!inlineHeaderActions) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cockpit-header-actions"),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
             ) {
-                CompactHeaderIconButton(
-                    icon = Icons.Outlined.Stop,
-                    contentDescription = "Stop Desktop Drop",
-                    tint = MaterialTheme.colorScheme.error,
-                    destructive = true,
-                    tag = "cockpit-stop-drop",
-                    onClick = onStopDesktopDrop,
-                )
+                headerActions()
             }
-            if (primary is CockpitLiveActivity.WhatsAppAlertActivity && primary.canInlineReply) {
-                CompactHeaderIconButton(
-                    icon = Icons.AutoMirrored.Outlined.Reply,
-                    contentDescription = if (slotState.inlineReplyOpen) "Hide Reply" else "Reply",
-                    tint = if (slotState.inlineReplyOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    highlighted = slotState.inlineReplyOpen,
-                    tag = "cockpit-reply-toggle",
-                    onClick = { onToggleInlineReply(!slotState.inlineReplyOpen) },
-                )
-            }
-            if (hasActiveDismiss) {
-                CompactHeaderIconButton(
-                    icon = Icons.Outlined.Close,
-                    contentDescription = "Dismiss activity",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    tag = "cockpit-soft-dismiss",
-                    onClick = { onSoftDismiss(primary.id) },
-                )
-            }
-            CompactHeaderIconButton(
-                icon = Icons.Outlined.KeyboardArrowUp,
-                contentDescription = "Collapse Dynamic Island",
-                tint = MaterialTheme.colorScheme.onSurface,
-                tag = "cockpit-collapse",
-                onClick = onCollapse,
-            )
         }
 
         // Live, activity-specific info strip (Desktop Drop URL + Copy + PIN + speed + counts,
@@ -1757,9 +1890,19 @@ private fun ExpandedCockpitCardContent(
                 }
             }
 
+            is CockpitLiveActivity.MediaActivity -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+                ) {
+                    IslandMediaArt(media = primary, size = Tokens.Cockpit.ExpandedMediaArt, accent = accent)
+                    IslandSoundBars(playing = primary.isPlaying)
+                }
+                IslandMediaControls(media = primary)
+            }
+
             is CockpitLiveActivity.MapsNavActivity,
             is CockpitLiveActivity.TimerRecordingActivity,
-            is CockpitLiveActivity.MediaActivity,
             is CockpitLiveActivity.CallActivity,
             is CockpitLiveActivity.ScreenRecordingActivity,
             is CockpitLiveActivity.IdleQuickDockActivity -> Unit
@@ -1808,104 +1951,89 @@ private fun ExpandedCockpitCardContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val pinnedScroll = rememberScrollState()
-                Box(
+                // A grid of app tiles (owner report, 18 December 2026: the scrolling row cut the
+                // last app off at the right edge). Every pinned app shows whole, wrapping to more rows.
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("cockpit-pinned-apps-row"),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(pinnedScroll)
-                            .padding(end = if (pinnedScroll.canScrollForward) Tokens.Section else Tokens.NoInset),
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                    ) {
-                        pinnedApps.forEach { app ->
-                            val iconBmp = cachedAppIcons[app.packageName]
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
-                                    .clip(Tokens.PillShape)
-                                    .background(GlassPalette.Well)
-                                    .border(Tokens.Hairline, GlassPalette.WellEdge, Tokens.PillShape)
-                                    .clickable(role = Role.Button, onClickLabel = "Open ${app.label}") {
-                                        onLaunchPinnedApp(app.packageName)
-                                    }
-                                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
-                                    .testTag("cockpit-pinned-${app.packageName}"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
-                                ) {
-                                    if (iconBmp != null) {
-                                        Image(
-                                            bitmap = iconBmp,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(Tokens.IconSmall)
-                                                .clip(CircleShape),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Apps,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.size(Tokens.IconSmall),
-                                        )
-                                    }
-                                    Text(
-                                        text = app.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                    val gap = Tokens.Small
+                    val columns = ((maxWidth + gap) / (Tokens.Cockpit.PinnedAppCell + gap)).toInt().coerceIn(1, 6)
+                    val cell = (maxWidth - gap * (columns - 1)) / columns
+                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                        pinnedApps.chunked(columns).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                row.forEach { app ->
+                                    PinnedAppTile(
+                                        app = app,
+                                        icon = cachedAppIcons[app.packageName],
+                                        width = cell,
+                                        onLaunch = { onLaunchPinnedApp(app.packageName) },
                                     )
                                 }
                             }
                         }
                     }
-                    if (pinnedScroll.canScrollBackward) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .width(Tokens.Cockpit.PinnedScrollFadeWidth)
-                                .height(Tokens.TouchTarget)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(GlassPalette.HudDockFill, Color.Transparent),
-                                    ),
-                                ),
-                        )
-                    }
-                    if (pinnedScroll.canScrollForward) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .width(Tokens.Cockpit.PinnedScrollFadeWidth)
-                                .height(Tokens.TouchTarget)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(Color.Transparent, GlassPalette.HudDockFill),
-                                    ),
-                                )
-                                .testTag("cockpit-pinned-scroll-hint"),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = "Scroll for more pinned apps",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(Tokens.IconSmall),
-                            )
-                        }
-                    }
                 }
             }
         }
+    }
+}
+
+/** One pinned app: its icon in a round well with the name under it, the whole tile one tap target. */
+@Composable
+private fun PinnedAppTile(
+    app: PinnedAppInfo,
+    icon: ImageBitmap?,
+    width: Dp,
+    onLaunch: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(width)
+            .defaultMinSize(minHeight = Tokens.TouchTarget)
+            .clip(Tokens.Cockpit.QuickDeckShape)
+            .clickable(role = Role.Button, onClickLabel = "Open ${app.label}", onClick = onLaunch)
+            .padding(vertical = Tokens.Tiny)
+            .testTag("cockpit-pinned-${app.packageName}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(Tokens.Cockpit.PinnedAppWell)
+                .clip(CircleShape)
+                .background(GlassPalette.Well)
+                .border(Tokens.Hairline, GlassPalette.WellEdge, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(Tokens.Cockpit.PinnedAppIcon)
+                        .clip(CircleShape),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Apps,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+            }
+        }
+        Text(
+            text = app.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

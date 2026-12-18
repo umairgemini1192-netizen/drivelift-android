@@ -3065,6 +3065,14 @@ class ScreenshotTest {
         }
     }
 
+    /** Maryam's OnePlus 7T Pro, 18 December 2026: no screen lock is never a dead end. */
+    @Test
+    fun lockScreenNoScreenLock() {
+        eachVariant("lock-no-screen-lock", expect = "Open DriveLift") { _ ->
+            LockedScreen(state = AppLock.State(problem = LockProblem.NoScreenLock), onUnlock = {}, onEnroll = {})
+        }
+    }
+
     @Test
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
