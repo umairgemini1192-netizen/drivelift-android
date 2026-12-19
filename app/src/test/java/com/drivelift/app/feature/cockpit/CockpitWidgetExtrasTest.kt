@@ -1,6 +1,8 @@
 package com.drivelift.app.feature.cockpit
 
 import android.graphics.Color
+import android.media.session.PlaybackState
+import android.view.KeyEvent
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryHealth
@@ -271,5 +273,42 @@ class CockpitWidgetExtrasTest {
             CockpitWidgetExtras.mediaLine(CockpitWidgetExtras.WidgetMedia("Surah Ar-Rahman", "Mishary Alafasy", playing = true)),
         )
         assertEquals("Podcast", CockpitWidgetExtras.mediaLine(CockpitWidgetExtras.WidgetMedia("Podcast", null, playing = false)))
+    }
+
+    /**
+     * Owner report, 19 December 2026 (preview.87): pause and next in the island did nothing. A
+     * command uses the app's transport control only when the app lists it, and a media key otherwise.
+     */
+    @Test
+    fun mediaCommandsUseTheAppsListedControlsOrAMediaKey() {
+        val all = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Transport(PlaybackState.ACTION_PAUSE),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.PLAY_PAUSE, all, playing = true),
+        )
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Transport(PlaybackState.ACTION_PLAY),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.PLAY_PAUSE, all, playing = false),
+        )
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Transport(PlaybackState.ACTION_SKIP_TO_NEXT),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.NEXT, all, playing = true),
+        )
+        // A video app that lists only play and pause still skips with the media key.
+        val playPauseOnly = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Key(KeyEvent.KEYCODE_MEDIA_NEXT),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.NEXT, playPauseOnly, playing = true),
+        )
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Key(KeyEvent.KEYCODE_MEDIA_PREVIOUS),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.PREVIOUS, playPauseOnly, playing = true),
+        )
+        // An app that lists no actions gets the play and pause key.
+        assertEquals(
+            CockpitWidgetExtras.MediaRoute.Key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE),
+            CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.PLAY_PAUSE, 0L, playing = true),
+        )
     }
 }

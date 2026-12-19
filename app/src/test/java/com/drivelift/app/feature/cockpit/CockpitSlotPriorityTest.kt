@@ -6,6 +6,8 @@ import com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator
 import com.drivelift.app.feature.cockpit.activities.MapsTurnDirection
 import com.drivelift.app.feature.cockpit.data.CockpitPrefsState
 import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService
+import com.drivelift.app.feature.cockpit.ui.collapsedIslandPrimary
+import com.drivelift.app.feature.cockpit.ui.collapsedIslandSecondary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -403,5 +405,33 @@ class CockpitSlotPriorityTest {
         scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertFalse(coordinator.slotState.value.isExpanded)
+    }
+
+    /**
+     * Owner request, 19 December 2026 (preview.87): playing media hid the island's figures, so the
+     * collapsed island shows the analytics instead, while the focus (and so the expanded card) stays
+     * on the media for its controls.
+     */
+    @Test
+    fun playingMediaNeverTakesTheCollapsedIsland() {
+        val coordinator = CockpitStateCoordinator()
+        coordinator.upsertActivity(mediaActivity)
+        val alone = coordinator.slotState.value
+        assertTrue(alone.primary is CockpitLiveActivity.MediaActivity)
+        assertTrue(collapsedIslandPrimary(alone) is CockpitLiveActivity.IdleQuickDockActivity)
+        assertNull(collapsedIslandSecondary(alone))
+
+        coordinator.upsertActivity(dropActivity)
+        val withTransfer = coordinator.slotState.value
+        assertEquals(dropActivity.id, collapsedIslandPrimary(withTransfer).id)
+        assertTrue(withTransfer.secondary is CockpitLiveActivity.MediaActivity)
+        assertNull("media gets no satellite bubble", collapsedIslandSecondary(withTransfer))
+
+        coordinator.removeActivity(dropActivity.id)
+        coordinator.upsertActivity(whatsappActivity)
+        val withChat = coordinator.slotState.value
+        assertTrue(withChat.primary is CockpitLiveActivity.MediaActivity)
+        assertTrue(collapsedIslandPrimary(withChat) is CockpitLiveActivity.IdleQuickDockActivity)
+        assertEquals(whatsappActivity.id, collapsedIslandSecondary(withChat)?.id)
     }
 }

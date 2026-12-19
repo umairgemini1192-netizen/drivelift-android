@@ -9,10 +9,14 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.location.LocationManager
+import android.app.PendingIntent
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
+import android.media.AudioManager
 import android.media.session.PlaybackState
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
@@ -181,7 +185,7 @@ object CockpitWidgetExtras {
             ?: sessions.firstOrNull { it.playbackState?.state in SHOWN_STATES }
     }.getOrNull()
 
-    private val SHOWN_STATES = setOf(
+    internal val SHOWN_STATES = setOf(
         PlaybackState.STATE_PAUSED,
         PlaybackState.STATE_BUFFERING,
         PlaybackState.STATE_CONNECTING,
@@ -209,19 +213,92 @@ object CockpitWidgetExtras {
 
     enum class MediaCommand { PREVIOUS, PLAY_PAUSE, NEXT }
 
-    fun sendMedia(context: Context, command: MediaCommand): Boolean {
-        val controller = activeController(context) ?: return false
-        return runCatching {
-            val controls = controller.transportControls
+    /** How a media command reaches the playing app: a transport control, or a media key. */
+    sealed interface MediaRoute {
+        data class Transport(val action: Long) : MediaRoute
+        data class Key(val keyCode: Int) : MediaRoute
+    }
+
+    /**
+     * Owner report, 19 December 2026 (preview.87): pause and next in the island did nothing for
+     * some players. A transport control only reaches an app that lists that action in its playback
+     * state; any other app gets the matching media key, which every media session handles.
+     */
+    fun mediaRoute(command: MediaCommand, actions: Long, playing: Boolean): MediaRoute {
+        val action = when (command) {
+            MediaCommand.PREVIOUS -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            MediaCommand.NEXT -> PlaybackState.ACTION_SKIP_TO_NEXT
+            MediaCommand.PLAY_PAUSE -> if (playing) PlaybackState.ACTION_PAUSE else PlaybackState.ACTION_PLAY
+        }
+        if (actions and action != 0L) return MediaRoute.Transport(action)
+        return MediaRoute.Key(
             when (command) {
-                MediaCommand.PREVIOUS -> controls.skipToPrevious()
-                MediaCommand.NEXT -> controls.skipToNext()
-                MediaCommand.PLAY_PAUSE ->
-                    if (controller.playbackState?.state == PlaybackState.STATE_PLAYING) controls.pause() else controls.play()
+                MediaCommand.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                MediaCommand.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+                MediaCommand.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            },
+        )
+    }
+
+    /**
+     * The session of [packageName] (the app the island shows), playing first, or null when that
+     * app has none; with no package, the session [activeController] picks.
+     */
+    fun controllerFor(context: Context, packageName: String?): MediaController? {
+        if (packageName.isNullOrBlank()) return activeController(context)
+        val own = runCatching {
+            val manager = context.getSystemService(MediaSessionManager::class.java) ?: return@runCatching emptyList()
+            manager.getActiveSessions(ComponentName(context, CockpitNotificationListener::class.java))
+                .filter { it.packageName == packageName }
+        }.getOrDefault(emptyList())
+        // A command never goes to another app than the one the island shows.
+        return own.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: own.firstOrNull()
+    }
+
+    fun sendMedia(context: Context, command: MediaCommand, packageName: String? = null): Boolean {
+        val controller = controllerFor(context, packageName)
+            ?: return packageName.isNullOrBlank() &&
+                sendSystemMediaKey(context, mediaRoute(command, 0L, playing = false) as MediaRoute.Key)
+        return runCatching {
+            val state = controller.playbackState
+            val route = mediaRoute(command, state?.actions ?: 0L, state?.state == PlaybackState.STATE_PLAYING)
+            when (route) {
+                is MediaRoute.Transport -> {
+                    val controls = controller.transportControls
+                    when (route.action) {
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS -> controls.skipToPrevious()
+                        PlaybackState.ACTION_SKIP_TO_NEXT -> controls.skipToNext()
+                        PlaybackState.ACTION_PAUSE -> controls.pause()
+                        else -> controls.play()
+                    }
+                    true
+                }
+                is MediaRoute.Key -> {
+                    val now = SystemClock.uptimeMillis()
+                    val down = controller.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, route.keyCode, 0))
+                    val up = controller.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, route.keyCode, 0))
+                    down || up
+                }
             }
-            true
         }.getOrDefault(false)
     }
+
+    /** With no session to read, the media key goes to whichever app the system routes media keys to. */
+    private fun sendSystemMediaKey(context: Context, key: MediaRoute.Key): Boolean = runCatching {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        val now = SystemClock.uptimeMillis()
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key.keyCode, 0))
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, key.keyCode, 0))
+        true
+    }.getOrDefault(false)
+
+    /**
+     * The screen of what is playing (the session's own activity, for example the video itself),
+     * for a tap on the island's media card. Null when the session gives none.
+     */
+    fun playingScreen(context: Context, packageName: String?): PendingIntent? =
+        runCatching { controllerFor(context, packageName)?.sessionActivity }.getOrNull()
 
     private val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

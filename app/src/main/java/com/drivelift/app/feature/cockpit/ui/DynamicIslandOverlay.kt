@@ -235,6 +235,26 @@ internal fun canShowSatelliteBubble(
 }
 
 /**
+ * What the collapsed island shows in place of [CockpitSlotState.primary]. Owner request, 19 December
+ * 2026 (preview.87): album art and a sound wave hid the signal, battery, speed and transfer figures,
+ * so playing media never takes the collapsed island; the analytics stay and media controls open
+ * only in the expanded panel, which still shows the media card when it is the focused activity.
+ */
+internal fun collapsedIslandPrimary(slotState: CockpitSlotState): CockpitLiveActivity =
+    if (slotState.primary is CockpitLiveActivity.MediaActivity) {
+        CockpitLiveActivity.IdleQuickDockActivity()
+    } else {
+        slotState.primary
+    }
+
+/**
+ * The satellite bubble beside the collapsed island. Playing media gets no bubble either, so it never
+ * narrows the pill that carries the figures; it stays reachable by swiping or expanding.
+ */
+internal fun collapsedIslandSecondary(slotState: CockpitSlotState): CockpitLiveActivity? =
+    slotState.secondary?.takeUnless { it is CockpitLiveActivity.MediaActivity }
+
+/**
  * Formats a TransferActivity subtitle without duplicating identical status text (prevents
  * `"Ready (Ready)"`).
  */
@@ -428,8 +448,12 @@ fun DynamicIslandOverlay(
     val (accent, secondaryAccent) = activityAccentPair(primary)
     val minPillWidth = (Tokens.Cockpit.PillMinWidth + widthDeltaDp.dp)
         .coerceAtLeast(Tokens.Cockpit.PillMinWidth - Tokens.Header)
-    val hasBubble = slotState.secondary != null ||
-        (slotState.transientAlert != null && primary !is CockpitLiveActivity.IdleQuickDockActivity)
+    // The collapsed face fading out during the morph matches the settled collapsed island, which
+    // never shows playing media (owner request, 19 December 2026).
+    val collapsedPrimary = collapsedIslandPrimary(slotState)
+    val collapsedAccent = if (collapsedPrimary === primary) accent else activityAccentPair(collapsedPrimary).first
+    val hasBubble = collapsedIslandSecondary(slotState) != null ||
+        (slotState.transientAlert != null && collapsedPrimary !is CockpitLiveActivity.IdleQuickDockActivity)
     val collapsedSurfaceWidth = if (hasBubble) {
         minPillWidth + Tokens.Cockpit.SplitGap + Tokens.Cockpit.BubbleSize
     } else {
@@ -505,8 +529,8 @@ fun DynamicIslandOverlay(
                     },
             ) {
                 CollapsedPillSurfaceContent(
-                    primary = primary,
-                    primaryAccent = accent,
+                    primary = collapsedPrimary,
+                    primaryAccent = collapsedAccent,
                     cutoutWidthDp = cutoutWidthDp,
                     widthDeltaDp = widthDeltaDp,
                     minContentWidth = (minPillWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
@@ -1097,8 +1121,9 @@ fun CollapsedSplitIslandRow(
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val primary = slotState.primary
-    val secondary = slotState.secondary
+    // Playing media keeps out of the collapsed island (owner request, 19 December 2026).
+    val primary = collapsedIslandPrimary(slotState)
+    val secondary = collapsedIslandSecondary(slotState)
     // A transient system alert takes the pill for a few seconds. The activity underneath keeps its
     // place in the queue and returns, or shows as the satellite bubble while the alert is up.
     val alert = slotState.transientAlert
@@ -1268,11 +1293,13 @@ fun CollapsedSplitIslandRow(
                 modifier = Modifier
                     .defaultMinSize(minHeight = Tokens.Cockpit.PillTouchTargetHeight)
                     .combinedClickable(
-                        onClickLabel = "Expand ${activityTitle(primary)}",
+                        // A tap opens the focused activity, so playing media's controls are one
+                        // tap away even though the collapsed island shows the figures.
+                        onClickLabel = "Expand ${activityTitle(slotState.primary)}",
                         onLongClickLabel = "Expand DriveLift Cockpit",
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTapPrimary(primary)
+                            onTapPrimary(slotState.primary)
                         },
                         onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1662,6 +1689,7 @@ private fun ExpandedCockpitCardContent(
         }
         is CockpitLiveActivity.WhatsAppAlertActivity -> "Open Chat"
         is CockpitLiveActivity.MapsNavActivity -> "Open Maps"
+        is CockpitLiveActivity.MediaActivity -> "Open what's playing"
         is CockpitLiveActivity.IdleQuickDockActivity -> "Open Cockpit Hub"
         else -> "Open App"
     }
@@ -1901,7 +1929,17 @@ private fun ExpandedCockpitCardContent(
             }
 
             is CockpitLiveActivity.MediaActivity -> {
+                // A tap on the art opens what is playing in its own app (owner report,
+                // 19 December 2026), as the header's open button does.
                 Row(
+                    modifier = Modifier
+                        .clip(Tokens.PillShape)
+                        .clickable(
+                            onClickLabel = "Open what's playing",
+                            role = Role.Button,
+                            onClick = { onTapActivity(primary) },
+                        )
+                        .testTag("cockpit-media-open"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
                 ) {

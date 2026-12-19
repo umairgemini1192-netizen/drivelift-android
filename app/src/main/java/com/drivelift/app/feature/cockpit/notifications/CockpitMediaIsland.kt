@@ -37,7 +37,7 @@ object CockpitMediaIsland {
         }
     }
 
-    /** Shows the playing session in the island, or takes it out when nothing plays. */
+    /** Shows the playing or paused session in the island, or takes it out when none is left. */
     fun refresh(context: Context) {
         val coordinator = runCatching { Graph.get(context).cockpit.coordinator }.getOrNull() ?: return
         val activity = runCatching { read(context) }.getOrNull()
@@ -50,7 +50,12 @@ object CockpitMediaIsland {
 
     private fun read(context: Context): CockpitLiveActivity.MediaActivity? {
         val controller = CockpitWidgetExtras.activeController(context) ?: return null
-        if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) return null
+        // A paused session stays, so the expanded panel can play it again (owner report,
+        // 19 December 2026: pause seemed to do nothing because the panel vanished with the music).
+        // It no longer takes the collapsed island, so a paused song hides nothing there.
+        val state = controller.playbackState?.state
+        val playing = state == PlaybackState.STATE_PLAYING
+        if (!playing && state !in CockpitWidgetExtras.SHOWN_STATES) return null
         val media = CockpitWidgetExtras.readMedia(context) ?: return null
         val meta = controller.metadata
         val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
@@ -62,7 +67,7 @@ object CockpitMediaIsland {
             artist = media.subtitle.orEmpty(),
             packageName = controller.packageName,
             art = art?.let(::smallArt),
-            isPlaying = true,
+            isPlaying = playing,
             updatedAtMs = System.currentTimeMillis(),
         )
     }
