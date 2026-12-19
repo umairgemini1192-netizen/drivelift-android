@@ -16,6 +16,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -51,8 +53,11 @@ fun JarvisConnectionsScreen(
     controller: JarvisConnectionsController = Graph.get(LocalContext.current).jarvisConnections,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val storageError by controller.storageError.collectAsStateWithLifecycle()
     JarvisConnectionsContent(
         state = state,
+        storageError = storageError,
+        onDismissStorageError = controller::clearStorageError,
         onTogglePrivacyMode = controller::setPrivacyMode,
         onToggleFeature = controller::setFeatureEnabled,
         onBack = onBack,
@@ -63,6 +68,8 @@ fun JarvisConnectionsScreen(
 @Composable
 internal fun JarvisConnectionsContent(
     state: JarvisConnectionsState,
+    storageError: String? = null,
+    onDismissStorageError: () -> Unit = {},
     onTogglePrivacyMode: (Boolean) -> Unit,
     onToggleFeature: (JarvisConnectionFeature, Boolean) -> Unit,
     onBack: () -> Unit,
@@ -89,6 +96,41 @@ internal fun JarvisConnectionsContent(
                 .widthIn(max = Tokens.ReadableWidth),
         ) {
             SectionTitle("Privacy")
+            if (storageError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Tokens.Small)
+                        .clip(Tokens.PanelShape)
+                        .background(MaterialTheme.colorScheme.errorContainer, Tokens.PanelShape)
+                        .border(Tokens.Hairline, MaterialTheme.colorScheme.error, Tokens.PanelShape)
+                        .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
+                        .testTag("jarvis-connections-storage-error"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(Tokens.IconSmall),
+                    )
+                    Spacer(Modifier.width(Tokens.Small))
+                    Text(
+                        storageError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismissStorageError) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Dismiss",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                    }
+                }
+            }
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small)) {
                     ConnectionSwitchRow(

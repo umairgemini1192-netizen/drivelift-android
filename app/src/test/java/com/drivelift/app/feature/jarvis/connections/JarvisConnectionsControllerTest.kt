@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -389,6 +390,140 @@ class JarvisConnectionsControllerTest {
         }
         assertTrue(threw)
         assertTrue(file.readBytes().contentEquals(originalBytes))
+    }
+
+    @Test
+    fun privacyModeAppliesAndCancelsActiveRequestsEvenWhenStoreSaveFails() = runBlocking {
+        var failSeal = false
+        val flakyBox = object : SecretBox {
+            override fun seal(plain: ByteArray): ByteArray {
+                if (failSeal) error("Keystore unavailable")
+                return box.seal(plain)
+            }
+
+            override fun open(sealed: ByteArray): ByteArray? = box.open(sealed)
+        }
+        val controller = JarvisConnectionsController(
+            store = JarvisConnectionsStore(dir = dir, box = flakyBox),
+            actionRecords = actionRecords,
+        )
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+
+        val started = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<JarvisDriveItem>()
+        val cancelCallbacks = AtomicInteger(0)
+        val job = async(Dispatchers.Default) {
+            controller.execute(
+                actionId = "privacy-fail-save",
+                actionTypeId = "jarvis.drive.upload",
+                feature = JarvisConnectionFeature.DRIVE,
+                summary = "Upload during storage failure",
+                onCancel = { cancelCallbacks.incrementAndGet() },
+            ) {
+                markDispatched()
+                started.complete(Unit)
+                Result.success(hold.await())
+            }
+        }
+        started.await()
+
+        failSeal = true
+        controller.setPrivacyMode(true)
+
+        assertTrue(controller.state.value.privacyMode)
+        assertFalse(controller.isNetworkAllowed(JarvisConnectionFeature.DRIVE))
+        assertNotNull(controller.storageError.value)
+
+        val result = job.await()
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is JarvisNetworkCancelledException)
+        assertEquals(1, cancelCallbacks.get())
+    }
+
+    @Test
+    fun disablingFeatureAppliesAndCancelsActiveRequestsEvenWhenStoreSaveFails() = runBlocking {
+        var failSeal = false
+        val flakyBox = object : SecretBox {
+            override fun seal(plain: ByteArray): ByteArray {
+                if (failSeal) error("Disk full")
+                return box.seal(plain)
+            }
+
+            override fun open(sealed: ByteArray): ByteArray? = box.open(sealed)
+        }
+        val controller = JarvisConnectionsController(
+            store = JarvisConnectionsStore(dir = dir, box = flakyBox),
+            actionRecords = actionRecords,
+        )
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+
+        val started = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<JarvisDriveItem>()
+        val cancelCallbacks = AtomicInteger(0)
+        val job = async(Dispatchers.Default) {
+            controller.execute(
+                actionId = "disable-fail-save",
+                actionTypeId = "jarvis.drive.upload",
+                feature = JarvisConnectionFeature.DRIVE,
+                summary = "Upload during disable storage failure",
+                onCancel = { cancelCallbacks.incrementAndGet() },
+            ) {
+                markDispatched()
+                started.complete(Unit)
+                Result.success(hold.await())
+            }
+        }
+        started.await()
+
+        failSeal = true
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, false)
+
+        assertFalse(controller.state.value.isFeatureSwitchOn(JarvisConnectionFeature.DRIVE))
+        assertFalse(controller.isNetworkAllowed(JarvisConnectionFeature.DRIVE))
+        assertNotNull(controller.storageError.value)
+
+        val result = job.await()
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is JarvisNetworkCancelledException)
+        assertEquals(1, cancelCallbacks.get())
+    }
+
+    @Test
+    fun enablingFeatureOrDisablingPrivacyModeFailsClosedWhenStoreSaveFails() {
+        var failSeal = true
+        val flakyBox = object : SecretBox {
+            override fun seal(plain: ByteArray): ByteArray {
+                if (failSeal) error("Disk full")
+                return box.seal(plain)
+            }
+
+            override fun open(sealed: ByteArray): ByteArray? = box.open(sealed)
+        }
+        val controller = JarvisConnectionsController(
+            store = JarvisConnectionsStore(dir = dir, box = flakyBox),
+            actionRecords = actionRecords,
+        )
+
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+        assertFalse(controller.isNetworkAllowed(JarvisConnectionFeature.DRIVE))
+        assertNotNull(controller.storageError.value)
+
+        failSeal = false
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+        assertTrue(controller.isNetworkAllowed(JarvisConnectionFeature.DRIVE))
+        assertNull(controller.storageError.value)
+
+        controller.setPrivacyMode(true)
+        assertTrue(controller.state.value.privacyMode)
+
+        failSeal = true
+        controller.setPrivacyMode(false)
+        assertTrue(controller.state.value.privacyMode)
+        assertFalse(controller.isNetworkAllowed(JarvisConnectionFeature.DRIVE))
+        assertNotNull(controller.storageError.value)
+
+        controller.clearStorageError()
+        assertNull(controller.storageError.value)
     }
 
     private class InMemoryAesGcmBox : SecretBox {

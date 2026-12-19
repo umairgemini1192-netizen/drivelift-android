@@ -70,6 +70,13 @@ class JarvisConnectionsController(
     private val _state = MutableStateFlow(store.load())
     val state: StateFlow<JarvisConnectionsState> = _state.asStateFlow()
 
+    private val _storageError = MutableStateFlow<String?>(null)
+    val storageError: StateFlow<String?> = _storageError.asStateFlow()
+
+    fun clearStorageError() {
+        _storageError.value = null
+    }
+
     private data class ActiveRequest(
         val token: String,
         val feature: JarvisConnectionFeature,
@@ -85,30 +92,54 @@ class JarvisConnectionsController(
         _state.value.isNetworkAllowed(feature)
 
     fun setFeatureEnabled(feature: JarvisConnectionFeature, enabled: Boolean) {
-        synchronized(stateLock) {
-            val current = _state.value
+        applyStateChange(
+            restricting = !enabled,
+            cancelActive = { cancelActiveForFeature(feature) },
+        ) { current ->
             val nextSet = if (enabled) {
                 current.enabledFeatures + feature
             } else {
                 current.enabledFeatures - feature
             }
-            val updated = current.copy(enabledFeatures = nextSet)
-            store.save(updated)
-            _state.value = updated
-        }
-        if (!enabled) {
-            cancelActiveForFeature(feature)
+            current.copy(enabledFeatures = nextSet)
         }
     }
 
     fun setPrivacyMode(enabled: Boolean) {
-        synchronized(stateLock) {
-            val updated = _state.value.copy(privacyMode = enabled)
-            store.save(updated)
-            _state.value = updated
+        applyStateChange(
+            restricting = enabled,
+            cancelActive = ::cancelAllActive,
+        ) { current ->
+            current.copy(privacyMode = enabled)
         }
-        if (enabled) {
-            cancelAllActive()
+    }
+
+    private fun applyStateChange(
+        restricting: Boolean,
+        cancelActive: () -> Unit = {},
+        transform: (JarvisConnectionsState) -> JarvisConnectionsState,
+    ) {
+        synchronized(stateLock) {
+            val updated = transform(_state.value)
+            if (restricting) {
+                _state.value = updated
+                cancelActive()
+                tryPersist(updated)
+            } else if (tryPersist(updated)) {
+                _state.value = updated
+            }
+        }
+    }
+
+    private fun tryPersist(state: JarvisConnectionsState): Boolean {
+        return try {
+            store.save(state)
+            _storageError.value = null
+            true
+        } catch (e: Exception) {
+            _storageError.value = e.message?.takeIf { it.isNotBlank() }
+                ?: "Unable to save connections settings."
+            false
         }
     }
 
