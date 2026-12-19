@@ -726,6 +726,17 @@ object DriveLiftActionInventory {
             codeAnchor = "SmartRuleExecutor.run / SmartRuleEngine (RuleActionType.MOVE_LOCAL)",
         ),
         JarvisActionSpec(
+            id = "intelligence.schedule_move_smart_rule",
+            feature = "Intelligence Rules",
+            title = "Create, edit, or enable scheduled Smart Folder move rule",
+            description = "Saves or enables a Smart Folder rule in MOVE_LOCAL mode, which SmartRuleScheduler.sync schedules periodically in WorkManager so SmartRuleWorker deletes each copied source document without another user trigger.",
+            category = JarvisActionCategory.DELETE_USER_DATA,
+            tag = JarvisActionTag.NEVER_AUTOMATIC,
+            undoable = false,
+            undoDetails = "Scheduled MOVE_LOCAL runs delete source documents after verified copy; disabling the rule stops future runs but cannot restore already deleted sources.",
+            codeAnchor = "IntelligenceViewModel.saveRule / setRuleEnabled -> SmartRuleScheduler.sync -> SmartRuleWorker (RuleActionType.MOVE_LOCAL)",
+        ),
+        JarvisActionSpec(
             id = "intelligence.index_ocr",
             feature = "Intelligence Rules",
             title = "Index document text with OCR",

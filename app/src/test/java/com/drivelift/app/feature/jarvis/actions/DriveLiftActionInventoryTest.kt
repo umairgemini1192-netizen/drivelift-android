@@ -162,6 +162,11 @@ class DriveLiftActionInventoryTest {
         assertEquals(JarvisActionCategory.DELETE_USER_DATA, smartRuleMove!!.category)
         assertEquals(JarvisActionTag.NEVER_AUTOMATIC, smartRuleMove.tag)
 
+        val smartRuleScheduleMove = DriveLiftActionInventory.byId("intelligence.schedule_move_smart_rule")
+        assertNotNull("intelligence.schedule_move_smart_rule must exist", smartRuleScheduleMove)
+        assertEquals(JarvisActionCategory.DELETE_USER_DATA, smartRuleScheduleMove!!.category)
+        assertEquals(JarvisActionTag.NEVER_AUTOMATIC, smartRuleScheduleMove.tag)
+
         val cockpitInlineReply = DriveLiftActionInventory.byId("cockpit.send_inline_reply")
         assertNotNull("cockpit.send_inline_reply must exist", cockpitInlineReply)
         assertEquals(JarvisActionCategory.SEND_MESSAGE_OR_SHARE, cockpitInlineReply!!.category)
@@ -213,6 +218,30 @@ class DriveLiftActionInventoryTest {
             assertEquals(action, DriveLiftActionInventory.byId(action.id))
         }
         assertNull(DriveLiftActionInventory.byId("nonexistent.action"))
+    }
+
+    @Test
+    fun scheduledMoveRuleCreationAndEnablingIsNeverAutomatic() {
+        val action = DriveLiftActionInventory.byId("intelligence.schedule_move_smart_rule")
+        assertNotNull("intelligence.schedule_move_smart_rule must exist", action)
+        assertEquals("Intelligence Rules", action!!.feature)
+        assertEquals(JarvisActionCategory.DELETE_USER_DATA, action.category)
+        assertEquals(JarvisActionTag.NEVER_AUTOMATIC, action.tag)
+        assertFalse("Scheduled MOVE_LOCAL rule deletion cannot be undone", action.undoable)
+        assertTrue("codeAnchor must reference IntelligenceViewModel.saveRule", "IntelligenceViewModel.saveRule" in action.codeAnchor)
+        assertTrue("codeAnchor must reference setRuleEnabled", "setRuleEnabled" in action.codeAnchor)
+        assertTrue("codeAnchor must reference SmartRuleScheduler.sync", "SmartRuleScheduler.sync" in action.codeAnchor)
+        assertTrue("codeAnchor must reference SmartRuleWorker", "SmartRuleWorker" in action.codeAnchor)
+        assertTrue("codeAnchor must reference MOVE_LOCAL", "MOVE_LOCAL" in action.codeAnchor)
+
+        for (disallowedTag in listOf(JarvisActionTag.ASK, JarvisActionTag.AUTOMATIC_OK)) {
+            val invalid = action.copy(id = "test.schedule_move_${disallowedTag.name.lowercase()}", tag = disallowedTag)
+            val errors = DriveLiftActionInventory.validateAction(invalid)
+            assertTrue(
+                "Expected validator to reject scheduled MOVE_LOCAL rule with tag $disallowedTag, got: $errors",
+                errors.any { "never-automatic" in it },
+            )
+        }
     }
 
     @Test
