@@ -113,8 +113,8 @@ private val SOUND_BAR_PHASES = floatArrayOf(0f, 0.37f, 0.71f, 0.19f, 0.55f)
 @Composable
 internal fun IslandMediaControls(media: CockpitLiveActivity.MediaActivity, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    // The command goes to the app the card shows. The island then reads the session again, so the
-    // play and pause button follows at once even if the app does not repost its notification.
+    // The command goes to the app the card shows. The island then reads the session again, so a
+    // pause takes the card away at once even if the app does not repost its notification.
     fun send(command: CockpitWidgetExtras.MediaCommand) {
         val app = context.applicationContext
         runCatching { CockpitWidgetExtras.sendMedia(app, command, media.packageName) }

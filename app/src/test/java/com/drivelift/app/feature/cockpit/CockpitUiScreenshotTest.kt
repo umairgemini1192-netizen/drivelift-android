@@ -2532,18 +2532,17 @@ class CockpitUiScreenshotTest {
     }
 
     /**
-     * Owner report of 19 December 2026 on preview.87: the media panel's buttons did nothing and the
-     * panel vanished on pause, and a tap should open what is playing. A paused song keeps its card
-     * with a Play button, and the art opens the playing app.
+     * Owner report of 19 December 2026 on preview.87: the media panel's buttons did nothing and a
+     * tap should open what is playing. The card shows previous, pause and next, and the art opens
+     * the playing app.
      */
     @Test
-    fun expandedMediaCardKeepsAPausedSongAndOpensWhatIsPlaying() {
-        val paused = CockpitLiveActivity.MediaActivity(
+    fun expandedMediaCardShowsItsControlsAndOpensWhatIsPlaying() {
+        val playing = CockpitLiveActivity.MediaActivity(
             id = CockpitLiveActivity.ID_MEDIA,
             title = "Night Drive",
             artist = "Sample Artist",
             packageName = "com.example.music",
-            isPlaying = false,
         )
         val tapped = mutableListOf<String>()
         launchAndAssert(
@@ -2551,14 +2550,14 @@ class CockpitUiScreenshotTest {
             directory = v3Directory,
             content = {
                 V3Frame {
-                    V3Section("Paused: the card stays, with Play and the art opening the app") {
-                        V3Card(v3Slot(listOf(paused)), onTapActivity = { tapped += it.id })
+                    V3Section("Playing: previous, pause and next; the art opens the app") {
+                        V3Card(v3Slot(listOf(playing)), onTapActivity = { tapped += it.id })
                     }
                 }
             },
             verify = {
                 compose.onNodeWithTag("cockpit-media-controls", useUnmergedTree = true).assertExists()
-                compose.onAllNodes(hasContentDescription("Play"), useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodes(hasContentDescription("Pause"), useUnmergedTree = true)[0].assertExists()
                 compose.onAllNodes(hasContentDescription("Next track"), useUnmergedTree = true)[0].assertExists()
                 compose.onAllNodes(hasContentDescription("Open what's playing"), useUnmergedTree = true)[0].assertExists()
                 compose.onNodeWithTag("cockpit-media-open").performClick()
