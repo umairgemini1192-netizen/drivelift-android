@@ -2,6 +2,7 @@ package com.drivelift.app.feature.volumebubble
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import android.text.format.DateFormat
@@ -16,6 +17,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,10 +137,26 @@ private fun VolumeKeysRow(prefs: VolumeBubblePrefs) {
     var on by remember { mutableStateOf(prefs.volumeKeys) }
     var health by remember { mutableStateOf(CockpitAccessibilityService.health(context)) }
     var lastKeyAt by remember { mutableStateOf(prefs.lastKeyAtMs) }
+    var lastVerdict by remember { mutableStateOf(prefs.lastKeyVerdict) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         on = prefs.volumeKeys
         health = CockpitAccessibilityService.health(context)
         lastKeyAt = prefs.lastKeyAtMs
+        lastVerdict = prefs.lastKeyVerdict
+    }
+    // A key pressed while this screen is open does not pause it (the slider never takes focus),
+    // so the row follows the key log as it is written (Codex review).
+    DisposableEffect(context) {
+        val store = context.applicationContext.getSharedPreferences(VolumeBubblePrefs.PREFS, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == VolumeBubblePrefs.KEY_LAST_KEY_AT || key == VolumeBubblePrefs.KEY_LAST_KEY_VERDICT) {
+                lastKeyAt = prefs.lastKeyAtMs
+                lastVerdict = prefs.lastKeyVerdict
+                health = CockpitAccessibilityService.health(context)
+            }
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val keySeen = lastKeyAt > 0L && lastKeyAt >= CockpitAccessibilityService.connectedAtMs
     val description = volumeKeysDescription(
@@ -148,7 +166,7 @@ private fun VolumeKeysRow(prefs: VolumeBubblePrefs) {
         lastKey = if (keySeen) {
             VolumeKeyLog(
                 timeText = DateFormat.getTimeFormat(context).format(Date(lastKeyAt)),
-                verdict = prefs.lastKeyVerdict?.let { name -> VolumeKeyVerdict.values().firstOrNull { it.name == name } },
+                verdict = lastVerdict?.let { name -> VolumeKeyVerdict.values().firstOrNull { it.name == name } },
             )
         } else {
             null
