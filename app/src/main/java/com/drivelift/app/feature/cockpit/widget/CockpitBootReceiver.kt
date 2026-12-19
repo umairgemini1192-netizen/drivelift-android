@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import com.drivelift.app.Graph
+import com.drivelift.app.feature.volumebubble.VolumeBubbleService
 
 /**
  * Arms the Cockpit widget telemetry monitor and Dynamic Island overlay after a device reboot or an
@@ -21,6 +22,10 @@ class CockpitBootReceiver : BroadcastReceiver() {
         val action = intent?.action
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val appContext = context.applicationContext ?: context
+        // Owner report, 19 December 2026: after installing a new build the volume bubble stayed
+        // gone until DriveLift was opened. An update or a restart stops its service, so it is put
+        // back here (in Cockpit's accessibility service when that runs, else in its own service).
+        runCatching { VolumeBubbleService.sync(appContext) }
         val hasWidgets = CockpitGlanceWidget.hasBoundWidgets(appContext)
         val cockpit = runCatching { Graph.get(appContext).cockpit }.getOrNull() ?: return
         val islandEnabled = cockpit.prefsRepo.isMasterEnabledMirrored()
