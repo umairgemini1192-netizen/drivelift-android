@@ -125,6 +125,7 @@ internal object DownloadIslandModel {
             CockpitLiveActivity.TransferState.FINISHED -> mutableListOf("$verb finished")
             CockpitLiveActivity.TransferState.FAILED -> mutableListOf("$verb stopped: a file failed and needs you")
             CockpitLiveActivity.TransferState.PAUSED -> mutableListOf("$verb paused, waiting to retry")
+            CockpitLiveActivity.TransferState.CHECKING -> mutableListOf("Checking $what against its Drive copy")
             // The ring says fast or slow; the speed itself follows below.
             CockpitLiveActivity.TransferState.ACTIVE -> mutableListOf("$verb $what")
         }
@@ -150,6 +151,7 @@ internal object DownloadIslandModel {
         CockpitLiveActivity.TransferState.FINISHED -> Tone.FINISHED
         CockpitLiveActivity.TransferState.FAILED -> Tone.FAILED
         CockpitLiveActivity.TransferState.PAUSED -> Tone.PAUSED
+        CockpitLiveActivity.TransferState.CHECKING -> Tone.NORMAL
         CockpitLiveActivity.TransferState.ACTIVE -> when {
             figures.reading || figures.bytesPerSecond <= 0L -> Tone.NORMAL
             figures.bytesPerSecond >= Tokens.Cockpit.TRANSFER_FAST_BYTES_PER_SEC -> Tone.FAST
@@ -163,6 +165,7 @@ internal object DownloadIslandModel {
         CockpitLiveActivity.TransferState.FINISHED -> "Done"
         CockpitLiveActivity.TransferState.FAILED -> "Failed"
         CockpitLiveActivity.TransferState.PAUSED -> "Paused"
+        CockpitLiveActivity.TransferState.CHECKING -> "Checking"
         CockpitLiveActivity.TransferState.ACTIVE -> null
     }
 

@@ -35,6 +35,17 @@ class UploadBatchTracker {
         nowMs: Long,
     ): CockpitLiveActivity.DownloadFigures? {
         nextCheckAtMs = null
+        if (live.phase == LiveProgress.Phase.VERIFYING) {
+            // Checking copies is not uploading (Codex review): it never starts a batch, and shows
+            // the file being checked with its own progress. An open batch stays open and ends,
+            // finished, once the checks are done and nothing is queued.
+            return CockpitLiveActivity.DownloadFigures(
+                bytesDone = live.sent.coerceIn(0L, live.total.coerceAtLeast(0L)),
+                bytesTotal = if (live.total > 0L) live.total else -1L,
+                direction = CockpitLiveActivity.TransferDirection.UP,
+                status = CockpitLiveActivity.TransferState.CHECKING,
+            )
+        }
         val active = live.phase != LiveProgress.Phase.IDLE
         if (active && startSettled < 0L) {
             startSettled = settledBytes
@@ -49,7 +60,13 @@ class UploadBatchTracker {
             return held
         }
         val doneSettled = (settledBytes - startSettled).coerceAtLeast(0L)
-        val partial = if (live.phase == LiveProgress.Phase.UPLOADING) {
+        // The live bytes count only until their file settles (Codex review): the worker marks a file
+        // uploaded before the next one publishes, so for that moment the file would count twice.
+        if (live.itemId != liveItemId) {
+            liveItemId = live.itemId
+            settledAtItemStart = settledBytes
+        }
+        val partial = if (live.phase == LiveProgress.Phase.UPLOADING && settledBytes == settledAtItemStart) {
             live.sent.coerceIn(0L, live.total.coerceAtLeast(0L))
         } else {
             0L
@@ -108,6 +125,8 @@ class UploadBatchTracker {
     }
 
     private var failuresShown = 0
+    private var liveItemId = Long.MIN_VALUE
+    private var settledAtItemStart = 0L
 
     companion object {
         /** A failed file turns the pill red with one blink, for this long. */

@@ -285,10 +285,8 @@ class DriveLiftTelemetryAdapter(
                 CockpitLiveActivity.TransferState.FINISHED -> "Uploaded to Drive"
                 CockpitLiveActivity.TransferState.FAILED -> "A file could not upload"
                 CockpitLiveActivity.TransferState.PAUSED -> "Waiting to retry"
-                CockpitLiveActivity.TransferState.ACTIVE -> when (live.phase) {
-                    LiveProgress.Phase.VERIFYING -> "Checking size and MD5"
-                    else -> listOfNotNull(percent, "to Drive").joinToString(" ")
-                }
+                CockpitLiveActivity.TransferState.CHECKING -> "Checking size and MD5"
+                CockpitLiveActivity.TransferState.ACTIVE -> listOfNotNull(percent, "to Drive").joinToString(" ")
             }
             return CockpitLiveActivity.TransferActivity(
                 id = CockpitLiveActivity.ID_TRANSFER,

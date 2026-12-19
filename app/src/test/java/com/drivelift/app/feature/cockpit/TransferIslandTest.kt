@@ -96,6 +96,41 @@ class TransferIslandTest {
     }
 
     @Test
+    fun aFileJustMarkedUploadedIsNotCountedTwice() {
+        val tracker = UploadBatchTracker()
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 9_000_000L, 10_000_000L), 0L, 20_000_000L, 0, 0L)
+        // The worker marks the first file uploaded; its last live bytes are still published.
+        val between = tracker.update(live(LiveProgress.Phase.UPLOADING, 10_000_000L, 10_000_000L), 10_000_000L, 10_000_000L, 0, 1_000L)!!
+        assertEquals(20_000_000L, between.bytesTotal)
+        assertEquals(10_000_000L, between.bytesDone)
+        // The next file starts publishing: its bytes count again.
+        val next = tracker.update(
+            live(LiveProgress.Phase.UPLOADING, 2_000_000L, 10_000_000L).copy(itemId = 2),
+            10_000_000L, 10_000_000L, 0, 2_000L,
+        )!!
+        assertEquals(12_000_000L, next.bytesDone)
+    }
+
+    @Test
+    fun checkingCopiesShowsItsOwnProgressAndThenTheBatchFinishes() {
+        val tracker = UploadBatchTracker()
+        // Checking alone opens no upload batch.
+        val alone = tracker.update(live(LiveProgress.Phase.VERIFYING, 3_000_000L, 12_000_000L), 50_000_000L, 0L, 0, 0L)!!
+        assertEquals(TransferState.CHECKING, alone.status)
+        assertEquals(3_000_000L, alone.bytesDone)
+        assertEquals(12_000_000L, alone.bytesTotal)
+        assertEquals("Checking", DownloadIslandModel.pill("PXL.mp4", alone).leftText)
+        assertNull(tracker.update(LiveProgress.State(), 50_000_000L, 0L, 0, 1_000L))
+        // After an upload batch, checking keeps the batch open until it ends, finished.
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 50_000_000L, 10_000_000L, 0, 2_000L)
+        assertEquals(
+            TransferState.CHECKING,
+            tracker.update(live(LiveProgress.Phase.VERIFYING, 1L, 10_000_000L), 60_000_000L, 0L, 0, 3_000L)!!.status,
+        )
+        assertEquals(TransferState.FINISHED, tracker.update(LiveProgress.State(), 60_000_000L, 0L, 0, 4_000L)!!.status)
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L))

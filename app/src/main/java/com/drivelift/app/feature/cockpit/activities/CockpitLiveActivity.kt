@@ -113,7 +113,7 @@ sealed interface CockpitLiveActivity {
      * Owner request, 19 December 2026: the pill's colour follows the transfer's state, and each
      * state has its own icon, so colour is never the only sign.
      */
-    enum class TransferState { ACTIVE, PAUSED, FAILED, FINISHED }
+    enum class TransferState { ACTIVE, CHECKING, PAUSED, FAILED, FINISHED }
 
     data class TimerRecordingActivity(
         override val id: String,
