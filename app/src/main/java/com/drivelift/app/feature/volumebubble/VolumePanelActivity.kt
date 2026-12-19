@@ -27,9 +27,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -167,7 +171,7 @@ class VolumePanelActivity : ComponentActivity() {
         setContent {
             DriveLiftTheme {
                 VolumePanel(
-                    reader = remember { AudioVolumes(audio) },
+                    reader = remember { AudioVolumes(audio, getSystemService(android.app.NotificationManager::class.java)) },
                     brightness = remember { SystemBrightness(applicationContext) },
                     onAllowBrightness = {
                         val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
@@ -177,6 +181,10 @@ class VolumePanelActivity : ComponentActivity() {
                     onClose = { finish() },
                     onNotice = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
                     changes = changes.intValue,
+                    onAllowSilent = {
+                        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                            .onFailure { Toast.makeText(this, "Android has no screen to allow this here.", Toast.LENGTH_SHORT).show() }
+                    },
                 )
             }
         }
@@ -193,6 +201,9 @@ interface VolumeReader {
     fun toggleMediaMute()
     fun ringerMode(): Int
     fun setRingerMode(mode: Int): Boolean
+
+    /** True when Android lets DriveLift turn on silent mode (Do Not Disturb access is allowed). */
+    fun canSilence(): Boolean = true
 }
 
 /**
@@ -227,7 +238,10 @@ class SystemBrightness(private val context: Context) : BrightnessControl {
     }.getOrDefault(false)
 }
 
-class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
+class AudioVolumes(
+    private val audio: AudioManager?,
+    private val notifications: android.app.NotificationManager? = null,
+) : VolumeReader {
     override fun level(stream: PanelStream) = audio?.getStreamVolume(stream.stream) ?: 0
     override fun max(stream: PanelStream) = audio?.getStreamMaxVolume(stream.stream) ?: 1
     override fun min(stream: PanelStream) = audio?.getStreamMinVolume(stream.stream) ?: 0
@@ -238,9 +252,12 @@ class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
         audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
     }
     override fun ringerMode() = audio?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
-    override fun setRingerMode(mode: Int) = runCatching { audio?.ringerMode = mode }.isSuccess
+    override fun setRingerMode(mode: Int) = runCatching { audio?.ringerMode = mode }.isSuccess &&
+        (audio == null || audio.ringerMode == mode)
+    override fun canSilence() = notifications?.isNotificationPolicyAccessGranted ?: false
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VolumePanel(
     reader: VolumeReader,
@@ -249,6 +266,8 @@ fun VolumePanel(
     brightness: BrightnessControl? = null,
     onAllowBrightness: () -> Unit = {},
     changes: Int = 0,
+    /** Opens Android's Do Not Disturb access screen, which Silent needs. */
+    onAllowSilent: () -> Unit = {},
 ) {
     val outside = remember { MutableInteractionSource() }
     Box(
@@ -283,7 +302,10 @@ fun VolumePanel(
                     muted = reader.mediaMuted()
                     ringer = reader.ringerMode()
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
                     FilterChip(
                         selected = muted,
                         onClick = {
@@ -300,13 +322,39 @@ fun VolumePanel(
                             val next = nextRingerMode(ringer)
                             if (reader.setRingerMode(next)) {
                                 ringer = reader.ringerMode()
-                                onNotice(if (ringer == AudioManager.RINGER_MODE_VIBRATE) "Vibrate on" else "Ringer on")
+                                onNotice(ringerNotice(ringer))
                             } else {
                                 onNotice("Android did not let DriveLift change the ringer while Do Not Disturb is on.")
                             }
                         },
                         label = { Text("Vibrate") },
                         modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-panel-vibrate"),
+                    )
+                    FilterChip(
+                        selected = ringer == AudioManager.RINGER_MODE_SILENT,
+                        onClick = {
+                            if (!reader.canSilence()) {
+                                // Android only lets an app with Do Not Disturb access turn sound and vibration off.
+                                onNotice(SILENT_NEEDS_ACCESS)
+                                onAllowSilent()
+                            } else if (reader.setRingerMode(silentTap(ringer))) {
+                                ringer = reader.ringerMode()
+                                onNotice(ringerNotice(ringer))
+                            } else {
+                                ringer = reader.ringerMode()
+                                onNotice("Android did not let DriveLift turn on silent mode.")
+                            }
+                        },
+                        label = { Text("Silent") },
+                        // The crossed bell, as on the Pixel lock screen's own silent shortcut.
+                        leadingIcon = {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Outlined.NotificationsOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-panel-silent"),
                     )
                 }
                 PanelStream.entries.forEach { stream ->
