@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.testTag
  * The bar that rises over a grid while files are selected: the count and size, then Clear, the
  * trash, any [tools], and Move to Drive, then any [extras] below. One bar for every grid that can
  * select files (the Phone folders and the vault), so a selection always looks and works the same.
+ * Its buttons are at least 48 dp tall.
  */
 @Composable
 internal fun SelectionActionBar(
@@ -68,7 +70,7 @@ internal fun SelectionActionBar(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(onClick = onClear, modifier = Modifier.testTag("selection-clear")) { Text("Clear") }
+                OutlinedButton(onClick = onClear, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("selection-clear")) { Text("Clear") }
                 if (onDelete != null) {
                     IconButton(onClick = onDelete, modifier = Modifier.size(Tokens.TouchTarget).testTag("selection-delete")) {
                         Icon(
@@ -82,7 +84,7 @@ internal fun SelectionActionBar(
                 Button(
                     onClick = onMoveToDrive,
                     enabled = moveEnabled,
-                    modifier = Modifier.weight(1f).testTag("selection-move-to-drive"),
+                    modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("selection-move-to-drive"),
                 ) { Text("Move to Drive") }
             }
             extras()
