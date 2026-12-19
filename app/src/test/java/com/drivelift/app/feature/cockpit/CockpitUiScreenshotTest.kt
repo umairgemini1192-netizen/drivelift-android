@@ -1050,6 +1050,7 @@ class CockpitUiScreenshotTest {
         onCollapse: () -> Unit = {},
         onCycleNext: () -> Unit = {},
         onCyclePrevious: () -> Unit = {},
+        onTapActivity: (CockpitLiveActivity) -> Unit = {},
     ) {
         ExpandedCockpitCard(
             slotState = slot.copy(isExpanded = true),
@@ -1061,7 +1062,7 @@ class CockpitUiScreenshotTest {
             onCyclePrevious = onCyclePrevious,
             onSoftDismiss = {},
             onRestoreDismissed = {},
-            onTapActivity = {},
+            onTapActivity = onTapActivity,
             onStopDesktopDrop = {},
             onOpenDriveLiftCockpit = {},
             onToggleInlineReply = {},
@@ -2504,15 +2505,17 @@ class CockpitUiScreenshotTest {
                     V3Section("Heat over 40 \u00B0C: red glow") { Pill(hot) }
                     V3Section("Low battery: amber glow") { Pill(low) }
                     V3Section("Last 10 minutes before a prayer") { Pill(prayer) }
-                    V3Section("Music playing: art and sound wave") { Pill(null, slot = media) }
+                    V3Section("Music playing: the figures stay, controls open on tap") { Pill(onBattery, busy, slot = media) }
                     V3Section("Download: line along the edge") { Pill(null, slot = download) }
                 }
             },
             verify = { variant ->
                 val gaps = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)
                 val batteries = compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true)
-                assertEquals(6, batteries.fetchSemanticsNodes().size)
-                for (index in 0 until 6) {
+                // Owner request, 19 December 2026: playing media keeps the figures, so the music
+                // pill has its battery and signal like the idle ones.
+                assertEquals(7, batteries.fetchSemanticsNodes().size)
+                for (index in 0 until 7) {
                     val gap = gaps[index].getBoundsInRoot()
                     val battery = batteries[index].assertExists().getBoundsInRoot()
                     assertTrue("battery $index is right of the camera", battery.left >= gap.right - 0.5.dp)
@@ -2522,8 +2525,47 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
                     compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true)[0].assertExists()
                 }
-                compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true)[0].assertExists()
-                compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true).assertCountEquals(0)
+            },
+        )
+    }
+
+    /**
+     * Owner report of 19 December 2026 on preview.87: the media panel's buttons did nothing and the
+     * panel vanished on pause, and a tap should open what is playing. A paused song keeps its card
+     * with a Play button, and the art opens the playing app.
+     */
+    @Test
+    fun expandedMediaCardKeepsAPausedSongAndOpensWhatIsPlaying() {
+        val paused = CockpitLiveActivity.MediaActivity(
+            id = CockpitLiveActivity.ID_MEDIA,
+            title = "Night Drive",
+            artist = "Sample Artist",
+            packageName = "com.example.music",
+            isPlaying = false,
+        )
+        val tapped = mutableListOf<String>()
+        launchAndAssert(
+            name = "cockpit-island-media-card",
+            directory = v3Directory,
+            content = {
+                V3Frame {
+                    V3Section("Paused: the card stays, with Play and the art opening the app") {
+                        V3Card(v3Slot(listOf(paused)), onTapActivity = { tapped += it.id })
+                    }
+                }
+            },
+            verify = {
+                compose.onNodeWithTag("cockpit-media-controls", useUnmergedTree = true).assertExists()
+                compose.onAllNodes(hasContentDescription("Play"), useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodes(hasContentDescription("Next track"), useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodes(hasContentDescription("Open what's playing"), useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithTag("cockpit-media-open").performClick()
+                pump(2)
+                assertTrue("a tap on the art opens what is playing", tapped.isNotEmpty())
+                assertEquals(CockpitLiveActivity.ID_MEDIA, tapped.last())
+                tapped.clear()
             },
         )
     }

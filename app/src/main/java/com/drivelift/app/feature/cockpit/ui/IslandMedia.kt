@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
+import com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
@@ -112,9 +113,12 @@ private val SOUND_BAR_PHASES = floatArrayOf(0f, 0.37f, 0.71f, 0.19f, 0.55f)
 @Composable
 internal fun IslandMediaControls(media: CockpitLiveActivity.MediaActivity, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    // The media session's controls return at once; the island follows the session's notification.
+    // The command goes to the app the card shows. The island then reads the session again, so the
+    // play and pause button follows at once even if the app does not repost its notification.
     fun send(command: CockpitWidgetExtras.MediaCommand) {
-        runCatching { CockpitWidgetExtras.sendMedia(context.applicationContext, command) }
+        val app = context.applicationContext
+        runCatching { CockpitWidgetExtras.sendMedia(app, command, media.packageName) }
+        runCatching { CockpitMediaIsland.onMediaNotificationChanged(app) }
     }
     Row(
         modifier = modifier.fillMaxWidth().testTag("cockpit-media-controls"),
