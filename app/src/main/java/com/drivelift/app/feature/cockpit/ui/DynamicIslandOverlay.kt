@@ -1102,11 +1102,16 @@ fun CollapsedSplitIslandRow(
     // A transient system alert takes the pill for a few seconds. The activity underneath keeps its
     // place in the queue and returns, or shows as the satellite bubble while the alert is up.
     val alert = slotState.transientAlert
-    val (primaryAccent, secondaryAccent) = if (alert != null) {
+    val (activityAccent, secondaryAccent) = if (alert != null) {
         systemAlertAccentPair(alert.accent)
     } else {
         activityAccentPair(primary)
     }
+    // A transfer's colour follows its state (owner request, 19 December 2026).
+    val transferTone = (primary as? CockpitLiveActivity.TransferActivity)?.download
+        ?.takeIf { alert == null }
+        ?.let(DownloadIslandModel::tone)
+    val primaryAccent = transferTone?.let(::transferToneColor) ?: activityAccent
     val bubbleActivity = if (alert != null && primary !is CockpitLiveActivity.IdleQuickDockActivity) {
         primary
     } else {
@@ -1139,7 +1144,11 @@ fun CollapsedSplitIslandRow(
     // arcs and dBm figure stay beside the live speeds. It only takes that room when it needs it.
     // Other activities with live speeds (for example pending transfers) stretch the same way, so
     // their Wi-Fi arcs and battery chip keep their place; calls, recording and navigation do not.
+    // Owner report, 19 December 2026: while the phone records its screen, the stretched pill covered
+    // the recorder's timer in the status bar, so no pill stretches while a recording runs.
+    val recording = slotState.visibleQueue.any { it is CockpitLiveActivity.ScreenRecordingActivity }
     val idleStretches = alert == null &&
+        !recording &&
         primary !is CockpitLiveActivity.CallActivity &&
         primary !is CockpitLiveActivity.ScreenRecordingActivity &&
         primary !is CockpitLiveActivity.MapsNavActivity
@@ -1295,6 +1304,7 @@ fun CollapsedSplitIslandRow(
                             running = ringRunning,
                             color = primaryAccent,
                             strokeWidthPx = with(density) { Tokens.Cockpit.ProgressRingStroke.toPx() },
+                            tone = transferTone,
                         )
                         // Placed inside the shape and fill, so the pill itself springs wider or
                         // narrower when its content changes, not only what is in it.

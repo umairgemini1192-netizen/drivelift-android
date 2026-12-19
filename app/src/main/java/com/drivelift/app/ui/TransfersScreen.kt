@@ -283,7 +283,10 @@ fun TransfersScreen(vm: AppViewModel) {
                     append("${formatBytes(context, doneBytes)} of ${formatBytes(context, totalBytes)}")
                     if (uploading && live.bytesPerSec > 0) {
                         append("  ·  ${formatBytes(context, live.bytesPerSec)}/s")
-                        append("  ·  ${formatEta((totalBytes - doneBytes) / live.bytesPerSec)} left")
+                        // The eased whole-run speed keeps the time left steady (owner report,
+                        // 19 December 2026: it read 3, 19, 44, 20, then 2 minutes inside a minute).
+                        val rate = live.batchBytesPerSec.takeIf { it > 0 } ?: live.bytesPerSec
+                        append("  ·  ${formatEta((totalBytes - doneBytes) / rate)} left")
                     }
                 }
                 Text(

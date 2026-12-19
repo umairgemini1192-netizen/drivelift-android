@@ -52,9 +52,18 @@ class DriveLiftTelemetryAdapter(
     private val transferDao: TransferDao,
     private val coordinator: CockpitStateCoordinator,
     private val clock: () -> Long = System::currentTimeMillis,
-    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
+
+    // Declared before init: the collector below may run at once on another thread.
+    private data class UploadQueueBytes(val settled: Long, val pending: Long, val failedCount: Int)
+
+    private val uploadTracker = UploadBatchTracker()
+
+    @Volatile
+    private var lastUpload: Pair<LiveProgress.State, UploadQueueBytes>? = null
+    private var uploadRecheck: kotlinx.coroutines.Job? = null
     val summary: StateFlow<DriveLiftTelemetrySummary> = _summary.asStateFlow()
 
     init {
@@ -69,10 +78,19 @@ class DriveLiftTelemetryAdapter(
                 val queued = (countsByStatus[TransferStatus.QUEUED.name]?.count ?: 0) +
                     (countsByStatus[TransferStatus.UPLOADING.name]?.count ?: 0)
                 val verified = countsByStatus[TransferStatus.VERIFIED.name]?.count ?: 0
-                buildSummary(dropSnap, liveState, queued, verified) to saveState
-            }.collect { (next, saveState) ->
+                fun bytes(status: TransferStatus) = countsByStatus[status.name]?.bytes ?: 0L
+                val queue = UploadQueueBytes(
+                    settled = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) +
+                        bytes(TransferStatus.REMOVED),
+                    pending = bytes(TransferStatus.QUEUED) + bytes(TransferStatus.UPLOADING),
+                    failedCount = countsByStatus[TransferStatus.FAILED.name]?.count ?: 0,
+                )
+                Triple(buildSummary(dropSnap, liveState, queued, verified), saveState, liveState to queue)
+            }.collect { (next, saveState, upload) ->
                 _summary.value = next
+                lastUpload = upload
                 publishLiveActivities(next)
+                publishUpload(upload.first, upload.second)
                 publishDownload(saveState)
             }
         }
@@ -187,33 +205,27 @@ class DriveLiftTelemetryAdapter(
         } else {
             coordinator.removeActivity(CockpitLiveActivity.ID_DESKTOP_DROP)
         }
+    }
 
-        if (summary.uploadPhase != LiveProgress.Phase.IDLE) {
-            val subtitle = when (summary.uploadPhase) {
-                LiveProgress.Phase.UPLOADING -> "${(summary.uploadFraction * 100).toInt()}% to Drive"
-                LiveProgress.Phase.VERIFYING -> "Checking size and MD5"
-                LiveProgress.Phase.RETRY_WAIT -> "Waiting to retry"
-                LiveProgress.Phase.IDLE -> ""
+    /**
+     * Shows uploads to Drive on the island with the same pill as a download: percent, time left,
+     * size left and total, and the speed (owner report, 19 December 2026), coloured by its state.
+     */
+    @Synchronized
+    private fun publishUpload(live: LiveProgress.State, queue: UploadQueueBytes) {
+        val figures = uploadTracker.update(live, queue.settled, queue.pending, queue.failedCount, clock())
+        uploadRecheck?.cancel()
+        uploadTracker.nextCheckAtMs?.let { at ->
+            uploadRecheck = scope.launch {
+                kotlinx.coroutines.delay((at - clock()).coerceAtLeast(0L) + 50L)
+                lastUpload?.let { (l, q) -> publishUpload(l, q) }
             }
-            coordinator.upsertActivity(
-                CockpitLiveActivity.TransferActivity(
-                    id = CockpitLiveActivity.ID_TRANSFER,
-                    title = summary.uploadFileName.ifBlank { "Drive Upload" },
-                    subtitle = subtitle,
-                    speedText = if (summary.uploadSpeedBytesPerSec > 0L) {
-                        formatCompactRate(summary.uploadSpeedBytesPerSec)
-                    } else {
-                        "${(summary.uploadFraction * 100).toInt()}%"
-                    },
-                    progressFraction = summary.uploadFraction,
-                    isDesktopDrop = false,
-                    canStop = false,
-                    activeCount = summary.queuedCount.coerceAtLeast(1),
-                    updatedAtMs = now,
-                ),
-            )
-        } else {
+        }
+        val activity = uploadActivityFor(live, figures, clock())
+        if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_TRANSFER)
+        } else {
+            coordinator.upsertActivity(activity)
         }
     }
 
@@ -256,6 +268,37 @@ class DriveLiftTelemetryAdapter(
                 progressFraction = figures.fraction,
                 isDesktopDrop = false,
                 canStop = false,
+                updatedAtMs = nowMs,
+                download = figures,
+            )
+        }
+
+        /** The island activity for an upload batch, or null when there is nothing to show. */
+        fun uploadActivityFor(
+            live: LiveProgress.State,
+            figures: CockpitLiveActivity.DownloadFigures?,
+            nowMs: Long,
+        ): CockpitLiveActivity.TransferActivity? {
+            figures ?: return null
+            val percent = figures.fraction?.let { "${(it * 100).toInt()}%" }
+            val subtitle = when (figures.status) {
+                CockpitLiveActivity.TransferState.FINISHED -> "Uploaded to Drive"
+                CockpitLiveActivity.TransferState.FAILED -> "A file could not upload"
+                CockpitLiveActivity.TransferState.PAUSED -> "Waiting to retry"
+                CockpitLiveActivity.TransferState.ACTIVE -> when (live.phase) {
+                    LiveProgress.Phase.VERIFYING -> "Checking size and MD5"
+                    else -> listOfNotNull(percent, "to Drive").joinToString(" ")
+                }
+            }
+            return CockpitLiveActivity.TransferActivity(
+                id = CockpitLiveActivity.ID_TRANSFER,
+                title = live.name.ifBlank { "Drive upload" },
+                subtitle = subtitle,
+                speedText = if (figures.bytesPerSecond > 0L) formatCompactRate(figures.bytesPerSecond) else percent.orEmpty(),
+                progressFraction = figures.fraction,
+                isDesktopDrop = false,
+                canStop = false,
+                activeCount = 1,
                 updatedAtMs = nowMs,
                 download = figures,
             )

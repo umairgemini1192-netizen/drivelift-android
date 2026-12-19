@@ -1,0 +1,133 @@
+package com.drivelift.app.feature.cockpit
+
+import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
+import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferDirection
+import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferState
+import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
+import com.drivelift.app.feature.cockpit.hardware.BatteryCurrentSign
+import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetryAdapter
+import com.drivelift.app.feature.cockpit.notifications.UploadBatchTracker
+import com.drivelift.app.feature.cockpit.ui.DownloadIslandModel
+import com.drivelift.app.transfer.BatchRateMeter
+import com.drivelift.app.transfer.LiveProgress
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Owner report and request of 19 December 2026 on preview.86. */
+class TransferIslandTest {
+
+    @Test
+    fun theTimeLeftSpeedStaysSteadyThroughBurstsAndStalls() {
+        // The recording's swings: 4.4 MB/s, then 222 kB/s, then 4.4 MB/s again, a few seconds each.
+        val meter = BatchRateMeter()
+        var bytes = 0L
+        var lastRate = 0L
+        val rates = mutableListOf<Long>()
+        for (second in 0 until 60) {
+            val speed = if ((second / 5) % 2 == 0) 4_400_000L else 222_000L
+            for (tick in 0 until 4) {
+                bytes += speed / 4
+                lastRate = meter.record(second * 1_000L + tick * 250L, bytes)
+            }
+            if (second >= 20) rates += lastRate
+        }
+        val low = rates.min()
+        val high = rates.max()
+        // The raw speed moves by 20 times; the eased one stays within a third either way.
+        assertTrue("eased rate swings too much: $low to $high", high.toDouble() / low.toDouble() < 1.6)
+        val average = (4_400_000L + 222_000L) / 2
+        assertTrue("eased rate near the average: $lastRate", lastRate in (average * 2 / 3)..(average * 3 / 2))
+    }
+
+    private fun live(
+        phase: LiveProgress.Phase,
+        sent: Long = 0L,
+        total: Long = 0L,
+        rate: Long = 1_000_000L,
+    ) = LiveProgress.State(phase = phase, itemId = 1, name = "PXL.mp4", sent = sent, total = total, bytesPerSec = rate, batchBytesPerSec = rate)
+
+    @Test
+    fun anUploadBatchShowsOnTheIslandWithASteadyTotal() {
+        val tracker = UploadBatchTracker()
+        // Batch of three 10 MB files; 50 MB already settled from earlier batches.
+        val first = tracker.update(live(LiveProgress.Phase.UPLOADING, 4_000_000L, 10_000_000L), 50_000_000L, 30_000_000L, 0, 0L)
+        assertNotNull(first)
+        first!!
+        assertEquals(TransferDirection.UP, first.direction)
+        assertEquals(TransferState.ACTIVE, first.status)
+        assertEquals(30_000_000L, first.bytesTotal)
+        assertEquals(4_000_000L, first.bytesDone)
+        assertEquals(26L, first.secondsLeft)
+        // The first file finishes: its bytes move to settled, the total stays the same.
+        val second = tracker.update(live(LiveProgress.Phase.UPLOADING, 1_000_000L, 10_000_000L), 60_000_000L, 20_000_000L, 0, 10_000L)!!
+        assertEquals(30_000_000L, second.bytesTotal)
+        assertEquals(11_000_000L, second.bytesDone)
+        val activity = DriveLiftTelemetryAdapter.uploadActivityFor(live(LiveProgress.Phase.UPLOADING), second, 10_000L)!!
+        assertEquals(CockpitLiveActivity.ID_TRANSFER, activity.id)
+        assertEquals(second, activity.download)
+    }
+
+    @Test
+    fun retryPausesFailureBlinksRedAndTheEndShowsFinishedThenGoes() {
+        val tracker = UploadBatchTracker()
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 20_000_000L, 2, 0L)
+        val paused = tracker.update(live(LiveProgress.Phase.RETRY_WAIT, total = 10_000_000L), 0L, 20_000_000L, 2, 1_000L)!!
+        assertEquals(TransferState.PAUSED, paused.status)
+        assertEquals(-1L, paused.secondsLeft)
+        val failed = tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L)!!
+        assertEquals(TransferState.FAILED, failed.status)
+        assertNotNull(tracker.nextCheckAtMs)
+        val later = tracker.update(live(LiveProgress.Phase.UPLOADING, 5_000_000L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L + UploadBatchTracker.FAILED_BLINK_MS + 1L)!!
+        assertEquals(TransferState.ACTIVE, later.status)
+        // The queue runs empty after a failure: the batch ends in red, then the pill goes.
+        val end = tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L)!!
+        assertEquals(TransferState.FAILED, end.status)
+        assertNull(tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L + UploadBatchTracker.FAILED_HOLD_MS + 1L))
+
+        val clean = UploadBatchTracker()
+        clean.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 0, 0L)
+        val done = clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L)!!
+        assertEquals(TransferState.FINISHED, done.status)
+        assertEquals(done.bytesTotal, done.bytesDone)
+        assertNull(clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L + UploadBatchTracker.FINISHED_HOLD_MS + 1L))
+    }
+
+    @Test
+    fun filesWaitingWithNothingRunningHideThePill() {
+        val tracker = UploadBatchTracker()
+        assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L))
+    }
+
+    @Test
+    fun theToneFollowsSpeedAndState() {
+        fun figures(rate: Long, status: TransferState = TransferState.ACTIVE) =
+            CockpitLiveActivity.DownloadFigures(bytesDone = 1L, bytesTotal = 10L, bytesPerSecond = rate, status = status)
+        assertEquals(DownloadIslandModel.Tone.FAST, DownloadIslandModel.tone(figures(4_400_000L)))
+        assertEquals(DownloadIslandModel.Tone.NORMAL, DownloadIslandModel.tone(figures(900_000L)))
+        assertEquals(DownloadIslandModel.Tone.SLOW, DownloadIslandModel.tone(figures(150_000L)))
+        assertEquals(DownloadIslandModel.Tone.PAUSED, DownloadIslandModel.tone(figures(0L, TransferState.PAUSED)))
+        assertEquals(DownloadIslandModel.Tone.FAILED, DownloadIslandModel.tone(figures(0L, TransferState.FAILED)))
+        assertEquals(DownloadIslandModel.Tone.FINISHED, DownloadIslandModel.tone(figures(0L, TransferState.FINISHED)))
+        val paused = DownloadIslandModel.pill("PXL.mp4", figures(0L, TransferState.PAUSED).copy(direction = TransferDirection.UP))
+        assertEquals("Paused", paused.leftText)
+        assertTrue(paused.spoken.startsWith("Uploading paused"))
+    }
+
+    @Test
+    fun aFullBatteryOnTheChargerTakesThePhonesOwnSign() {
+        // Learned while charging: this phone reports current going in as negative.
+        assertEquals(-1, BatteryCurrentSign.learn(-3_645_000L, BatteryChargeStatus.CHARGING))
+        assertNull(BatteryCurrentSign.learn(-3_645_000L, BatteryChargeStatus.FULL))
+        assertNull(BatteryCurrentSign.learn(-20_000L, BatteryChargeStatus.CHARGING))
+        // Full on the charger, the raw -4,687 mA on that phone is going in: topping up.
+        assertEquals(4_687L, BatteryCurrentSign.signedMilliAmps(-4_687_000L, 4_687L, BatteryChargeStatus.FULL, true, -1))
+        // With Android's documented sign (positive in), the same raw reading is coming out.
+        assertEquals(-4_687L, BatteryCurrentSign.signedMilliAmps(-4_687_000L, 4_687L, BatteryChargeStatus.FULL, true, null))
+        // Charging always counts as in, off the charger always as out.
+        assertEquals(1_200L, BatteryCurrentSign.signedMilliAmps(-1_200_000L, 1_200L, BatteryChargeStatus.CHARGING, true, 1))
+        assertEquals(-500L, BatteryCurrentSign.signedMilliAmps(500_000L, 500L, BatteryChargeStatus.DISCHARGING, false, -1))
+    }
+}
