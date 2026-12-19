@@ -100,23 +100,27 @@ class TransferIslandTest {
 
     @Test
     fun liveBytesCountOnlyWhileTheLedgerMarksTheirFileUploading() {
+        // The ledger catches up first: the finished file's last live bytes are not counted again.
         val tracker = UploadBatchTracker()
         tracker.update(live(LiveProgress.Phase.UPLOADING, 9_000_000L, 10_000_000L), 0L, 20_000_000L, 0, 0L, 1L)
-        // The worker marks the first file uploaded; its last live bytes are still published.
         val between = tracker.update(live(LiveProgress.Phase.UPLOADING, 10_000_000L, 10_000_000L), 10_000_000L, 10_000_000L, 0, 1_000L, null)!!
         assertEquals(20_000_000L, between.bytesTotal)
         assertEquals(10_000_000L, between.bytesDone)
-        // The next file publishes before the ledger has caught up: it is not counted yet...
-        val early = tracker.update(
+
+        // The live state moves on first: the next file is not counted before the ledger marks it.
+        val other = UploadBatchTracker()
+        other.update(live(LiveProgress.Phase.UPLOADING, 9_000_000L, 10_000_000L), 0L, 20_000_000L, 0, 0L, 1L)
+        val early = other.update(
             live(LiveProgress.Phase.UPLOADING, 2_000_000L, 10_000_000L).copy(itemId = 2),
-            0L, 20_000_000L, 0, 1_500L, 1L,
+            0L, 20_000_000L, 0, 1_000L, 1L,
         )!!
         assertEquals(0L, early.bytesDone)
-        // ...and counts as soon as the ledger marks it uploading, however late that reading is.
-        val next = tracker.update(
+        // It counts as soon as the ledger reading marks it uploading.
+        val next = other.update(
             live(LiveProgress.Phase.UPLOADING, 2_000_000L, 10_000_000L).copy(itemId = 2),
             10_000_000L, 10_000_000L, 0, 2_000L, 2L,
         )!!
+        assertEquals(20_000_000L, next.bytesTotal)
         assertEquals(12_000_000L, next.bytesDone)
     }
 
