@@ -114,6 +114,16 @@ class TransferIslandTest {
         val paused = DownloadIslandModel.pill("PXL.mp4", figures(0L, TransferState.PAUSED).copy(direction = TransferDirection.UP))
         assertEquals("Paused", paused.leftText)
         assertTrue(paused.spoken.startsWith("Uploading paused"))
+        val done = DownloadIslandModel.pill(
+            "PXL.mp4",
+            CockpitLiveActivity.DownloadFigures(
+                bytesDone = 96_000_000L, bytesTotal = 96_000_000L,
+                direction = TransferDirection.UP, status = TransferState.FINISHED,
+            ),
+        )
+        assertEquals("Done", done.leftText)
+        assertEquals("96 MB", done.rightTopText)
+        assertEquals("uploaded", done.rightBottomText)
     }
 
     @Test

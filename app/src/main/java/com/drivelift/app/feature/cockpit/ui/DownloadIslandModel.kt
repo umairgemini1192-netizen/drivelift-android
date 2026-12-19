@@ -44,7 +44,12 @@ internal object DownloadIslandModel {
         val bottom: String
         val rate = if (figures.bytesPerSecond > 0L) rateText(figures.bytesPerSecond) else ""
         val leftBottom: String
-        if (figures.hasTotal) {
+        if (figures.status == CockpitLiveActivity.TransferState.FINISHED && figures.hasTotal) {
+            // A finished batch shows what moved, not "0 B left".
+            top = sizeText(figures.bytesTotal)
+            bottom = if (figures.direction == CockpitLiveActivity.TransferDirection.UP) "uploaded" else "saved"
+            leftBottom = ""
+        } else if (figures.hasTotal) {
             top = "${sizeText(figures.bytesLeft)} left"
             bottom = "of ${sizeText(figures.bytesTotal)}"
             leftBottom = if (state == null) rate else ""
