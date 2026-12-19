@@ -680,7 +680,13 @@ private fun RowScope.CollapsedPillBody(
     // (owner report, 16 December 2026: "No heating warning either").
     val now = if (preservesActivityRightCluster && download == null) null else batteryNow ?: rememberIslandBatteryNow()
     val chipState = now?.chip
-    val batteryChip = if (preservesActivityRightCluster) null else chipState
+    // Owner report, 19 December 2026 on preview.90: the status bar already shows the battery, so
+    // beside another activity the collapsed pill shows the battery only as a heat warning.
+    val batteryChip = when {
+        preservesActivityRightCluster -> null
+        primary is CockpitLiveActivity.IdleQuickDockActivity -> chipState
+        else -> chipState?.takeIf { it.mode == IslandBatteryChipMode.HEAT_WARNING }
+    }
     val downloadHeat = chipState?.takeIf { download != null && it.mode == IslandBatteryChipMode.HEAT_WARNING }
     if (primary is CockpitLiveActivity.IdleQuickDockActivity) {
         CollapsedIdleNetworkContent(
@@ -1193,7 +1199,7 @@ fun CollapsedSplitIslandRow(
     // Navigation and alert pills use a slightly tighter side padding so their text fits the safe width.
     val clearsStatusIcons = alert != null || primary is CockpitLiveActivity.MapsNavActivity
     val pillPadding = if (clearsStatusIcons) Tokens.Row else Tokens.Medium
-    val canSwap = slotState.visibleQueue.size > 1 && alert == null
+    val canSwap = slotState.pageCount > 1 && alert == null
     // A transient alert takes the whole pill, so the torch glyph and its tap target step aside
     // until it ends.
     val showTorch = torchOn && alert == null
@@ -1614,7 +1620,7 @@ private fun ExpandedCockpitCardContent(
     val primary = slotState.primary
     val (accent, secondaryAccent) = activityAccentPair(primary)
     var replyDraft by rememberSaveable(primary.id) { mutableStateOf("") }
-    val canSwap = slotState.visibleQueue.size > 1
+    val canSwap = slotState.pageCount > 1
     val dragOffset = remember { Animatable(0f) }
 
     // One axis-locked detector on Initial pass: sideways swaps before child clickables, upward collapses
@@ -1712,7 +1718,7 @@ private fun ExpandedCockpitCardContent(
         if (canSwap) {
             CompactHeaderIconButton(
                 icon = Icons.Outlined.SwapHoriz,
-                contentDescription = "Swap activity (${slotState.activeIndex + 1} of ${slotState.visibleQueue.size})",
+                contentDescription = "Swap activity (${slotState.activeIndex + 1} of ${slotState.pageCount})",
                 tint = MaterialTheme.colorScheme.primary,
                 tag = "cockpit-cycle-next",
                 onClick = onCycleNext,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -1527,6 +1529,70 @@ class CockpitUiScreenshotTest {
         }
     }
 
+    /**
+     * Owner report, 19 December 2026 on preview.90: while the phone recorded its screen the island
+     * showed only the recorder's dot and stop box, and a swipe no longer brought back the default
+     * view. A swipe on the recording pill now shows the signal, readout and speeds, and the next
+     * swipe brings the recorder back.
+     */
+    @Test
+    fun v3RecordingPillSwipesToTheDefaultViewAndBack() {
+        val coordinator = com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator()
+        coordinator.upsertActivity(v3Recording())
+
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                activity.setContent {
+                    val slot by coordinator.slotState.collectAsState()
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            V3Frame {
+                                CollapsedSplitIslandRow(
+                                    slotState = slot,
+                                    widthDeltaDp = 0,
+                                    cutoutWidthDp = 34,
+                                    onTapPrimary = {},
+                                    onTapSecondary = {},
+                                    onLongPressExpand = {},
+                                    onCycleNext = coordinator::cycleNext,
+                                    onCyclePrevious = coordinator::cyclePrevious,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(1)
+            compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true).assertCountEquals(0)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeLeft() }
+            pump(12)
+            assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true).assertCountEquals(1)
+            // No battery percent on the default view (owner report, 19 December 2026).
+            compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeLeft() }
+            pump(12)
+            assertEquals("screenrec_v3", coordinator.slotState.value.primary.id)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(1)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeRight() }
+            pump(12)
+            assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+        }
+    }
+
     @Test
     fun v3HubChipsSimulateEveryLiveActivityInThePreview() {
         RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
@@ -2502,9 +2568,9 @@ class CockpitUiScreenshotTest {
             name = "cockpit-island-balanced",
             content = {
                 V3Frame {
-                    V3Section("On battery: signal left, readout by the camera, battery right") { Pill(onBattery) }
-                    V3Section("Fast charging: cyan liquid, mA readout") { Pill(fast) }
-                    V3Section("Slow charging with live speeds: amber liquid") { Pill(slow, busy) }
+                    V3Section("On battery: signal left, readout by the camera, no battery") { Pill(onBattery) }
+                    V3Section("Fast charging: mA readout") { Pill(fast) }
+                    V3Section("Slow charging with live speeds: W readout") { Pill(slow, busy) }
                     V3Section("Heat over 40 \u00B0C: red glow") { Pill(hot) }
                     V3Section("Low battery: amber glow") { Pill(low) }
                     V3Section("Last 10 minutes before a prayer") { Pill(prayer) }
@@ -2513,26 +2579,19 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = { variant ->
-                val gaps = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)
-                // Owner request, 19 December 2026: no battery icon on the island, only the percent.
+                // Owner reports, 19 December 2026: no battery icon (preview.89) and no battery
+                // percent (preview.90) on the collapsed island; the status bar shows both.
                 compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true).assertCountEquals(0)
-                val percents = compose.onAllNodes(
-                    SemanticsMatcher("island battery percent") { node ->
+                compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodes(
+                    SemanticsMatcher("island battery side") { node ->
                         val tag = node.config.getOrNull(SemanticsProperties.TestTag)
-                        tag != null && tag.startsWith("cockpit-island-power-") && tag != "cockpit-island-power-percent"
+                        tag != null && tag.startsWith("cockpit-island-power-")
                     },
                     useUnmergedTree = true,
-                )
-                // At the standard size all seven pills, the music one included, have room for the
-                // percent, and each sits right of its camera gap; with less room it may give way.
-                assertTrue(percents.fetchSemanticsNodes().size <= 7)
-                if (variant == Variant.STANDARD) {
-                    assertEquals(7, percents.fetchSemanticsNodes().size)
-                    for (index in 0 until 7) {
-                        val gap = gaps[index].getBoundsInRoot()
-                        val percent = percents[index].assertExists().getBoundsInRoot()
-                        assertTrue("battery percent $index is right of the camera", percent.left >= gap.right - 0.5.dp)
-                    }
+                ).assertCountEquals(0)
+                for (percent in listOf("64%", "87%", "41%", "58%", "14%", "72%")) {
+                    compose.onAllNodesWithText(percent, useUnmergedTree = true).assertCountEquals(0)
                 }
                 if (variant.fontScale <= 1f) {
                     compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
@@ -2697,16 +2756,13 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = { variant ->
-                // Balanced island (owner request, 18 December 2026): the battery percent sits right
-                // of the camera (no battery icon since 19 December 2026), the mA readout left of
-                // it beside the Wi-Fi signal. At large text the percent may give way.
+                // Balanced island (owner request, 18 December 2026): the mA readout sits beside the
+                // Wi-Fi signal, left of the camera. No battery icon or percent since 19 December
+                // 2026 (the status bar shows them).
                 val gap = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)[0].getBoundsInRoot()
                 val signal = compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].getBoundsInRoot()
-                val batteries = compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true)
-                if (variant.fontScale <= 1f || batteries.fetchSemanticsNodes().isNotEmpty()) {
-                    val battery = batteries[0].assertIsDisplayed().getBoundsInRoot()
-                    assertTrue("the battery percent is right of the camera", battery.left >= gap.right - 0.5.dp)
-                }
+                compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
                 assertTrue("the signal is left of the camera", signal.right <= gap.left + 0.5.dp)
                 if (variant.fontScale <= 1f) {
                     val readout = compose.onAllNodesWithTag("cockpit-island-readout-value", useUnmergedTree = true)[0]

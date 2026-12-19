@@ -993,7 +993,7 @@ private fun RowScope.BalancedIdleContent(
         val maxWidth = maxOf(stretchMaxContentWidth.value, maxContentWidth.value)
         val speeds = BalancedIslandMath.speedsWidthDp(base, fontScale)
         val leftNeed = BalancedIslandMath.leftNeedDp(wifi?.figureText, hasReadout, fontScale)
-        val rightNeed = BalancedIslandMath.rightNeedDp(speeds, fontScale)
+        val rightNeed = BalancedIslandMath.rightNeedDp(speeds)
         val grown = IdlePillLayoutMath.ensureLeftRoom(
             layout = base,
             needDp = if (symmetric) maxOf(leftNeed, rightNeed) else leftNeed,
@@ -1005,17 +1005,10 @@ private fun RowScope.BalancedIdleContent(
     }
     SideEffect { onTorchSideChanged(layout.torchAtStart) }
     val speeds = BalancedIslandMath.speedsWidthDp(layout, fontScale)
-    val rightRoom = if (layout.torchSlotDp > 0f && !layout.torchAtStart) {
-        (layout.rightZoneWidthDp - layout.torchSlotDp).coerceAtLeast(0f)
-    } else {
-        layout.rightZoneWidthDp
-    }
     val plan = BalancedIslandMath.plan(
         leftRoomDp = layout.leftContentWidthDp,
-        rightRoomDp = rightRoom,
         figureText = wifi?.figureText,
         hasReadout = hasReadout,
-        speedsDp = speeds,
         fontScale = fontScale,
     )
     val readoutDp = if (plan.showReadout) Tokens.Snug.value + IslandPowerModel.readoutWidthDp(fontScale) else 0f
@@ -1072,7 +1065,7 @@ private fun RowScope.BalancedIdleContent(
                     )
                 }
             }
-            if (plan.showReadout) IslandMiddleReadout(display = power)
+            if (plan.showReadout) IslandMiddleReadout(display = power, onTap = onBatteryTap)
         }
     }
 
@@ -1090,16 +1083,9 @@ private fun RowScope.BalancedIdleContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             if (speeds > 0f) {
-                val batteryDp = if (plan.showPercent) Tokens.Snug.value + IslandPowerModel.batteryWidthDp(fontScale) else 0f
-                CollapsedLiveSpeedCluster(
-                    net = net,
-                    layout = layout.copy(rightZoneWidthDp = (layout.rightZoneWidthDp - batteryDp).coerceAtLeast(0f)),
-                )
+                CollapsedLiveSpeedCluster(net = net, layout = layout)
             } else {
                 Spacer(Modifier.width(Tokens.NoInset))
-            }
-            if (plan.showPercent) {
-                IslandPowerBattery(display = power, onTap = onBatteryTap)
             }
         }
     }
@@ -1354,15 +1340,15 @@ private fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.Id
 }
 
 /**
- * What the balanced idle pill draws (owner request, 18 December 2026: signal on the left, charge
- * on the right, a live readout in the middle):
+ * What the balanced idle pill draws (owner request, 18 December 2026: signal on the left, a live
+ * readout in the middle):
  * left zone = connection (arcs and dBm) at the outer edge, the middle readout beside the camera;
- * right zone = live speeds beside the camera, the battery percent at the outer edge (no battery
- * icon since 19 December 2026: the status bar shows one).
+ * right zone = live speeds beside the camera. Owner report, 19 December 2026 on preview.90: the
+ * battery percent took space the status bar already covers, so the collapsed island draws no
+ * battery icon or percent. The readout opens the battery card instead.
  */
 internal data class BalancedIslandPlan(
     val showReadout: Boolean,
-    val showPercent: Boolean,
 )
 
 internal object BalancedIslandMath {
@@ -1387,19 +1373,16 @@ internal object BalancedIslandMath {
     fun leftNeedDp(figureText: String?, hasReadout: Boolean, fontScale: Float): Float =
         connectionWidthDp(figureText, fontScale) + if (hasReadout) gap + IslandPowerModel.readoutWidthDp(fontScale) else 0f
 
-    fun rightNeedDp(speedsDp: Float, fontScale: Float): Float =
-        (if (speedsDp > 0f) speedsDp + gap else 0f) + IslandPowerModel.batteryWidthDp(fontScale)
+    fun rightNeedDp(speedsDp: Float): Float = speedsDp.coerceAtLeast(0f)
 
     /**
-     * What fits. Short of room the readout gives way first, then the percent, and the speeds and
-     * the signal keep their place as before.
+     * What fits. Short of room the readout gives way first, and the speeds and the signal keep
+     * their place as before.
      */
     fun plan(
         leftRoomDp: Float,
-        rightRoomDp: Float,
         figureText: String?,
         hasReadout: Boolean,
-        speedsDp: Float,
         fontScale: Float,
     ): BalancedIslandPlan {
         // The readout keeps its place over the Wi-Fi arcs: with the signal figure alone beside it
@@ -1411,9 +1394,7 @@ internal object BalancedIslandMath {
         }
         val showReadout = hasReadout &&
             leftRoomDp + 0.01f >= minConnection + gap + IslandPowerModel.readoutWidthDp(fontScale)
-        val speedsPart = if (speedsDp > 0f) speedsDp + gap else 0f
-        val showPercent = rightRoomDp + 0.01f >= speedsPart + IslandPowerModel.batteryWidthDp(fontScale)
-        return BalancedIslandPlan(showReadout = showReadout, showPercent = showPercent)
+        return BalancedIslandPlan(showReadout = showReadout)
     }
 }
 

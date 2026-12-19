@@ -257,4 +257,12 @@ data class CockpitSlotState(
      * collapsed island. It never replaces [primary]: when it ends the island returns to it.
      */
     val transientAlert: CockpitSystemAlert? = null,
+    /**
+     * How many pages a sideways swipe steps through: every visible activity, plus the island's
+     * default view (signal, readout and speeds) when one is not already on offer. Owner report,
+     * 19 December 2026: while the phone recorded its screen, a swipe no longer brought the
+     * default view back. When the default view is the focused page, [primary] is the idle
+     * activity and [activeIndex] is the last page.
+     */
+    val pageCount: Int = visibleQueue.size,
 )

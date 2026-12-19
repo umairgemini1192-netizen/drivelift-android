@@ -9,9 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,10 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -292,14 +287,6 @@ object IslandPowerModel {
         )
     }
 
-    /**
-     * Width in dp of the battery percent ("100%"). Owner request, 19 December 2026: the battery
-     * icon left the island ("there is no need for this", the status bar shows one), so the percent
-     * is all the right end draws.
-     */
-    fun batteryWidthDp(fontScale: Float = 1f): Float =
-        4 * Tokens.Cockpit.IdleRateCharWidth.value * fontScale.coerceAtLeast(0.5f)
-
     /** Width in dp of the two-line readout (four characters at most per line). */
     fun readoutWidthDp(fontScale: Float = 1f): Float =
         IslandBatteryChipModel.MAX_CHARS * Tokens.Cockpit.IdleStackedRateCharWidth.value * fontScale.coerceAtLeast(0.5f)
@@ -348,53 +335,16 @@ internal fun islandReadoutTint(readout: IslandReadout, display: IslandPowerDispl
 }
 
 /**
- * The right end of the island: the battery percent, coloured by how fast it charges (white on
- * battery). Owner request, 19 December 2026: no battery icon, since the status bar shows one.
- * Tapping it opens the battery card.
- */
-@Composable
-internal fun IslandPowerBattery(
-    display: IslandPowerDisplay,
-    onTap: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tint = islandPowerTint(display)
-    Box(
-        modifier = modifier
-            .testTag("cockpit-island-power-${display.mode.name.lowercase(Locale.US)}")
-            .clickable(onClickLabel = "Open the battery card", role = Role.Button, onClick = onTap)
-            .clearAndSetSemantics {
-                contentDescription = display.spokenDescription
-                role = Role.Button
-                onClick(label = "Open the battery card") {
-                    onTap()
-                    true
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = display.percentText,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = TABULAR_DIGITS,
-            ),
-            color = if (display.mode == IslandPowerMode.ON_BATTERY) CockpitLivePalette.White else tint,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            modifier = Modifier.testTag("cockpit-island-power-percent"),
-        )
-    }
-}
-
-/**
  * The island's middle readout: one figure over its unit (1800 over mA, 12.4 over W, 37° over C,
  * 32m over full), stepping to the next with a short slide. With Reduce motion on it changes in
- * place.
+ * place. With [onTap] it opens the battery card.
  */
 @Composable
-internal fun IslandMiddleReadout(display: IslandPowerDisplay, modifier: Modifier = Modifier) {
+internal fun IslandMiddleReadout(
+    display: IslandPowerDisplay,
+    modifier: Modifier = Modifier,
+    onTap: (() -> Unit)? = null,
+) {
     val readout = display.readout ?: return
     val reducedMotion = LocalReducedMotion.current
     AnimatedContent(
@@ -410,7 +360,17 @@ internal fun IslandMiddleReadout(display: IslandPowerDisplay, modifier: Modifier
         },
         contentKey = { it.kind to it.unit },
         label = "island-readout",
-        modifier = modifier.testTag("cockpit-island-readout"),
+        // Owner report, 19 December 2026 on preview.90: the battery percent left the collapsed
+        // island, so the readout is now what opens the battery card.
+        modifier = modifier
+            .testTag("cockpit-island-readout")
+            .then(
+                if (onTap != null) {
+                    Modifier.clickable(onClickLabel = "Open the battery card", role = Role.Button, onClick = onTap)
+                } else {
+                    Modifier
+                },
+            ),
     ) { shown ->
         Column(
             horizontalAlignment = Alignment.End,
