@@ -221,6 +221,7 @@ fun AppRoot(vm: AppViewModel) {
     var selectionSynced by remember { mutableStateOf(false) }
     var viewingDriveFile by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showJarvisConnections by rememberSaveable { mutableStateOf(false) }
     var showCockpit by rememberSaveable { mutableStateOf(false) }
     var showAppLock by rememberSaveable { mutableStateOf(false) }
     // Favorites opens over the Phone or Drive tab; Back returns there (issues #36 and #42).
@@ -261,6 +262,7 @@ fun AppRoot(vm: AppViewModel) {
         if (openAutoModePending) {
             showCockpit = false
             showAppLock = false
+            showJarvisConnections = false
             showSettings = false
             // Every screen drawn ahead of Auto Mode closes, so the setup is what shows.
             showFavorites = false
@@ -290,7 +292,8 @@ fun AppRoot(vm: AppViewModel) {
     val inCockpit = showCockpit
     val inAppLock = showAppLock && !inCockpit
     // Settings opens from the gear on the main (Phone) page, over whichever tab is showing.
-    val inSettings = showSettings && !inCockpit && !inAppLock
+    val inJarvisConnections = showJarvisConnections && !inCockpit && !inAppLock
+    val inSettings = showSettings && !inCockpit && !inAppLock && !inJarvisConnections
     val inFavorites = showFavorites && (tab == AppViewModel.TAB_PHONE || tab == AppViewModel.TAB_DRIVE)
     // Storage insights (issue #42) opens over the Phone tab; Back returns to the folder list.
     val inStorage = tab == AppViewModel.TAB_PHONE && showStorage && openBucket == NO_BUCKET && hasPermission
@@ -332,11 +335,12 @@ fun AppRoot(vm: AppViewModel) {
     // A step up one level: Settings back to Transfers, Storage or a folder back to the folder
     // list. The predictive back gesture previews it (BackPreview.kt).
     val upBack = rememberUpBack(
-        enabled = !pickingDestination && (inCockpit || inAppLock || inSettings || inExplorer || inStorage || inStorageIntelligence || inAutoMode || inCleaner || inSleepMode || inIntelligence || inWhatsAppQuickSender || inSaveLink || (inFolder && selection.isEmpty())),
+        enabled = !pickingDestination && (inCockpit || inAppLock || inJarvisConnections || inSettings || inExplorer || inStorage || inStorageIntelligence || inAutoMode || inCleaner || inSleepMode || inIntelligence || inWhatsAppQuickSender || inSaveLink || (inFolder && selection.isEmpty())),
     ) {
         when {
             inCockpit -> showCockpit = false
             inAppLock -> showAppLock = false
+            inJarvisConnections -> showJarvisConnections = false
             inSettings -> showSettings = false
             inExplorer -> explorerCategoryName = null
             inAutoMode -> showAutoMode = false
@@ -447,9 +451,13 @@ fun AppRoot(vm: AppViewModel) {
                         inAppLock -> com.drivelift.app.feature.applock.ui.AppLockManagerScreen(
                             onBack = { showAppLock = false },
                         )
+                        inJarvisConnections -> com.drivelift.app.feature.jarvis.connections.JarvisConnectionsScreen(
+                            onBack = { showJarvisConnections = false },
+                        )
                         inSettings -> SettingsScreen(
                             vm = vm,
                             onBack = { showSettings = false },
+                            onOpenConnections = { showJarvisConnections = true },
                         )
                         inFavorites -> FavoritesScreen(
                             vm = vm,

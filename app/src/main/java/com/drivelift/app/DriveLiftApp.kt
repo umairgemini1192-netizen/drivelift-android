@@ -166,6 +166,30 @@ class Graph(app: Application) {
     }
     val appLock: com.drivelift.app.feature.applock.AppLockModule by appLockLazy
 
+    /** Encrypted, backup-excluded JARVIS action record log (j2a1). */
+    val jarvisActionRecords: com.drivelift.app.feature.jarvis.records.ActionRecordStore by lazy {
+        com.drivelift.app.feature.jarvis.records.ActionRecordStore(
+            dir = com.drivelift.app.feature.jarvis.records.ActionRecordStore.defaultDir(app),
+            box = com.drivelift.app.feature.savelink.KeystoreSecretBox(
+                com.drivelift.app.feature.jarvis.records.ActionRecordStore.KEYSTORE_ALIAS,
+            ),
+            clock = com.drivelift.app.feature.jarvis.harness.SystemJarvisClock,
+        )
+    }
+
+    /** Encrypted, backup-excluded JARVIS Connections switches and Privacy mode (j2-2). */
+    val jarvisConnections: com.drivelift.app.feature.jarvis.connections.JarvisConnectionsController by lazy {
+        com.drivelift.app.feature.jarvis.connections.JarvisConnectionsController(
+            store = com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore(
+                dir = com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore.defaultDir(app),
+                box = com.drivelift.app.feature.savelink.KeystoreSecretBox(
+                    com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore.KEYSTORE_ALIAS,
+                ),
+            ),
+            actionRecords = jarvisActionRecords,
+        )
+    }
+
     internal fun onScreenOff() {
         lock.lock()
         if (appLockLazy.isInitialized()) appLock.onScreenOff()
