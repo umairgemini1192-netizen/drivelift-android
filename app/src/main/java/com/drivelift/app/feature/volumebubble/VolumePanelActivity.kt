@@ -73,10 +73,12 @@ class VolumePanelActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isOpen = true
+        shown = this
     }
 
     override fun onPause() {
         isOpen = false
+        if (shown === this) shown = null
         super.onPause()
     }
 
@@ -119,6 +121,19 @@ class VolumePanelActivity : ComponentActivity() {
         @Volatile
         var isOpen: Boolean = false
             private set
+
+        @Volatile
+        private var shown: VolumePanelActivity? = null
+
+        /**
+         * A volume key was pressed while the panel shows. At the top or bottom of the range the
+         * volume does not change, so no broadcast comes; the press still keeps a panel the keys
+         * opened on screen (Codex review). A touched panel stays open regardless.
+         */
+        fun onVolumeKeyPressed() {
+            val panel = shown ?: return
+            panel.runOnUiThread { panel.keepOpenAWhile() }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

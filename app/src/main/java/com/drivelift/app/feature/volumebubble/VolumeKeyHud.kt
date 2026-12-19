@@ -105,7 +105,11 @@ class VolumeKeyHud(
             handler.post {
                 // Flag 0: no system slider; DriveLift's panel shows instead. Holding the key repeats.
                 runCatching { audio.adjustStreamVolume(VolumeKeyRules.STREAM, direction, 0) }
-                if (!VolumePanelActivity.isOpen) runCatching { openPanel() }
+                if (VolumePanelActivity.isOpen) {
+                    VolumePanelActivity.onVolumeKeyPressed()
+                } else {
+                    runCatching { openPanel() }
+                }
             }
         }
         return true

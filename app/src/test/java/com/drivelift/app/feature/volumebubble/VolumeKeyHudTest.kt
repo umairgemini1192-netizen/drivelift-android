@@ -139,6 +139,27 @@ class VolumeKeyHudTest {
         }
     }
 
+    /**
+     * Codex review: at the top or bottom of the range a press changes no volume, so no broadcast
+     * comes; the press must still keep a panel the keys opened on screen.
+     */
+    @Test
+    fun aPanelTheKeysOpenedStaysWhileKeysArePressedAndThenClosesItself() {
+        val intent = android.content.Intent(context, VolumePanelActivity::class.java)
+            .putExtra(VolumePanelActivity.EXTRA_FROM_KEYS, true)
+        ActivityScenario.launch<VolumePanelActivity>(intent).use { scenario ->
+            idle()
+            assertTrue(VolumePanelActivity.isOpen)
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idleFor(java.time.Duration.ofMillis(3_000))
+            VolumePanelActivity.onVolumeKeyPressed()
+            looper.idleFor(java.time.Duration.ofMillis(3_000))
+            scenario.onActivity { assertFalse("a press keeps it open", it.isFinishing) }
+            looper.idleFor(java.time.Duration.ofMillis(1_500))
+            scenario.onActivity { assertTrue("it closes 4 s after the last press", it.isFinishing) }
+        }
+    }
+
     @Test
     fun theSettingSaysWhatIsWrongInsteadOfSayingAllIsWell() {
         assertEquals(
