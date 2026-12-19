@@ -11,6 +11,9 @@ import org.junit.Assert.fail
 import org.junit.AssumptionViolatedException
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.Description
+import org.junit.runners.model.MultipleFailureException
+import org.junit.runners.model.Statement
 import org.junit.platform.engine.TestDescriptor
 import org.junit.platform.engine.TestExecutionResult
 import org.junit.platform.engine.UniqueId
@@ -28,6 +31,7 @@ import java.net.SocketPermission
 import java.net.URI
 import java.net.URL
 import java.nio.channels.SocketChannel
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class NetworkCallTripwireTest {
@@ -151,6 +155,105 @@ class NetworkCallTripwireTest {
             proxyServer.close()
             proxyThread.join(2000)
             assertTrue(NetworkCallTripwire.violations().any { it.host == "example.com" })
+            NetworkCallTripwire.clearViolations()
+        }
+    }
+
+    @Test
+    fun blocksClientConfiguredWithExternalLocalhostHttpAndSocksProxy() {
+        val javaBin = ProcessHandle.current().info().command().orElse("java")
+        val classesDir = File(
+            ExternalProxyMain::class.java.protectionDomain.codeSource.location.toURI(),
+        ).absolutePath
+        val process = ProcessBuilder(
+            javaBin,
+            "-cp",
+            classesDir,
+            ExternalProxyMain::class.java.name,
+        ).redirectErrorStream(true).start()
+
+        try {
+            val portLine = process.inputStream.bufferedReader().readLine()
+                ?: error("ExternalProxyMain exited without printing a port")
+            val externalPort = portLine.trim().toInt()
+
+            val httpProxyClient = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", externalPort)))
+                .build()
+            try {
+                httpProxyClient.newCall(
+                    Request.Builder().url("http://example.com/api").build(),
+                ).execute().close()
+                fail("Expected RealNetworkCallBlockedException for external HTTP proxy")
+            } catch (expected: RealNetworkCallBlockedException) {
+                assertEquals("127.0.0.1", expected.uri.host)
+                assertEquals(externalPort, expected.uri.port)
+            } finally {
+                assertFalse(NetworkCallTripwire.violations().isEmpty())
+                NetworkCallTripwire.clearViolations()
+            }
+
+            try {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", externalPort), 500) }
+                fail("Expected RealNetworkCallBlockedException for raw socket to external proxy")
+            } catch (expected: RealNetworkCallBlockedException) {
+                assertEquals("127.0.0.1", expected.uri.host)
+                assertEquals(externalPort, expected.uri.port)
+            } finally {
+                assertFalse(NetworkCallTripwire.violations().isEmpty())
+                NetworkCallTripwire.clearViolations()
+            }
+
+            val socksProxyClient = OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", externalPort)))
+                .build()
+            try {
+                socksProxyClient.newCall(
+                    Request.Builder().url("http://example.com/api").build(),
+                ).execute().close()
+                fail("Expected RealNetworkCallBlockedException for external SOCKS proxy")
+            } catch (expected: RealNetworkCallBlockedException) {
+                assertEquals("example.com", expected.uri.host)
+            } finally {
+                assertFalse(NetworkCallTripwire.violations().isEmpty())
+                NetworkCallTripwire.clearViolations()
+            }
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+            NetworkCallTripwire.clearViolations()
+        }
+    }
+
+    @Test
+    fun ruleFailsTestWhenBlockedCallIsCaughtAndAssumptionAbortsTest() {
+        val rule = NetworkCallTripwireRule()
+        val description = Description.createTestDescription(
+            NetworkCallTripwireTest::class.java,
+            "abortedAfterCaughtViolation",
+        )
+        val statement = object : Statement() {
+            override fun evaluate() {
+                try {
+                    Socket().use { it.connect(InetSocketAddress("1.1.1.1", 80), 500) }
+                } catch (_: Throwable) {
+                    // Simulate code catching the tripwire exception before an assumption aborts.
+                }
+                throw AssumptionViolatedException("assumption failed after caught network call")
+            }
+        }
+
+        try {
+            rule.apply(statement, description).evaluate()
+            fail("Expected MultipleFailureException when violation preceded assumption abort")
+        } catch (expected: MultipleFailureException) {
+            assertTrue(expected.failures.any { it is AssumptionViolatedException })
+            assertTrue(
+                expected.failures.any {
+                    it is RealNetworkCallBlockedException && it.uri.host == "1.1.1.1"
+                },
+            )
+        } finally {
             NetworkCallTripwire.clearViolations()
         }
     }

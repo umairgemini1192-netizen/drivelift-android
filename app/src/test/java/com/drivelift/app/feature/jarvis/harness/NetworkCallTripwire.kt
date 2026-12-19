@@ -1,7 +1,9 @@
 package com.drivelift.app.feature.jarvis.harness
 
+import org.junit.AssumptionViolatedException
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
@@ -9,8 +11,11 @@ import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
 import java.net.URISyntaxException
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.security.Permission
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -38,6 +43,7 @@ object NetworkCallTripwire {
     private val lock = Any()
     private val nextViolationId = AtomicLong(0L)
     private val recordedViolations = CopyOnWriteArrayList<ViolationEntry>()
+    private val checkingExternalListener = ThreadLocal.withInitial { false }
     private var previousSelector: ProxySelector? = null
     private var previousSecurityManager: SecurityManager? = null
     private var localHostNames: Set<String> = emptySet()
@@ -158,11 +164,116 @@ object NetworkCallTripwire {
         if (host.isNullOrBlank()) return
         val normalized = host.trim().lowercase().removePrefix("[").removeSuffix("]")
         if (port < 0 && normalized in localHostNames) return
-        if (isLoopbackHost(host)) return
+        if (isLoopbackHost(host)) {
+            if (port <= 0 || !isExternalLoopbackListener(port)) return
+        }
 
         val uri = buildSocketUri(host, port)
         recordViolation(uri)
         throw RealNetworkCallBlockedException(uri)
+    }
+
+    private fun isExternalLoopbackListener(port: Int): Boolean {
+        if (checkingExternalListener.get()) return false
+        checkingExternalListener.set(true)
+        return try {
+            val procTcp = File("/proc/net/tcp")
+            val procSelfFd = File("/proc/self/fd")
+            if (procTcp.isFile && procSelfFd.isDirectory) {
+                isExternalListenerViaProc(port)
+            } else {
+                val os = System.getProperty("os.name").orEmpty().lowercase()
+                when {
+                    os.contains("win") -> isExternalListenerViaNetstat(port)
+                    os.contains("mac") || os.contains("darwin") -> isExternalListenerViaLsof(port)
+                    else -> false
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            checkingExternalListener.set(false)
+        }
+    }
+
+    private fun isExternalListenerViaProc(port: Int): Boolean {
+        val listeningInodes = HashSet<String>()
+        for (path in listOf("/proc/net/tcp", "/proc/net/tcp6")) {
+            val file = File(path)
+            if (!file.isFile) continue
+            runCatching {
+                file.bufferedReader().useLines { lines ->
+                    lines.drop(1).forEach { line ->
+                        val tokens = line.trim().split(WHITESPACE_REGEX)
+                        if (tokens.size > 9 && tokens[3] == "0A") {
+                            val localPort = tokens[1].substringAfterLast(':').toIntOrNull(16)
+                            if (localPort == port) {
+                                listeningInodes.add(tokens[9])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (listeningInodes.isEmpty()) return false
+
+        val ownedInodes = HashSet<String>()
+        runCatching {
+            Files.newDirectoryStream(Paths.get("/proc/self/fd")).use { stream ->
+                for (entry in stream) {
+                    val target = runCatching { Files.readSymbolicLink(entry).toString() }.getOrNull()
+                        ?: continue
+                    if (target.startsWith("socket:[") && target.endsWith("]")) {
+                        ownedInodes.add(target.substring(8, target.length - 1))
+                    }
+                }
+            }
+        }
+        return listeningInodes.none { it in ownedInodes }
+    }
+
+    private fun isExternalListenerViaNetstat(port: Int): Boolean {
+        val process = ProcessBuilder("netstat", "-ano")
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return false
+        }
+        val listeningPids = HashSet<Long>()
+        output.lineSequence().forEach { line ->
+            val tokens = line.trim().split(WHITESPACE_REGEX)
+            if (tokens.size >= 5 &&
+                tokens[0].equals("TCP", ignoreCase = true) &&
+                tokens[3].equals("LISTENING", ignoreCase = true)
+            ) {
+                val localPort = tokens[1].substringAfterLast(':').toIntOrNull()
+                val pid = tokens[4].toLongOrNull()
+                if (localPort == port && pid != null) {
+                    listeningPids.add(pid)
+                }
+            }
+        }
+        if (listeningPids.isEmpty()) return false
+        return ProcessHandle.current().pid() !in listeningPids
+    }
+
+    private fun isExternalListenerViaLsof(port: Int): Boolean {
+        val process = ProcessBuilder("lsof", "-nP", "-iTCP:$port", "-sTCP:LISTEN", "-F", "p")
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return false
+        }
+        val listeningPids = output.lineSequence()
+            .filter { it.startsWith("p") }
+            .mapNotNull { it.substring(1).toLongOrNull() }
+            .toSet()
+        if (listeningPids.isEmpty()) return false
+        return ProcessHandle.current().pid() !in listeningPids
     }
 
     private fun enforceMulticast(maddr: InetAddress?) {
@@ -283,6 +394,7 @@ object NetworkCallTripwire {
     }
 
     private val NON_NETWORK_SCHEMES = setOf("file", "jar", "content", "data", "android.resource")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
     private val IPV4_LOOPBACK_REGEX = Regex("""^127\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$""")
 }
 
@@ -299,6 +411,19 @@ class NetworkCallTripwireRule : TestWatcher() {
     }
 
     override fun succeeded(description: Description) {
+        NetworkCallTripwire.assertNoNetworkCallsSince(startViolationCount)
+    }
+
+    override fun skipped(e: AssumptionViolatedException, description: Description) {
+        NetworkCallTripwire.assertNoNetworkCallsSince(startViolationCount)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    @Deprecated("Deprecated in JUnit TestWatcher")
+    override fun skipped(
+        e: org.junit.internal.AssumptionViolatedException,
+        description: Description,
+    ) {
         NetworkCallTripwire.assertNoNetworkCallsSince(startViolationCount)
     }
 
