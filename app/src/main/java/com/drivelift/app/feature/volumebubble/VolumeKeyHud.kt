@@ -39,10 +39,25 @@ object VolumeKeyRules {
      * and set the call volume).
      */
     fun takesKey(enabled: Boolean, keyCode: Int, audioMode: Int, screenOn: Boolean): Boolean =
-        enabled && screenOn && isVolumeKey(keyCode) && audioMode == AudioManager.MODE_NORMAL
+        verdict(enabled, keyCode, audioMode, screenOn) == VolumeKeyVerdict.SHOWN
+
+    /** What happens to a key: DriveLift's slider shows, or why Android keeps it. */
+    fun verdict(enabled: Boolean, keyCode: Int, audioMode: Int, screenOn: Boolean): VolumeKeyVerdict = when {
+        !enabled -> VolumeKeyVerdict.SETTING_OFF
+        !isVolumeKey(keyCode) -> VolumeKeyVerdict.NOT_VOLUME_KEY
+        !screenOn -> VolumeKeyVerdict.SCREEN_OFF
+        audioMode != AudioManager.MODE_NORMAL -> VolumeKeyVerdict.CALL_OR_RING
+        else -> VolumeKeyVerdict.SHOWN
+    }
 
     fun isVolumeKey(keyCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    /** Sent by Android when a stream's volume changes; not in the public SDK constants. */
+    const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+
+    /** The stream a [VOLUME_CHANGED_ACTION] is about. */
+    const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 
     /** Media, as Android's own keys default to on a Pixel. */
     const val STREAM = AudioManager.STREAM_MUSIC
@@ -62,6 +77,9 @@ object VolumeKeyRules {
     const val HIDE_AFTER_MS = Tokens.VolumeKeyHud.HIDE_AFTER_MS
 }
 
+/** What became of one volume key press. */
+enum class VolumeKeyVerdict { SHOWN, SETTING_OFF, NOT_VOLUME_KEY, SCREEN_OFF, CALL_OR_RING }
+
 /**
  * DriveLift's volume slider shown on the volume keys: a tall glass pill at the right edge with the
  * media level, which can be dragged. A tap without dragging opens the full volume panel. It is an
@@ -75,16 +93,28 @@ class VolumeKeyHud(private val context: Context) {
     private val hide = Runnable { remove() }
     private var view: HudView? = null
 
+    /** True once a volume key has reached DriveLift, so Android passes keys to it on this phone. */
+    var keysArrive: Boolean = false
+        private set
+
+    /** True while the slider is on screen. */
+    val isShowing: Boolean get() = view != null
+
     /** Handles one volume key event. Returns true when DriveLift took it. */
     fun onKeyEvent(event: KeyEvent, enabled: Boolean): Boolean {
-        val power = context.getSystemService(PowerManager::class.java)
-        val takes = VolumeKeyRules.takesKey(
+        val verdict = VolumeKeyRules.verdict(
             enabled = enabled,
             keyCode = event.keyCode,
             audioMode = audio?.mode ?: AudioManager.MODE_NORMAL,
-            screenOn = power?.isInteractive != false,
+            screenOn = screenOn(),
         )
-        if (!takes || audio == null) return false
+        if (VolumeKeyRules.isVolumeKey(event.keyCode)) {
+            keysArrive = true
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                runCatching { VolumeBubblePrefs(context).recordKey(System.currentTimeMillis(), verdict) }
+            }
+        }
+        if (verdict != VolumeKeyVerdict.SHOWN || audio == null) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             // Flag 0: no system slider; ours shows instead. Holding the key repeats.
             runCatching { audio.adjustStreamVolume(VolumeKeyRules.STREAM, VolumeKeyRules.direction(event.keyCode), 0) }
@@ -93,9 +123,29 @@ class VolumeKeyHud(private val context: Context) {
         return true
     }
 
+    /**
+     * Media volume changed. Owner report, 19 December 2026 on preview.90: the volume keys did not
+     * open DriveLift's slider. When Android does not pass the keys to DriveLift on this phone, the
+     * slider still shows on the change the keys make (beside Android's own, which DriveLift then
+     * cannot hold back). Once keys arrive, changes are left to the key path, so other volume
+     * changes never pop the slider; the volume panel never pops it either.
+     */
+    fun onMediaVolumeChanged(enabled: Boolean) {
+        if (keysArrive || VolumePanelActivity.isOpen) return
+        val verdict = VolumeKeyRules.verdict(
+            enabled = enabled,
+            keyCode = KeyEvent.KEYCODE_VOLUME_UP,
+            audioMode = audio?.mode ?: AudioManager.MODE_NORMAL,
+            screenOn = screenOn(),
+        )
+        if (verdict == VolumeKeyVerdict.SHOWN) show()
+    }
+
+    private fun screenOn(): Boolean = context.getSystemService(PowerManager::class.java)?.isInteractive != false
+
     private fun show() {
         val current = view ?: runCatching { add() }.getOrNull() ?: return
-        current.level = levelFraction()
+        current.level = runCatching { levelFraction() }.getOrDefault(current.level)
         current.invalidate()
         handler.removeCallbacks(hide)
         handler.postDelayed(hide, VolumeKeyRules.HIDE_AFTER_MS)

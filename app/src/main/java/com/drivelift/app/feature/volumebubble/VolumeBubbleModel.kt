@@ -138,6 +138,18 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VOLUME_KEYS, false)
         set(value) = prefs.edit().putBoolean(KEY_VOLUME_KEYS, value).apply()
 
+    /**
+     * The last volume key that reached DriveLift and what became of it (a [VolumeKeyVerdict] name),
+     * so the volume keys row can say whether the keys arrive at all (owner report, 19 December
+     * 2026: "tapping volume key did not opening my DriveLift volume sliders").
+     */
+    val lastKeyAtMs: Long get() = prefs.getLong(KEY_LAST_KEY_AT, 0L)
+    val lastKeyVerdict: String? get() = prefs.getString(KEY_LAST_KEY_VERDICT, null)
+
+    fun recordKey(atMs: Long, verdict: VolumeKeyVerdict) {
+        prefs.edit().putLong(KEY_LAST_KEY_AT, atMs).putString(KEY_LAST_KEY_VERDICT, verdict.name).apply()
+    }
+
     /** The bubble's top, in pixels; -1 before it has been moved. */
     var y: Int
         get() = prefs.getInt(KEY_Y, -1)
@@ -149,6 +161,8 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_RIGHT = "on_right"
         const val KEY_Y = "y"
         const val KEY_VOLUME_KEYS = "volume_keys"
+        const val KEY_LAST_KEY_AT = "last_volume_key_at"
+        const val KEY_LAST_KEY_VERDICT = "last_volume_key_verdict"
     }
 }
 
