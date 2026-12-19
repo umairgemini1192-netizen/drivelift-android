@@ -17,7 +17,7 @@ import com.drivelift.app.drive.DriveFile
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.feature.vault.engine.VaultStore
 import com.drivelift.app.transfer.Notifications
-import com.drivelift.app.transfer.TransferRepository
+import com.drivelift.app.transfer.Destination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,7 +50,7 @@ interface VaultDriveTarget {
 /** [DriveClient] as a [VaultDriveTarget]: My Drive, "DriveLift Backup", "Vault". */
 class DriveClientVaultTarget(private val drive: DriveClient) : VaultDriveTarget {
     override suspend fun folderId(): String {
-        val root = drive.findOrCreateFolder(TransferRepository.AUTO_ROOT, DriveClient.ROOT)
+        val root = drive.findOrCreateFolder(Destination.AUTO_ROOT, DriveClient.ROOT)
         return drive.findOrCreateFolder(VaultDrive.FOLDER, root)
     }
 
