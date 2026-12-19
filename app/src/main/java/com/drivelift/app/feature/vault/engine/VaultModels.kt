@@ -14,7 +14,13 @@ data class VaultEntry(
     val sha256: String,
     val addedAtMs: Long,
     val hasThumbnail: Boolean,
+    /** The Google Drive file this was uploaded to and checked against, or null when it was never sent. */
+    val driveFileId: String? = null,
+    /** When the Drive copy was checked; 0 when never sent. */
+    val sentToDriveAtMs: Long = 0L,
 ) {
+    val sentToDrive: Boolean get() = driveFileId != null
+
     val kind: VaultKind get() = VaultKind.of(mime, name)
 }
 

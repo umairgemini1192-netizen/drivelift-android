@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -966,6 +967,58 @@ class DriveClient internal constructor(
             308 -> throw IOException("Drive received only part of the file, resuming")
             404, 410 -> throw SessionExpiredException()
             else -> fail(r)
+        }
+    }
+
+    /**
+     * Sends a whole file into the session from a stream that [open] makes. A new stream is opened
+     * each time the body is written, so a replayed request sends the file again from its start.
+     * Used for vault files, which are decrypted as they are sent and never written out in plain.
+     */
+    suspend fun uploadStream(
+        sessionUri: String,
+        total: Long,
+        mime: String,
+        open: () -> InputStream,
+        onProgress: (Long) -> Unit,
+        cancelled: () -> Boolean,
+    ): DriveFile = execute({
+        val builder = Request.Builder().url(sessionUri)
+            .put(StreamBody(open, total, mime.toMediaTypeOrNull(), onProgress, cancelled))
+        if (total > 0) builder.header("Content-Range", "bytes 0-${total - 1}/$total")
+        builder
+    }) { r ->
+        when (r.code) {
+            200, 201 -> parseFile(JSONObject(r.body!!.string()))
+            308 -> throw IOException("Drive received only part of the file")
+            404, 410 -> throw SessionExpiredException()
+            else -> fail(r)
+        }
+    }
+
+    private class StreamBody(
+        private val open: () -> InputStream,
+        private val total: Long,
+        private val type: MediaType?,
+        private val onProgress: (Long) -> Unit,
+        private val cancelled: () -> Boolean,
+    ) : RequestBody() {
+        override fun contentType(): MediaType? = type
+        override fun contentLength(): Long = total
+
+        override fun writeTo(sink: BufferedSink) {
+            open().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                var sent = 0L
+                while (sent < total) {
+                    if (cancelled()) throw IOException("Cancelled")
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), total - sent).toInt())
+                    if (read < 0) throw IOException("The file ended before it was all sent")
+                    sink.write(buffer, 0, read)
+                    sent += read
+                    onProgress(sent)
+                }
+            }
         }
     }
 
