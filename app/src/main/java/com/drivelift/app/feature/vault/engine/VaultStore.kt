@@ -194,19 +194,30 @@ class VaultStore(
      * or the list could not be saved (the mark is then not shown).
      */
     fun markSentToDrive(id: String, driveFileId: String, atMs: Long = clock()): Boolean =
-        update(id) { it.copy(driveFileId = driveFileId, sentToDriveAtMs = atMs, driveQueuedAtMs = 0L, driveSession = null) } &&
+        update(id) { it.copy(driveFileId = driveFileId, sentToDriveAtMs = atMs, driveQueuedAtMs = 0L, driveSession = null, driveAccount = null) } &&
             list().any { it.id == id && it.driveFileId == driveFileId }
 
     /**
      * Marks [ids] as waiting to be sent to Drive, kept in the encrypted list so the send survives
      * a restart and any number of files can wait. Returns how many are waiting now.
      */
-    fun queueForDrive(ids: Collection<String>, atMs: Long = clock()): Int {
+    fun queueForDrive(ids: Collection<String>, account: String, atMs: Long = clock()): Int {
         val wanted = ids.toSet()
         val aead = keys.streamingAead()
         synchronized(indexLock) {
             val current = readIndex()
-            writeIndex(aead, current.map { if (it.id in wanted && !it.waitingForDrive) it.copy(driveQueuedAtMs = atMs) else it })
+            writeIndex(
+                aead,
+                current.map {
+                    when {
+                        it.id !in wanted -> it
+                        // Already waiting for this account: keep its place and session.
+                        it.waitingForDrive && it.driveAccount.equals(account, ignoreCase = true) -> it
+                        // New, or waiting for another account: a fresh send bound to this one.
+                        else -> it.copy(driveQueuedAtMs = atMs, driveAccount = account, driveSession = null)
+                    }
+                },
+            )
             return readIndex().count { it.waitingForDrive }
         }
     }
@@ -218,7 +229,7 @@ class VaultStore(
     fun setDriveBadFile(id: String, driveFileId: String?): Boolean = update(id) { it.copy(driveBadFileId = driveFileId) }
 
     /** Stops waiting to send [id] (it failed for a reason a retry cannot fix). */
-    fun unqueueDrive(id: String): Boolean = update(id) { it.copy(driveQueuedAtMs = 0L, driveSession = null) }
+    fun unqueueDrive(id: String): Boolean = update(id) { it.copy(driveQueuedAtMs = 0L, driveSession = null, driveAccount = null) }
 
     private fun update(id: String, change: (VaultEntry) -> VaultEntry): Boolean {
         val aead = keys.streamingAead()
@@ -288,6 +299,7 @@ class VaultStore(
                     driveQueuedAtMs = o.optLong("driveQueued", 0L),
                     driveSession = o.optString("driveSession", "").ifBlank { null },
                     driveBadFileId = o.optString("driveBad", "").ifBlank { null },
+                    driveAccount = o.optString("driveAccount", "").ifBlank { null },
                 )
             }
         } catch (e: Exception) {
@@ -315,6 +327,7 @@ class VaultStore(
                         if (e.driveQueuedAtMs > 0) put("driveQueued", e.driveQueuedAtMs)
                         e.driveSession?.let { put("driveSession", it) }
                         e.driveBadFileId?.let { put("driveBad", it) }
+                        e.driveAccount?.let { put("driveAccount", it) }
                     },
             )
         }

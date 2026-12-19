@@ -27,6 +27,8 @@ data class VaultEntry(
      * is moved to Drive's trash, and no new upload starts before that.
      */
     val driveBadFileId: String? = null,
+    /** The Google account that confirmed the send; the upload goes only to this account's Drive. */
+    val driveAccount: String? = null,
 ) {
     val waitingForDrive: Boolean get() = driveQueuedAtMs > 0
 

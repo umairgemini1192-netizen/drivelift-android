@@ -175,10 +175,16 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmSendToDrive() {
         val ids = _state.value.confirmSend ?: return
         _state.update { it.copy(confirmSend = null, selected = emptySet()) }
+        val account = graph.prefs.accountEmail
+        if (account == null) {
+            _state.update { it.withNotice("Sign in to Google Drive in DriveLift first, then send again.", "Sign in to Google Drive in DriveLift first.") }
+            return
+        }
         viewModelScope.launch {
             // The waiting list is kept in the encrypted vault list, so any number of files can
-            // wait and a restart loses none; the work request itself carries no file ids.
-            val queued = withContext(Dispatchers.IO) { runCatching { store.queueForDrive(ids) } }
+            // wait and a restart loses none; the work request itself carries no file ids. Each
+            // file is bound to the account connected now, and goes to no other.
+            val queued = withContext(Dispatchers.IO) { runCatching { store.queueForDrive(ids, account) } }
             queued.onSuccess { VaultDriveWorker.enqueue(getApplication()) }
                 .onFailure { e -> showProblem(e) }
         }

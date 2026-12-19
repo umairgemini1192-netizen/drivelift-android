@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.drivelift.app.Graph
+import com.drivelift.app.drive.AccountChangedException
 import com.drivelift.app.drive.AuthRequiredException
 import com.drivelift.app.drive.DriveClient
 import com.drivelift.app.drive.DriveFile
@@ -59,21 +60,36 @@ interface VaultDriveTarget {
     ): DriveFile
 }
 
-/** [DriveClient] as a [VaultDriveTarget]: My Drive, "DriveLift Backup", "Vault". */
-class DriveClientVaultTarget(private val drive: DriveClient) : VaultDriveTarget {
-    override suspend fun folderId(): String {
-        val root = drive.findOrCreateFolder(Destination.AUTO_ROOT, DriveClient.ROOT)
-        return drive.findOrCreateFolder(VaultDrive.FOLDER, root)
+/**
+ * [DriveClient] as a [VaultDriveTarget] for exactly [account] (the account that confirmed the
+ * send): My Drive, "DriveLift Backup", "Vault". Every call refuses with [AccountChangedException]
+ * once the connected account is another one, so a vault file never lands in another account's Drive.
+ */
+class DriveClientVaultTarget(
+    private val drive: DriveClient,
+    private val account: String,
+    private val connected: () -> String?,
+) : VaultDriveTarget {
+    private fun requireAccount() {
+        if (!account.equals(connected(), ignoreCase = true)) throw AccountChangedException()
     }
 
-    override suspend fun existing(fileId: String): DriveFile? = drive.getFile(fileId)
+    override suspend fun folderId(): String {
+        requireAccount()
+        val root = drive.findOrCreateFolder(Destination.AUTO_ROOT, DriveClient.ROOT)
+        val folder = drive.findOrCreateFolder(VaultDrive.FOLDER, root)
+        requireAccount()
+        return folder
+    }
 
-    override suspend fun trash(fileId: String) = drive.trashFile(fileId)
+    override suspend fun existing(fileId: String): DriveFile? = drive.fileInfo(fileId, account)
+
+    override suspend fun trash(fileId: String) = drive.trashFile(fileId, account)
 
     override suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String =
-        drive.startUpload(name, mime, parentId, size, createdMs, createdMs)
+        drive.startUpload(name, mime, parentId, size, createdMs, createdMs, account = account)
 
-    override suspend fun query(session: String, size: Long): SessionState = drive.querySession(session, size)
+    override suspend fun query(session: String, size: Long): SessionState = drive.querySession(session, size, account)
 
     override suspend fun uploadFrom(
         session: String,
@@ -82,7 +98,7 @@ class DriveClientVaultTarget(private val drive: DriveClient) : VaultDriveTarget 
         mime: String,
         open: () -> InputStream,
         onProgress: (Long) -> Unit,
-    ): DriveFile = drive.uploadStream(session, offset, size, mime, open, onProgress, cancelled = { false })
+    ): DriveFile = drive.uploadStream(session, offset, size, mime, open, onProgress, cancelled = { false }, account = account)
 }
 
 /** What happened to one vault file sent to Drive. */
@@ -166,7 +182,9 @@ class VaultDrive(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return VaultDriveOutcome.Failed("its vault copy could not be read")
+            // A read that fails now (a busy disk, the key store not ready) is tried again later;
+            // only a copy that reads back different from what went in ends the wait.
+            return VaultDriveOutcome.TryLater("its vault copy could not be read just now")
         }
         if (local.count != entry.size || local.sha256 != entry.sha256) {
             return VaultDriveOutcome.Failed("its vault copy did not read back as it went in")
@@ -178,6 +196,8 @@ class VaultDrive(
                 throw e
             } catch (e: AuthRequiredException) {
                 throw e
+            } catch (e: AccountChangedException) {
+                return accountChanged()
             } catch (e: Exception) {
                 return VaultDriveOutcome.TryLater(e.message ?: "Drive could not be reached")
             }
@@ -197,6 +217,8 @@ class VaultDrive(
                 throw e
             } catch (e: AuthRequiredException) {
                 throw e
+            } catch (e: AccountChangedException) {
+                return accountChanged()
             } catch (e: Exception) {
                 return VaultDriveOutcome.TryLater("an earlier copy on Drive that did not match could not be moved to Drive's trash yet")
             }
@@ -219,6 +241,8 @@ class VaultDrive(
                         throw e
                     } catch (e: AuthRequiredException) {
                         throw e
+                    } catch (e: AccountChangedException) {
+                        return accountChanged()
                     } catch (e: Exception) {
                         return VaultDriveOutcome.TryLater("Drive's copy did not match, and it could not be moved to Drive's trash yet")
                     }
@@ -232,6 +256,8 @@ class VaultDrive(
                 throw e
             } catch (e: AuthRequiredException) {
                 throw e
+            } catch (e: AccountChangedException) {
+                return accountChanged()
             } catch (e: DriveHttpException) {
                 if (!isTemporary(e)) return VaultDriveOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Drive refused it")
                 lastError = e
@@ -289,6 +315,9 @@ class VaultDrive(
             onProgress = onProgress,
         )
     }
+
+    private fun accountChanged() =
+        VaultDriveOutcome.Failed("the Google account connected to DriveLift changed after you sent it, so nothing went to the other account")
 
     private fun skipFully(input: InputStream, bytes: Long) {
         var left = bytes
@@ -367,7 +396,9 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         runCatching { setForeground(getForegroundInfo()) }
         val store = VaultModule.store(applicationContext)
-        val drive = VaultDrive(store, targetFor(applicationContext))
+        // One sender per account, so each file goes only to the account that confirmed its send.
+        val senders = HashMap<String, VaultDrive>()
+        fun senderFor(account: String) = senders.getOrPut(account.lowercase()) { VaultDrive(store, targetFor(applicationContext, account)) }
         var sent = 0
         var already = 0
         var signIn = false
@@ -393,8 +424,15 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 VaultDriveProgress.set(VaultDriveProgress.State(true, done, total, 0, entry.size, VaultDriveProgress.state.value.last))
                 Notifications.updateVaultDrive(applicationContext, "${done + 1} of $total", (done * 100) / total.coerceAtLeast(1))
                 var shownAt = 0L
+                val account = entry.driveAccount
+                if (account == null) {
+                    runCatching { store.unqueueDrive(entry.id) }
+                    failed += "${entry.name} (no Google account was connected when it was sent)"
+                    done++
+                    continue
+                }
                 val outcome = try {
-                    drive.send(entry) { bytes ->
+                    senderFor(account).send(entry) { bytes ->
                         val now = System.currentTimeMillis()
                         if (now - shownAt >= 300) {
                             shownAt = now
@@ -441,9 +479,12 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
     companion object {
         private const val WORK_NAME = "vault-send-to-drive"
 
-        /** Replaced in tests. */
+        /** The Drive calls for one account. Replaced in tests. */
         @Volatile
-        var targetFor: (Context) -> VaultDriveTarget = { DriveClientVaultTarget(Graph.get(it).drive) }
+        var targetFor: (Context, String) -> VaultDriveTarget = { context, account ->
+            val graph = Graph.get(context)
+            DriveClientVaultTarget(graph.drive, account) { graph.prefs.accountEmail }
+        }
 
         /**
          * Starts sending the files waiting in the vault list. A send already running picks up

@@ -74,6 +74,8 @@ class SaveVaultTest {
             "https://fb.watch/abc/",
             "https://video.fkhi1-1.fna.fbcdn.net/v/t42/1.mp4",
             "HTTPS://WWW.INSTAGRAM.COM/reel/A/",
+            "https://instagr.am/share/reel/abc",
+            "https://www.instagr.am/p/abc/",
         ).forEach { assertTrue(it, SaveVaultRule.toVault(it)) }
     }
 

@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.vault
 
+import com.drivelift.app.drive.AccountChangedException
 import com.drivelift.app.drive.AuthRequiredException
 import com.drivelift.app.drive.DriveFile
 import com.drivelift.app.drive.DriveHttpException
@@ -60,6 +61,10 @@ class VaultDriveTest {
         newId = { "file%08d".format(++nextId) },
     )
 
+    private companion object {
+        const val ACCOUNT = "owner@example.com"
+    }
+
     private fun bytes(size: Int, seed: Long = 11): ByteArray = ByteArray(size).also { Random(seed).nextBytes(it) }
 
     private fun add(store: VaultStore, data: ByteArray, name: String = "reel.mp4"): VaultEntry =
@@ -80,6 +85,7 @@ class VaultDriveTest {
         var loseAnswer: Boolean = false,
         var refuse: DriveHttpException? = null,
         var trashFails: Boolean = false,
+        var accountChanged: Boolean = false,
     ) : VaultDriveTarget {
         val trashed = ArrayList<String>()
 
@@ -98,6 +104,7 @@ class VaultDriveTest {
 
         override suspend fun folderId(): String {
             if (signedOut) throw AuthRequiredException()
+            if (accountChanged) throw AccountChangedException()
             folderCalls++
             return "folder1"
         }
@@ -161,7 +168,7 @@ class VaultDriveTest {
         val store = store()
         val data = bytes(1_500_000)
         val entry = add(store, data)
-        store.queueForDrive(listOf(entry.id))
+        store.queueForDrive(listOf(entry.id), ACCOUNT)
         val drive = FakeDrive()
 
         val outcome = VaultDrive(store, drive, clock = { 9_000L }).send(store.list().single())
@@ -187,7 +194,7 @@ class VaultDriveTest {
         assertNull(first.driveFileId)
         assertFalse(first.waitingForDrive)
         assertTrue(store.markSentToDrive(first.id, "driveX", 123L))
-        assertEquals(1, store.queueForDrive(listOf(second.id)))
+        assertEquals(1, store.queueForDrive(listOf(second.id), ACCOUNT))
         assertTrue(store.setDriveSession(second.id, "session9"))
 
         val reopened = store().list().associateBy { it.id }
@@ -296,7 +303,7 @@ class VaultDriveTest {
     fun aDropThatLastsKeepsTheFileWaitingForTheNextTry(): Unit = runBlocking {
         val store = store()
         val entry = add(store, bytes(10_000))
-        store.queueForDrive(listOf(entry.id))
+        store.queueForDrive(listOf(entry.id), ACCOUNT)
 
         val outcome = VaultDrive(store, FakeDrive(failTimes = 5)).send(store.list().single())
 
@@ -358,10 +365,39 @@ class VaultDriveTest {
     }
 
     @Test
+    fun aSendGoesOnlyToTheAccountThatConfirmedIt(): Unit = runBlocking {
+        val store = store()
+        val entry = add(store, bytes(2_000))
+        store.queueForDrive(listOf(entry.id), ACCOUNT)
+        assertEquals(ACCOUNT, store.list().single().driveAccount)
+
+        val outcome = VaultDrive(store, FakeDrive(accountChanged = true)).send(store.list().single())
+
+        assertTrue("another connected account gets nothing", outcome is VaultDriveOutcome.Failed)
+        assertTrue((outcome as VaultDriveOutcome.Failed).reason.contains("account"))
+    }
+
+    @Test
+    fun sendingAgainFromAnotherAccountStartsAFreshSendForIt() {
+        val store = store()
+        val entry = add(store, bytes(2_000))
+        store.queueForDrive(listOf(entry.id), ACCOUNT)
+        store.setDriveSession(entry.id, "sessionA")
+
+        store.queueForDrive(listOf(entry.id), ACCOUNT.uppercase())
+        assertEquals("the same account keeps its session", "sessionA", store.list().single().driveSession)
+
+        store.queueForDrive(listOf(entry.id), "other@example.com")
+        val now = store.list().single()
+        assertEquals("other@example.com", now.driveAccount)
+        assertNull("another account never resumes the first one's session", now.driveSession)
+    }
+
+    @Test
     fun aMissingDriveSignInStopsTheSendAndTheFileKeepsWaiting(): Unit = runBlocking {
         val store = store()
         val entry = add(store, bytes(1_000))
-        store.queueForDrive(listOf(entry.id))
+        store.queueForDrive(listOf(entry.id), ACCOUNT)
         try {
             VaultDrive(store, FakeDrive(signedOut = true)).send(store.list().single())
             fail("a missing sign-in must stop the send so the owner is asked to sign in")

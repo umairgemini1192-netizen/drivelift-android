@@ -30,7 +30,7 @@ import java.util.UUID
 object SaveVaultRule {
     private val siteDomains = listOf(
         "x.com", "twitter.com", "twimg.com",
-        "instagram.com", "cdninstagram.com",
+        "instagram.com", "instagr.am", "cdninstagram.com",
         "facebook.com", "fb.com", "fb.watch", "fbcdn.net",
     )
 
@@ -43,6 +43,8 @@ object SaveVaultRule {
     /** True when a save of [source] belongs in the vault. */
     fun toVault(source: String): Boolean {
         val host = hostOf(source) ?: return false
+        // The savers' own host rules first, so any address a saver accepts is covered.
+        if (IgModel.isInstagramHost(host) || FbModel.isFacebookHost(host) || XModel.postId(source) != null) return true
         return siteDomains.any { host == it || host.endsWith(".$it") }
     }
 
