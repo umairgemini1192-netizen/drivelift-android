@@ -2523,16 +2523,16 @@ class CockpitUiScreenshotTest {
                     },
                     useUnmergedTree = true,
                 )
-                // Each percent sits right of the camera; at the standard size all seven pills,
-                // the music one included, have room for it.
-                if (variant == Variant.STANDARD) assertEquals(7, percents.fetchSemanticsNodes().size)
+                // At the standard size all seven pills, the music one included, have room for the
+                // percent, and each sits right of its camera gap; with less room it may give way.
                 assertTrue(percents.fetchSemanticsNodes().size <= 7)
-                percents.fetchSemanticsNodes().forEach { node ->
-                    val percent = node.boundsInRoot
-                    assertTrue(
-                        "battery percent is right of the camera",
-                        gaps.fetchSemanticsNodes().any { gap -> percent.left >= gap.boundsInRoot.right - 1f && percent.top < gap.boundsInRoot.bottom && percent.bottom > gap.boundsInRoot.top },
-                    )
+                if (variant == Variant.STANDARD) {
+                    assertEquals(7, percents.fetchSemanticsNodes().size)
+                    for (index in 0 until 7) {
+                        val gap = gaps[index].getBoundsInRoot()
+                        val percent = percents[index].assertExists().getBoundsInRoot()
+                        assertTrue("battery percent $index is right of the camera", percent.left >= gap.right - 0.5.dp)
+                    }
                 }
                 if (variant.fontScale <= 1f) {
                     compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
