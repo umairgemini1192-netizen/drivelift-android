@@ -202,8 +202,15 @@ class VaultDrive(
                 return VaultDriveOutcome.TryLater(e.message ?: "Drive could not be reached")
             }
             if (there != null && !there.trashed && matches(there, entry, local)) {
-                store.markSentToDrive(entry.id, there.id, entry.sentToDriveAtMs.takeIf { it > 0 } ?: clock())
-                return VaultDriveOutcome.AlreadyThere
+                val recorded = try {
+                    store.markSentToDrive(entry.id, there.id, entry.sentToDriveAtMs.takeIf { it > 0 } ?: clock())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                // The vault list could not be written just now: the file keeps waiting.
+                return if (recorded) VaultDriveOutcome.AlreadyThere else VaultDriveOutcome.TryLater("the vault list could not be updated just now")
             }
         }
         // A mismatched copy from an earlier try goes to Drive's trash before anything new is sent,
@@ -442,6 +449,12 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 } catch (e: AuthRequiredException) {
                     signIn = true
                     break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Anything unexpected (a vault list that cannot be written just now, say) keeps
+                    // the files waiting for the next try instead of failing the whole send.
+                    VaultDriveOutcome.TryLater(e.message ?: "the send stopped")
                 }
                 done++
                 when (outcome) {

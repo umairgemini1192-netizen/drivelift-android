@@ -336,6 +336,23 @@ class VaultDriveTest {
     }
 
     @Test
+    fun aVaultListThatCannotBeWrittenKeepsAnAlreadySentFileWaiting(): Unit = runBlocking {
+        val store = store()
+        val drive = FakeDrive()
+        val sender = VaultDrive(store, drive)
+        sender.send(add(store, bytes(4_000)))
+        val marked = store.list().single()
+        // A directory where the new list would be written: every list write fails until it goes.
+        val blocker = File(root, VaultStore.INDEX_FILE + VaultStore.PART_SUFFIX).apply { mkdirs() }
+
+        val outcome = sender.send(marked)
+
+        assertTrue(outcome is VaultDriveOutcome.TryLater)
+        blocker.delete()
+        assertEquals(VaultDriveOutcome.AlreadyThere, sender.send(marked))
+    }
+
+    @Test
     fun aDriveCopyChangedToOtherBytesOfTheSameSizeIsSentAgain(): Unit = runBlocking {
         val store = store()
         val drive = FakeDrive()
