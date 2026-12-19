@@ -214,6 +214,9 @@ class VaultStore(
     /** Remembers (or with null forgets) the upload session of [id]'s send. */
     fun setDriveSession(id: String, session: String?): Boolean = update(id) { it.copy(driveSession = session) }
 
+    /** Remembers (or with null forgets) a mismatched Drive copy of [id] that still has to go to Drive's trash. */
+    fun setDriveBadFile(id: String, driveFileId: String?): Boolean = update(id) { it.copy(driveBadFileId = driveFileId) }
+
     /** Stops waiting to send [id] (it failed for a reason a retry cannot fix). */
     fun unqueueDrive(id: String): Boolean = update(id) { it.copy(driveQueuedAtMs = 0L, driveSession = null) }
 
@@ -284,6 +287,7 @@ class VaultStore(
                     sentToDriveAtMs = o.optLong("driveAt", 0L),
                     driveQueuedAtMs = o.optLong("driveQueued", 0L),
                     driveSession = o.optString("driveSession", "").ifBlank { null },
+                    driveBadFileId = o.optString("driveBad", "").ifBlank { null },
                 )
             }
         } catch (e: Exception) {
@@ -310,6 +314,7 @@ class VaultStore(
                         if (e.sentToDriveAtMs > 0) put("driveAt", e.sentToDriveAtMs)
                         if (e.driveQueuedAtMs > 0) put("driveQueued", e.driveQueuedAtMs)
                         e.driveSession?.let { put("driveSession", it) }
+                        e.driveBadFileId?.let { put("driveBad", it) }
                     },
             )
         }

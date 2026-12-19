@@ -22,6 +22,11 @@ data class VaultEntry(
     val driveQueuedAtMs: Long = 0L,
     /** The open Drive upload session, so an interrupted send resumes instead of starting again. */
     val driveSession: String? = null,
+    /**
+     * A Drive file a send produced that did not match the vault copy. It is kept here until it
+     * is moved to Drive's trash, and no new upload starts before that.
+     */
+    val driveBadFileId: String? = null,
 ) {
     val waitingForDrive: Boolean get() = driveQueuedAtMs > 0
 

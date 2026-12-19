@@ -79,7 +79,16 @@ class VaultDriveTest {
         var signedOut: Boolean = false,
         var loseAnswer: Boolean = false,
         var refuse: DriveHttpException? = null,
+        var trashFails: Boolean = false,
     ) : VaultDriveTarget {
+        val trashed = ArrayList<String>()
+
+        override suspend fun trash(fileId: String) {
+            if (trashFails) throw IOException("Drive could not be reached")
+            trashed += fileId
+            files.remove(fileId)
+        }
+
         val files = HashMap<String, Pair<DriveFile, ByteArray>>()
         private val sessions = HashMap<String, java.io.ByteArrayOutputStream>()
         private val finished = HashMap<String, DriveFile>()
@@ -193,14 +202,47 @@ class VaultDriveTest {
     }
 
     @Test
-    fun aCopyDriveReportsWrongIsNotMarkedAsSent(): Unit = runBlocking {
+    fun aCopyDriveReportsWrongIsNotMarkedAsSentAndGoesToDrivesTrash(): Unit = runBlocking {
         val store = store()
         val entry = add(store, bytes(10_000))
+        val drive = FakeDrive(corrupt = true)
 
-        val outcome = VaultDrive(store, FakeDrive(corrupt = true)).send(entry)
+        val outcome = VaultDrive(store, drive).send(entry)
 
         assertTrue(outcome is VaultDriveOutcome.TryLater)
         assertNull(store.list().single().driveFileId)
+        assertEquals("every mismatched copy went to Drive's trash", 3, drive.trashed.size)
+        assertTrue("no mismatched copy is left visible on Drive", drive.files.isEmpty())
+        assertNull(store.list().single().driveBadFileId)
+    }
+
+    @Test
+    fun aMismatchedCopyThatCannotBeTrashedYetBlocksNewUploadsUntilItIs(): Unit = runBlocking {
+        val store = store()
+        val data = bytes(10_000)
+        val entry = add(store, data)
+        val drive = FakeDrive(corrupt = true, trashFails = true)
+
+        val first = VaultDrive(store, drive).send(entry)
+
+        assertTrue(first is VaultDriveOutcome.TryLater)
+        assertEquals("one upload, then it waits for the trash", 1, drive.sessionsStarted)
+        val kept = store.list().single()
+        assertEquals("drive1", kept.driveBadFileId)
+
+        // Drive cannot trash yet: nothing new is uploaded.
+        assertTrue(VaultDrive(store, drive).send(kept) is VaultDriveOutcome.TryLater)
+        assertEquals(1, drive.sessionsStarted)
+
+        // Drive is back to normal: the bad copy goes to the trash first, then a good copy is sent.
+        drive.trashFails = false
+        drive.corrupt = false
+        val third = VaultDrive(store, drive).send(store.list().single())
+
+        assertTrue(third is VaultDriveOutcome.Sent)
+        assertEquals(listOf("drive1"), drive.trashed)
+        assertArrayEquals(data, drive.files.values.single().second)
+        assertNull(store.list().single().driveBadFileId)
     }
 
     @Test

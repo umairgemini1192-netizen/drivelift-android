@@ -11,7 +11,9 @@ import com.drivelift.app.data.TRANSFER_HOLDS_FILE
 import com.drivelift.app.data.trashOutcome
 import com.drivelift.app.feature.savelink.SaveVaultRule
 import com.drivelift.app.feature.savelink.VaultSaveSink
+import com.drivelift.app.data.TrashState
 import com.drivelift.app.feature.vault.engine.VaultEntry
+import com.drivelift.app.feature.vault.engine.canonicalMediaUri
 import com.drivelift.app.feature.vault.engine.VaultExportResult
 import com.drivelift.app.feature.vault.engine.VaultImportResult
 import com.drivelift.app.feature.vault.engine.VaultIndexUnreadableException
@@ -202,12 +204,43 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The owner chose to move the earlier saves into the vault: the usual checked move. */
+    /** Gallery saves being moved now, so their vault copies are remembered. */
+    private var movingGallery: Set<String> = emptySet()
+
+    /** Earlier Gallery saves already copied into the vault, by their download row's address, until the original is trashed. */
+    private val galleryMoves get() = getApplication<Application>().getSharedPreferences(GALLERY_MOVES, android.content.Context.MODE_PRIVATE)
+
+    /**
+     * The owner chose to move the earlier saves into the vault: the usual checked move. A save
+     * whose vault copy already exists from an earlier, unfinished move is not copied again; its
+     * original is only offered for the trash again.
+     */
     fun moveGallerySaves() {
         val uris = _state.value.gallerySaves
-        if (uris.isEmpty()) return
+        if (uris.isEmpty() || _state.value.busy != null) return
         _state.update { it.copy(gallerySaves = emptyList()) }
-        importUris(uris.map(Uri::parse))
+        viewModelScope.launch {
+            val (fresh, already) = withContext(Dispatchers.IO) {
+                val inVault = runCatching { store.list().map { it.id }.toSet() }.getOrDefault(emptySet())
+                val context = getApplication<Application>()
+                val already = mutableListOf<Pair<VaultOriginal, String>>()
+                val fresh = mutableListOf<Uri>()
+                for (uri in uris) {
+                    val id = galleryMoves.getString(uri, null)
+                    if (id != null && id in inVault) {
+                        val picked = runCatching { describePicked(context, Uri.parse(uri)) }.getOrNull()
+                        if (picked != null) {
+                            already += VaultOriginal(picked.name, picked.size, picked.mediaUri) to id
+                            continue
+                        }
+                    }
+                    fresh += Uri.parse(uri)
+                }
+                fresh to already
+            }
+            movingGallery = uris.toSet()
+            importUris(fresh, already)
+        }
     }
 
     fun dismissGallerySaves() = _state.update { it.copy(gallerySaves = emptyList()) }
@@ -250,11 +283,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
      * here; once some files are verified the user is asked whether to move their originals to the
      * phone's trash, and nothing happens unless they confirm.
      */
-    fun importUris(uris: List<Uri>) {
-        if (uris.isEmpty() || _state.value.busy != null) return
+    fun importUris(uris: List<Uri>, alreadyIn: List<Pair<VaultOriginal, String>> = emptyList()) {
+        if ((uris.isEmpty() && alreadyIn.isEmpty()) || _state.value.busy != null) return
         viewModelScope.launch {
             val total = uris.size
-            val added = mutableListOf<Pair<VaultOriginal, String>>()
+            // Originals whose verified vault copy already exists (an earlier move the owner did not
+            // finish) are offered for the trash again, without a second copy in the vault.
+            val added = alreadyIn.toMutableList()
             val failed = mutableListOf<String>()
             var stopped: Throwable? = null
             for ((i, uri) in uris.withIndex()) {
@@ -263,12 +298,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     val (picked, result) = withContext(Dispatchers.IO) { importOne(uri) }
                     when (result) {
                         is VaultImportResult.Verified -> {
-                            // A saved download that was moved in now opens from the vault.
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    graph.db.downloads().repointSaved(uri.toString(), VaultSaveSink.SCHEME + result.entry.id)
-                                }
-                            }
+                            // An earlier Gallery save: its download row keeps pointing at the Gallery
+                            // file until that file is really in the trash, so an unfinished move is
+                            // offered again. Until then the vault copy is remembered here.
+                            if (uri.toString() in movingGallery) galleryMoves.edit().putString(uri.toString(), result.entry.id).apply()
                             added += VaultOriginal(
                                 name = picked.name.ifBlank { result.entry.name },
                                 size = result.entry.size,
@@ -402,6 +435,17 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             val resolver = getApplication<Application>().contentResolver
             val states = withContext(Dispatchers.IO) { sent.map { graph.trashState(resolver, Uri.parse(it)) } }
             graph.phoneFileFence.endTrash(sent)
+            // Gallery saves whose original is now in the trash open from the vault from here on.
+            withContext(Dispatchers.IO) {
+                val trashed = sent.zip(states).filter { it.second == TrashState.TRASHED }.map { it.first }.toSet()
+                galleryMoves.all.forEach { (rowUri, id) ->
+                    val canonical = canonicalMediaUri(rowUri) ?: rowUri
+                    if (canonical in trashed && id is String) {
+                        runCatching { graph.db.downloads().repointSaved(rowUri, VaultSaveSink.SCHEME + id) }
+                        galleryMoves.edit().remove(rowUri).apply()
+                    }
+                }
+            }
             originalEntries = emptyMap()
             _state.update {
                 val kept = when (notSent) {
@@ -482,6 +526,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             }
             refresh()
         }
+    }
+
+    private companion object {
+        const val GALLERY_MOVES = "vault_gallery_moves"
     }
 
     private fun stillThere(resolver: android.content.ContentResolver, uri: Uri): Boolean = runCatching {

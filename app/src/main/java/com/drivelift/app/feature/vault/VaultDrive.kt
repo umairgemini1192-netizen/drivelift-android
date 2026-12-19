@@ -39,6 +39,9 @@ interface VaultDriveTarget {
     /** The Drive file with [fileId], or null when it is gone. */
     suspend fun existing(fileId: String): DriveFile?
 
+    /** Moves a Drive file to Drive's trash (recoverable there for 30 days). A file already gone counts as done. */
+    suspend fun trash(fileId: String)
+
     /** Opens a resumable upload session for one file. */
     suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String
 
@@ -64,6 +67,8 @@ class DriveClientVaultTarget(private val drive: DriveClient) : VaultDriveTarget 
     }
 
     override suspend fun existing(fileId: String): DriveFile? = drive.getFile(fileId)
+
+    override suspend fun trash(fileId: String) = drive.trashFile(fileId)
 
     override suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String =
         drive.startUpload(name, mime, parentId, size, createdMs, createdMs)
@@ -181,15 +186,42 @@ class VaultDrive(
                 return VaultDriveOutcome.AlreadyThere
             }
         }
+        // A mismatched copy from an earlier try goes to Drive's trash before anything new is sent,
+        // so a lasting mismatch can never pile up visible copies.
+        val bad = entry.driveBadFileId
+        if (bad != null) {
+            try {
+                target.trash(bad)
+                store.setDriveBadFile(entry.id, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                throw e
+            } catch (e: Exception) {
+                return VaultDriveOutcome.TryLater("an earlier copy on Drive that did not match could not be moved to Drive's trash yet")
+            }
+        }
         var session = entry.driveSession
         var lastError: Exception? = null
         repeat(ATTEMPTS) {
             try {
                 val file = upload(entry, session, onProgress) { session = it }
                 if (!matches(file, entry, local)) {
-                    // Drive kept something else: start a fresh upload next time.
+                    // Drive kept something else. Its file is recorded first, then moved to Drive's
+                    // trash; only once it is gone may another upload start.
                     session = null
                     store.setDriveSession(entry.id, null)
+                    store.setDriveBadFile(entry.id, file.id)
+                    try {
+                        target.trash(file.id)
+                        store.setDriveBadFile(entry.id, null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: AuthRequiredException) {
+                        throw e
+                    } catch (e: Exception) {
+                        return VaultDriveOutcome.TryLater("Drive's copy did not match, and it could not be moved to Drive's trash yet")
+                    }
                     throw IOException("Drive's copy did not match the vault file")
                 }
                 if (!store.markSentToDrive(entry.id, file.id, clock())) {
