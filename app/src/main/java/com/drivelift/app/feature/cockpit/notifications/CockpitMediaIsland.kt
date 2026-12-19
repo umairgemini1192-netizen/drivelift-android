@@ -30,6 +30,10 @@ object CockpitMediaIsland {
     @Volatile
     private var recheck: Job? = null
 
+    /** The re-read below runs only while the screen is on, as the other island loops do. */
+    @Volatile
+    private var screenOn = true
+
     /** Size in pixels the album art is scaled down to before it is kept. */
     const val ART_PX = 96
 
@@ -59,12 +63,26 @@ object CockpitMediaIsland {
         // Some apps stop or pause without posting their notification again, and sound can start a
         // moment after the notification. While a session says it plays, the island reads it again
         // now and then, so it shows once the sound starts and drops it once it stops.
-        if (reading?.claimsPlaying == true) {
+        if (reading?.claimsPlaying == true && screenOn) {
             recheck = scope.launch {
                 delay(RECHECK_MS)
                 refresh(context)
             }
         }
+    }
+
+    /** Screen off: the re-read stops; nothing on the island can be seen. */
+    @Synchronized
+    fun onScreenOff() {
+        screenOn = false
+        recheck?.cancel()
+        recheck = null
+    }
+
+    /** Screen on: the island reads the session again at once, which restarts the re-read. */
+    fun onScreenOn(context: Context) {
+        synchronized(this) { screenOn = true }
+        onMediaNotificationChanged(context)
     }
 
     private class Reading(val activity: CockpitLiveActivity.MediaActivity?, val claimsPlaying: Boolean)

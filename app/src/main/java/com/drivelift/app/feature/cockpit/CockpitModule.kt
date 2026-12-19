@@ -23,6 +23,7 @@ import com.drivelift.app.feature.cockpit.hardware.AndroidTorchHardwareBackend
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
 import com.drivelift.app.feature.cockpit.hardware.CockpitTelemetryMonitor
 import com.drivelift.app.feature.cockpit.hardware.CockpitTorchController
+import com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland
 import com.drivelift.app.feature.cockpit.notifications.CockpitCallActionsController
 import com.drivelift.app.feature.cockpit.notifications.CockpitNotificationListener
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetryAdapter
@@ -172,6 +173,7 @@ class CockpitModule(
         if (quickControlsLazy.isInitialized()) {
             quickControlsController.onScreenOff()
         }
+        CockpitMediaIsland.onScreenOff()
     }
 
     /** Cleanly resumes active Cockpit polling loops when the screen wakes. */
@@ -183,6 +185,7 @@ class CockpitModule(
         if (quickControlsLazy.isInitialized()) {
             quickControlsController.onScreenOn()
         }
+        CockpitMediaIsland.onScreenOn(app)
     }
 
     val telemetryAdapter: DriveLiftTelemetryAdapter by lazy {

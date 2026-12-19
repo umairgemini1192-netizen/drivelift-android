@@ -267,7 +267,9 @@ object CockpitWidgetExtras {
                 sendSystemMediaKey(context, mediaRoute(command, 0L, playing = false) as MediaRoute.Key)
         return runCatching {
             val state = controller.playbackState
-            val route = mediaRoute(command, state?.actions ?: 0L, state?.state == PlaybackState.STATE_PLAYING)
+            // Buffering counts as playing, as on the island's card, so its Pause button pauses.
+            val playing = state?.state == PlaybackState.STATE_PLAYING || state?.state == PlaybackState.STATE_BUFFERING
+            val route = mediaRoute(command, state?.actions ?: 0L, playing)
             when (route) {
                 is MediaRoute.Transport -> {
                     val controls = controller.transportControls
