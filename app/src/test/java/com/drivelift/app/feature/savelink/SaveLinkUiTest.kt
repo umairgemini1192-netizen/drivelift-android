@@ -319,7 +319,8 @@ class SaveLinkUiTest {
             // Three files show first, so the tiles stay near the top; the rest open on a tap.
             compose.onNodeWithTag("save-link-progress-row-1", useUnmergedTree = true).assertExists()
             compose.onNodeWithTag("save-link-progress-line-1", useUnmergedTree = true)
-                .assertTextEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Movies/DriveLift")
+                // An X video goes to the vault (owner's request, 19 December 2026), so the row names the vault.
+                .assertTextEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Vault")
             // The queue runs oldest first, so the oldest post (2) is the last row and starts folded away.
             compose.onNodeWithTag("save-link-progress-row-11", useUnmergedTree = true).assertExists()
             assertTrue(compose.onAllNodesWithTag("save-link-progress-row-2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())

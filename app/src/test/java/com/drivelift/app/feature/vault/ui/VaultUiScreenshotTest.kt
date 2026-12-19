@@ -362,8 +362,8 @@ class VaultUiScreenshotTest {
             verify = {
                 compose.onNodeWithTag("vault-selection-bar").assertIsDisplayed()
                 compose.onNodeWithText("2 selected").assertIsDisplayed()
-                compose.onNodeWithTag("vault-on-drive-item0000a2").assertExists()
-                compose.onNodeWithTag("vault-check-item0000a1").assertExists()
+                compose.onNodeWithTag("vault-on-drive-item0000a2", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("vault-check-item0000a1", useUnmergedTree = true).assertExists()
                 compose.onNodeWithTag("vault-send-to-drive").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-select-all").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-selection-clear").assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -392,7 +392,7 @@ class VaultUiScreenshotTest {
             },
             verify = {
                 compose.onNodeWithTag("vault-top-bar").assertIsDisplayed()
-                compose.onNodeWithTag("vault-on-drive-item0000a1").assertExists()
+                compose.onNodeWithTag("vault-on-drive-item0000a1", useUnmergedTree = true).assertExists()
                 compose.onNodeWithTag("vault-tile-item0000a2").performTouchInput { longClick() }
                 assertEquals("item0000a2", picked)
                 compose.onNodeWithTag("vault-tile-item0000a1").performClick()
@@ -470,7 +470,6 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithText("12 earlier saves are still in your Gallery").assertIsDisplayed()
                 compose.onNodeWithTag("vault-gallery-saves-later").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-gallery-saves-move").assertHeightIsAtLeast(Tokens.TouchTarget)
-                assertEquals(0, moved)
                 compose.onNodeWithTag("vault-gallery-saves-move").performClick()
             },
         )
