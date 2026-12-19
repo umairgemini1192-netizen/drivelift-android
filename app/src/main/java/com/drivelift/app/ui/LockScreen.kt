@@ -51,6 +51,15 @@ fun LockGate(lock: AppLock, authenticator: Authenticator, content: @Composable (
             state = state,
             onUnlock = ::start,
             onEnroll = { openBiometricEnrollment(context) },
+            // Codex review: a screen lock set up meanwhile must be asked for, not skipped.
+            onOpenWithoutLock = {
+                if (authenticator.availability(context) == BiometricAvailability.NO_SCREEN_LOCK) {
+                    lock.onUnlocked()
+                } else {
+                    start()
+                }
+            },
+            onSetScreenLock = { openScreenLockSettings(context) },
         )
     }
 }
@@ -61,7 +70,12 @@ private fun startUnlock(context: Context, lock: AppLock, authenticator: Authenti
         BiometricAvailability.READY -> authenticator.authenticate(context)
         BiometricAvailability.NOT_ENROLLED -> lock.onProblem(LockProblem.NotEnrolled)
         BiometricAvailability.UNAVAILABLE -> lock.onProblem(LockProblem.Unavailable)
+        BiometricAvailability.NO_SCREEN_LOCK -> lock.onProblem(LockProblem.NoScreenLock)
     }
+}
+
+private fun openScreenLockSettings(context: Context) {
+    runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
 }
 
 private fun openBiometricEnrollment(context: Context) {
@@ -72,13 +86,21 @@ private fun openBiometricEnrollment(context: Context) {
 }
 
 @Composable
-fun LockedScreen(state: AppLock.State, onUnlock: () -> Unit, onEnroll: () -> Unit) {
+fun LockedScreen(
+    state: AppLock.State,
+    onUnlock: () -> Unit,
+    onEnroll: () -> Unit,
+    onOpenWithoutLock: () -> Unit = {},
+    onSetScreenLock: () -> Unit = {},
+) {
     val problem = state.problem
     val body = when (problem) {
-        null -> "Confirm it's you with your fingerprint or face to see your files and transfers. Uploads already in progress keep running."
+        null -> "Confirm it's you with your fingerprint, face or screen lock to see your files and transfers. Uploads already in progress keep running."
         LockProblem.Cancelled -> "Unlock was cancelled. DriveLift stays locked until you confirm it's you."
         LockProblem.NotEnrolled -> "No fingerprint or face is set up on this phone. Add one in Android settings, then come back and unlock."
-        LockProblem.Unavailable -> "This phone can't use fingerprint or face right now, so DriveLift stays locked. Try again in a moment."
+        LockProblem.NoScreenLock -> "This phone has no screen lock (PIN, pattern or password) and no fingerprint or face, " +
+            "so DriveLift has nothing to check. You can open it now. To keep it locked, set a screen lock in Android settings."
+        LockProblem.Unavailable -> "This phone can't check your fingerprint, face or screen lock right now, so DriveLift stays locked. Try again in a moment."
         is LockProblem.Lockout -> if (problem.permanent) {
             "Fingerprint and face are blocked after too many attempts. Lock your phone, unlock it with your PIN, pattern or password, then try again here."
         } else {
@@ -116,6 +138,9 @@ fun LockedScreen(state: AppLock.State, onUnlock: () -> Unit, onEnroll: () -> Uni
         ) {
             if (state.prompting) {
                 CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            } else if (problem == LockProblem.NoScreenLock) {
+                Button(onClick = onOpenWithoutLock, modifier = Modifier.fillMaxWidth()) { Text("Open DriveLift") }
+                OutlinedButton(onClick = onSetScreenLock, modifier = Modifier.fillMaxWidth()) { Text("Set a screen lock") }
             } else if (problem == LockProblem.NotEnrolled) {
                 Button(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Set up fingerprint or face") }
                 OutlinedButton(onClick = onUnlock, modifier = Modifier.fillMaxWidth()) { Text("Try again") }

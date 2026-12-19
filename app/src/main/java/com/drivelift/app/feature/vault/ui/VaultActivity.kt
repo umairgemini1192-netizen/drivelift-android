@@ -106,6 +106,11 @@ class VaultActivity : FragmentActivity() {
                             awaitingExternal = true
                             securitySettings.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
                         },
+                        onOpenWithoutLock = {
+                            // Only when the phone truly has nothing to check (owner report,
+                            // 18 December 2026: a phone without a screen lock had no way in).
+                            if (!canUnlock() && !isDeviceSecure()) vm.onUnlocked()
+                        },
                         onClose = ::finish,
                         onAdd = {
                             awaitingExternal = true
@@ -155,6 +160,9 @@ class VaultActivity : FragmentActivity() {
         // without leaving the vault; anything else locks it.
         if (!isChangingConfigurations && !vm.prompting && !awaitingExternal) vm.lock()
     }
+
+    private fun isDeviceSecure(): Boolean =
+        getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure ?: true
 
     private fun canUnlock(): Boolean =
         BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS

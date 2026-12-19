@@ -64,6 +64,8 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
 
     val items: StateFlow<List<DownloadEntity>> =
         repo.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val batchItems: StateFlow<List<DownloadEntity>> =
+        repo.observeBatch().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val progress: StateFlow<SaveProgress.State> = SaveProgress.state
     val message = MutableStateFlow<String?>(null)
 
@@ -162,6 +164,7 @@ fun SaveLinkScreen(
     var viewingId by rememberSaveable { mutableStateOf(-1L) }
     val viewing = remember(viewingId, media) { media.firstOrNull { it.id == viewingId } }
     val items by vm.items.collectAsStateWithLifecycle()
+    val batchItems by vm.batchItems.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val density by (appVm?.gridDensity ?: remember { MutableStateFlow(com.drivelift.app.ui.GridDensity.MEDIUM) })
@@ -172,6 +175,7 @@ fun SaveLinkScreen(
     }
     SaveLinkContent(
         items = items,
+        batchItems = batchItems,
         progress = progress,
         message = message,
         onBack = onBack,

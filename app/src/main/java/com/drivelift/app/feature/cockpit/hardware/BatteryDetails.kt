@@ -224,6 +224,29 @@ object BatteryDetailsModel {
         estimatedCapacityMilliAmpHours(details)?.let { String.format(Locale.US, "About %,d mAh", it) }
             ?: NOT_REPORTED
 
+    /**
+     * Battery size when new, in mAh, for phones whose maker publishes it. Android does not report
+     * it, so this is keyed by Build.MODEL (owner request, Pixel 8 Pro, 17 December 2026).
+     */
+    private val DESIGN_CAPACITY_MAH = mapOf(
+        "Pixel 9 Pro XL" to 5_060,
+        "Pixel 9 Pro" to 4_700,
+        "Pixel 9" to 4_700,
+        "Pixel 8 Pro" to 5_050,
+        "Pixel 8" to 4_575,
+        "Pixel 7 Pro" to 5_000,
+        "Pixel 7" to 4_355,
+    )
+
+    fun designCapacityMilliAmpHours(model: String?): Int? = model?.trim()?.let { DESIGN_CAPACITY_MAH[it] }
+
+    /** Capacity now as a share of the design size, rounded. Null when either is unknown. */
+    fun healthEstimatePercent(details: BatteryDetails, designMilliAmpHours: Int?): Int? {
+        val design = designMilliAmpHours?.takeIf { it > 0 } ?: return null
+        val capacity = estimatedCapacityMilliAmpHours(details) ?: return null
+        return (capacity * 100.0 / design).roundToInt().coerceIn(1, 100)
+    }
+
     fun cycleText(cycles: Int?): String = cycles?.let { String.format(Locale.US, "%,d", it) } ?: NOT_REPORTED
 
     fun technologyText(technology: String?): String = technology?.takeIf { it.isNotBlank() } ?: NOT_REPORTED
@@ -315,6 +338,47 @@ object BatteryDetailsModel {
     private const val PLUGGED_DOCK = 8
 }
 
+/**
+ * Which way the battery current flows (owner report, 19 December 2026: the card said "Battery
+ * full" beside -4,687 mA and 20.4 W). Phones disagree about the sign of the raw reading, so while
+ * charging the current always counts as going in, and off the charger as going out. Full on the
+ * charger the battery may still top up or may run the phone, so there the phone's own sign
+ * decides, read the way this phone reported it while charging (learned once and kept). Android's
+ * documented convention, positive going in, is used until it has been seen charging.
+ */
+internal object BatteryCurrentSign {
+    const val PREFS = "battery_current_sign"
+    const val KEY_IN_SIGN = "in_sign"
+
+    /** Readings below this many microamps are too small to tell the direction from. */
+    private const val LEARN_MIN_MICROAMPS = 50_000L
+
+    /** The raw sign meaning "going in", when this reading shows it, else null. */
+    fun learn(rawMicroAmps: Long, status: BatteryChargeStatus): Int? =
+        if (status == BatteryChargeStatus.CHARGING && kotlin.math.abs(rawMicroAmps) >= LEARN_MIN_MICROAMPS &&
+            rawMicroAmps != Long.MIN_VALUE && rawMicroAmps != Int.MIN_VALUE.toLong()
+        ) {
+            if (rawMicroAmps > 0L) 1 else -1
+        } else {
+            null
+        }
+
+    /** Signed milliamps: positive going into the battery, negative coming out. */
+    fun signedMilliAmps(
+        rawMicroAmps: Long,
+        magnitudeMa: Long,
+        status: BatteryChargeStatus,
+        pluggedIn: Boolean,
+        inSign: Int?,
+    ): Long = when {
+        status == BatteryChargeStatus.CHARGING -> magnitudeMa
+        !pluggedIn -> -magnitudeMa
+        rawMicroAmps == 0L -> 0L
+        (if (rawMicroAmps > 0L) 1 else -1) == (inSign ?: 1) -> magnitudeMa
+        else -> -magnitudeMa
+    }
+}
+
 /** Reads [BatteryDetails] from the battery broadcast and [BatteryManager]. Cheap: no polling of its own. */
 object BatteryDetailsReader {
     /** `BatteryManager.EXTRA_CYCLE_COUNT` (API 34). */
@@ -335,10 +399,21 @@ object BatteryDetailsReader {
             )
         }.getOrNull()
         val manager = runCatching { appContext.getSystemService(BatteryManager::class.java) }.getOrNull()
-        return fromSources(intent, manager)
+        val prefs = runCatching {
+            appContext.getSharedPreferences(BatteryCurrentSign.PREFS, Context.MODE_PRIVATE)
+        }.getOrNull()
+        val learned = prefs?.getInt(BatteryCurrentSign.KEY_IN_SIGN, 0)?.takeIf { it != 0 }
+        return fromSources(intent, manager, learned) { sign ->
+            prefs?.edit()?.putInt(BatteryCurrentSign.KEY_IN_SIGN, sign)?.apply()
+        }
     }
 
-    internal fun fromSources(intent: Intent?, manager: BatteryManager?): BatteryDetails {
+    internal fun fromSources(
+        intent: Intent?,
+        manager: BatteryManager?,
+        learnedInSign: Int? = null,
+        onLearnInSign: (Int) -> Unit = {},
+    ): BatteryDetails {
         val status = BatteryDetailsModel.statusFrom(
             intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1,
         )
@@ -360,12 +435,13 @@ object BatteryDetailsReader {
             manager?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE) ?: Long.MIN_VALUE
         }.getOrDefault(Long.MIN_VALUE)
         // The sign of the raw current differs between phone makers, so it follows the charging state,
-        // as on the widget.
-        val currentMa = CockpitWidgetModel.normalizeMicroAmpsToMilliAmps(
-            CockpitWidgetModel.selectPreferredCurrentMicroAmps(currentNow, currentAvg),
-        )?.let { magnitude ->
-            val signed = if (charging) magnitude else -magnitude
-            signed.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        // as on the widget. Full on the charger, the phone's own sign decides (see BatteryCurrentSign).
+        val raw = CockpitWidgetModel.selectPreferredCurrentMicroAmps(currentNow, currentAvg)
+        val inSign = BatteryCurrentSign.learn(raw, status)?.also { if (it != learnedInSign) onLearnInSign(it) }
+            ?: learnedInSign
+        val currentMa = CockpitWidgetModel.normalizeMicroAmpsToMilliAmps(raw)?.let { magnitude ->
+            BatteryCurrentSign.signedMilliAmps(raw, magnitude, status, plug != BatteryPlug.NONE, inSign)
+                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
         }
         val chargeUah = runCatching {
             val asInt = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: Int.MIN_VALUE

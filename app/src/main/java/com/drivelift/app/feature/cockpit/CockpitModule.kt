@@ -23,6 +23,7 @@ import com.drivelift.app.feature.cockpit.hardware.AndroidTorchHardwareBackend
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsController
 import com.drivelift.app.feature.cockpit.hardware.CockpitTelemetryMonitor
 import com.drivelift.app.feature.cockpit.hardware.CockpitTorchController
+import com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland
 import com.drivelift.app.feature.cockpit.notifications.CockpitCallActionsController
 import com.drivelift.app.feature.cockpit.notifications.CockpitNotificationListener
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetryAdapter
@@ -165,22 +166,26 @@ class CockpitModule(
 
     /** Immediately pauses all Cockpit background polling loops when the screen turns off. */
     fun onScreenOff() {
+        recordScreenChange(screenOn = false)
         if (telemetryMonitorLazy.isInitialized() && !telemetryMonitor.hasRegisteredScreenReceiver) {
             telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
         }
         if (quickControlsLazy.isInitialized()) {
             quickControlsController.onScreenOff()
         }
+        CockpitMediaIsland.onScreenOff()
     }
 
     /** Cleanly resumes active Cockpit polling loops when the screen wakes. */
     fun onScreenOn() {
+        recordScreenChange(screenOn = true)
         if (telemetryMonitorLazy.isInitialized() && !telemetryMonitor.hasRegisteredScreenReceiver) {
             telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
         }
         if (quickControlsLazy.isInitialized()) {
             quickControlsController.onScreenOn()
         }
+        CockpitMediaIsland.onScreenOn(app)
     }
 
     val telemetryAdapter: DriveLiftTelemetryAdapter by lazy {
@@ -209,6 +214,16 @@ class CockpitModule(
                 batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app))
             },
         )
+    }
+
+    /**
+     * Battery intelligence: a screen change starts a new stretch of the week's level record, so
+     * drain with the screen on and off can be told apart.
+     */
+    private fun recordScreenChange(screenOn: Boolean) {
+        scope.launch(Dispatchers.Default) {
+            runCatching { batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app), screenOn) }
+        }
     }
 
     /** Charges and recent drain kept on the phone for the island and the Battery screen. */

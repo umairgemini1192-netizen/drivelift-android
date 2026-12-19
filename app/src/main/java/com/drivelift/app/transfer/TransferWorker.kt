@@ -32,6 +32,8 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val dao = graph.db.transfers()
     private val drive = graph.drive
     private val autoFolders = HashMap<String, String>()
+    private var batchMeter = BatchRateMeter()
+    private var runBytes = 0L
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         Notifications.foreground(applicationContext, "Preparing upload", "", -1)
@@ -41,6 +43,8 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // still runs, just under the normal background time limit.
         runCatching { setForeground(getForegroundInfo()) }
         val backoff = Backoff()
+        batchMeter = BatchRateMeter()
+        runBytes = 0L
         try {
             while (true) {
                 val item = dao.nextPending() ?: break
@@ -123,15 +127,20 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val all = done + dao.count(TransferRepository.PENDING)
             val title = "Uploading ${done + 1} of $all"
             val meter = SpeedMeter()
+            var fileLast = offset
             var lastUi = 0L
             var lastNotification = 0L
             fun publish(sent: Long, force: Boolean = false) {
                 val now = SystemClock.elapsedRealtime()
+                // Every byte sent in this run counts once, across files and retries.
+                runBytes += (sent - fileLast).coerceAtLeast(0L)
+                fileLast = sent
                 if (!force && now - lastUi < 250) return
                 lastUi = now
                 LiveProgress.state.value = LiveProgress.State(
                     phase = LiveProgress.Phase.UPLOADING, itemId = item.id, name = item.name,
                     sent = sent, total = total, bytesPerSec = meter.record(now, sent),
+                    batchBytesPerSec = batchMeter.record(now, runBytes),
                 )
                 if (now - lastNotification > 1000) {
                     lastNotification = now

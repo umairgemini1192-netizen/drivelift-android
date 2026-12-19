@@ -91,6 +91,12 @@ sealed interface CockpitLiveActivity {
         val bytesTotal: Long = -1L,
         val bytesPerSecond: Long = 0L,
         val secondsLeft: Long = -1L,
+        /** True while the link is still being read, before the file itself starts. */
+        val reading: Boolean = false,
+        /** Uploads to Drive and downloads share the pill; an arrow tells them apart. */
+        val direction: TransferDirection = TransferDirection.DOWN,
+        /** What the transfer is doing, for the pill's colour and state icon. */
+        val status: TransferState = TransferState.ACTIVE,
     ) {
         val hasTotal: Boolean get() = bytesTotal > 0L
         val bytesLeft: Long get() = if (hasTotal) (bytesTotal - bytesDone).coerceAtLeast(0L) else -1L
@@ -100,6 +106,14 @@ sealed interface CockpitLiveActivity {
             null
         }
     }
+
+    enum class TransferDirection { UP, DOWN }
+
+    /**
+     * Owner request, 19 December 2026: the pill's colour follows the transfer's state, and each
+     * state has its own icon, so colour is never the only sign.
+     */
+    enum class TransferState { ACTIVE, CHECKING, PAUSED, FAILED, FINISHED }
 
     data class TimerRecordingActivity(
         override val id: String,
@@ -116,6 +130,10 @@ sealed interface CockpitLiveActivity {
         override val category: CockpitActivityCategory = CockpitActivityCategory.TIMERS_AND_RECORDING
     }
 
+    /**
+     * Music or video playing in any app, from its media session (owner request, 18 December 2026:
+     * album art and a moving sound wave in the island while music plays).
+     */
     data class MediaActivity(
         override val id: String,
         val title: String,
@@ -123,6 +141,9 @@ sealed interface CockpitLiveActivity {
         val packageName: String,
         val notificationKey: String? = null,
         override val updatedAtMs: Long = 0L,
+        /** The album art, already scaled down small for the island; null when the app gives none. */
+        val art: android.graphics.Bitmap? = null,
+        val isPlaying: Boolean = true,
     ) : CockpitLiveActivity {
         override val priority: Int = PRIORITY_MEDIA
         override val category: CockpitActivityCategory? = null
@@ -207,6 +228,7 @@ sealed interface CockpitLiveActivity {
         const val ID_DESKTOP_DROP = "drivelift_desktop_drop"
         const val ID_DOWNLOAD = "drivelift_download"
         const val ID_MAPS = "google_maps_nav"
+        const val ID_MEDIA = "media_session"
         const val ID_IDLE = "idle_quick_dock"
         const val MAPS_PACKAGE = "com.google.android.apps.maps"
         const val PKG_SYSTEM_UI = "com.android.systemui"
@@ -235,4 +257,12 @@ data class CockpitSlotState(
      * collapsed island. It never replaces [primary]: when it ends the island returns to it.
      */
     val transientAlert: CockpitSystemAlert? = null,
+    /**
+     * How many pages a sideways swipe steps through: every visible activity, plus the island's
+     * default view (signal, readout and speeds) when one is not already on offer. Owner report,
+     * 19 December 2026: while the phone recorded its screen, a swipe no longer brought the
+     * default view back. When the default view is the focused page, [primary] is the idle
+     * activity and [activeIndex] is the last page.
+     */
+    val pageCount: Int = visibleQueue.size,
 )

@@ -285,7 +285,7 @@ class CockpitStateCoordinator(
         }
     }
 
-    /** Swipe left: focus the next activity in the queue, wrapping from the last back to the first. */
+    /** Swipe left: focus the next page (activity or default view), wrapping from the last back to the first. */
     fun cycleNext() {
         synchronized(lock) {
             cancelAutoCollapseLocked()
@@ -294,7 +294,7 @@ class CockpitStateCoordinator(
         }
     }
 
-    /** Swipe right: focus the previous activity in the queue, wrapping from the first to the last. */
+    /** Swipe right: focus the previous page (activity or default view), wrapping from the first to the last. */
     fun cyclePrevious() {
         synchronized(lock) {
             cancelAutoCollapseLocked()
@@ -453,8 +453,19 @@ class CockpitStateCoordinator(
         autoFocusedId = null
     }
 
+    /**
+     * The pages a sideways swipe steps through: the visible activities, then the default view.
+     * The default view is left out while a call rings, so a swipe cannot hide the answer buttons,
+     * and while media is in the queue, since a media page already shows the default figures.
+     */
+    private fun pagesLocked(visible: List<CockpitLiveActivity>): List<CockpitLiveActivity> {
+        val offersDefault = visible.isNotEmpty() &&
+            visible.none { isRingingCall(it) || it is CockpitLiveActivity.MediaActivity }
+        return if (offersDefault) visible + CockpitLiveActivity.IdleQuickDockActivity() else visible
+    }
+
     private fun cycleLocked(step: Int): Boolean {
-        val ordered = sortedVisibleLocked()
+        val ordered = pagesLocked(sortedVisibleLocked())
         if (ordered.size <= 1) return false
         val currentIdx = manualFocusId?.let { id -> ordered.indexOfFirst { it.id == id } }
             ?.takeIf { it >= 0 } ?: 0
@@ -483,7 +494,7 @@ class CockpitStateCoordinator(
             if (autoFocusedId == id) {
                 // The activity that took focus is gone: go back to what the user was looking at.
                 val restore = restoreFocusId
-                if (restore != null && restore in activitiesById && restore !in softDismissedIds) {
+                if (restore != null && (restore == CockpitLiveActivity.ID_IDLE || restore in activitiesById) && restore !in softDismissedIds) {
                     manualFocusId = restore
                 }
                 clearRestoreLocked()
@@ -542,16 +553,25 @@ class CockpitStateCoordinator(
             return
         }
 
-        val focusedIndex = manualFocusId?.let { id -> visible.indexOfFirst { it.id == id } }
+        val pages = pagesLocked(visible)
+        val focusedIndex = manualFocusId?.let { id -> pages.indexOfFirst { it.id == id } }
             ?.takeIf { it >= 0 } ?: 0
         if (focusedIndex == 0) {
             manualFocusId = null
         }
+        val focused = pages[focusedIndex]
+        // The satellite bubble only ever shows a live activity: on the default view it steps aside.
+        val secondary = when {
+            focused is CockpitLiveActivity.IdleQuickDockActivity -> null
+            visible.size > 1 -> visible[(focusedIndex + 1) % visible.size]
+            else -> null
+        }
 
         _slotState.value = CockpitSlotState(
-            primary = visible[focusedIndex],
-            secondary = if (visible.size > 1) visible[(focusedIndex + 1) % visible.size] else null,
+            primary = focused,
+            secondary = secondary,
             visibleQueue = visible,
+            pageCount = pages.size,
             dismissedCount = dismissedEnabledCount,
             isExpanded = expanded,
             inlineReplyOpen = inlineReplyOpen,

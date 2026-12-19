@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Handles the Cockpit widget's buttons (torch, Drop, island, dock paging, app launch, refresh).
+ * Handles the Cockpit widget's buttons (torch, Drop, island, dock paging, app launch, refresh,
+ * and play, pause and skip for what is playing).
  * It is declared non-exported, so only DriveLift's own explicit, immutable `PendingIntent`s reach
  * it. Each tap runs under `goAsync()` with an [Tokens.Cockpit.WIDGET_ACTION_TIMEOUT_MS] limit and
  * always finishes the broadcast; a failing action is caught and never crashes the app.
@@ -57,6 +58,20 @@ class CockpitWidgetActionReceiver : BroadcastReceiver() {
             -> {
                 CockpitHaptics.performClick(context)
                 CockpitGlanceWidget.launchGoogleClockAlarms(context)
+            }
+
+            CockpitWidgetActions.ACTION_MEDIA_PREVIOUS,
+            CockpitWidgetActions.ACTION_MEDIA_PLAY_PAUSE,
+            CockpitWidgetActions.ACTION_MEDIA_NEXT,
+            -> {
+                CockpitHaptics.performClick(context)
+                val command = when (action) {
+                    CockpitWidgetActions.ACTION_MEDIA_PREVIOUS -> CockpitWidgetExtras.MediaCommand.PREVIOUS
+                    CockpitWidgetActions.ACTION_MEDIA_NEXT -> CockpitWidgetExtras.MediaCommand.NEXT
+                    else -> CockpitWidgetExtras.MediaCommand.PLAY_PAUSE
+                }
+                CockpitWidgetExtras.sendMedia(context, command)
+                CockpitWidgetExtras.onMediaNotificationChanged(context)
             }
 
             CockpitWidgetActions.ACTION_OPEN_DRIVELIFT -> {
