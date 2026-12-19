@@ -127,7 +127,7 @@ fun VolumeBubbleSection() {
 }
 
 /**
- * "Volume keys open DriveLift's slider" (owner request, 18 December 2026). It works through the
+ * "Volume keys open DriveLift's sliders" (owner request, 18 December 2026). It works through the
  * DriveLift Cockpit accessibility service, so turning it on without that service opens Android's
  * accessibility settings.
  */
@@ -144,7 +144,7 @@ private fun VolumeKeysRow(prefs: VolumeBubblePrefs) {
         lastKeyAt = prefs.lastKeyAtMs
         lastVerdict = prefs.lastKeyVerdict
     }
-    // A key pressed while this screen is open does not pause it (the slider never takes focus),
+    // A key pressed while this screen is open may not pause it before the log is written,
     // so the row follows the key log as it is written (Codex review).
     DisposableEffect(context) {
         val store = context.applicationContext.getSharedPreferences(VolumeBubblePrefs.PREFS, Context.MODE_PRIVATE)
@@ -191,7 +191,7 @@ private fun VolumeKeysRow(prefs: VolumeBubblePrefs) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = Tokens.Gutter)) {
-                Text("Volume keys open DriveLift's slider", style = MaterialTheme.typography.bodyLarge)
+                Text("Volume keys open DriveLift's sliders", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     description,
                     style = MaterialTheme.typography.bodySmall,
@@ -225,13 +225,12 @@ internal fun volumeKeysDescription(
             "Android has stopped DriveLift Cockpit. Switch it off and on in Android's accessibility settings, then press a volume key."
         lastKey == null && keyFilterGranted == false ->
             "Android isn't passing the volume keys to DriveLift. Switch DriveLift Cockpit off and on in Android's " +
-                "accessibility settings. Until then DriveLift's slider shows beside Android's."
+                "accessibility settings. Until then DriveLift's sliders open beside Android's on the second press."
         else -> {
-            val base = "The volume keys change media volume and show DriveLift's slider. Calls stay Android's. " +
-                "Tap the slider for every volume."
+            val base = "The volume keys change media volume and open DriveLift's sliders. Calls stay Android's."
             val last = when (lastKey?.verdict) {
                 null -> if (lastKey == null) " No volume key has reached DriveLift yet." else ""
-                VolumeKeyVerdict.SHOWN -> " Last key at ${lastKey.timeText}: DriveLift's slider showed."
+                VolumeKeyVerdict.SHOWN -> " Last key at ${lastKey.timeText}: DriveLift's sliders opened."
                 VolumeKeyVerdict.CALL_OR_RING -> " Last key at ${lastKey.timeText}: left to Android during a call or ringing."
                 VolumeKeyVerdict.SCREEN_OFF -> " Last key at ${lastKey.timeText}: left to Android with the screen off."
                 VolumeKeyVerdict.SETTING_OFF, VolumeKeyVerdict.NOT_VOLUME_KEY -> ""

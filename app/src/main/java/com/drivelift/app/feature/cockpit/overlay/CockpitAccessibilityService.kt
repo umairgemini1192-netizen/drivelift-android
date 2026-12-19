@@ -54,7 +54,7 @@ enum class AccessibilityHealth {
  * Privacy-strict AccessibilityService whose sole purpose is mounting the Dynamic Island overlay
  * via `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` so touches clear Pixel SystemUI's
  * top status-bar touch dead zone. Subscribes to zero accessibility events and reads zero window content.
- * When the owner turns on "Volume keys open DriveLift's slider" it also asks for key events, and
+ * When the owner turns on "Volume keys open DriveLift's sliders" it also asks for key events, and
  * acts only on the two volume keys; every other key passes straight through.
  */
 class CockpitAccessibilityService :
@@ -138,7 +138,7 @@ class CockpitAccessibilityService :
 
     /**
      * Volume keys (owner request, 18 December 2026): with the setting on, the keys change media
-     * volume and show DriveLift's slider. Calls, a ringing phone and the screen being off stay
+     * volume and open DriveLift's volume panel. Calls, a ringing phone and the screen being off stay
      * Android's. Keys are only seen at all while the setting is on (see [applyVolumeKeys]).
      */
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -180,7 +180,7 @@ class CockpitAccessibilityService :
     }
 
     /**
-     * While the setting is on, a media volume change shows DriveLift's slider too, for phones where
+     * While the setting is on, a media volume change opens DriveLift's volume panel too, for phones where
      * Android does not pass the keys on (see [VolumeKeyHud.onMediaVolumeChanged]).
      */
     private fun applyVolumeChangeFallback(on: Boolean) {
