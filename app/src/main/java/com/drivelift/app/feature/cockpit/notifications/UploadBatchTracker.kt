@@ -15,7 +15,9 @@ class UploadBatchTracker {
     private var batchOpen = false
     private var lastSettled = 0L
     private var completed = 0L
-    private var lastFailed = 0
+
+    /** Failed files seen at the last reading; -1 before the first, so old failures never count. */
+    private var lastFailed = -1
     private var failuresInBatch = 0
     private var failedUntilMs = 0L
     private var lingerUntilMs = 0L
@@ -40,10 +42,17 @@ class UploadBatchTracker {
         uploadingId: Long?,
     ): CockpitLiveActivity.DownloadFigures? {
         nextCheckAtMs = null
+        // New failures count from the ledger itself (Codex review): a missing file fails before any
+        // live progress is published, and clearing old failed files never hides a new one.
+        val newFailures = if (lastFailed < 0) 0 else (failedCount - lastFailed).coerceAtLeast(0)
+        lastFailed = failedCount
+        if (newFailures > 0) failedUntilMs = nowMs + FAILED_BLINK_MS
+
         if (live.phase == LiveProgress.Phase.VERIFYING) {
             // Checking copies is not uploading (Codex review): it never starts a batch, and shows
             // the file being checked with its own progress. An open batch stays open and ends,
             // finished, once the checks are done and nothing is queued.
+            if (batchOpen) failuresInBatch += newFailures
             return CockpitLiveActivity.DownloadFigures(
                 bytesDone = live.sent.coerceIn(0L, live.total.coerceAtLeast(0L)),
                 bytesTotal = if (live.total > 0L) live.total else -1L,
@@ -56,23 +65,31 @@ class UploadBatchTracker {
             batchOpen = true
             lastSettled = settledBytes
             completed = 0L
-            lastFailed = failedCount
             failuresInBatch = 0
             lingerFigures = null
             lingerUntilMs = 0L
         }
         if (!batchOpen) {
+            if (newFailures > 0) {
+                // A file failed with no upload running, for example a missing file: say so.
+                lingerFigures = CockpitLiveActivity.DownloadFigures(
+                    bytesDone = 0L,
+                    direction = CockpitLiveActivity.TransferDirection.UP,
+                    status = CockpitLiveActivity.TransferState.FAILED,
+                )
+                lingerUntilMs = nowMs + FAILED_HOLD_MS
+            }
             // No batch: only a finished or failed batch may still be on show.
             val held = lingerFigures?.takeIf { nowMs < lingerUntilMs }
             if (held != null) nextCheckAtMs = lingerUntilMs else lingerFigures = null
             return held
         }
+        failuresInBatch += newFailures
         // Count only what settles during the batch (Codex review): clearing finished files from the
         // history lowers the settled total, which must not undo the batch's own progress.
         val grew = settledBytes - lastSettled
         if (grew > 0L) completed += grew
         lastSettled = settledBytes
-        val doneSettled = completed
         // The live bytes count only while the ledger, in the same reading as the byte counts, still
         // marks their file as uploading (Codex review): the worker marks a file uploaded before the
         // next one publishes, so the file would otherwise count twice for that moment.
@@ -81,15 +98,8 @@ class UploadBatchTracker {
         } else {
             0L
         }
-        val total = doneSettled + pendingBytes.coerceAtLeast(0L)
-        val done = (doneSettled + partial).coerceAtMost(total)
-        // Failures count the same way, so clearing old failed files does not hide a new one.
-        val newFailures = failedCount - lastFailed
-        lastFailed = failedCount
-        if (newFailures > 0) {
-            failuresInBatch += newFailures
-            failedUntilMs = nowMs + FAILED_BLINK_MS
-        }
+        val total = completed + pendingBytes.coerceAtLeast(0L)
+        val done = (completed + partial).coerceAtMost(total)
         val failedInBatch = failuresInBatch > 0
 
         if (!active && pendingBytes <= 0L) {
@@ -98,7 +108,7 @@ class UploadBatchTracker {
             if (total <= 0L && !failedInBatch) return null
             lingerFigures = CockpitLiveActivity.DownloadFigures(
                 bytesDone = total,
-                bytesTotal = total,
+                bytesTotal = if (total > 0L) total else -1L,
                 direction = CockpitLiveActivity.TransferDirection.UP,
                 status = if (failedInBatch) {
                     CockpitLiveActivity.TransferState.FAILED
@@ -135,7 +145,6 @@ class UploadBatchTracker {
             status = status,
         )
     }
-
 
     companion object {
         /** A failed file turns the pill red with one blink, for this long. */

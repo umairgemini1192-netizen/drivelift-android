@@ -167,6 +167,20 @@ class TransferIslandTest {
     }
 
     @Test
+    fun aFileThatFailsBeforeAnyUploadRunsStillShows() {
+        val tracker = UploadBatchTracker()
+        // Old failures from before are not news.
+        assertNull(tracker.update(LiveProgress.State(), 0L, 10_000_000L, 4, 0L, null))
+        // The queued file turns out to be missing: it fails without any live progress.
+        val failed = tracker.update(LiveProgress.State(), 0L, 0L, 5, 1_000L, null)!!
+        assertEquals(TransferState.FAILED, failed.status)
+        val pill = DownloadIslandModel.pill("PXL.mp4", failed)
+        assertEquals("Failed", pill.leftText)
+        assertEquals("see why", pill.rightBottomText)
+        assertNull(tracker.update(LiveProgress.State(), 0L, 0L, 5, 1_000L + UploadBatchTracker.FAILED_HOLD_MS + 1L, null))
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))
