@@ -11,6 +11,7 @@ import org.junit.Assert.fail
 import org.junit.AssumptionViolatedException
 import org.junit.Rule
 import org.junit.Test
+import org.junit.TestCouldNotBeSkippedException
 import org.junit.runner.Description
 import org.junit.runners.model.MultipleFailureException
 import org.junit.runners.model.Statement
@@ -213,7 +214,8 @@ class NetworkCallTripwireTest {
                 ).execute().close()
                 fail("Expected RealNetworkCallBlockedException for external SOCKS proxy")
             } catch (expected: RealNetworkCallBlockedException) {
-                assertEquals("example.com", expected.uri.host)
+                assertEquals("127.0.0.1", expected.uri.host)
+                assertEquals(externalPort, expected.uri.port)
             } finally {
                 assertFalse(NetworkCallTripwire.violations().isEmpty())
                 NetworkCallTripwire.clearViolations()
@@ -247,7 +249,9 @@ class NetworkCallTripwireTest {
             rule.apply(statement, description).evaluate()
             fail("Expected MultipleFailureException when violation preceded assumption abort")
         } catch (expected: MultipleFailureException) {
-            assertTrue(expected.failures.any { it is AssumptionViolatedException })
+            assertTrue(expected.failures.any {
+                it is TestCouldNotBeSkippedException && it.cause is AssumptionViolatedException
+            })
             assertTrue(
                 expected.failures.any {
                     it is RealNetworkCallBlockedException && it.uri.host == "1.1.1.1"
