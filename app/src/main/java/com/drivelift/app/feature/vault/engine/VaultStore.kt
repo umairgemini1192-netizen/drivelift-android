@@ -190,16 +190,40 @@ class VaultStore(
 
     /**
      * Records that [id] was uploaded to Google Drive as [driveFileId] and the copy there was
-     * checked. Returns false when the file is no longer in the vault or the list could not be
-     * saved (the mark is then not shown).
+     * checked; its send is no longer waiting. Returns false when the file is no longer in the vault
+     * or the list could not be saved (the mark is then not shown).
      */
-    fun markSentToDrive(id: String, driveFileId: String, atMs: Long = clock()): Boolean {
+    fun markSentToDrive(id: String, driveFileId: String, atMs: Long = clock()): Boolean =
+        update(id) { it.copy(driveFileId = driveFileId, sentToDriveAtMs = atMs, driveQueuedAtMs = 0L, driveSession = null) } &&
+            list().any { it.id == id && it.driveFileId == driveFileId }
+
+    /**
+     * Marks [ids] as waiting to be sent to Drive, kept in the encrypted list so the send survives
+     * a restart and any number of files can wait. Returns how many are waiting now.
+     */
+    fun queueForDrive(ids: Collection<String>, atMs: Long = clock()): Int {
+        val wanted = ids.toSet()
+        val aead = keys.streamingAead()
+        synchronized(indexLock) {
+            val current = readIndex()
+            writeIndex(aead, current.map { if (it.id in wanted && !it.waitingForDrive) it.copy(driveQueuedAtMs = atMs) else it })
+            return readIndex().count { it.waitingForDrive }
+        }
+    }
+
+    /** Remembers (or with null forgets) the upload session of [id]'s send. */
+    fun setDriveSession(id: String, session: String?): Boolean = update(id) { it.copy(driveSession = session) }
+
+    /** Stops waiting to send [id] (it failed for a reason a retry cannot fix). */
+    fun unqueueDrive(id: String): Boolean = update(id) { it.copy(driveQueuedAtMs = 0L, driveSession = null) }
+
+    private fun update(id: String, change: (VaultEntry) -> VaultEntry): Boolean {
         val aead = keys.streamingAead()
         synchronized(indexLock) {
             val current = readIndex()
             if (current.none { it.id == id }) return false
-            writeIndex(aead, current.map { if (it.id == id) it.copy(driveFileId = driveFileId, sentToDriveAtMs = atMs) else it })
-            return readIndex().any { it.id == id && it.driveFileId == driveFileId }
+            writeIndex(aead, current.map { if (it.id == id) change(it) else it })
+            return true
         }
     }
 
@@ -258,6 +282,8 @@ class VaultStore(
                     hasThumbnail = o.optBoolean("thumb", false),
                     driveFileId = o.optString("drive", "").ifBlank { null },
                     sentToDriveAtMs = o.optLong("driveAt", 0L),
+                    driveQueuedAtMs = o.optLong("driveQueued", 0L),
+                    driveSession = o.optString("driveSession", "").ifBlank { null },
                 )
             }
         } catch (e: Exception) {
@@ -282,6 +308,8 @@ class VaultStore(
                     .apply {
                         e.driveFileId?.let { put("drive", it) }
                         if (e.sentToDriveAtMs > 0) put("driveAt", e.sentToDriveAtMs)
+                        if (e.driveQueuedAtMs > 0) put("driveQueued", e.driveQueuedAtMs)
+                        e.driveSession?.let { put("driveSession", it) }
                     },
             )
         }

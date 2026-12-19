@@ -2,6 +2,9 @@ package com.drivelift.app.feature.vault
 
 import com.drivelift.app.drive.AuthRequiredException
 import com.drivelift.app.drive.DriveFile
+import com.drivelift.app.drive.DriveHttpException
+import com.drivelift.app.drive.SessionExpiredException
+import com.drivelift.app.drive.SessionState
 import com.drivelift.app.feature.savelink.SecretBox
 import com.drivelift.app.feature.vault.engine.SealedKeysetVaultKeys
 import com.drivelift.app.feature.vault.engine.VaultEntry
@@ -64,11 +67,25 @@ class VaultDriveTest {
 
     private fun md5(data: ByteArray) = MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
 
-    /** Drive in memory. [corrupt] changes the MD5 it reports; [failTimes] fails that many uploads first. */
-    private class FakeDrive(var corrupt: Boolean = false, var failTimes: Int = 0, var signedOut: Boolean = false) : VaultDriveTarget {
+    /**
+     * Drive in memory with resumable sessions. [corrupt] changes the MD5 it reports; [dropAfter]
+     * makes each of the next [failTimes] uploads stop after that many bytes, as a dropped
+     * connection does; [loseAnswer] finishes the next upload but loses Drive's answer.
+     */
+    private class FakeDrive(
+        var corrupt: Boolean = false,
+        var failTimes: Int = 0,
+        var dropAfter: Long = 0,
+        var signedOut: Boolean = false,
+        var loseAnswer: Boolean = false,
+        var refuse: DriveHttpException? = null,
+    ) : VaultDriveTarget {
         val files = HashMap<String, Pair<DriveFile, ByteArray>>()
-        var uploads = 0
+        private val sessions = HashMap<String, java.io.ByteArrayOutputStream>()
+        private val finished = HashMap<String, DriveFile>()
+        var sessionsStarted = 0
         var folderCalls = 0
+        val offsets = ArrayList<Long>()
 
         override suspend fun folderId(): String {
             if (signedOut) throw AuthRequiredException()
@@ -78,32 +95,54 @@ class VaultDriveTest {
 
         override suspend fun existing(fileId: String): DriveFile? = files[fileId]?.first
 
-        override suspend fun upload(
-            name: String,
-            mime: String,
-            parentId: String,
+        override suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String {
+            refuse?.let { throw it }
+            sessionsStarted++
+            val id = "session$sessionsStarted"
+            sessions[id] = java.io.ByteArrayOutputStream()
+            return id
+        }
+
+        override suspend fun query(session: String, size: Long): SessionState {
+            finished[session]?.let { return SessionState.Done(it) }
+            val got = sessions[session] ?: return SessionState.Expired
+            return SessionState.Offset(got.size().toLong())
+        }
+
+        override suspend fun uploadFrom(
+            session: String,
+            offset: Long,
             size: Long,
-            createdMs: Long,
+            mime: String,
             open: () -> InputStream,
             onProgress: (Long) -> Unit,
         ): DriveFile {
-            uploads++
+            offsets += offset
+            val got = sessions[session] ?: throw SessionExpiredException()
             val data = open().use { it.readBytes() }
-            onProgress(data.size.toLong())
             if (failTimes > 0) {
                 failTimes--
+                got.write(data, 0, minOf(dropAfter, data.size.toLong()).toInt())
                 throw IOException("connection reset")
             }
-            val digest = MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
+            got.write(data)
+            onProgress(size)
+            val all = got.toByteArray()
+            val digest = MessageDigest.getInstance("MD5").digest(all).joinToString("") { "%02x".format(it) }
             val file = DriveFile(
                 id = "drive${files.size + 1}",
-                name = name,
+                name = "f",
                 mimeType = mime,
-                size = data.size.toLong(),
+                size = all.size.toLong(),
                 md5 = if (corrupt) "0".repeat(32) else digest,
                 trashed = false,
             )
-            files[file.id] = file to data
+            files[file.id] = file to all
+            finished[session] = file
+            if (loseAnswer) {
+                loseAnswer = false
+                throw IOException("the answer was lost")
+            }
             return file
         }
     }
@@ -113,9 +152,10 @@ class VaultDriveTest {
         val store = store()
         val data = bytes(1_500_000)
         val entry = add(store, data)
+        store.queueForDrive(listOf(entry.id))
         val drive = FakeDrive()
 
-        val outcome = VaultDrive(store, drive, clock = { 9_000L }).send(entry)
+        val outcome = VaultDrive(store, drive, clock = { 9_000L }).send(store.list().single())
 
         assertTrue(outcome is VaultDriveOutcome.Sent)
         val id = (outcome as VaultDriveOutcome.Sent).driveFileId
@@ -125,21 +165,31 @@ class VaultDriveTest {
         assertEquals(id, marked.driveFileId)
         assertEquals(9_000L, marked.sentToDriveAtMs)
         assertTrue(marked.sentToDrive)
+        assertFalse("a sent file no longer waits", marked.waitingForDrive)
+        assertNull(marked.driveSession)
         assertArrayEquals("the vault copy stays", data, store.openStream(marked).use { it.readBytes() })
     }
 
     @Test
-    fun theDoneMarkSurvivesANewStoreAndOlderListsReadWithoutIt() {
+    fun theDoneMarkAndTheWaitingListSurviveANewStoreAndOlderListsReadWithoutThem() {
         val store = store()
-        val entry = add(store, bytes(2_000))
-        assertNull(entry.driveFileId)
-        assertTrue(store.markSentToDrive(entry.id, "driveX", 123L))
+        val first = add(store, bytes(2_000))
+        val second = add(store, bytes(3_000, seed = 5), name = "b.jpg")
+        assertNull(first.driveFileId)
+        assertFalse(first.waitingForDrive)
+        assertTrue(store.markSentToDrive(first.id, "driveX", 123L))
+        assertEquals(1, store.queueForDrive(listOf(second.id)))
+        assertTrue(store.setDriveSession(second.id, "session9"))
 
-        val reopened = store().list().single()
+        val reopened = store().list().associateBy { it.id }
 
-        assertEquals("driveX", reopened.driveFileId)
-        assertEquals(123L, reopened.sentToDriveAtMs)
+        assertEquals("driveX", reopened[first.id]!!.driveFileId)
+        assertEquals(123L, reopened[first.id]!!.sentToDriveAtMs)
+        assertTrue(reopened[second.id]!!.waitingForDrive)
+        assertEquals("session9", reopened[second.id]!!.driveSession)
         assertFalse(store.markSentToDrive("gone0000", "driveY"))
+        assertTrue(store.unqueueDrive(second.id))
+        assertFalse(store().list().single { it.id == second.id }.waitingForDrive)
     }
 
     @Test
@@ -149,35 +199,106 @@ class VaultDriveTest {
 
         val outcome = VaultDrive(store, FakeDrive(corrupt = true)).send(entry)
 
-        assertTrue(outcome is VaultDriveOutcome.Failed)
+        assertTrue(outcome is VaultDriveOutcome.TryLater)
         assertNull(store.list().single().driveFileId)
     }
 
     @Test
-    fun aDroppedConnectionIsTriedAgain(): Unit = runBlocking {
+    fun anInterruptedUploadResumesFromWhatDriveHas(): Unit = runBlocking {
         val store = store()
-        val entry = add(store, bytes(10_000))
-        val drive = FakeDrive(failTimes = 2)
+        val data = bytes(200_000)
+        val entry = add(store, data)
+        val drive = FakeDrive(failTimes = 1, dropAfter = 80_000)
 
         val outcome = VaultDrive(store, drive).send(entry)
 
         assertTrue(outcome is VaultDriveOutcome.Sent)
-        assertEquals(3, drive.uploads)
-        assertEquals("the folder is looked up once", 1, drive.folderCalls)
+        assertEquals("one session for the whole file", 1, drive.sessionsStarted)
+        assertEquals(listOf(0L, 80_000L), drive.offsets)
+        assertArrayEquals(data, drive.files[(outcome as VaultDriveOutcome.Sent).driveFileId]!!.second)
     }
 
     @Test
-    fun aFileAlreadyOnDriveIsNotSentAgain(): Unit = runBlocking {
+    fun aSessionKeptFromAnEarlierRunResumesInsteadOfStartingAgain(): Unit = runBlocking {
+        val store = store()
+        val data = bytes(50_000)
+        val entry = add(store, data)
+        val drive = FakeDrive(failTimes = 3, dropAfter = 15_000)
+        // An earlier run: every attempt drops, so the file keeps waiting with its session kept.
+        val first = VaultDrive(store, drive).send(entry)
+        assertTrue(first is VaultDriveOutcome.TryLater)
+        val kept = store.list().single()
+        assertEquals("session1", kept.driveSession)
+
+        val second = VaultDrive(store, drive).send(kept)
+
+        assertTrue(second is VaultDriveOutcome.Sent)
+        assertEquals(1, drive.sessionsStarted)
+        assertArrayEquals(data, drive.files.values.single().second)
+    }
+
+    @Test
+    fun anUploadWhoseAnswerWasLostIsAcceptedWithoutASecondCopy(): Unit = runBlocking {
+        val store = store()
+        val entry = add(store, bytes(30_000))
+        val drive = FakeDrive(loseAnswer = true)
+
+        val outcome = VaultDrive(store, drive).send(entry)
+
+        assertTrue(outcome is VaultDriveOutcome.Sent)
+        assertEquals("Drive holds one copy", 1, drive.files.size)
+        assertEquals(1, drive.sessionsStarted)
+    }
+
+    @Test
+    fun aDropThatLastsKeepsTheFileWaitingForTheNextTry(): Unit = runBlocking {
+        val store = store()
+        val entry = add(store, bytes(10_000))
+        store.queueForDrive(listOf(entry.id))
+
+        val outcome = VaultDrive(store, FakeDrive(failTimes = 5)).send(store.list().single())
+
+        assertTrue(outcome is VaultDriveOutcome.TryLater)
+        assertTrue(store.list().single().waitingForDrive)
+    }
+
+    @Test
+    fun aRefusalARetryCannotFixFailsAtOnce(): Unit = runBlocking {
+        val store = store()
+        val entry = add(store, bytes(10_000))
+        val full = DriveHttpException(403, "storageQuotaExceeded", "The user's Drive storage quota has been exceeded.")
+
+        val outcome = VaultDrive(store, FakeDrive(refuse = full)).send(entry)
+
+        assertTrue(outcome is VaultDriveOutcome.Failed)
+    }
+
+    @Test
+    fun aFileAlreadyOnDriveUnchangedIsNotSentAgain(): Unit = runBlocking {
         val store = store()
         val drive = FakeDrive()
         val sender = VaultDrive(store, drive)
         sender.send(add(store, bytes(4_000)))
-        val marked = store.list().single()
 
-        val again = sender.send(marked)
+        val again = sender.send(store.list().single())
 
         assertEquals(VaultDriveOutcome.AlreadyThere, again)
-        assertEquals(1, drive.uploads)
+        assertEquals(1, drive.sessionsStarted)
+    }
+
+    @Test
+    fun aDriveCopyChangedToOtherBytesOfTheSameSizeIsSentAgain(): Unit = runBlocking {
+        val store = store()
+        val drive = FakeDrive()
+        val sender = VaultDrive(store, drive)
+        sender.send(add(store, bytes(4_000)))
+        val (file, _) = drive.files.values.single()
+        drive.files[file.id] = file.copy(md5 = "f".repeat(32)) to bytes(4_000, seed = 99)
+
+        val again = sender.send(store.list().single())
+
+        assertTrue(again is VaultDriveOutcome.Sent)
+        assertEquals(2, drive.sessionsStarted)
     }
 
     @Test
@@ -191,20 +312,22 @@ class VaultDriveTest {
         val again = sender.send(store.list().single())
 
         assertTrue(again is VaultDriveOutcome.Sent)
-        assertEquals(2, drive.uploads)
+        assertEquals(2, drive.sessionsStarted)
     }
 
     @Test
-    fun aMissingDriveSignInStopsTheSend(): Unit = runBlocking {
+    fun aMissingDriveSignInStopsTheSendAndTheFileKeepsWaiting(): Unit = runBlocking {
         val store = store()
         val entry = add(store, bytes(1_000))
+        store.queueForDrive(listOf(entry.id))
         try {
-            VaultDrive(store, FakeDrive(signedOut = true)).send(entry)
+            VaultDrive(store, FakeDrive(signedOut = true)).send(store.list().single())
             fail("a missing sign-in must stop the send so the owner is asked to sign in")
         } catch (e: AuthRequiredException) {
             // Expected.
         }
         assertNull(store.list().single().driveFileId)
+        assertTrue(store.list().single().waitingForDrive)
     }
 
     /** AES-GCM with an in-memory key: the same contract as the Keystore box, for tests only. */

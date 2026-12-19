@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.vault
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -9,11 +10,13 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import com.drivelift.app.Graph
 import com.drivelift.app.drive.AuthRequiredException
 import com.drivelift.app.drive.DriveClient
 import com.drivelift.app.drive.DriveFile
+import com.drivelift.app.drive.DriveHttpException
+import com.drivelift.app.drive.SessionExpiredException
+import com.drivelift.app.drive.SessionState
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.feature.vault.engine.VaultStore
 import com.drivelift.app.transfer.Notifications
@@ -26,6 +29,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /** The Drive calls that sending vault files needs. An interface so the rules can be tested without Drive. */
 interface VaultDriveTarget {
@@ -35,13 +39,18 @@ interface VaultDriveTarget {
     /** The Drive file with [fileId], or null when it is gone. */
     suspend fun existing(fileId: String): DriveFile?
 
-    /** Uploads [size] bytes from [open] as [name] into [parentId] and returns what Drive kept. */
-    suspend fun upload(
-        name: String,
-        mime: String,
-        parentId: String,
+    /** Opens a resumable upload session for one file. */
+    suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String
+
+    /** What Drive already holds of [session]: an offset, the finished file, or an expired session. */
+    suspend fun query(session: String, size: Long): SessionState
+
+    /** Sends bytes [offset, size) from [open] (a stream already at [offset]) and returns what Drive kept. */
+    suspend fun uploadFrom(
+        session: String,
+        offset: Long,
         size: Long,
-        createdMs: Long,
+        mime: String,
         open: () -> InputStream,
         onProgress: (Long) -> Unit,
     ): DriveFile
@@ -56,29 +65,34 @@ class DriveClientVaultTarget(private val drive: DriveClient) : VaultDriveTarget 
 
     override suspend fun existing(fileId: String): DriveFile? = drive.getFile(fileId)
 
-    override suspend fun upload(
-        name: String,
-        mime: String,
-        parentId: String,
+    override suspend fun startSession(name: String, mime: String, parentId: String, size: Long, createdMs: Long): String =
+        drive.startUpload(name, mime, parentId, size, createdMs, createdMs)
+
+    override suspend fun query(session: String, size: Long): SessionState = drive.querySession(session, size)
+
+    override suspend fun uploadFrom(
+        session: String,
+        offset: Long,
         size: Long,
-        createdMs: Long,
+        mime: String,
         open: () -> InputStream,
         onProgress: (Long) -> Unit,
-    ): DriveFile {
-        val session = drive.startUpload(name, mime, parentId, size, createdMs, createdMs)
-        return drive.uploadStream(session, size, mime, open, onProgress, cancelled = { false })
-    }
+    ): DriveFile = drive.uploadStream(session, offset, size, mime, open, onProgress, cancelled = { false })
 }
 
 /** What happened to one vault file sent to Drive. */
 sealed interface VaultDriveOutcome {
-    /** Uploaded, and Drive's size and MD5 matched the bytes sent, which matched the vault's SHA-256. */
+    /** Uploaded, and Drive's size and MD5 match the vault file, whose bytes match its SHA-256. */
     data class Sent(val driveFileId: String) : VaultDriveOutcome
 
-    /** It was already on Drive from an earlier send, unchanged, so it was not sent again. */
+    /** It was already on Drive from an earlier send, with the same size and MD5, so it was not sent again. */
     data object AlreadyThere : VaultDriveOutcome
 
+    /** It cannot be sent for a reason that trying again will not fix. It no longer waits. */
     data class Failed(val reason: String) : VaultDriveOutcome
+
+    /** The connection or Drive failed for now. The file keeps waiting and is tried again later. */
+    data class TryLater(val reason: String) : VaultDriveOutcome
 }
 
 /** A stream that counts what passes through it and takes its MD5 and SHA-256 on the way. */
@@ -108,17 +122,19 @@ class CheckedStream(input: InputStream) : FilterInputStream(input) {
         return n
     }
 
-    fun md5Hex(): String = md5.clone().let { (it as MessageDigest).digest() }.toHex()
-    fun sha256Hex(): String = sha256.clone().let { (it as MessageDigest).digest() }.toHex()
+    fun md5Hex(): String = (md5.clone() as MessageDigest).digest().toHex()
+    fun sha256Hex(): String = (sha256.clone() as MessageDigest).digest().toHex()
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 }
 
 /**
- * Sends vault files to Drive one at a time. A file counts as sent only when Drive's copy has the
- * vault file's size and the MD5 of the bytes sent, and those bytes have the SHA-256 recorded when
- * the file entered the vault. Only then is the file marked as on Drive. The vault copy is never
- * changed or removed. Copies on Drive are normal files, not encrypted.
+ * Sends vault files to Drive one at a time. Before a file is marked as on Drive, its vault copy is
+ * read in full and must match the size and SHA-256 recorded when it entered the vault, and
+ * Drive's copy must have the same size and MD5. An interrupted upload keeps its Drive session in
+ * the encrypted vault list and resumes from what Drive already holds; a session Drive finished
+ * (when only the answer was lost) is checked and accepted, so no second copy is made. The vault
+ * copy is never changed or removed. Copies on Drive are normal files, not encrypted.
  */
 class VaultDrive(
     private val store: VaultStore,
@@ -127,59 +143,151 @@ class VaultDrive(
 ) {
     private var folder: String? = null
 
-    suspend fun send(entry: VaultEntry, onProgress: (Long) -> Unit = {}): VaultDriveOutcome {
-        entry.driveFileId?.let { id ->
-            val there = runCatching { target.existing(id) }.getOrNull()
-            if (there != null && !there.trashed && there.size == entry.size) return VaultDriveOutcome.AlreadyThere
+    /** The vault copy's size, SHA-256 and MD5, read in full. */
+    private class Local(val count: Long, val sha256: String, val md5: String)
+
+    private fun readLocal(entry: VaultEntry): Local {
+        val stream = CheckedStream(store.openStream(entry))
+        stream.use { input ->
+            val buffer = ByteArray(BUFFER)
+            while (input.read(buffer) >= 0) Unit
         }
-        var lastError: Exception? = null
-        repeat(ATTEMPTS) {
-            try {
-                return sendOnce(entry, onProgress)
+        return Local(stream.count, stream.sha256Hex(), stream.md5Hex())
+    }
+
+    suspend fun send(entry: VaultEntry, onProgress: (Long) -> Unit = {}): VaultDriveOutcome {
+        val local = try {
+            readLocal(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return VaultDriveOutcome.Failed("its vault copy could not be read")
+        }
+        if (local.count != entry.size || local.sha256 != entry.sha256) {
+            return VaultDriveOutcome.Failed("its vault copy did not read back as it went in")
+        }
+        entry.driveFileId?.let { id ->
+            val there = try {
+                target.existing(id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
                 throw e
-            } catch (e: CheckFailedException) {
-                return VaultDriveOutcome.Failed(e.message.orEmpty())
+            } catch (e: Exception) {
+                return VaultDriveOutcome.TryLater(e.message ?: "Drive could not be reached")
+            }
+            if (there != null && !there.trashed && matches(there, entry, local)) {
+                store.markSentToDrive(entry.id, there.id, entry.sentToDriveAtMs.takeIf { it > 0 } ?: clock())
+                return VaultDriveOutcome.AlreadyThere
+            }
+        }
+        var session = entry.driveSession
+        var lastError: Exception? = null
+        repeat(ATTEMPTS) {
+            try {
+                val file = upload(entry, session, onProgress) { session = it }
+                if (!matches(file, entry, local)) {
+                    // Drive kept something else: start a fresh upload next time.
+                    session = null
+                    store.setDriveSession(entry.id, null)
+                    throw IOException("Drive's copy did not match the vault file")
+                }
+                if (!store.markSentToDrive(entry.id, file.id, clock())) {
+                    return VaultDriveOutcome.Failed("it was uploaded, but the vault list could not record it")
+                }
+                return VaultDriveOutcome.Sent(file.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                throw e
+            } catch (e: DriveHttpException) {
+                if (!isTemporary(e)) return VaultDriveOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Drive refused it")
+                lastError = e
+            } catch (e: SessionExpiredException) {
+                session = null
+                store.setDriveSession(entry.id, null)
+                lastError = e
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        return VaultDriveOutcome.Failed(lastError?.message?.takeIf { it.isNotBlank() } ?: "the upload did not finish")
+        return VaultDriveOutcome.TryLater(lastError?.message?.takeIf { it.isNotBlank() } ?: "the upload did not finish")
     }
 
-    private suspend fun sendOnce(entry: VaultEntry, onProgress: (Long) -> Unit): VaultDriveOutcome {
-        val parent = folder ?: target.folderId().also { folder = it }
-        var last: CheckedStream? = null
-        val file = target.upload(
-            name = entry.name,
-            mime = entry.mime,
-            parentId = parent,
+    /** Uploads [entry], resuming [known] when Drive still has it, and returns Drive's finished file. */
+    private suspend fun upload(
+        entry: VaultEntry,
+        known: String?,
+        onProgress: (Long) -> Unit,
+        remember: (String?) -> Unit,
+    ): DriveFile {
+        var offset = 0L
+        var session = known
+        if (session != null) {
+            when (val state = target.query(session, entry.size)) {
+                is SessionState.Done -> return state.file
+                // Drive answers a finished upload with the file, so holding every byte without it
+                // means the session is in a state a resume cannot finish: start a new one.
+                is SessionState.Offset -> if (state.next in 0 until entry.size || entry.size == 0L) {
+                    offset = state.next.coerceAtLeast(0L)
+                } else {
+                    session = null
+                    store.setDriveSession(entry.id, null)
+                }
+                SessionState.Expired -> {
+                    session = null
+                    store.setDriveSession(entry.id, null)
+                }
+            }
+        }
+        if (session == null) {
+            val parent = folder ?: target.folderId().also { folder = it }
+            session = target.startSession(entry.name, entry.mime, parent, entry.size, entry.addedAtMs)
+            store.setDriveSession(entry.id, session)
+            offset = 0L
+        }
+        remember(session)
+        val from = offset
+        return target.uploadFrom(
+            session = session,
+            offset = from,
             size = entry.size,
-            createdMs = entry.addedAtMs,
-            open = { CheckedStream(store.openStream(entry)).also { last = it } },
+            mime = entry.mime,
+            open = { store.openStream(entry).also { skipFully(it, from) } },
             onProgress = onProgress,
         )
-        val sent = last ?: throw IOException("nothing was sent")
-        if (sent.count != entry.size || sent.sha256Hex() != entry.sha256) {
-            throw CheckFailedException("the vault copy did not read back as it went in, so it was not marked as sent")
-        }
-        if (file.size != entry.size || (file.md5 != null && !file.md5.equals(sent.md5Hex(), ignoreCase = true))) {
-            throw IOException("Drive's copy did not match the file sent")
-        }
-        if (!store.markSentToDrive(entry.id, file.id, clock())) {
-            throw CheckFailedException("it was uploaded, but the vault list could not record it")
-        }
-        return VaultDriveOutcome.Sent(file.id)
     }
 
-    private class CheckFailedException(message: String) : IOException(message)
+    private fun skipFully(input: InputStream, bytes: Long) {
+        var left = bytes
+        val buffer = ByteArray(BUFFER)
+        while (left > 0) {
+            val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+            if (n < 0) throw IOException("the vault file is shorter than expected")
+            left -= n
+        }
+    }
+
+    private fun matches(file: DriveFile, entry: VaultEntry, local: Local): Boolean =
+        file.size == entry.size && file.md5 != null && file.md5.equals(local.md5, ignoreCase = true)
+
+    /** Rate limits, server errors and a lost folder are worth another try; other refusals are not. */
+    private fun isTemporary(e: DriveHttpException): Boolean = when {
+        e.code == 429 || e.code >= 500 -> true
+        e.code == 403 && e.reason in TEMPORARY_REASONS -> true
+        e.code == 404 -> {
+            folder = null
+            true
+        }
+        else -> false
+    }
 
     companion object {
         /** The Drive folder, inside "DriveLift Backup" in My Drive. */
         const val FOLDER = "Vault"
         private const val ATTEMPTS = 3
+        private const val BUFFER = 64 * 1024
+        private val TEMPORARY_REASONS = setOf("rateLimitExceeded", "userRateLimitExceeded", "backendError")
     }
 }
 
@@ -191,6 +299,8 @@ object VaultDriveProgress {
         /** File names with the reason, shown only while the vault is unlocked. */
         val failed: List<String>,
         val signInNeeded: Boolean,
+        /** Files still waiting because the connection or Drive failed for now; DriveLift tries again by itself. */
+        val waiting: Int,
         val finishedAtMs: Long,
     )
 
@@ -212,28 +322,37 @@ object VaultDriveProgress {
     }
 }
 
-/** Sends the vault files named in its input to Drive, in the background. */
+/**
+ * Sends every vault file waiting for Drive ([VaultEntry.waitingForDrive]), oldest first, in the
+ * background. The waiting list lives in the encrypted vault list, not in the work request, so any
+ * number of files can wait and a restart loses none. When the connection or Drive fails for now,
+ * the files keep waiting and the work is retried with WorkManager's growing backoff.
+ */
 class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun getForegroundInfo(): ForegroundInfo =
         Notifications.vaultDriveForeground(applicationContext, "Starting", -1)
 
     override suspend fun doWork(): Result {
         runCatching { setForeground(getForegroundInfo()) }
-        val ids = inputData.getStringArray(KEY_IDS)?.toList().orEmpty()
         val store = VaultModule.store(applicationContext)
         val drive = VaultDrive(store, targetFor(applicationContext))
-        val entries = runCatching { store.list() }.getOrDefault(emptyList()).filter { it.id in ids }
         var sent = 0
         var already = 0
         var signIn = false
+        var stoppedForNow = false
         val failed = mutableListOf<String>()
-        val missing = ids.size - entries.size
-        if (missing > 0) failed += if (missing == 1) "1 file (it is no longer in the vault)" else "$missing files (no longer in the vault)"
+        val tried = HashSet<String>()
+        var done = 0
         try {
-            for ((i, entry) in entries.withIndex()) {
-                val text = "${i + 1} of ${entries.size}"
-                VaultDriveProgress.set(VaultDriveProgress.State(true, i, entries.size, 0, entry.size, VaultDriveProgress.state.value.last))
-                Notifications.updateVaultDrive(applicationContext, text, (i * 100) / entries.size.coerceAtLeast(1))
+            while (true) {
+                val waiting = runCatching { store.list() }.getOrDefault(emptyList())
+                    .filter { it.waitingForDrive && it.id !in tried }
+                    .sortedBy { it.driveQueuedAtMs }
+                val entry = waiting.firstOrNull() ?: break
+                tried += entry.id
+                val total = done + waiting.size
+                VaultDriveProgress.set(VaultDriveProgress.State(true, done, total, 0, entry.size, VaultDriveProgress.state.value.last))
+                Notifications.updateVaultDrive(applicationContext, "${done + 1} of $total", (done * 100) / total.coerceAtLeast(1))
                 var shownAt = 0L
                 val outcome = try {
                     drive.send(entry) { bytes ->
@@ -247,39 +366,68 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     signIn = true
                     break
                 }
+                done++
                 when (outcome) {
                     is VaultDriveOutcome.Sent -> sent++
                     VaultDriveOutcome.AlreadyThere -> already++
-                    is VaultDriveOutcome.Failed -> failed += "${entry.name} (${outcome.reason})"
+                    is VaultDriveOutcome.Failed -> {
+                        runCatching { store.unqueueDrive(entry.id) }
+                        failed += "${entry.name} (${outcome.reason})"
+                    }
+                    is VaultDriveOutcome.TryLater -> {
+                        stoppedForNow = true
+                        break
+                    }
                 }
             }
         } finally {
+            val waitingNow = runCatching { store.list().count { it.waitingForDrive } }.getOrDefault(0)
             VaultDriveProgress.set(
                 VaultDriveProgress.State(
-                    last = VaultDriveProgress.Summary(sent, already, failed, signIn, System.currentTimeMillis()),
+                    last = VaultDriveProgress.Summary(
+                        sent = sent,
+                        alreadyThere = already,
+                        failed = failed,
+                        signInNeeded = signIn,
+                        waiting = if (stoppedForNow) waitingNow else 0,
+                        finishedAtMs = System.currentTimeMillis(),
+                    ),
                 ),
             )
         }
-        return Result.success()
+        // A sign-in only the owner can give: the files keep waiting for the next Send to Drive.
+        return if (stoppedForNow) Result.retry() else Result.success()
     }
 
     companion object {
-        const val KEY_IDS = "vault_ids"
         private const val WORK_NAME = "vault-send-to-drive"
 
         /** Replaced in tests. */
         @Volatile
         var targetFor: (Context) -> VaultDriveTarget = { DriveClientVaultTarget(Graph.get(it).drive) }
 
-        /** Queues [ids] after any send already running. */
-        fun enqueue(context: Context, ids: List<String>) {
-            if (ids.isEmpty()) return
-            VaultDriveProgress.set(VaultDriveProgress.state.value.copy(running = true, done = 0, total = ids.size, bytes = 0))
+        /**
+         * Starts sending the files waiting in the vault list. A send already running picks up
+         * newly waiting files itself; a run is appended so none is missed at its end.
+         */
+        fun enqueue(context: Context) {
+            VaultDriveProgress.set(VaultDriveProgress.state.value.copy(running = true, done = 0, bytes = 0))
             val request = OneTimeWorkRequestBuilder<VaultDriveWorker>()
-                .setInputData(workDataOf(KEY_IDS to ids.toTypedArray()))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_AFTER_SECONDS, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
+
+        /** Starts a send for files already waiting, unless one is queued or running. */
+        fun resume(context: Context) {
+            val request = OneTimeWorkRequestBuilder<VaultDriveWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_AFTER_SECONDS, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        }
+
+        private const val RETRY_AFTER_SECONDS = 30L
     }
 }

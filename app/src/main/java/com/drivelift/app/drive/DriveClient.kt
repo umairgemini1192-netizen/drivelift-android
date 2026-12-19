@@ -971,12 +971,14 @@ class DriveClient internal constructor(
     }
 
     /**
-     * Sends a whole file into the session from a stream that [open] makes. A new stream is opened
-     * each time the body is written, so a replayed request sends the file again from its start.
-     * Used for vault files, which are decrypted as they are sent and never written out in plain.
+     * Sends bytes [offset, total) into the session from a stream that [open] makes, already
+     * positioned at [offset]. A new stream is opened each time the body is written, so a replayed
+     * request sends the same bytes again. Used for vault files, which are decrypted as they are
+     * sent and never written out in plain.
      */
     suspend fun uploadStream(
         sessionUri: String,
+        offset: Long,
         total: Long,
         mime: String,
         open: () -> InputStream,
@@ -984,13 +986,13 @@ class DriveClient internal constructor(
         cancelled: () -> Boolean,
     ): DriveFile = execute({
         val builder = Request.Builder().url(sessionUri)
-            .put(StreamBody(open, total, mime.toMediaTypeOrNull(), onProgress, cancelled))
-        if (total > 0) builder.header("Content-Range", "bytes 0-${total - 1}/$total")
+            .put(StreamBody(open, offset, total, mime.toMediaTypeOrNull(), onProgress, cancelled))
+        if (total > 0) builder.header("Content-Range", "bytes $offset-${total - 1}/$total")
         builder
     }) { r ->
         when (r.code) {
             200, 201 -> parseFile(JSONObject(r.body!!.string()))
-            308 -> throw IOException("Drive received only part of the file")
+            308 -> throw IOException("Drive received only part of the file, resuming")
             404, 410 -> throw SessionExpiredException()
             else -> fail(r)
         }
@@ -998,18 +1000,19 @@ class DriveClient internal constructor(
 
     private class StreamBody(
         private val open: () -> InputStream,
+        private val offset: Long,
         private val total: Long,
         private val type: MediaType?,
         private val onProgress: (Long) -> Unit,
         private val cancelled: () -> Boolean,
     ) : RequestBody() {
         override fun contentType(): MediaType? = type
-        override fun contentLength(): Long = total
+        override fun contentLength(): Long = total - offset
 
         override fun writeTo(sink: BufferedSink) {
             open().use { input ->
                 val buffer = ByteArray(256 * 1024)
-                var sent = 0L
+                var sent = offset
                 while (sent < total) {
                     if (cancelled()) throw IOException("Cancelled")
                     val read = input.read(buffer, 0, minOf(buffer.size.toLong(), total - sent).toInt())

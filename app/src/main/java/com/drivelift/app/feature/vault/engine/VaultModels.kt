@@ -18,7 +18,13 @@ data class VaultEntry(
     val driveFileId: String? = null,
     /** When the Drive copy was checked; 0 when never sent. */
     val sentToDriveAtMs: Long = 0L,
+    /** When the owner asked to send it to Drive; 0 when no send waits. Kept until it is sent or fails for good. */
+    val driveQueuedAtMs: Long = 0L,
+    /** The open Drive upload session, so an interrupted send resumes instead of starting again. */
+    val driveSession: String? = null,
 ) {
+    val waitingForDrive: Boolean get() = driveQueuedAtMs > 0
+
     val sentToDrive: Boolean get() = driveFileId != null
 
     val kind: VaultKind get() = VaultKind.of(mime, name)

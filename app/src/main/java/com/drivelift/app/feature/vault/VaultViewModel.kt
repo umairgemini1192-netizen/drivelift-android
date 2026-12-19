@@ -173,7 +173,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmSendToDrive() {
         val ids = _state.value.confirmSend ?: return
         _state.update { it.copy(confirmSend = null, selected = emptySet()) }
-        VaultDriveWorker.enqueue(getApplication(), ids)
+        viewModelScope.launch {
+            // The waiting list is kept in the encrypted vault list, so any number of files can
+            // wait and a restart loses none; the work request itself carries no file ids.
+            val queued = withContext(Dispatchers.IO) { runCatching { store.queueForDrive(ids) } }
+            queued.onSuccess { VaultDriveWorker.enqueue(getApplication()) }
+                .onFailure { e -> showProblem(e) }
+        }
     }
 
     /**
@@ -211,6 +217,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { store.list() } }
             result.onSuccess { list ->
+                // Files still waiting for Drive (after a missing sign-in, say) start again here.
+                if (list.any { it.waitingForDrive } && !VaultDriveProgress.state.value.running) {
+                    VaultDriveWorker.resume(getApplication())
+                }
                 // The vault may have locked while the list was read: a locked vault lists nothing.
                 _state.update {
                     if (it.unlocked) {
@@ -479,7 +489,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrDefault(false)
 
     private fun VaultDriveProgress.Summary.privateText(): String = buildString {
-        if (signInNeeded) append("Sign in to Google Drive in DriveLift, then send again. ")
+        if (signInNeeded) append("Sign in to Google Drive in DriveLift. The files waiting go the next time you open the vault. ")
         when (sent) {
             0 -> Unit
             1 -> append("1 file was sent to Drive and checked. ")
@@ -491,12 +501,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             else -> append("$alreadyThere were already on Drive. ")
         }
         if (failed.isNotEmpty()) append("Not sent: ").append(failed.joinToString("; ")).append(". ")
+        when (waiting) {
+            0 -> Unit
+            1 -> append("1 file is waiting for the connection; DriveLift sends it by itself. ")
+            else -> append("$waiting files are waiting for the connection; DriveLift sends them by itself. ")
+        }
         if (sent > 0) append("They are in My Drive, DriveLift Backup, Vault. The vault copies stay.")
     }.trim()
 
     private fun VaultDriveProgress.Summary.lockedText(): String = when {
-        signInNeeded -> "Sign in to Google Drive in DriveLift, then send again."
+        signInNeeded -> "Sign in to Google Drive in DriveLift. The files waiting go the next time you open the vault."
         failed.isNotEmpty() -> "Some files were not sent to Drive. Unlock to see which."
+        waiting > 0 -> "Some files are waiting for the connection. DriveLift sends them by itself."
         else -> "Sending to Drive finished."
     }
 
