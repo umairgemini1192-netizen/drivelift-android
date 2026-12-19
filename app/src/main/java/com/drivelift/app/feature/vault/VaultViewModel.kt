@@ -221,17 +221,23 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(gallerySaves = emptyList()) }
         viewModelScope.launch {
             val (fresh, already) = withContext(Dispatchers.IO) {
-                val inVault = runCatching { store.list().map { it.id }.toSet() }.getOrDefault(emptySet())
+                val inVault = runCatching { store.list().associateBy { it.id } }.getOrDefault(emptyMap())
                 val context = getApplication<Application>()
                 val already = mutableListOf<Pair<VaultOriginal, String>>()
                 val fresh = mutableListOf<Uri>()
                 for (uri in uris) {
-                    val id = galleryMoves.getString(uri, null)
-                    if (id != null && id in inVault) {
-                        val picked = runCatching { describePicked(context, Uri.parse(uri)) }.getOrNull()
-                        if (picked != null) {
-                            already += VaultOriginal(picked.name, picked.size, picked.mediaUri) to id
-                            continue
+                    val entry = galleryMoves.getString(uri, null)?.let { inVault[it] }
+                    if (entry != null) {
+                        // Reuse the earlier vault copy only when the original still has exactly its
+                        // bytes; an edited original is copied again, an unreadable one is left alone.
+                        when (sameBytes(context, Uri.parse(uri), entry)) {
+                            true -> {
+                                val picked = runCatching { describePicked(context, Uri.parse(uri)) }.getOrNull()
+                                if (picked != null) already += VaultOriginal(picked.name, picked.size, picked.mediaUri) to entry.id
+                                continue
+                            }
+                            null -> continue
+                            false -> galleryMoves.edit().remove(uri).apply()
                         }
                     }
                     fresh += Uri.parse(uri)
@@ -530,6 +536,24 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val GALLERY_MOVES = "vault_gallery_moves"
+    }
+
+    /** True when [uri] holds exactly [entry]'s bytes (size and SHA-256), false when not, null when it cannot be read. */
+    private fun sameBytes(context: android.content.Context, uri: Uri, entry: VaultEntry): Boolean? = try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            var count = 0L
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+                count += n
+            }
+            count == entry.size && digest.digest().joinToString("") { "%02x".format(it) } == entry.sha256
+        }
+    } catch (e: Exception) {
+        null
     }
 
     private fun stillThere(resolver: android.content.ContentResolver, uri: Uri): Boolean = runCatching {

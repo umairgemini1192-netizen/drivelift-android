@@ -377,7 +377,14 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
         var done = 0
         try {
             while (true) {
-                val waiting = runCatching { store.list() }.getOrDefault(emptyList())
+                // A list that cannot be read now is not an empty one: the files keep waiting and
+                // the work is tried again later.
+                val listed = runCatching { store.list() }.getOrNull()
+                if (listed == null) {
+                    stoppedForNow = true
+                    break
+                }
+                val waiting = listed
                     .filter { it.waitingForDrive && it.id !in tried }
                     .sortedBy { it.driveQueuedAtMs }
                 val entry = waiting.firstOrNull() ?: break
@@ -421,7 +428,7 @@ class VaultDriveWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         alreadyThere = already,
                         failed = failed,
                         signInNeeded = signIn,
-                        waiting = if (stoppedForNow) waitingNow else 0,
+                        waiting = if (stoppedForNow) waitingNow.coerceAtLeast(1) else 0,
                         finishedAtMs = System.currentTimeMillis(),
                     ),
                 ),
