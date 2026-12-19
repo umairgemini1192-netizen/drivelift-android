@@ -228,6 +228,13 @@ class VaultStore(
     /** Remembers (or with null forgets) a mismatched Drive copy of [id] that still has to go to Drive's trash. */
     fun setDriveBadFile(id: String, driveFileId: String?): Boolean = update(id) { it.copy(driveBadFileId = driveFileId) }
 
+    /**
+     * Records a Drive copy of [id] that did not match ([badFileId]) and forgets the session that
+     * made it, in one write, so the copy is never left without a record while it waits for Drive's trash.
+     */
+    fun recordDriveMismatch(id: String, badFileId: String): Boolean =
+        update(id) { it.copy(driveBadFileId = badFileId, driveSession = null) }
+
     /** Stops waiting to send [id] (it failed for a reason a retry cannot fix). */
     fun unqueueDrive(id: String): Boolean = update(id) { it.copy(driveQueuedAtMs = 0L, driveSession = null, driveAccount = null) }
 

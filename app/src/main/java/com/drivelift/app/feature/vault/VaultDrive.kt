@@ -238,9 +238,12 @@ class VaultDrive(
                 if (!matches(file, entry, local)) {
                     // Drive kept something else. Its file is recorded first, then moved to Drive's
                     // trash; only once it is gone may another upload start.
+                    // One write records the bad copy and drops its session; if it fails, the
+                    // session stays, and the next try finds the same finished copy again.
+                    if (!store.recordDriveMismatch(entry.id, file.id)) {
+                        return VaultDriveOutcome.Failed("it is no longer in the vault")
+                    }
                     session = null
-                    store.setDriveSession(entry.id, null)
-                    store.setDriveBadFile(entry.id, file.id)
                     try {
                         target.trash(file.id)
                         store.setDriveBadFile(entry.id, null)
