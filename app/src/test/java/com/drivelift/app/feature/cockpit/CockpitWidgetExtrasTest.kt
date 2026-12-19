@@ -311,4 +311,26 @@ class CockpitWidgetExtrasTest {
             CockpitWidgetExtras.mediaRoute(CockpitWidgetExtras.MediaCommand.PLAY_PAUSE, 0L, playing = true),
         )
     }
+
+    /**
+     * Owner report, 19 December 2026 (preview.87): the island showed a video as playing while
+     * nothing played. Only a session that says it plays, has a media notification posted and has
+     * sound running shows.
+     */
+    @Test
+    fun theIslandShowsMediaOnlyWhileItReallyPlays() {
+        val show = { state: Int?, posted: Boolean, sound: Boolean ->
+            com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland.showsSession(state, posted, sound)
+        }
+        assertTrue(show(PlaybackState.STATE_PLAYING, true, true))
+        assertTrue(show(PlaybackState.STATE_BUFFERING, true, true))
+        assertFalse("paused", show(PlaybackState.STATE_PAUSED, true, true))
+        assertFalse("stopped", show(PlaybackState.STATE_STOPPED, true, true))
+        assertFalse("no state", show(null, true, true))
+        assertFalse("no media notification", show(PlaybackState.STATE_PLAYING, false, true))
+        assertFalse("no sound running", show(PlaybackState.STATE_PLAYING, true, false))
+        // The widget, the card and the commands share one rule for buffering.
+        assertTrue(CockpitWidgetExtras.playsOrBuffers(PlaybackState.STATE_BUFFERING))
+        assertFalse(CockpitWidgetExtras.playsOrBuffers(PlaybackState.STATE_PAUSED))
+    }
 }

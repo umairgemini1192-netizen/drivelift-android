@@ -185,7 +185,7 @@ object CockpitWidgetExtras {
             ?: sessions.firstOrNull { it.playbackState?.state in SHOWN_STATES }
     }.getOrNull()
 
-    internal val SHOWN_STATES = setOf(
+    private val SHOWN_STATES = setOf(
         PlaybackState.STATE_PAUSED,
         PlaybackState.STATE_BUFFERING,
         PlaybackState.STATE_CONNECTING,
@@ -195,6 +195,11 @@ object CockpitWidgetExtras {
 
     fun readMedia(context: Context): WidgetMedia? {
         val controller = activeController(context) ?: return null
+        return mediaOf(context, controller)
+    }
+
+    /** Title, who made it and whether it plays, for one session. */
+    fun mediaOf(context: Context, controller: MediaController): WidgetMedia? {
         return runCatching {
             val meta = controller.metadata
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
@@ -202,7 +207,7 @@ object CockpitWidgetExtras {
                 ?: appLabel(context, controller.packageName)
             val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf { it.isNotBlank() }
-            WidgetMedia(title, artist, controller.playbackState?.state == PlaybackState.STATE_PLAYING)
+            WidgetMedia(title, artist, playsOrBuffers(controller.playbackState?.state))
         }.getOrNull()
     }
 
@@ -212,6 +217,13 @@ object CockpitWidgetExtras {
     }.getOrDefault("Playing")
 
     enum class MediaCommand { PREVIOUS, PLAY_PAUSE, NEXT }
+
+    /**
+     * Buffering counts as playing everywhere: the island's card, the widget's icon and the command
+     * a tap sends, so a Pause button always pauses and a Play button always plays.
+     */
+    fun playsOrBuffers(state: Int?): Boolean =
+        state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
 
     /** How a media command reaches the playing app: a transport control, or a media key. */
     sealed interface MediaRoute {
@@ -262,7 +274,7 @@ object CockpitWidgetExtras {
                 sendSystemMediaKey(context, mediaRoute(command, 0L, playing = false) as MediaRoute.Key)
         return runCatching {
             val state = controller.playbackState
-            val route = mediaRoute(command, state?.actions ?: 0L, state?.state == PlaybackState.STATE_PLAYING)
+            val route = mediaRoute(command, state?.actions ?: 0L, playsOrBuffers(state?.state))
             when (route) {
                 is MediaRoute.Transport -> {
                     val controls = controller.transportControls
