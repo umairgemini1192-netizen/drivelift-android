@@ -93,6 +93,10 @@ sealed interface CockpitLiveActivity {
         val secondsLeft: Long = -1L,
         /** True while the link is still being read, before the file itself starts. */
         val reading: Boolean = false,
+        /** Uploads to Drive and downloads share the pill; an arrow tells them apart. */
+        val direction: TransferDirection = TransferDirection.DOWN,
+        /** What the transfer is doing, for the pill's colour and state icon. */
+        val status: TransferState = TransferState.ACTIVE,
     ) {
         val hasTotal: Boolean get() = bytesTotal > 0L
         val bytesLeft: Long get() = if (hasTotal) (bytesTotal - bytesDone).coerceAtLeast(0L) else -1L
@@ -102,6 +106,14 @@ sealed interface CockpitLiveActivity {
             null
         }
     }
+
+    enum class TransferDirection { UP, DOWN }
+
+    /**
+     * Owner request, 19 December 2026: the pill's colour follows the transfer's state, and each
+     * state has its own icon, so colour is never the only sign.
+     */
+    enum class TransferState { ACTIVE, CHECKING, PAUSED, FAILED, FINISHED }
 
     data class TimerRecordingActivity(
         override val id: String,

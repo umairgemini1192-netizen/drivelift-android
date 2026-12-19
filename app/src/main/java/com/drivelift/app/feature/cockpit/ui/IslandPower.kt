@@ -162,6 +162,24 @@ object IslandPowerModel {
                 watts?.let {
                     add(IslandReadout(wattsValue(it), "W", String.format(Locale.US, "%.1f watts", it), IslandReadout.Kind.POWER))
                 }
+            } else if (full) {
+                // Full on the charger the battery may still top up or may run the phone (owner
+                // report, 19 December 2026: the middle stayed empty at 100% on the charger).
+                current?.takeIf { it != 0 }?.let {
+                    val amount = kotlin.math.abs(it)
+                    val inward = it > 0
+                    add(
+                        IslandReadout(
+                            IslandBatteryChipModel.milliAmpsText(amount),
+                            "mA",
+                            if (inward) "$amount milliamps in, topping up" else "drawing $amount milliamps",
+                            IslandReadout.Kind.CURRENT,
+                        ),
+                    )
+                }
+                BatteryDetailsModel.powerWatts(details)?.takeIf { it > 0.05 }?.let {
+                    add(IslandReadout(wattsValue(it), "W", String.format(Locale.US, "%.1f watts", it), IslandReadout.Kind.POWER))
+                }
             } else if (!onCharger) {
                 current?.takeIf { it < 0 }?.let {
                     val drain = -it

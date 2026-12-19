@@ -20,6 +20,8 @@ object LiveProgress {
         val sent: Long = 0,
         val total: Long = 0,
         val bytesPerSec: Long = 0,
+        /** The whole run's speed, eased over about 20 seconds: use it for the time left. */
+        val batchBytesPerSec: Long = 0,
         val message: String? = null,
         val retryAtMs: Long = 0,
     )

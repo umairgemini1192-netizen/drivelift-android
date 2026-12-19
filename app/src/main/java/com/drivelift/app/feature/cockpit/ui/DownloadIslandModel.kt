@@ -38,15 +38,31 @@ internal object DownloadIslandModel {
             // so the island shows the save while an Instagram or Facebook post is still being read.
             return Pill("", "", READING_TOP, READING_BOTTOM, spoken(name, figures))
         }
-        val left = if (figures.secondsLeft >= 0L) etaText(figures.secondsLeft) else ""
+        val state = stateWord(figures)
+        val left = state ?: if (figures.secondsLeft >= 0L) etaText(figures.secondsLeft) else ""
         val top: String
         val bottom: String
         val rate = if (figures.bytesPerSecond > 0L) rateText(figures.bytesPerSecond) else ""
         val leftBottom: String
-        if (figures.hasTotal) {
+        if (figures.status == CockpitLiveActivity.TransferState.FINISHED && figures.hasTotal) {
+            // A finished batch shows what moved, not "0 B left".
+            top = sizeText(figures.bytesTotal)
+            bottom = if (figures.direction == CockpitLiveActivity.TransferDirection.UP) "uploaded" else "saved"
+            leftBottom = ""
+        } else if (figures.status == CockpitLiveActivity.TransferState.PAUSED && !figures.hasTotal) {
+            // A wait with no size to show, such as the copy check backing off.
+            top = "Will retry"
+            bottom = "shortly"
+            leftBottom = ""
+        } else if (figures.status == CockpitLiveActivity.TransferState.FAILED && !figures.hasTotal) {
+            // A file failed before any upload ran (for example it was missing): point to the reason.
+            top = "Tap to"
+            bottom = "see why"
+            leftBottom = ""
+        } else if (figures.hasTotal) {
             top = "${sizeText(figures.bytesLeft)} left"
             bottom = "of ${sizeText(figures.bytesTotal)}"
-            leftBottom = rate
+            leftBottom = if (state == null) rate else ""
         } else {
             top = sizeText(figures.bytesDone)
             bottom = rate.ifEmpty { "so far" }
@@ -100,6 +116,7 @@ internal object DownloadIslandModel {
     fun detailLine(figures: CockpitLiveActivity.DownloadFigures): String {
         if (figures.reading) return READING_DETAIL
         val parts = mutableListOf<String>()
+        stateWord(figures)?.let { parts += it }
         parts += if (figures.hasTotal) {
             "${sizeText(figures.bytesLeft)} left of ${sizeText(figures.bytesTotal)}"
         } else {
@@ -113,7 +130,15 @@ internal object DownloadIslandModel {
     fun spoken(name: String, figures: CockpitLiveActivity.DownloadFigures): String {
         val what = name.ifBlank { "a file" }
         if (figures.reading) return "Reading the link for $what. The download starts next"
-        val parts = mutableListOf("Downloading $what")
+        val verb = if (figures.direction == CockpitLiveActivity.TransferDirection.UP) "Uploading" else "Downloading"
+        val parts = when (figures.status) {
+            CockpitLiveActivity.TransferState.FINISHED -> mutableListOf("$verb finished")
+            CockpitLiveActivity.TransferState.FAILED -> mutableListOf("$verb stopped: a file failed and needs you")
+            CockpitLiveActivity.TransferState.PAUSED -> mutableListOf("$verb paused, waiting to retry")
+            CockpitLiveActivity.TransferState.CHECKING -> mutableListOf("Checking $what against its Drive copy")
+            // The ring says fast or slow; the speed itself follows below.
+            CockpitLiveActivity.TransferState.ACTIVE -> mutableListOf("$verb $what")
+        }
         figures.fraction?.let { parts += "${(it * 100).toInt()} percent" }
         if (figures.hasTotal) {
             parts += "${sizeText(figures.bytesLeft)} left of ${sizeText(figures.bytesTotal)}"
@@ -123,6 +148,35 @@ internal object DownloadIslandModel {
         if (figures.secondsLeft >= 0L) parts += "about ${spokenDuration(figures.secondsLeft)} left"
         if (figures.bytesPerSecond > 0L) parts += "at ${rateText(figures.bytesPerSecond)}"
         return parts.joinToString(", ")
+    }
+
+    /**
+     * How the pill looks for a transfer (owner request, 19 December 2026): cyan at a normal speed,
+     * green and quicker when fast, amber and slow when crawling, grey and still while paused, red
+     * when a file failed, and green when the batch finished. Each has its own icon too.
+     */
+    enum class Tone { NORMAL, FAST, SLOW, PAUSED, FAILED, FINISHED }
+
+    fun tone(figures: CockpitLiveActivity.DownloadFigures): Tone = when (figures.status) {
+        CockpitLiveActivity.TransferState.FINISHED -> Tone.FINISHED
+        CockpitLiveActivity.TransferState.FAILED -> Tone.FAILED
+        CockpitLiveActivity.TransferState.PAUSED -> Tone.PAUSED
+        CockpitLiveActivity.TransferState.CHECKING -> Tone.NORMAL
+        CockpitLiveActivity.TransferState.ACTIVE -> when {
+            figures.reading || figures.bytesPerSecond <= 0L -> Tone.NORMAL
+            figures.bytesPerSecond >= Tokens.Cockpit.TRANSFER_FAST_BYTES_PER_SEC -> Tone.FAST
+            figures.bytesPerSecond < Tokens.Cockpit.TRANSFER_SLOW_BYTES_PER_SEC -> Tone.SLOW
+            else -> Tone.NORMAL
+        }
+    }
+
+    /** The word that takes the time left's place when the transfer is not running, else null. */
+    fun stateWord(figures: CockpitLiveActivity.DownloadFigures): String? = when (figures.status) {
+        CockpitLiveActivity.TransferState.FINISHED -> "Done"
+        CockpitLiveActivity.TransferState.FAILED -> "Failed"
+        CockpitLiveActivity.TransferState.PAUSED -> "Paused"
+        CockpitLiveActivity.TransferState.CHECKING -> "Checking"
+        CockpitLiveActivity.TransferState.ACTIVE -> null
     }
 
     /** "42s", "1m 12s", "12m", "1h 05m". */

@@ -316,6 +316,24 @@ object Tokens {
         const val READOUT_SLIDE_MS = 260
         const val DOWNLOAD_SPIN_MS = 1_200L
 
+        /** Transfer speed bands for the pill's colour (owner request, 19 December 2026). */
+        const val TRANSFER_FAST_BYTES_PER_SEC = 2_000_000L
+        const val TRANSFER_SLOW_BYTES_PER_SEC = 200_000L
+
+        /** The pill's pulse: quick and bright when fast, slow when crawling. */
+        const val TRANSFER_FAST_PULSE_MS = 700L
+        const val TRANSFER_SLOW_PULSE_MS = 2_400L
+
+        /** One red blink for a failed file, and the green fill and fade for a finished batch. */
+        const val TRANSFER_FAIL_BLINK_MS = 700
+        const val TRANSFER_FINISH_FILL_MS = 500
+        const val TRANSFER_FINISH_FADE_MS = 1_400
+
+        /** How long the island keeps a failed file, a failed batch and a finished batch on show. */
+        const val TRANSFER_FAILED_SHOW_MS = 4_000L
+        const val TRANSFER_FAILED_HOLD_MS = 8_000L
+        const val TRANSFER_FINISHED_HOLD_MS = 3_000L
+
         /** How long each figure stays in the island's middle readout, on the charger and on battery. */
         const val READOUT_CHARGING_STEP_MS = 3_000L
         const val READOUT_BATTERY_STEP_MS = 5_000L

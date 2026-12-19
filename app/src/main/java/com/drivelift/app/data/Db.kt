@@ -46,6 +46,9 @@ data class TransferEntity(
 
 data class StatusCount(val status: String, val count: Int, val bytes: Long)
 
+/** [StatusCount] with the id of the file uploading now, read in one query so the two agree. */
+data class LedgerCount(val status: String, val count: Int, val bytes: Long, val uploadingId: Long)
+
 @Entity(tableName = "presets")
 data class PresetEntity(
     @PrimaryKey val folderId: String,
@@ -68,6 +71,13 @@ interface TransferDao {
 
     @Query("SELECT status, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM transfers GROUP BY status")
     fun observeCounts(): Flow<List<StatusCount>>
+
+    @Query(
+        """SELECT status, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes,
+            MAX(CASE WHEN status = 'UPLOADING' THEN id ELSE -1 END) AS uploadingId
+            FROM transfers GROUP BY status"""
+    )
+    fun observeLedger(): Flow<List<LedgerCount>>
 
     @Query("SELECT mediaUri FROM transfers WHERE status NOT IN ('REMOVED', 'CANCELLED', 'FAILED')")
     fun observeTrackedUris(): Flow<List<String>>

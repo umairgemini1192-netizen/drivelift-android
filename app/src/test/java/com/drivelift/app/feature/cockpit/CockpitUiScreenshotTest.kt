@@ -2529,6 +2529,74 @@ class CockpitUiScreenshotTest {
     }
 
     /**
+     * Owner report of 19 December 2026 on preview.86: while files uploaded to Drive the island showed
+     * only the signal, "Full 100%" and the network speed. Uploads now get the download pill, and the
+     * pill's colour, line and icon follow the transfer's state (owner request the same day).
+     */
+    @Test
+    fun islandUploadPillColoursAndIconsFollowTheTransferState() {
+        fun upload(
+            rate: Long,
+            status: CockpitLiveActivity.TransferState = CockpitLiveActivity.TransferState.ACTIVE,
+        ) = v3Slot(
+            listOf(
+                v3Download().copy(
+                    id = CockpitLiveActivity.ID_TRANSFER,
+                    title = "PXL_20261219.mp4",
+                    download = CockpitLiveActivity.DownloadFigures(
+                        bytesDone = if (status == CockpitLiveActivity.TransferState.FINISHED) 96_000_000L else 40_000_000L,
+                        bytesTotal = 96_000_000L,
+                        bytesPerSecond = rate,
+                        secondsLeft = if (rate > 0L) 56_000_000L / rate else -1L,
+                        direction = CockpitLiveActivity.TransferDirection.UP,
+                        status = status,
+                    ),
+                ),
+            ),
+        )
+        val uploadStates = listOf(
+            "Upload, fast: green" to upload(4_400_000L),
+            "Upload, normal speed: cyan" to upload(900_000L),
+            "Upload, slow: amber" to upload(150_000L),
+            "Upload paused: grey, two bars" to upload(0L, CockpitLiveActivity.TransferState.PAUSED),
+            "A file failed: red, exclamation mark" to upload(0L, CockpitLiveActivity.TransferState.FAILED),
+            "Batch finished: green tick" to upload(0L, CockpitLiveActivity.TransferState.FINISHED),
+        )
+        launchAndAssert(
+            name = "cockpit-island-transfer-states",
+            directory = v3Directory,
+            content = {
+                CompositionLocalProvider(LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null)) {
+                    V3Frame {
+                        uploadStates.forEach { (label, slot) -> V3Section(label) { V3Pill(slot) } }
+                    }
+                }
+            },
+            verify = { variant ->
+                // Each upload state carries its own icon and words, not colour alone.
+                val rings = compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)
+                assertEquals(6, rings.fetchSemanticsNodes().size)
+                listOf(
+                    "uploading fast", "uploading", "uploading slowly",
+                    "paused", "a file failed", "finished",
+                ).forEachIndexed { index, state ->
+                    rings[index].assert(
+                        androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                            androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                            state,
+                        ),
+                    )
+                }
+                if (variant.fontScale <= 1f) {
+                    compose.onAllNodesWithText("Paused", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Failed", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Done", useUnmergedTree = true)[0].assertExists()
+                }
+            },
+        )
+    }
+
+    /**
      * Pixel 8 Pro report of 17 December 2026 on preview.82: charging at 3,469 mA on Wi-Fi at -68 dBm,
      * the island showed the arcs, -68 and a bare battery with no mA or W. Short of room, the arcs now
      * give way before the battery's figures.
