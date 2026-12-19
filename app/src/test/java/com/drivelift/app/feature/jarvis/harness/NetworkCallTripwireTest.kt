@@ -161,7 +161,7 @@ class NetworkCallTripwireTest {
 
     @Test
     fun blocksClientConfiguredWithExternalLocalhostHttpAndSocksProxy() {
-        val javaBin = ProcessHandle.current().info().command().orElse("java")
+        val javaBin = resolveJavaExecutable()
         val classesDir = File(
             ExternalProxyMain::class.java.protectionDomain.codeSource.location.toURI(),
         ).absolutePath
@@ -569,5 +569,15 @@ class NetworkCallTripwireTest {
         assertTrue(NetworkCallTripwire.isAllowedUri(URI("file:///tmp/test.txt")))
         assertFalse(NetworkCallTripwire.isAllowedUri(URI("https://api.github.com/")))
         assertFalse(NetworkCallTripwire.isAllowedUri(URI("https://1.1.1.1/")))
+    }
+
+    private fun resolveJavaExecutable(): String {
+        val javaHome = System.getProperty("java.home")?.takeIf { it.isNotBlank() }
+        if (javaHome != null) {
+            val binDir = File(javaHome, "bin")
+            val candidates = listOf(File(binDir, "java.exe"), File(binDir, "java"))
+            candidates.firstOrNull { it.isFile }?.let { return it.absolutePath }
+        }
+        return "java"
     }
 }

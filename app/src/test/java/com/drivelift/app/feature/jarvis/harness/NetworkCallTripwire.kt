@@ -256,7 +256,8 @@ object NetworkCallTripwire {
             }
         }
         if (listeningPids.isEmpty()) return false
-        return ProcessHandle.current().pid() !in listeningPids
+        val currentPid = currentProcessPid() ?: return false
+        return currentPid !in listeningPids
     }
 
     private fun isExternalListenerViaLsof(port: Int): Boolean {
@@ -273,7 +274,27 @@ object NetworkCallTripwire {
             .mapNotNull { it.substring(1).toLongOrNull() }
             .toSet()
         if (listeningPids.isEmpty()) return false
-        return ProcessHandle.current().pid() !in listeningPids
+        val currentPid = currentProcessPid() ?: return false
+        return currentPid !in listeningPids
+    }
+
+    private fun currentProcessPid(): Long? {
+        runCatching {
+            val processHandleClass = Class.forName("java.lang.ProcessHandle")
+            val current = processHandleClass.getMethod("current").invoke(null)
+            processHandleClass.getMethod("pid").invoke(current) as? Long
+        }.getOrNull()?.let { return it }
+
+        runCatching {
+            val mgmtFactoryClass = Class.forName("java.lang.management.ManagementFactory")
+            val runtimeMxBean = mgmtFactoryClass.getMethod("getRuntimeMXBean").invoke(null)
+            val name = runtimeMxBean.javaClass.getMethod("getName").invoke(runtimeMxBean) as? String
+            name?.substringBefore('@')?.toLongOrNull()
+        }.getOrNull()?.let { return it }
+
+        return runCatching {
+            Files.readSymbolicLink(Paths.get("/proc/self")).fileName?.toString()?.toLongOrNull()
+        }.getOrNull()
     }
 
     private fun enforceMulticast(maddr: InetAddress?) {
