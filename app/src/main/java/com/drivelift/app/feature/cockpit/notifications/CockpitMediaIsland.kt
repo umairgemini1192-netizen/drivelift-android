@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
@@ -94,8 +93,7 @@ object CockpitMediaIsland {
      * the phone is actually playing audio; a paused, stopped or leftover session is not shown.
      */
     fun showsSession(state: Int?, hasMediaNotification: Boolean, audioPlaying: Boolean): Boolean =
-        hasMediaNotification && audioPlaying &&
-            (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING)
+        hasMediaNotification && audioPlaying && CockpitWidgetExtras.playsOrBuffers(state)
 
     private fun read(context: Context): Reading? {
         val manager = context.getSystemService(MediaSessionManager::class.java) ?: return null

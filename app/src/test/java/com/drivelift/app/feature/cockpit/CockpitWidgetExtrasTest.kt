@@ -329,5 +329,8 @@ class CockpitWidgetExtrasTest {
         assertFalse("no state", show(null, true, true))
         assertFalse("no media notification", show(PlaybackState.STATE_PLAYING, false, true))
         assertFalse("no sound running", show(PlaybackState.STATE_PLAYING, true, false))
+        // The widget, the card and the commands share one rule for buffering.
+        assertTrue(CockpitWidgetExtras.playsOrBuffers(PlaybackState.STATE_BUFFERING))
+        assertFalse(CockpitWidgetExtras.playsOrBuffers(PlaybackState.STATE_PAUSED))
     }
 }

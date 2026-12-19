@@ -207,7 +207,7 @@ object CockpitWidgetExtras {
                 ?: appLabel(context, controller.packageName)
             val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf { it.isNotBlank() }
-            WidgetMedia(title, artist, controller.playbackState?.state == PlaybackState.STATE_PLAYING)
+            WidgetMedia(title, artist, playsOrBuffers(controller.playbackState?.state))
         }.getOrNull()
     }
 
@@ -217,6 +217,13 @@ object CockpitWidgetExtras {
     }.getOrDefault("Playing")
 
     enum class MediaCommand { PREVIOUS, PLAY_PAUSE, NEXT }
+
+    /**
+     * Buffering counts as playing everywhere: the island's card, the widget's icon and the command
+     * a tap sends, so a Pause button always pauses and a Play button always plays.
+     */
+    fun playsOrBuffers(state: Int?): Boolean =
+        state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
 
     /** How a media command reaches the playing app: a transport control, or a media key. */
     sealed interface MediaRoute {
@@ -267,9 +274,7 @@ object CockpitWidgetExtras {
                 sendSystemMediaKey(context, mediaRoute(command, 0L, playing = false) as MediaRoute.Key)
         return runCatching {
             val state = controller.playbackState
-            // Buffering counts as playing, as on the island's card, so its Pause button pauses.
-            val playing = state?.state == PlaybackState.STATE_PLAYING || state?.state == PlaybackState.STATE_BUFFERING
-            val route = mediaRoute(command, state?.actions ?: 0L, playing)
+            val route = mediaRoute(command, state?.actions ?: 0L, playsOrBuffers(state?.state))
             when (route) {
                 is MediaRoute.Transport -> {
                     val controls = controller.transportControls
