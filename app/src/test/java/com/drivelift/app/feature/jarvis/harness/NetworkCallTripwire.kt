@@ -165,6 +165,62 @@ object NetworkCallTripwire {
         throw RealNetworkCallBlockedException(uri)
     }
 
+    private fun enforceMulticast(maddr: InetAddress?) {
+        if (maddr == null) return
+        val rawHost = maddr.hostAddress ?: maddr.hostName ?: return
+        val cleanHost = rawHost.trim().removePrefix("[").removeSuffix("]").substringBefore('%')
+        val uri = try {
+            URI("multicast", null, cleanHost, -1, null, null, null)
+        } catch (_: URISyntaxException) {
+            URI.create("multicast://blocked-host")
+        }
+        recordViolation(uri)
+        throw RealNetworkCallBlockedException(uri)
+    }
+
+    private fun enforcePermission(perm: Permission?) {
+        when (perm?.javaClass?.name) {
+            "java.net.URLPermission" -> {
+                val uri = runCatching { URI(perm.name) }.getOrNull() ?: return
+                if (!isAllowedUri(uri)) {
+                    recordViolation(uri)
+                    throw RealNetworkCallBlockedException(uri)
+                }
+            }
+            "java.net.SocketPermission" -> {
+                val actions = perm.actions
+                    ?.split(',')
+                    ?.map { it.trim().lowercase() }
+                    .orEmpty()
+                if ("connect" !in actions) return
+                val (host, port) = parseSocketPermissionTarget(perm.name)
+                enforceConnect(host, port)
+            }
+        }
+    }
+
+    private fun parseSocketPermissionTarget(target: String?): Pair<String?, Int> {
+        val trimmed = target?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null to -1
+        if (trimmed.startsWith("[")) {
+            val closeIdx = trimmed.indexOf(']')
+            if (closeIdx > 1) {
+                val host = trimmed.substring(1, closeIdx)
+                val portPart = trimmed.substring(closeIdx + 1).removePrefix(":")
+                val port = portPart.substringBefore('-').toIntOrNull() ?: -1
+                return host to port
+            }
+        }
+        val colonIdx = trimmed.lastIndexOf(':')
+        return if (colonIdx > 0 && trimmed.indexOf(':') == colonIdx) {
+            val host = trimmed.substring(0, colonIdx)
+            val port = trimmed.substring(colonIdx + 1).substringBefore('-').toIntOrNull() ?: -1
+            host to port
+        } else {
+            trimmed to -1
+        }
+    }
+
     private fun buildSocketUri(host: String, port: Int): URI {
         val cleanHost = host.trim().removePrefix("[").removeSuffix("]")
         val scheme = if (port < 0) "dns" else "socket"
@@ -195,10 +251,12 @@ object NetworkCallTripwire {
         private val delegate: SecurityManager?,
     ) : SecurityManager() {
         override fun checkPermission(perm: Permission?) {
+            enforcePermission(perm)
             delegate?.checkPermission(perm)
         }
 
         override fun checkPermission(perm: Permission?, context: Any?) {
+            enforcePermission(perm)
             delegate?.checkPermission(perm, context)
         }
 
@@ -210,6 +268,17 @@ object NetworkCallTripwire {
         override fun checkConnect(host: String?, port: Int, context: Any?) {
             enforceConnect(host, port)
             delegate?.checkConnect(host, port, context)
+        }
+
+        override fun checkMulticast(maddr: InetAddress?) {
+            enforceMulticast(maddr)
+            delegate?.checkMulticast(maddr)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun checkMulticast(maddr: InetAddress?, ttl: Byte) {
+            enforceMulticast(maddr)
+            delegate?.checkMulticast(maddr, ttl)
         }
     }
 
