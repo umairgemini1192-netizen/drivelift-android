@@ -7,26 +7,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,9 +37,7 @@ import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** How fast the charger is filling the battery, which colours the liquid battery. */
 enum class ChargeSpeed { SLOW, NORMAL, FAST }
@@ -303,12 +292,13 @@ object IslandPowerModel {
         )
     }
 
-    /** Width in dp of the liquid battery and its percent ("100%"). */
-    fun batteryWidthDp(fontScale: Float = 1f, withPercent: Boolean = true): Float {
-        val glyph = Tokens.Cockpit.IslandLiquidBatteryWidth.value
-        if (!withPercent) return glyph
-        return glyph + Tokens.Tiny.value + (4 * Tokens.Cockpit.IdleRateCharWidth.value * fontScale.coerceAtLeast(0.5f))
-    }
+    /**
+     * Width in dp of the battery percent ("100%"). Owner request, 19 December 2026: the battery
+     * icon left the island ("there is no need for this", the status bar shows one), so the percent
+     * is all the right end draws.
+     */
+    fun batteryWidthDp(fontScale: Float = 1f): Float =
+        4 * Tokens.Cockpit.IdleRateCharWidth.value * fontScale.coerceAtLeast(0.5f)
 
     /** Width in dp of the two-line readout (four characters at most per line). */
     fun readoutWidthDp(fontScale: Float = 1f): Float =
@@ -358,22 +348,18 @@ internal fun islandReadoutTint(readout: IslandReadout, display: IslandPowerDispl
 }
 
 /**
- * The right end of the island: a sideways battery filled with liquid whose surface moves in a
- * wave while charging, coloured by how fast it charges, with the percent beside it. Tapping it
- * opens the battery card.
+ * The right end of the island: the battery percent, coloured by how fast it charges (white on
+ * battery). Owner request, 19 December 2026: no battery icon, since the status bar shows one.
+ * Tapping it opens the battery card.
  */
 @Composable
 internal fun IslandPowerBattery(
     display: IslandPowerDisplay,
-    showPercent: Boolean,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tint = islandPowerTint(display)
-    // The wave runs only while energy goes in: on the charger the battery cost does not matter.
-    // The clock is handed on unread, so only the drawing reads it and nothing recomposes per frame.
-    val clock = rememberIslandTicker(active = display.isCharging)
-    Row(
+    Box(
         modifier = modifier
             .testTag("cockpit-island-power-${display.mode.name.lowercase(Locale.US)}")
             .clickable(onClickLabel = "Open the battery card", role = Role.Button, onClick = onTap)
@@ -385,136 +371,20 @@ internal fun IslandPowerBattery(
                     true
                 }
             },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        contentAlignment = Alignment.Center,
     ) {
-        if (showPercent) {
-            Text(
-                text = display.percentText,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = TABULAR_DIGITS,
-                ),
-                color = if (display.mode == IslandPowerMode.ON_BATTERY) CockpitLivePalette.White else tint,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.testTag("cockpit-island-power-percent"),
-            )
-        }
-        IslandLiquidBattery(
-            level = display.level,
-            tint = tint,
-            bolt = display.isCharging,
-            clock = if (display.isCharging) clock else null,
+        Text(
+            text = display.percentText,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = TABULAR_DIGITS,
+            ),
+            color = if (display.mode == IslandPowerMode.ON_BATTERY) CockpitLivePalette.White else tint,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            modifier = Modifier.testTag("cockpit-island-power-percent"),
         )
-    }
-}
-
-
-/** A sideways battery with a liquid fill, a moving surface and rising bubbles while charging. */
-@Composable
-internal fun IslandLiquidBattery(
-    level: Float,
-    tint: Color,
-    bolt: Boolean,
-    clock: State<Long>?,
-    modifier: Modifier = Modifier,
-) {
-    val outline = CockpitLivePalette.White.copy(alpha = 0.8f)
-    Canvas(
-        modifier = modifier
-            .size(Tokens.Cockpit.IslandLiquidBatteryWidth, Tokens.Cockpit.IslandLiquidBatteryHeight)
-            .testTag("cockpit-island-liquid-battery"),
-    ) {
-        // Read here, in the drawing, so each tick redraws without recomposing.
-        val time = clock?.value
-        val wavePhase = time?.let { islandLoopPhase(it, Tokens.Cockpit.CHARGE_WAVE_PERIOD_MS) }
-        val bubblePhase = time?.let { islandLoopPhase(it, Tokens.Cockpit.CHARGE_BUBBLE_PERIOD_MS) }
-        val stroke = 1.2f * density
-        val nub = 2f * density
-        val bodyWidth = size.width - nub - stroke
-        val radius = CornerRadius(3f * density)
-        val inset = stroke * 1.6f
-        val innerLeft = inset
-        val innerTop = inset
-        val innerWidth = bodyWidth - inset * 2f
-        val innerHeight = size.height - inset * 2f
-        // The liquid fills from the left; its right edge is the moving surface.
-        val fillRight = innerLeft + innerWidth * level.coerceIn(0.05f, 1f)
-        val inner = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    left = innerLeft,
-                    top = innerTop,
-                    right = innerLeft + innerWidth,
-                    bottom = innerTop + innerHeight,
-                    cornerRadius = CornerRadius(1.6f * density),
-                ),
-            )
-        }
-        clipPath(inner) {
-            // Faint track so an empty battery still reads as a battery.
-            drawRect(color = tint.copy(alpha = 0.14f), topLeft = Offset(innerLeft, innerTop), size = Size(innerWidth, innerHeight))
-            val liquid = Path().apply {
-                moveTo(innerLeft, innerTop)
-                if (wavePhase != null && level < 0.98f) {
-                    val amp = 1.3f * density
-                    val steps = 8
-                    for (i in 0..steps) {
-                        val y = innerTop + innerHeight * i / steps
-                        val x = fillRight + amp * sin(((i.toFloat() / steps) * 1.5f + wavePhase) * 2f * PI).toFloat()
-                        lineTo(x, y)
-                    }
-                } else {
-                    lineTo(fillRight, innerTop)
-                    lineTo(fillRight, innerTop + innerHeight)
-                }
-                lineTo(innerLeft, innerTop + innerHeight)
-                close()
-            }
-            drawPath(liquid, color = tint.copy(alpha = 0.92f))
-            // A lighter band near the surface gives the liquid depth.
-            drawPath(liquid, color = Color.White.copy(alpha = 0.10f), style = Stroke(width = 1f * density))
-            if (bubblePhase != null && level > 0.15f) {
-                listOf(0.18f, 0.52f, 0.84f).forEachIndexed { index, offset ->
-                    val p = (bubblePhase + offset) % 1f
-                    val x = innerLeft + (fillRight - innerLeft) * (0.2f + 0.25f * index)
-                    val y = innerTop + innerHeight * (1f - p)
-                    drawCircle(color = Color.White.copy(alpha = 0.45f * (1f - p)), radius = (0.8f + 0.4f * index) * density, center = Offset(x, y))
-                }
-            }
-        }
-        drawRoundRect(
-            color = outline,
-            topLeft = Offset(stroke / 2f, stroke / 2f),
-            size = Size(bodyWidth, size.height - stroke),
-            cornerRadius = radius,
-            style = Stroke(width = stroke),
-        )
-        drawRoundRect(
-            color = outline,
-            topLeft = Offset(bodyWidth + stroke / 2f, size.height * 0.32f),
-            size = Size(nub, size.height * 0.36f),
-            cornerRadius = CornerRadius(nub / 2f),
-        )
-        if (bolt) {
-            val cx = bodyWidth / 2f
-            val cy = size.height / 2f
-            val h = size.height * 0.36f
-            val w = h * 0.55f
-            val boltPath = Path().apply {
-                moveTo(cx + w * 0.2f, cy - h)
-                lineTo(cx - w, cy + 0.15f * h)
-                lineTo(cx - 0.05f * w, cy + 0.15f * h)
-                lineTo(cx - w * 0.2f, cy + h)
-                lineTo(cx + w, cy - 0.15f * h)
-                lineTo(cx + 0.05f * w, cy - 0.15f * h)
-                close()
-            }
-            drawPath(boltPath, color = CockpitLivePalette.Oled)
-            drawPath(boltPath, color = Color.White.copy(alpha = 0.9f), style = Stroke(width = 0.6f * density))
-        }
     }
 }
 

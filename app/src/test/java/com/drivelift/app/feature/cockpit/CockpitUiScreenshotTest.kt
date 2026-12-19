@@ -117,6 +117,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import kotlin.math.ceil
@@ -2511,19 +2514,29 @@ class CockpitUiScreenshotTest {
             },
             verify = { variant ->
                 val gaps = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)
-                val batteries = compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true)
-                // Owner request, 19 December 2026: playing media keeps the figures, so the music
-                // pill has its battery and signal like the idle ones.
-                assertEquals(7, batteries.fetchSemanticsNodes().size)
-                for (index in 0 until 7) {
-                    val gap = gaps[index].getBoundsInRoot()
-                    val battery = batteries[index].assertExists().getBoundsInRoot()
-                    assertTrue("battery $index is right of the camera", battery.left >= gap.right - 0.5.dp)
+                // Owner request, 19 December 2026: no battery icon on the island, only the percent.
+                compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true).assertCountEquals(0)
+                val percents = compose.onAllNodes(
+                    SemanticsMatcher("island battery percent") { node ->
+                        val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+                        tag != null && tag.startsWith("cockpit-island-power-") && tag != "cockpit-island-power-percent"
+                    },
+                    useUnmergedTree = true,
+                )
+                // At the standard size all seven pills, the music one included, have room for the
+                // percent, and each sits right of its camera gap; with less room it may give way.
+                assertTrue(percents.fetchSemanticsNodes().size <= 7)
+                if (variant == Variant.STANDARD) {
+                    assertEquals(7, percents.fetchSemanticsNodes().size)
+                    for (index in 0 until 7) {
+                        val gap = gaps[index].getBoundsInRoot()
+                        val percent = percents[index].assertExists().getBoundsInRoot()
+                        assertTrue("battery percent $index is right of the camera", percent.left >= gap.right - 0.5.dp)
+                    }
                 }
                 if (variant.fontScale <= 1f) {
                     compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
                     compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
-                    compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true)[0].assertExists()
                 }
                 compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true).assertCountEquals(0)
                 compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true).assertCountEquals(0)
@@ -2684,14 +2697,16 @@ class CockpitUiScreenshotTest {
                 }
             },
             verify = { variant ->
-                // Balanced island (owner request, 18 December 2026): the liquid battery sits right
-                // of the camera, the mA readout left of it beside the Wi-Fi signal.
-                val battery = compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true)[0]
-                    .assertIsDisplayed()
-                    .getBoundsInRoot()
+                // Balanced island (owner request, 18 December 2026): the battery percent sits right
+                // of the camera (no battery icon since 19 December 2026), the mA readout left of
+                // it beside the Wi-Fi signal. At large text the percent may give way.
                 val gap = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)[0].getBoundsInRoot()
                 val signal = compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].getBoundsInRoot()
-                assertTrue("the battery is right of the camera", battery.left >= gap.right - 0.5.dp)
+                val batteries = compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true)
+                if (variant.fontScale <= 1f || batteries.fetchSemanticsNodes().isNotEmpty()) {
+                    val battery = batteries[0].assertIsDisplayed().getBoundsInRoot()
+                    assertTrue("the battery percent is right of the camera", battery.left >= gap.right - 0.5.dp)
+                }
                 assertTrue("the signal is left of the camera", signal.right <= gap.left + 0.5.dp)
                 if (variant.fontScale <= 1f) {
                     val readout = compose.onAllNodesWithTag("cockpit-island-readout-value", useUnmergedTree = true)[0]
