@@ -13,6 +13,8 @@ import com.drivelift.app.data.MediaAccess
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.drive.AuthRequiredException
+import com.drivelift.app.feature.vault.VaultModule
+import com.drivelift.app.feature.vault.VaultMoves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,11 +44,15 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         runCatching { setForeground(getForegroundInfo()) }
         val backoff = Backoff()
         var requeued = false
+        // Vault files checked in an earlier run that are still in the vault (the run stopped, or
+        // the vault list could not be written): checked again and finished now.
+        finishEarlierVaultMoves()
         try {
             while (true) {
                 val item = dao.byStatus(TransferStatus.UPLOADED.name, 1).firstOrNull() ?: break
                 try {
                     if (verify(item)) requeued = true
+                    else if (VaultMoves.isVault(item.mediaUri)) finishVaultMove(item.id)
                     backoff.reset()
                 } catch (e: CancellationException) {
                     throw e
@@ -86,12 +92,72 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             override suspend fun trashFile(fileId: String) = drive.trashFile(fileId)
         },
         readLocal = { item ->
-            MediaAccess.open(applicationContext, Uri.parse(item.mediaUri)).use { pfd ->
-                LocalCopy(size = pfd.statSize, md5 = md5(pfd, item))
+            if (VaultMoves.isVault(item.mediaUri)) {
+                readVaultCopy(item).also { vaultChecked[item.id] = it }
+            } else {
+                MediaAccess.open(applicationContext, Uri.parse(item.mediaUri)).use { pfd ->
+                    LocalCopy(size = pfd.statSize, md5 = md5(pfd, item))
+                }
             }
         },
         fence = graph.driveCopyFence,
     )
+
+    /** The vault copy each vault row was just checked against, so its move can finish without a second read. */
+    private val vaultChecked = HashMap<Long, LocalCopy>()
+
+    private val vaultStore by lazy { VaultModule.store(applicationContext) }
+
+    private suspend fun readVaultCopy(item: TransferEntity): LocalCopy = withContext(Dispatchers.IO) {
+        val entry = VaultMoves.entryFor(vaultStore, item.mediaUri)
+        var lastUi = 0L
+        VaultMoves.readCopy(vaultStore, entry) { read ->
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUi > 250) {
+                lastUi = now
+                LiveProgress.state.value = LiveProgress.State(
+                    phase = LiveProgress.Phase.VERIFYING, itemId = item.id, name = item.name,
+                    sent = read, total = entry.size,
+                )
+            }
+        }
+    }
+
+    /**
+     * A vault file whose Drive copy was just checked (VERIFIED) leaves the vault now. That is what
+     * Move to Drive in the vault asked for; nothing leaves the vault before this check.
+     */
+    private suspend fun finishVaultMove(id: Long) {
+        val checked = vaultChecked.remove(id)
+        val row = dao.get(id) ?: return
+        if (row.status != TransferStatus.VERIFIED.name) return
+        try {
+            VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) }, checked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Left VERIFIED: the next run checks it again and finishes it.
+        }
+    }
+
+    private suspend fun finishEarlierVaultMoves() {
+        val rows = try {
+            VaultMoves.verifiedRows(dao)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        for (row in rows) {
+            try {
+                VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Left VERIFIED for the next run.
+            }
+        }
+    }
 
     /** Returns true when the file had to be sent back to the upload queue. */
     private suspend fun verify(item: TransferEntity): Boolean = verifier.verify(item)

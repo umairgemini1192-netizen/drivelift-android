@@ -10,7 +10,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -23,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.vault.VaultBusy
+import com.drivelift.app.feature.vault.VaultMoveProgress
 import com.drivelift.app.feature.vault.VaultPhase
 import com.drivelift.app.feature.vault.VaultUiState
 import com.drivelift.app.feature.vault.engine.VaultEntry
@@ -30,12 +35,14 @@ import com.drivelift.app.feature.vault.engine.VaultKeys
 import com.drivelift.app.feature.vault.engine.VaultOriginal
 import com.drivelift.app.feature.vault.engine.VaultOriginalsPlan
 import com.drivelift.app.feature.vault.engine.VaultStore
+import com.drivelift.app.ui.AppViewModel
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -305,18 +312,20 @@ class VaultUiScreenshotTest {
     @Test
     fun viewerBarForAFileThatCannotBeShownOffersExport() {
         val store = VaultStore(File(RuntimeEnvironment.getApplication().cacheDir, "vault-ui-test"), VaultKeys { error("not used") })
+        val appVm = AppViewModel(RuntimeEnvironment.getApplication())
         capture(
             name = "vault-viewer-other",
             content = {
                 VaultScreen(
                     VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, viewing = entries[5]),
                     VaultActions(),
-                    viewer = { entry, actions -> VaultViewer(store, entry, actions) },
+                    viewer = { entry, actions -> VaultViewer(appVm, store, entry, actions, saveFrame = { _, _, _ -> }) },
                 )
             },
             verify = {
                 compose.onNodeWithTag("vault-viewer-bar").assertIsDisplayed()
                 compose.onNodeWithTag("vault-viewer-notice").assertIsDisplayed()
+                compose.onNodeWithTag("vault-viewer-move").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-viewer-export").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-viewer-delete").assertHeightIsAtLeast(Tokens.TouchTarget)
             },
@@ -341,7 +350,7 @@ class VaultUiScreenshotTest {
     }
 
     @Test
-    fun aLongPressPicksFilesAndTheBarOffersSendToDrive() {
+    fun aLongPressPicksFilesAndTheSharedBarOffersMoveToDrive() {
         var picked: String? = null
         var sendAsked = 0
         val withDone = entries.mapIndexed { i, e -> if (i == 1) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
@@ -355,7 +364,7 @@ class VaultUiScreenshotTest {
                         entries = withDone,
                         selected = setOf(withDone[0].id, withDone[2].id),
                     ),
-                    VaultActions(onToggleSelect = { picked = it.id }, onSendToDrive = { sendAsked++ }),
+                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }),
                     loadThumbnail = thumbs,
                 )
             },
@@ -364,13 +373,17 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithText("2 selected").assertIsDisplayed()
                 compose.onNodeWithTag("vault-on-drive-item0000a2", useUnmergedTree = true).assertExists()
                 compose.onNodeWithTag("vault-check-item0000a1", useUnmergedTree = true).assertExists()
-                compose.onNodeWithTag("vault-send-to-drive").assertHeightIsAtLeast(Tokens.TouchTarget)
+                // The Phone screen's own selection bar: count, size, Clear and Move to Drive.
+                compose.onNodeWithTag("selection-action-bar").assertIsDisplayed()
+                compose.onNodeWithText("2 items").assertIsDisplayed()
+                compose.onNodeWithTag("selection-move-to-drive").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-move-note").assertExists()
                 compose.onNodeWithTag("vault-select-all").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-selection-clear").assertHeightIsAtLeast(Tokens.TouchTarget)
                 // While picking, a tap picks or unpicks instead of opening the file.
                 compose.onNodeWithTag("vault-tile-item0000a2").performClick()
                 assertEquals("item0000a2", picked)
-                compose.onNodeWithTag("vault-send-to-drive").performClick()
+                compose.onNodeWithTag("selection-move-to-drive").performClick()
             },
         )
         assertEquals(Variant.entries.size, sendAsked)
@@ -402,50 +415,98 @@ class VaultUiScreenshotTest {
     }
 
     @Test
-    fun sendToDriveAsksFirstAndSaysDriveCopiesAreNotEncrypted() {
-        var confirmed = 0
+    fun moveToDriveOpensTheAppsDestinationSheetAndSaysDriveCopiesAreNotEncrypted() {
+        var shownTitle: String? = null
+        var shownBody: String? = null
+        var browsed = 0
         capture(
-            name = "vault-send",
+            name = "vault-move",
             content = {
                 VaultScreen(
                     VaultUiState(
                         unlocked = true,
                         phase = VaultPhase.Ready,
                         entries = entries,
-                        confirmSend = listOf(entries[0].id, entries[1].id),
+                        askMove = listOf(entries[0].id, entries[1].id),
                     ),
-                    VaultActions(onConfirmSend = { confirmed++ }),
+                    VaultActions(onBrowseFolders = { browsed++ }),
                     loadThumbnail = thumbs,
+                    driveParts = VaultDriveParts(
+                        destinationSheet = { title, body, _, onBrowse, _ ->
+                            shownTitle = title
+                            shownBody = body
+                            Text(title, modifier = Modifier.testTag("fake-destination-sheet").clickable(onClick = onBrowse))
+                        },
+                    ),
                 )
             },
             verify = {
-                compose.onNodeWithTag("vault-send").assertIsDisplayed()
-                compose.onNodeWithText("Send 2 files to Drive?").assertIsDisplayed()
-                compose.onNodeWithText("not encrypted", substring = true).assertIsDisplayed()
-                compose.onNodeWithTag("vault-send-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
-                compose.onNodeWithTag("vault-send-primary").performClick()
+                compose.onNodeWithTag("fake-destination-sheet").assertIsDisplayed()
+                compose.onNodeWithTag("fake-destination-sheet").performClick()
             },
         )
-        assertEquals(Variant.entries.size, confirmed)
+        assertEquals("Move 2 items to Drive", shownTitle)
+        assertTrue(shownBody!!.contains("not encrypted"))
+        assertTrue(shownBody!!.contains("only after its Drive copy is checked"))
+        assertEquals(Variant.entries.size, browsed)
     }
 
     @Test
-    fun sendingToDriveShowsProgress() {
+    fun theFolderPickerIsTheAppsOwn() {
         capture(
-            name = "vault-sending",
+            name = "vault-move-folder",
             content = {
                 VaultScreen(
                     VaultUiState(
                         unlocked = true,
                         phase = VaultPhase.Ready,
                         entries = entries,
-                        sending = VaultBusy(label = "Sending to Drive", done = 1, total = 3),
+                        askMove = listOf(entries[0].id),
+                        pickingFolder = true,
+                    ),
+                    VaultActions(),
+                    loadThumbnail = thumbs,
+                    driveParts = VaultDriveParts(
+                        folderPicker = { _, _ -> Text("Drive folders", modifier = Modifier.testTag("fake-folder-picker")) },
+                    ),
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-folder-picker").assertIsDisplayed()
+                compose.onNodeWithTag("fake-folder-picker").assertIsDisplayed()
+            },
+        )
+    }
+
+    @Test
+    fun movingFilesShowTheirProgressAndAMark() {
+        capture(
+            name = "vault-moving",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries,
+                        moving = setOf(entries[1].id, entries[2].id),
+                        moveProgress = VaultMoveProgress(
+                            name = "Family trip.mp4",
+                            checking = false,
+                            sent = 40_000_000,
+                            total = 84_000_000,
+                            bytesPerSec = 4_000_000,
+                            left = 2,
+                        ),
                     ),
                     VaultActions(),
                     loadThumbnail = thumbs,
                 )
             },
-            verify = { compose.onNodeWithText("Sending to Drive 2 of 3").assertIsDisplayed() },
+            verify = {
+                compose.onNodeWithTag("vault-moving").assertIsDisplayed()
+                compose.onNodeWithText("Moving to Drive: Family trip.mp4").assertIsDisplayed()
+                compose.onNodeWithTag("vault-moving-item0000a2", useUnmergedTree = true).assertExists()
+            },
         )
     }
 

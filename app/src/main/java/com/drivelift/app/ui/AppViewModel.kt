@@ -318,15 +318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dao.count(ACCOUNT_BOUND_STATUSES) +
             (if (driveTrashRun.value?.working == true) 1 else 0) +
             (if (driveMoveRun.value?.working == true) 1 else 0) +
-            (if (driveRenameRun.value?.working == true) 1 else 0) +
-            vaultSendsWaiting()
-
-    /** Vault files waiting to go to Drive belong to the account that sent them, as transfers do. */
-    private suspend fun vaultSendsWaiting(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            com.drivelift.app.feature.vault.VaultModule.store(getApplication()).list().count { it.waitingForDrive }
-        }.getOrDefault(0)
-    }
+            (if (driveRenameRun.value?.working == true) 1 else 0)
 
     /** Account this session has a working authorization for. Null until a connection succeeds. */
     private var provenEmail: String? = null

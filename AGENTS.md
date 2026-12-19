@@ -20,6 +20,23 @@ If a message addresses multiple recipients, split the response into distinct sec
 - **Temp and Gradle Cache on D (Umair's Windows PC only):** On that PC, before `./gradlew`, set `TEMP`, `TMP` and `GRADLE_USER_HOME` to folders under `D:\DevCache` (for example `D:\DevCache\temp` and `D:\DevCache\gradle`). This moves temporary files and the Gradle cache to D:. It does not move Robolectric's cache (`%USERPROFILE%\.m2`) or the Android SDK, which stay on C:. CI and cloud sessions are not affected. Do not delete another session's cache folders.
 - **Scheduled Monitoring Truth:** Continuous execution outside an active chat session requires an actively configured scheduled mechanism (cron/hook/CI workflow). Never claim background monitoring is running unless actually configured.
 
+### Reuse the App's Shared Parts (Owner Rule, 20 December 2026)
+Umair: "if we already created a better option why its not across the board, why everytime a new feature is erect, it uses something new?" Every feature uses the app's existing shared parts and never builds its own copy of one:
+
+| Need | Use this, and only this |
+| --- | --- |
+| Video playback | `VideoPlayer` in `ui/DriveVideo.kt` (speed, frame step, turn, snapshot, full screen) |
+| Audio playback | `AudioPlayerView` in `ui/SharedAudioPlayer.kt` |
+| Photo zoom, turn and tools | `ZoomableImage`, `ImageTransformState`, `ImageToolsBar` |
+| PDF and text | `PdfDocumentView` and `TextDocumentView` in `ui/InAppFileViewer.kt` |
+| Uploading to Drive | The Transfers queue: `TransferRepository.enqueue` or `enqueueRows`, uploaded by `TransferWorker`, checked by `VerifyWorker`, then removed |
+| Choosing where files go in Drive | `DestinationSheet` and `DriveBrowser(pickMode = true)` |
+| Acting on selected files | `SelectionActionBar` (count, size, Clear, trash, Move to Drive) |
+
+- **Look first:** Before writing a new screen, player, viewer, uploader or picker, search for the shared part above and use it, passing a data source, callback or slot where the new place differs (the vault plays through `VaultDataSource`, uploads through `VaultMoves`).
+- **New only when none exists:** If no shared part fits, build it once as a shared part, add it to this table, and say so in the pull request.
+- **Enforced by a test:** `SharedPartsRuleTest` fails the build when a media player is built, or a Drive upload is started, outside the shared files. Extend the shared part instead of adding to the test's allowed list.
+
 ---
 
 ## 2. ChatGPT / Codex / Gemini Entry Point (Independent Reviewer)
