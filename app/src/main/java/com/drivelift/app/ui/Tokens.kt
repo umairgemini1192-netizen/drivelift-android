@@ -192,8 +192,6 @@ object Tokens {
         val IslandBatteryGlyphCap = 2.dp
 
         /** The sideways liquid battery at the right end of the island (owner request, 18 December 2026). */
-        val IslandLiquidBatteryWidth = 22.dp
-        val IslandLiquidBatteryHeight = 11.dp
 
         /** Album art in the collapsed island and in the expanded card while music plays. */
         val IslandMediaArt = 22.dp
