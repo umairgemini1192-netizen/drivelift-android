@@ -2,6 +2,8 @@ package com.drivelift.app.feature.cockpit.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.view.KeyEvent
 import android.content.ComponentName
@@ -11,6 +13,7 @@ import android.content.res.Configuration
 import android.provider.Settings
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -25,6 +28,7 @@ import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
 import com.drivelift.app.feature.volumebubble.VolumeBubbleService
 import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
 import com.drivelift.app.feature.volumebubble.VolumeKeyHud
+import com.drivelift.app.feature.volumebubble.VolumeKeyRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +76,7 @@ class CockpitAccessibilityService :
     private var volumeKeyHud: VolumeKeyHud? = null
     private var volumeKeysOn = false
     private var volumeBubble: VolumeBubbleWindow? = null
+    private var volumeChangeReceiver: BroadcastReceiver? = null
     private val volumePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == VolumeBubblePrefs.KEY_VOLUME_KEYS) applyVolumeKeys()
         if (key == VolumeBubblePrefs.KEY_ENABLED) applyVolumeBubble()
@@ -93,6 +98,7 @@ class CockpitAccessibilityService :
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        connectedAtMs = System.currentTimeMillis()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
@@ -147,7 +153,7 @@ class CockpitAccessibilityService :
         volumeKeysOn = on
         if (!on) volumeKeyHud?.remove()
         runCatching {
-            val info = serviceInfo ?: return
+            val info = serviceInfo ?: return@runCatching
             val wanted = if (on) {
                 info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
             } else {
@@ -157,6 +163,44 @@ class CockpitAccessibilityService :
                 info.flags = wanted
                 serviceInfo = info
             }
+        }
+        // Owner report, 19 December 2026 on preview.90: the keys did not open DriveLift's slider.
+        // Read back what Android granted, so the setting can say when the keys cannot arrive.
+        keyFilterGranted = if (on) {
+            runCatching {
+                val info = serviceInfo
+                info != null &&
+                    (info.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS) != 0 &&
+                    (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0
+            }.getOrNull()
+        } else {
+            null
+        }
+        applyVolumeChangeFallback(on)
+    }
+
+    /**
+     * While the setting is on, a media volume change shows DriveLift's slider too, for phones where
+     * Android does not pass the keys on (see [VolumeKeyHud.onMediaVolumeChanged]).
+     */
+    private fun applyVolumeChangeFallback(on: Boolean) {
+        if (!on) {
+            volumeChangeReceiver?.let { runCatching { unregisterReceiver(it) } }
+            volumeChangeReceiver = null
+            return
+        }
+        if (volumeChangeReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val stream = intent?.getIntExtra(VolumeKeyRules.EXTRA_VOLUME_STREAM_TYPE, -1) ?: -1
+                if (stream != VolumeKeyRules.STREAM || !volumeKeysOn) return
+                val hud = volumeKeyHud ?: VolumeKeyHud(this@CockpitAccessibilityService).also { volumeKeyHud = it }
+                runCatching { hud.onMediaVolumeChanged(enabled = true) }
+            }
+        }
+        val filter = IntentFilter(VolumeKeyRules.VOLUME_CHANGED_ACTION)
+        if (runCatching { ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
+            volumeChangeReceiver = receiver
         }
     }
 
@@ -218,6 +262,8 @@ class CockpitAccessibilityService :
         val wasActive = activeInstance === this
         if (wasActive) activeInstance = null
         volumeKeyHud?.remove()
+        applyVolumeChangeFallback(false)
+        keyFilterGranted = null
         volumeBubble?.remove()
         volumeBubble = null
         // The bubble goes back to the island's overlay service or its own service.
@@ -245,6 +291,19 @@ class CockpitAccessibilityService :
         private var activeInstance: CockpitAccessibilityService? = null
 
         fun isRunning(): Boolean = activeInstance != null
+
+        /**
+         * Whether Android lets the running service see key events with the volume keys setting on:
+         * null when the service is not running or the setting is off.
+         */
+        @Volatile
+        var keyFilterGranted: Boolean? = null
+            private set
+
+        /** When Android last connected the service; 0 before it has. */
+        @Volatile
+        var connectedAtMs: Long = 0L
+            private set
 
         /** True only while Android has bound the service (`onServiceConnected` ran, `onUnbind` did not). */
         val isConnected: Boolean get() = activeInstance != null
