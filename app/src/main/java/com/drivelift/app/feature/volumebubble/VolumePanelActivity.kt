@@ -104,6 +104,11 @@ class VolumePanelActivity : ComponentActivity() {
         if (closesByItself) handler.postDelayed(autoClose, VolumeKeyRules.PANEL_CLOSE_AFTER_MS)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_CLOSES_BY_ITSELF, closesByItself)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(autoClose)
         soundReceiver?.let { runCatching { unregisterReceiver(it) } }
@@ -115,6 +120,7 @@ class VolumePanelActivity : ComponentActivity() {
         /** Set when the volume keys opened the panel: it then closes by itself unless touched. */
         const val EXTRA_FROM_KEYS = "com.drivelift.app.volumepanel.FROM_KEYS"
 
+        private const val STATE_CLOSES_BY_ITSELF = "closes_by_itself"
         private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
 
         /** True while the panel is in front, so its own sliders never reopen it. */
@@ -139,7 +145,10 @@ class VolumePanelActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val audio = getSystemService(AudioManager::class.java)
-        closesByItself = intent?.getBooleanExtra(EXTRA_FROM_KEYS, false) == true
+        // A fresh launch by the keys closes by itself; after a rotation the panel keeps the state
+        // it had, so a panel the owner touched stays open (Codex review).
+        closesByItself = savedInstanceState?.getBoolean(STATE_CLOSES_BY_ITSELF)
+            ?: (intent?.getBooleanExtra(EXTRA_FROM_KEYS, false) == true)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 changes.intValue++

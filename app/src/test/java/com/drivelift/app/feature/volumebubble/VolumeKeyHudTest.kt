@@ -160,6 +160,26 @@ class VolumeKeyHudTest {
         }
     }
 
+    /** Codex review: a panel the owner touched stays open after the phone rotates. */
+    @Test
+    fun aTouchedPanelStaysOpenAfterARotation() {
+        val intent = android.content.Intent(context, VolumePanelActivity::class.java)
+            .putExtra(VolumePanelActivity.EXTRA_FROM_KEYS, true)
+        ActivityScenario.launch<VolumePanelActivity>(intent).use { scenario ->
+            idle()
+            scenario.onActivity { activity ->
+                val now = android.os.SystemClock.uptimeMillis()
+                val touch = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+                activity.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+            scenario.recreate()
+            idle()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(6_000))
+            scenario.onActivity { assertFalse("the touched panel stays open", it.isFinishing) }
+        }
+    }
+
     @Test
     fun theSettingSaysWhatIsWrongInsteadOfSayingAllIsWell() {
         assertEquals(
