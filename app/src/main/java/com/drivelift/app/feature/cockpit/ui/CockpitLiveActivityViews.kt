@@ -560,7 +560,7 @@ internal fun DedicatedActivityCard(
     modifier: Modifier = Modifier,
 ) {
     val primary = slotState.primary
-    val canSwap = slotState.visibleQueue.size > 1
+    val canSwap = slotState.pageCount > 1
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
@@ -589,7 +589,7 @@ internal fun DedicatedActivityCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    ActivityPagerDots(count = slotState.visibleQueue.size, activeIndex = slotState.activeIndex)
+                    ActivityPagerDots(count = slotState.pageCount, activeIndex = slotState.activeIndex)
                 }
                 if (primary !is CockpitLiveActivity.MapsNavActivity) {
                     CallCircleButton(
