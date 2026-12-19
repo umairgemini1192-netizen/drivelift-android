@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
@@ -64,7 +70,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +113,15 @@ data class VaultActions(
     val onTrashOriginals: () -> Unit = {},
     val onKeepOriginals: () -> Unit = {},
     val onDismissNotice: () -> Unit = {},
+    /** A long press on a file, or a tap while picking: picks or unpicks it. */
+    val onToggleSelect: (VaultEntry) -> Unit = {},
+    val onSelectAll: () -> Unit = {},
+    val onClearSelection: () -> Unit = {},
+    val onSendToDrive: () -> Unit = {},
+    val onConfirmSend: () -> Unit = {},
+    val onCancelSend: () -> Unit = {},
+    val onMoveGallerySaves: () -> Unit = {},
+    val onDismissGallerySaves: () -> Unit = {},
 )
 
 /** What the viewer's top bar can do for the file it shows. */
@@ -150,8 +168,14 @@ fun VaultScreen(
                 )
                 else -> VaultOpen(state, actions, loadThumbnail)
             }
-            state.busy?.let { VaultBusyCard(it) }
+            state.busy?.let { VaultBusyCard(it, BUSY_IMPORT_NOTE) }
+            val sending = state.sending
+            if (sending != null && state.busy == null) VaultBusyCard(sending, BUSY_DRIVE_NOTE, tag = "vault-sending")
             if (state.unlocked) {
+                if (state.selecting && state.viewing == null) BackHandler(onBack = actions.onClearSelection)
+                state.confirmSend?.let { ids ->
+                    VaultSendDialog(ids.size, actions.onConfirmSend, actions.onCancelSend)
+                }
                 state.originals?.let { plan ->
                     if (state.busy == null) VaultOriginalsDialog(plan, actions.onTrashOriginals, actions.onKeepOriginals)
                 }
@@ -252,7 +276,15 @@ private fun VaultOpen(
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
     Column(Modifier.fillMaxSize()) {
-        VaultTopBar(state, actions)
+        if (state.selecting) VaultSelectionBar(state, actions) else VaultTopBar(state, actions)
+        if (state.phase is VaultPhase.Ready && state.gallerySaves.isNotEmpty() && !state.selecting) {
+            VaultGallerySavesCard(
+                count = state.gallerySaves.size,
+                busy = state.busy != null,
+                onMove = actions.onMoveGallerySaves,
+                onDismiss = actions.onDismissGallerySaves,
+            )
+        }
         when (val phase = state.phase) {
             VaultPhase.Loading -> Box(Modifier.fillMaxSize().testTag("vault-loading"), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -275,7 +307,7 @@ private fun VaultOpen(
                     action = "Add files" to actions.onAdd,
                 )
             } else {
-                VaultGrid(state.entries, actions.onOpen, loadThumbnail)
+                VaultGrid(state.entries, state.selected, actions, loadThumbnail)
             }
         }
     }
@@ -385,9 +417,11 @@ private fun VaultMessage(
 @Composable
 private fun VaultGrid(
     entries: List<VaultEntry>,
-    onOpen: (VaultEntry) -> Unit,
+    selected: Set<String>,
+    actions: VaultActions,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
+    val selecting = selected.isNotEmpty()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = Tokens.GridCell),
         modifier = Modifier.fillMaxSize().testTag("vault-grid"),
@@ -401,7 +435,14 @@ private fun VaultGrid(
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         items(entries, key = { it.id }) { entry ->
-            VaultTile(entry, onOpen, loadThumbnail)
+            VaultTile(
+                entry = entry,
+                selected = entry.id in selected,
+                onTap = { if (selecting) actions.onToggleSelect(entry) else actions.onOpen(entry) },
+                onLongPress = { actions.onToggleSelect(entry) },
+                selecting = selecting,
+                loadThumbnail = loadThumbnail,
+            )
         }
         item(span = { GridItemSpan(maxLineSpan) }, key = "vault-keep-note") {
             Text(
@@ -418,7 +459,10 @@ private fun VaultGrid(
 @Composable
 private fun VaultTile(
     entry: VaultEntry,
-    onOpen: (VaultEntry) -> Unit,
+    selected: Boolean,
+    selecting: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
     val context = LocalContext.current
@@ -427,10 +471,24 @@ private fun VaultTile(
     }
     GlassSurface(
         level = GlassLevel.Panel,
-        modifier = Modifier.fillMaxWidth().testTag("vault-tile-${entry.id}"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vault-tile-${entry.id}")
+            .semantics {
+                this.selected = selected
+                if (entry.sentToDrive) stateDescription = if (selected) "Selected, on Drive" else "On Drive"
+                else if (selected) stateDescription = "Selected"
+            },
         shape = Tokens.ThumbShape,
-        onClick = { onOpen(entry) },
-        onClickLabel = "Open",
+        borderBrush = if (selected) SolidColor(MaterialTheme.colorScheme.primary) else null,
+        onClick = onTap,
+        onClickLabel = when {
+            !selecting -> "Open"
+            selected -> "Unselect"
+            else -> "Select"
+        },
+        onLongClick = onLongPress,
+        onLongClickLabel = if (selected) "Unselect" else "Select",
     ) {
         Column(Modifier.fillMaxWidth().padding(Tokens.Tiny)) {
             Box(
@@ -455,6 +513,34 @@ private fun VaultTile(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(Tokens.Header),
+                    )
+                }
+                if (entry.sentToDrive) {
+                    // The done mark: this file was sent to Drive and the copy there was checked.
+                    Icon(
+                        Icons.Outlined.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(Tokens.Tiny)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                            .padding(Tokens.Hairline)
+                            .size(Tokens.IconSmall)
+                            .testTag("vault-on-drive-${entry.id}"),
+                    )
+                }
+                if (selecting) {
+                    Icon(
+                        if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(Tokens.Tiny)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), CircleShape)
+                            .size(Tokens.IconSmall)
+                            .testTag("vault-check-${entry.id}"),
                     )
                 }
                 if (entry.kind == VaultKind.VIDEO && bitmap != null) {
@@ -497,17 +583,17 @@ internal fun kindIcon(kind: VaultKind): ImageVector = when (kind) {
 }
 
 @Composable
-private fun VaultBusyCard(busy: VaultBusy) {
+private fun VaultBusyCard(busy: VaultBusy, note: String, tag: String = "vault-busy") {
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Edge), contentAlignment = Alignment.BottomCenter) {
         GlassSurface(
             level = GlassLevel.Island,
-            modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag("vault-busy"),
+            modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag(tag),
         ) {
             Column(Modifier.fillMaxWidth().padding(Tokens.Gutter)) {
                 val label = if (busy.total > 1) "${busy.label} ${busy.done + 1} of ${busy.total}" else "${busy.label}..."
                 Text(label, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Each file is checked against its original before it is listed.",
+                    note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = Tokens.Tiny, bottom = Tokens.Small),
@@ -721,6 +807,116 @@ private fun VaultDeleteDialog(entry: VaultEntry, onConfirm: () -> Unit, onCancel
         }
     }
 }
+
+@Composable
+private fun VaultSelectionBar(state: VaultUiState, actions: VaultActions) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassBar(Tokens.PanelShape)
+            .statusBarsPadding()
+            .padding(horizontal = Tokens.Small, vertical = Tokens.Small)
+            .testTag("vault-selection-bar"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = actions.onClearSelection, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-selection-clear")) {
+            Icon(Icons.Outlined.Close, contentDescription = "Stop selecting")
+        }
+        val count = state.selected.size
+        Text(
+            if (count == 1) "1 selected" else "$count selected",
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            modifier = Modifier.weight(1f).padding(horizontal = Tokens.Small).semantics { heading() },
+        )
+        IconButton(
+            onClick = actions.onSelectAll,
+            enabled = count < state.entries.size,
+            modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-select-all"),
+        ) {
+            Icon(Icons.Outlined.SelectAll, contentDescription = "Select all")
+        }
+        Button(
+            onClick = actions.onSendToDrive,
+            enabled = state.sending == null,
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("vault-send-to-drive"),
+        ) {
+            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(Tokens.IconSmall))
+            Text("Send to Drive", modifier = Modifier.padding(start = Tokens.Tiny), maxLines = 1)
+        }
+    }
+}
+
+/** Earlier X, Instagram and Facebook saves still in the Gallery, offered for a move. Nothing moves unasked. */
+@Composable
+private fun VaultGallerySavesCard(count: Int, busy: Boolean, onMove: () -> Unit, onDismiss: () -> Unit) {
+    GlassPanel(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Tokens.Medium, end = Tokens.Medium, top = Tokens.Medium)
+            .testTag("vault-gallery-saves"),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Tokens.Gutter)) {
+            Text(
+                if (count == 1) "1 earlier save is still in your Gallery" else "$count earlier saves are still in your Gallery",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                "These came from X, Instagram or Facebook before saves went to the vault. " +
+                    "They are in Pictures/DriveLift or Movies/DriveLift, where Google Photos can see them. " +
+                    "Moving them encrypts and checks each one; you then choose whether the originals go to the trash.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Tokens.Tiny),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.End),
+                modifier = Modifier.fillMaxWidth().padding(top = Tokens.Small),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("vault-gallery-saves-later"),
+                ) { Text("Not now") }
+                Button(
+                    onClick = onMove,
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("vault-gallery-saves-move"),
+                ) { Text("Move into the vault") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultSendDialog(count: Int, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    Dialog(onDismissRequest = onCancel) {
+        VaultDialogFrame("vault-send") {
+            Text(
+                if (count == 1) "Send 1 file to Drive?" else "Send $count files to Drive?",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                "They upload to My Drive, in DriveLift Backup, Vault. On Drive they are normal files, not encrypted. " +
+                    "Each one is checked against the vault copy and then marked as on Drive. The vault copies stay here.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Tokens.Small),
+            )
+            VaultDialogButtons(
+                primaryLabel = "Send to Drive",
+                onPrimary = onConfirm,
+                primaryDanger = false,
+                secondaryLabel = "Cancel",
+                onSecondary = onCancel,
+                tag = "vault-send",
+            )
+        }
+    }
+}
+
+internal const val BUSY_IMPORT_NOTE = "Each file is checked against its original before it is listed."
+internal const val BUSY_DRIVE_NOTE = "Each file is checked against the vault copy before it is marked as on Drive. You can leave the vault meanwhile."
 
 internal const val VAULT_KEEP_NOTE =
     "The vault is not backed up. Uninstalling DriveLift, clearing its storage or resetting the phone deletes it for good, so export anything you want to keep elsewhere."

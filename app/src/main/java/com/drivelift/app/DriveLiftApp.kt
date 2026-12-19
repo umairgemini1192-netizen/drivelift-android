@@ -82,6 +82,9 @@ class Graph(app: Application) {
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }
+    /** Where saves from X, Instagram and Facebook are written: the encrypted vault. Replaced in tests. */
+    var vaultSaveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
+        { com.drivelift.app.feature.savelink.VaultSaveSink(it) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */

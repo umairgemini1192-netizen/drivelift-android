@@ -14,7 +14,26 @@ data class VaultEntry(
     val sha256: String,
     val addedAtMs: Long,
     val hasThumbnail: Boolean,
+    /** The Google Drive file this was uploaded to and checked against, or null when it was never sent. */
+    val driveFileId: String? = null,
+    /** When the Drive copy was checked; 0 when never sent. */
+    val sentToDriveAtMs: Long = 0L,
+    /** When the owner asked to send it to Drive; 0 when no send waits. Kept until it is sent or fails for good. */
+    val driveQueuedAtMs: Long = 0L,
+    /** The open Drive upload session, so an interrupted send resumes instead of starting again. */
+    val driveSession: String? = null,
+    /**
+     * A Drive file a send produced that did not match the vault copy. It is kept here until it
+     * is moved to Drive's trash, and no new upload starts before that.
+     */
+    val driveBadFileId: String? = null,
+    /** The Google account that confirmed the send; the upload goes only to this account's Drive. */
+    val driveAccount: String? = null,
 ) {
+    val waitingForDrive: Boolean get() = driveQueuedAtMs > 0
+
+    val sentToDrive: Boolean get() = driveFileId != null
+
     val kind: VaultKind get() = VaultKind.of(mime, name)
 }
 
