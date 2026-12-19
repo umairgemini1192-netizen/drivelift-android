@@ -114,7 +114,7 @@ class JarvisConnectionsControllerTest {
 
         assertTrue(fakeDrive.recordedUploads.isEmpty())
         assertTrue(fakeSpeech.recordedPrompts.isEmpty())
-        assertTrue(fakeSpeech.recordedSpeaks.isEmpty())
+        assertTrue(fakeSpeech.spokenRequests.isEmpty())
         assertTrue(fakeAi.recordedRequests.isEmpty())
         assertTrue(fakeHome.recordedCommands.isEmpty())
         assertTrue(fakeWeather.recordedQueries.isEmpty())
