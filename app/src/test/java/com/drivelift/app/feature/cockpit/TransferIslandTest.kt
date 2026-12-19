@@ -62,7 +62,10 @@ class TransferIslandTest {
         assertEquals(4_000_000L, first.bytesDone)
         assertEquals(26L, first.secondsLeft)
         // The first file finishes: its bytes move to settled, the total stays the same.
-        val second = tracker.update(live(LiveProgress.Phase.UPLOADING, 1_000_000L, 10_000_000L), 60_000_000L, 20_000_000L, 0, 10_000L)!!
+        val second = tracker.update(
+            live(LiveProgress.Phase.UPLOADING, 1_000_000L, 10_000_000L).copy(itemId = 2),
+            60_000_000L, 20_000_000L, 0, 10_000L,
+        )!!
         assertEquals(30_000_000L, second.bytesTotal)
         assertEquals(11_000_000L, second.bytesDone)
         val activity = DriveLiftTelemetryAdapter.uploadActivityFor(live(LiveProgress.Phase.UPLOADING), second, 10_000L)!!
