@@ -181,6 +181,19 @@ class TransferIslandTest {
     }
 
     @Test
+    fun aMissingFirstFileStillTurnsTheRunsEndRed() {
+        val tracker = UploadBatchTracker()
+        tracker.update(LiveProgress.State(), 0L, 20_000_000L, 0, 0L, null)
+        // The first file is missing and fails; the second one is still queued.
+        assertEquals(TransferState.FAILED, tracker.update(LiveProgress.State(), 0L, 10_000_000L, 1, 1_000L, null)!!.status)
+        // The second file uploads well after the red blink has passed.
+        val running = tracker.update(live(LiveProgress.Phase.UPLOADING, 5_000_000L, 10_000_000L), 0L, 10_000_000L, 1, 20_000L, 1L)!!
+        assertEquals(TransferState.ACTIVE, running.status)
+        // The run ends: red, since a file failed in it.
+        assertEquals(TransferState.FAILED, tracker.update(LiveProgress.State(), 10_000_000L, 0L, 1, 30_000L, null)!!.status)
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))

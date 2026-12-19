@@ -19,6 +19,9 @@ class UploadBatchTracker {
     /** Failed files seen at the last reading; -1 before the first, so old failures never count. */
     private var lastFailed = -1
     private var failuresInBatch = 0
+
+    /** Failures seen before the run's first upload started, while files were still queued. */
+    private var failuresBeforeBatch = 0
     private var failedUntilMs = 0L
     private var lingerUntilMs = 0L
     private var lingerFigures: CockpitLiveActivity.DownloadFigures? = null
@@ -65,11 +68,15 @@ class UploadBatchTracker {
             batchOpen = true
             lastSettled = settledBytes
             completed = 0L
-            failuresInBatch = 0
+            // A file that failed before this upload started belongs to the same run (Codex review).
+            failuresInBatch = failuresBeforeBatch
+            failuresBeforeBatch = 0
             lingerFigures = null
             lingerUntilMs = 0L
         }
         if (!batchOpen) {
+            // While files stay queued, a failure here belongs to the run that is about to upload.
+            failuresBeforeBatch = if (pendingBytes > 0L) failuresBeforeBatch + newFailures else 0
             if (newFailures > 0) {
                 // A file failed with no upload running, for example a missing file: say so.
                 lingerFigures = CockpitLiveActivity.DownloadFigures(
