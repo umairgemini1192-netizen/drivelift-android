@@ -199,8 +199,30 @@ class VaultStore(
             val current = readIndex()
             val waiting = current.count { it.waitingForDrive }
             if (waiting == 0) return 0
-            writeIndex(aead, current.map { if (it.waitingForDrive) it.copy(driveQueuedAtMs = 0L, driveSession = null, driveAccount = null) else it })
+            writeIndex(
+                aead,
+                current.map {
+                    when {
+                        !it.waitingForDrive -> it
+                        // A mismatched Drive copy still to be trashed keeps its account, so the
+                        // cleanup (VaultMoves.cleanLegacyBadCopies) can still reach it.
+                        it.driveBadFileId != null -> it.copy(driveQueuedAtMs = 0L, driveSession = null)
+                        else -> it.copy(driveQueuedAtMs = 0L, driveSession = null, driveAccount = null)
+                    }
+                },
+            )
             return waiting
+        }
+    }
+
+    /** Forgets [id]'s mismatched Drive copy once it is in Drive's trash. False if nothing was written. */
+    fun forgetDriveBadFile(id: String): Boolean {
+        val aead = keys.streamingAead()
+        synchronized(indexLock) {
+            val current = readIndex()
+            if (current.none { it.id == id }) return false
+            writeIndex(aead, current.map { if (it.id == id) it.copy(driveBadFileId = null, driveAccount = null) else it })
+            return readIndex().any { it.id == id && it.driveBadFileId == null }
         }
     }
 

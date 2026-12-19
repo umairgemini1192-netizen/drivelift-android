@@ -116,10 +116,13 @@ object VaultMoves {
 
     /**
      * Removes the vault file of a VERIFIED row from the vault. Its Drive copy is reserved in [fence]
-     * first, so no Drive trash can take it meanwhile. When [checked] is null (a row verified in an
-     * earlier run) the vault copy is read again and the Drive copy is looked up again; a copy that is
-     * gone, trashed or different keeps the vault file and ends the row as failed with the reason.
-     * Anything that cannot be decided now leaves the row VERIFIED for the next pass.
+     * first, so no Drive trash in DriveLift can take it meanwhile, and then the Drive copy is looked
+     * up again ([remote]), since another Drive app may have changed or trashed it since the check.
+     * The vault copy is the one just read for the check ([checked]) or, for a row verified in an
+     * earlier run, read again now. A Drive copy that is gone, trashed or different keeps the vault
+     * file and ends the row as failed with the reason. Anything that cannot be decided now (Drive
+     * out of reach, the vault list not writable, an earlier mismatched copy not yet in Drive's
+     * trash) leaves the row VERIFIED for the next pass.
      */
     suspend fun finish(
         row: TransferEntity,
@@ -144,23 +147,24 @@ object VaultMoves {
                 dao.markRemoved(listOf(row.mediaUri))
                 return Finish.REMOVED
             }
-            if (checked == null) {
-                val local = try {
-                    readCopy(store, entry)
-                } catch (e: Exception) {
-                    return Finish.LATER
-                }
-                val there = try {
-                    remote(copy)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return Finish.LATER
-                }
-                if (there == null || there.trashed || !copiesMatch(local, there)) {
-                    dao.keepBothCopies(row.id, DRIVE_COPY_CHANGED)
-                    return Finish.KEPT
-                }
+            // The vault list is the only record of an earlier mismatched copy: it stays until
+            // that copy is in Drive's trash (cleanLegacyBadCopies).
+            if (entry.driveBadFileId != null) return Finish.LATER
+            val local = checked ?: try {
+                readCopy(store, entry)
+            } catch (e: Exception) {
+                return Finish.LATER
+            }
+            val there = try {
+                remote(copy)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Finish.LATER
+            }
+            if (there == null || there.trashed || !copiesMatch(local, there)) {
+                dao.keepBothCopies(row.id, DRIVE_COPY_CHANGED)
+                return Finish.KEPT
             }
             if (!store.delete(entry)) return Finish.LATER
             dao.markRemoved(listOf(row.mediaUri))
@@ -168,6 +172,39 @@ object VaultMoves {
         } finally {
             fence.endRemoval(listOf(copy))
         }
+    }
+
+    /**
+     * Moves to Drive's trash the mismatched Drive copies recorded by the former vault-only Send to
+     * Drive (preview.94), each as the account that made it, and forgets them once trashed. A copy
+     * that cannot be trashed now is kept on record and tried on the next pass. Returns how many
+     * are still waiting.
+     */
+    suspend fun cleanLegacyBadCopies(store: VaultStore, trash: suspend (fileId: String, account: String) -> Unit): Int {
+        val waiting = try {
+            store.list().filter { it.driveBadFileId != null }
+        } catch (e: Exception) {
+            return 1
+        }
+        var left = 0
+        for (entry in waiting) {
+            val bad = entry.driveBadFileId ?: continue
+            val account = entry.driveAccount
+            if (account == null) {
+                left++
+                continue
+            }
+            val done = try {
+                trash(bad, account)
+                store.forgetDriveBadFile(entry.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!done) left++
+        }
+        return left
     }
 
     /** Every VERIFIED vault row in the ledger, for the pass that finishes earlier moves. */

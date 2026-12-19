@@ -132,10 +132,70 @@ class VaultMovesTest {
         val entry = addVideo()
         val id = rowAt(entry, TransferStatus.VERIFIED)
         val local = VaultMoves.readCopy(store, entry)
-        val done = VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { fail("looked up again"); null }, local)
+        var lookups = 0
+        val done = VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { lookups++; copy() }, local)
         assertEquals(VaultMoves.Finish.REMOVED, done)
+        // The Drive copy is looked up again after it is reserved, right before the vault file goes.
+        assertEquals(1, lookups)
         assertTrue(store.list().none { it.id == entry.id })
         assertEquals(TransferStatus.REMOVED.name, db.transfers().get(id)!!.status)
+    }
+
+    @Test
+    fun aDriveCopyChangedByAnotherAppDuringTheCheckKeepsTheVaultFile() = runBlocking {
+        val entry = addVideo()
+        val id = rowAt(entry, TransferStatus.VERIFIED)
+        val local = VaultMoves.readCopy(store, entry)
+        val done = VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { copy(trashed = true) }, local)
+        assertEquals(VaultMoves.Finish.KEPT, done)
+        assertTrue(store.list().any { it.id == entry.id })
+    }
+
+    @Test
+    fun aMismatchedCopyFromTheOldSenderIsTrashedBeforeItsVaultFileCanLeave() = runBlocking {
+        val entry = addVideo()
+        // What preview.94's sender recorded: a mismatched copy still to be trashed, for its account.
+        writeLegacyBadCopy(entry.id, "bad-copy", "owner@example.com")
+        val id = rowAt(entry, TransferStatus.VERIFIED)
+        assertEquals(
+            VaultMoves.Finish.LATER,
+            VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { copy() }, VaultMoves.readCopy(store, entry)),
+        )
+        assertTrue(store.list().any { it.id == entry.id })
+        // A trash that fails keeps the record.
+        assertEquals(1, VaultMoves.cleanLegacyBadCopies(store) { _, _ -> throw IOException("offline") })
+        assertEquals("bad-copy", store.list().single().driveBadFileId)
+        val trashed = mutableListOf<Pair<String, String>>()
+        assertEquals(0, VaultMoves.cleanLegacyBadCopies(store) { file, account -> trashed += file to account })
+        assertEquals(listOf("bad-copy" to "owner@example.com"), trashed)
+        assertNull(store.list().single().driveBadFileId)
+        assertEquals(
+            VaultMoves.Finish.REMOVED,
+            VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { copy() }, VaultMoves.readCopy(store, entry)),
+        )
+    }
+
+    @Test
+    fun endingAnOldSendKeepsTheAccountOfACopyStillToBeTrashed() {
+        val entry = addVideo()
+        writeLegacyBadCopy(entry.id, "bad-copy", "owner@example.com", queued = true)
+        assertEquals(1, store.clearLegacyDriveQueue())
+        val after = store.list().single()
+        assertFalse(after.waitingForDrive)
+        assertEquals("bad-copy", after.driveBadFileId)
+        assertEquals("owner@example.com", after.driveAccount)
+    }
+
+    /** Writes the fields preview.94's sender kept, through the store's own index format. */
+    private fun writeLegacyBadCopy(id: String, bad: String, account: String, queued: Boolean = false) {
+        val method = VaultStore::class.java.getDeclaredMethod("writeIndex", com.google.crypto.tink.StreamingAead::class.java, List::class.java)
+        method.isAccessible = true
+        val keysField = VaultStore::class.java.getDeclaredField("keys").apply { isAccessible = true }
+        val aead = (keysField.get(store) as com.drivelift.app.feature.vault.engine.VaultKeys).streamingAead()
+        val entries = store.list().map {
+            if (it.id == id) it.copy(driveBadFileId = bad, driveAccount = account, driveQueuedAtMs = if (queued) 9L else 0L) else it
+        }
+        method.invoke(store, aead, entries)
     }
 
     @Test

@@ -46,6 +46,7 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         var requeued = false
         // Vault files checked in an earlier run that are still in the vault (the run stopped, or
         // the vault list could not be written): checked again and finished now.
+        vaultLater = false
         finishEarlierVaultMoves()
         try {
             while (true) {
@@ -73,7 +74,11 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         if (requeued) {
             graph.transfers.kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
-        } else {
+        }
+        // A vault file checked but not yet out of the vault (Drive out of reach, the vault list not
+        // writable): the work is retried with WorkManager's backoff until it is finished.
+        if (vaultLater) return Result.retry()
+        if (!requeued) {
             val verified = dao.count(listOf(TransferStatus.VERIFIED.name))
             if (verified > 0) Notifications.verified(applicationContext, verified)
         }
@@ -127,35 +132,44 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
      * A vault file whose Drive copy was just checked (VERIFIED) leaves the vault now. That is what
      * Move to Drive in the vault asked for; nothing leaves the vault before this check.
      */
+    /** Set when a checked vault file could not leave the vault yet; the work then retries. */
+    private var vaultLater = false
+
     private suspend fun finishVaultMove(id: Long) {
         val checked = vaultChecked.remove(id)
         val row = dao.get(id) ?: return
         if (row.status != TransferStatus.VERIFIED.name) return
-        try {
+        val result = try {
             VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) }, checked)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Left VERIFIED: the next run checks it again and finishes it.
+            VaultMoves.Finish.LATER
         }
+        if (result == VaultMoves.Finish.LATER) vaultLater = true
     }
 
     private suspend fun finishEarlierVaultMoves() {
+        // Mismatched Drive copies left by the former vault-only sender go to Drive's trash first,
+        // each as the account that made it; their vault files wait until then.
+        VaultMoves.cleanLegacyBadCopies(vaultStore) { fileId, account -> drive.trashFile(fileId, account) }
         val rows = try {
             VaultMoves.verifiedRows(dao)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            vaultLater = true
             return
         }
         for (row in rows) {
-            try {
+            val result = try {
                 VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) })
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Left VERIFIED for the next run.
+                VaultMoves.Finish.LATER
             }
+            if (result == VaultMoves.Finish.LATER) vaultLater = true
         }
     }
 
