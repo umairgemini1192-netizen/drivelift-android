@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.drivelift.app.Graph
 import com.drivelift.app.data.TRANSFER_HOLDS_FILE
 import com.drivelift.app.data.trashOutcome
+import com.drivelift.app.feature.savelink.SaveVaultRule
+import com.drivelift.app.feature.savelink.VaultSaveSink
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.feature.vault.engine.VaultExportResult
 import com.drivelift.app.feature.vault.engine.VaultImportResult
@@ -39,7 +41,20 @@ data class VaultUiState(
     val originals: VaultOriginalsPlan? = null,
     val confirmDelete: VaultEntry? = null,
     val viewing: VaultEntry? = null,
-)
+    /** Vault file ids picked with a long press, for Send to Drive. */
+    val selected: Set<String> = emptySet(),
+    /** Set while the "Send to Drive?" question is open: the ids it is about. */
+    val confirmSend: List<String>? = null,
+    /** A send to Drive in progress, shown under the grid. */
+    val sending: VaultBusy? = null,
+    /**
+     * X, Instagram and Facebook saves made before the vault took them, still in the phone's
+     * Gallery (Pictures/DriveLift or Movies/DriveLift). Offered for a move; never moved unasked.
+     */
+    val gallerySaves: List<String> = emptyList(),
+) {
+    val selecting: Boolean get() = selected.isNotEmpty()
+}
 
 sealed interface VaultPhase {
     data object Loading : VaultPhase
@@ -91,10 +106,37 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var lastSummaryAt = VaultDriveProgress.state.value.last?.finishedAtMs ?: 0L
+
+    init {
+        // A send to Drive runs in the background; the screen follows it and refreshes the done
+        // marks as files finish.
+        viewModelScope.launch {
+            var lastDone = -1
+            VaultDriveProgress.state.collect { progress ->
+                val sending = if (progress.running && progress.total > 0) {
+                    VaultBusy(label = "Sending to Drive", done = progress.done, total = progress.total)
+                } else null
+                _state.update { it.copy(sending = sending) }
+                if (progress.done != lastDone) {
+                    lastDone = progress.done
+                    refresh()
+                }
+                val summary = progress.last
+                if (summary != null && summary.finishedAtMs > lastSummaryAt) {
+                    lastSummaryAt = summary.finishedAtMs
+                    _state.update { it.withNotice(summary.privateText(), summary.lockedText()) }
+                    refresh()
+                }
+            }
+        }
+    }
+
     fun onUnlocked() {
         prompting = false
         _state.update { it.copy(unlocked = true) }
         refresh()
+        findGallerySaves()
         val moving = queuedMove
         if (moving.isNotEmpty()) {
             queuedMove = emptyList()
@@ -107,9 +149,62 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         autoPrompted = false
         originalEntries = emptyMap()
         _state.update {
-            VaultUiState(unlocked = false, canUnlock = it.canUnlock, busy = it.busy)
+            VaultUiState(unlocked = false, canUnlock = it.canUnlock, busy = it.busy, sending = it.sending)
         }
     }
+
+    /** A long press: picks or unpicks [entry] for Send to Drive. */
+    fun toggleSelected(entry: VaultEntry) = _state.update {
+        if (!it.unlocked) it else it.copy(selected = if (entry.id in it.selected) it.selected - entry.id else it.selected + entry.id)
+    }
+
+    fun selectAll() = _state.update { if (it.unlocked) it.copy(selected = it.entries.map { e -> e.id }.toSet()) else it }
+
+    fun clearSelection() = _state.update { it.copy(selected = emptySet()) }
+
+    /** Asks first: copies on Drive are not encrypted. */
+    fun askSendToDrive() = _state.update {
+        val ids = it.entries.filter { e -> e.id in it.selected }.map { e -> e.id }
+        if (!it.unlocked || ids.isEmpty()) it else it.copy(confirmSend = ids)
+    }
+
+    fun cancelSendToDrive() = _state.update { it.copy(confirmSend = null) }
+
+    fun confirmSendToDrive() {
+        val ids = _state.value.confirmSend ?: return
+        _state.update { it.copy(confirmSend = null, selected = emptySet()) }
+        VaultDriveWorker.enqueue(getApplication(), ids)
+    }
+
+    /**
+     * Counts the X, Instagram and Facebook saves that were put in the Gallery before the vault
+     * took them, and that are still there. Nothing is moved here.
+     */
+    fun findGallerySaves() {
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<Application>().contentResolver
+                    graph.db.downloads().savedInMediaStore()
+                        .filter { SaveVaultRule.toVault(it.source) }
+                        .mapNotNull { it.savedUri }
+                        .distinct()
+                        .filter { uri -> stillThere(resolver, Uri.parse(uri)) }
+                }.getOrDefault(emptyList())
+            }
+            _state.update { if (it.unlocked) it.copy(gallerySaves = found) else it }
+        }
+    }
+
+    /** The owner chose to move the earlier saves into the vault: the usual checked move. */
+    fun moveGallerySaves() {
+        val uris = _state.value.gallerySaves
+        if (uris.isEmpty()) return
+        _state.update { it.copy(gallerySaves = emptyList()) }
+        importUris(uris.map(Uri::parse))
+    }
+
+    fun dismissGallerySaves() = _state.update { it.copy(gallerySaves = emptyList()) }
 
     fun refresh() {
         if (!_state.value.unlocked) return
@@ -117,7 +212,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             val result = withContext(Dispatchers.IO) { runCatching { store.list() } }
             result.onSuccess { list ->
                 // The vault may have locked while the list was read: a locked vault lists nothing.
-                _state.update { if (it.unlocked) it.copy(phase = VaultPhase.Ready, entries = list) else it }
+                _state.update {
+                    if (it.unlocked) {
+                        val ids = list.map { e -> e.id }.toSet()
+                        it.copy(phase = VaultPhase.Ready, entries = list, selected = it.selected.filter { id -> id in ids }.toSet())
+                    } else it
+                }
             }.onFailure { e -> showProblem(e) }
         }
     }
@@ -152,11 +252,19 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val (picked, result) = withContext(Dispatchers.IO) { importOne(uri) }
                     when (result) {
-                        is VaultImportResult.Verified -> added += VaultOriginal(
-                            name = picked.name.ifBlank { result.entry.name },
-                            size = result.entry.size,
-                            mediaUri = picked.mediaUri,
-                        ) to result.entry.id
+                        is VaultImportResult.Verified -> {
+                            // A saved download that was moved in now opens from the vault.
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    graph.db.downloads().repointSaved(uri.toString(), VaultSaveSink.SCHEME + result.entry.id)
+                                }
+                            }
+                            added += VaultOriginal(
+                                name = picked.name.ifBlank { result.entry.name },
+                                size = result.entry.size,
+                                mediaUri = picked.mediaUri,
+                            ) to result.entry.id
+                        }
                         is VaultImportResult.Failed -> failed += "${picked.name.ifBlank { "A file" }} (${result.reason})"
                     }
                 } catch (e: CancellationException) {
@@ -364,6 +472,32 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             }
             refresh()
         }
+    }
+
+    private fun stillThere(resolver: android.content.ContentResolver, uri: Uri): Boolean = runCatching {
+        resolver.query(uri, arrayOf(android.provider.BaseColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+    }.getOrDefault(false)
+
+    private fun VaultDriveProgress.Summary.privateText(): String = buildString {
+        if (signInNeeded) append("Sign in to Google Drive in DriveLift, then send again. ")
+        when (sent) {
+            0 -> Unit
+            1 -> append("1 file was sent to Drive and checked. ")
+            else -> append("$sent files were sent to Drive and checked. ")
+        }
+        when (alreadyThere) {
+            0 -> Unit
+            1 -> append("1 was already on Drive. ")
+            else -> append("$alreadyThere were already on Drive. ")
+        }
+        if (failed.isNotEmpty()) append("Not sent: ").append(failed.joinToString("; ")).append(". ")
+        if (sent > 0) append("They are in My Drive, DriveLift Backup, Vault. The vault copies stay.")
+    }.trim()
+
+    private fun VaultDriveProgress.Summary.lockedText(): String = when {
+        signInNeeded -> "Sign in to Google Drive in DriveLift, then send again."
+        failed.isNotEmpty() -> "Some files were not sent to Drive. Unlock to see which."
+        else -> "Sending to Drive finished."
     }
 
     private fun showProblem(e: Throwable) {

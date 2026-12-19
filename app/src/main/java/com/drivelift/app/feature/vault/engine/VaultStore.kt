@@ -188,6 +188,21 @@ class VaultStore(
         return true
     }
 
+    /**
+     * Records that [id] was uploaded to Google Drive as [driveFileId] and the copy there was
+     * checked. Returns false when the file is no longer in the vault or the list could not be
+     * saved (the mark is then not shown).
+     */
+    fun markSentToDrive(id: String, driveFileId: String, atMs: Long = clock()): Boolean {
+        val aead = keys.streamingAead()
+        synchronized(indexLock) {
+            val current = readIndex()
+            if (current.none { it.id == id }) return false
+            writeIndex(aead, current.map { if (it.id == id) it.copy(driveFileId = driveFileId, sentToDriveAtMs = atMs) else it })
+            return readIndex().any { it.id == id && it.driveFileId == driveFileId }
+        }
+    }
+
     private fun dataFile(id: String): File {
         require(ID_PATTERN.matches(id)) { "not a vault id" }
         return File(itemsDir, "$id$DATA_SUFFIX")
@@ -241,6 +256,8 @@ class VaultStore(
                     sha256 = o.getString("sha256"),
                     addedAtMs = o.getLong("addedAt"),
                     hasThumbnail = o.optBoolean("thumb", false),
+                    driveFileId = o.optString("drive", "").ifBlank { null },
+                    sentToDriveAtMs = o.optLong("driveAt", 0L),
                 )
             }
         } catch (e: Exception) {
@@ -261,7 +278,11 @@ class VaultStore(
                     .put("size", e.size)
                     .put("sha256", e.sha256)
                     .put("addedAt", e.addedAtMs)
-                    .put("thumb", e.hasThumbnail),
+                    .put("thumb", e.hasThumbnail)
+                    .apply {
+                        e.driveFileId?.let { put("drive", it) }
+                        if (e.sentToDriveAtMs > 0) put("driveAt", e.sentToDriveAtMs)
+                    },
             )
         }
         val bytes = JSONObject().put("version", INDEX_VERSION).put("items", items).toString().toByteArray(Charsets.UTF_8)

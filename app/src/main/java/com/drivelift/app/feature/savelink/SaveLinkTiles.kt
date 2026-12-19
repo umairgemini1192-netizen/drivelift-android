@@ -49,6 +49,8 @@ data class TileContent(
      * null while it is not saving or the speed is not known yet (owner report, 16 December 2026).
      */
     val speedText: String? = null,
+    /** A saved file kept in the encrypted vault: no picture is shown outside the vault, only a lock. */
+    val inVault: Boolean = false,
 )
 
 object SaveTiles {
@@ -93,14 +95,15 @@ object SaveTiles {
         val width = if (item.width > 0 && item.height > 0) item.width else readSize?.first ?: 0
         val height = if (item.width > 0 && item.height > 0) item.height else readSize?.second ?: 0
         val resolution = if (video) ResolutionLabel.of(width, height) else null
-        val thumbnail = if (kind == TileKind.SAVED) media?.uri?.toString() ?: item.savedUri else null
+        val inVault = kind == TileKind.SAVED && SaveVaultRule.isVaultUri(item.savedUri)
+        val thumbnail = if (kind == TileKind.SAVED && !inVault) media?.uri?.toString() ?: item.savedUri else null
         val noun = if (video) "video" else "picture"
         val description = buildString {
             append(item.name).append(", ").append(noun)
             if (resolution != null) append(", ").append(resolution)
             append(
                 when (kind) {
-                    TileKind.SAVED -> ", saved"
+                    TileKind.SAVED -> if (inVault) ", saved in the vault" else ", saved"
                     TileKind.SAVING -> (if (fraction != null) ", saving, ${(fraction * 100).toInt()} percent" else ", saving") +
                         (speed?.let { ", at $it" } ?: "")
                     TileKind.WAITING -> ", waiting"
@@ -118,6 +121,7 @@ object SaveTiles {
             thumbnail = thumbnail,
             description = description,
             speedText = speed,
+            inVault = inVault,
         )
     }
 

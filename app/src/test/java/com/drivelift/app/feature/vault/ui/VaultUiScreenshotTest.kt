@@ -18,7 +18,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.vault.VaultBusy
 import com.drivelift.app.feature.vault.VaultPhase
@@ -336,5 +338,142 @@ class VaultUiScreenshotTest {
             },
             verify = { compose.onNodeWithTag("vault-problem").assertIsDisplayed() },
         )
+    }
+
+    @Test
+    fun aLongPressPicksFilesAndTheBarOffersSendToDrive() {
+        var picked: String? = null
+        var sendAsked = 0
+        val withDone = entries.mapIndexed { i, e -> if (i == 1) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
+        capture(
+            name = "vault-selecting",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = withDone,
+                        selected = setOf(withDone[0].id, withDone[2].id),
+                    ),
+                    VaultActions(onToggleSelect = { picked = it.id }, onSendToDrive = { sendAsked++ }),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-selection-bar").assertIsDisplayed()
+                compose.onNodeWithText("2 selected").assertIsDisplayed()
+                compose.onNodeWithTag("vault-on-drive-item0000a2").assertExists()
+                compose.onNodeWithTag("vault-check-item0000a1").assertExists()
+                compose.onNodeWithTag("vault-send-to-drive").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-select-all").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-selection-clear").assertHeightIsAtLeast(Tokens.TouchTarget)
+                // While picking, a tap picks or unpicks instead of opening the file.
+                compose.onNodeWithTag("vault-tile-item0000a2").performClick()
+                assertEquals("item0000a2", picked)
+                compose.onNodeWithTag("vault-send-to-drive").performClick()
+            },
+        )
+        assertEquals(Variant.entries.size, sendAsked)
+    }
+
+    @Test
+    fun aLongPressStartsPickingAndTheDoneMarkShowsOutsidePicking() {
+        var picked: String? = null
+        var opened: String? = null
+        val withDone = entries.mapIndexed { i, e -> if (i == 0) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
+        capture(
+            name = "vault-on-drive",
+            content = {
+                VaultScreen(
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = withDone),
+                    VaultActions(onToggleSelect = { picked = it.id }, onOpen = { opened = it.id }),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-top-bar").assertIsDisplayed()
+                compose.onNodeWithTag("vault-on-drive-item0000a1").assertExists()
+                compose.onNodeWithTag("vault-tile-item0000a2").performTouchInput { longClick() }
+                assertEquals("item0000a2", picked)
+                compose.onNodeWithTag("vault-tile-item0000a1").performClick()
+                assertEquals("item0000a1", opened)
+            },
+        )
+    }
+
+    @Test
+    fun sendToDriveAsksFirstAndSaysDriveCopiesAreNotEncrypted() {
+        var confirmed = 0
+        capture(
+            name = "vault-send",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries,
+                        confirmSend = listOf(entries[0].id, entries[1].id),
+                    ),
+                    VaultActions(onConfirmSend = { confirmed++ }),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithTag("vault-send").assertIsDisplayed()
+                compose.onNodeWithText("Send 2 files to Drive?").assertIsDisplayed()
+                compose.onNodeWithText("not encrypted", substring = true).assertIsDisplayed()
+                compose.onNodeWithTag("vault-send-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-send-primary").performClick()
+            },
+        )
+        assertEquals(Variant.entries.size, confirmed)
+    }
+
+    @Test
+    fun sendingToDriveShowsProgress() {
+        capture(
+            name = "vault-sending",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries,
+                        sending = VaultBusy(label = "Sending to Drive", done = 1, total = 3),
+                    ),
+                    VaultActions(),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = { compose.onNodeWithText("Sending to Drive 2 of 3").assertIsDisplayed() },
+        )
+    }
+
+    @Test
+    fun earlierGallerySavesAreCountedAndOnlyMovedOnRequest() {
+        var moved = 0
+        capture(
+            name = "vault-gallery-saves",
+            content = {
+                VaultScreen(
+                    VaultUiState(
+                        unlocked = true,
+                        phase = VaultPhase.Ready,
+                        entries = entries.take(3),
+                        gallerySaves = (1..12).map { "content://media/external_primary/images/media/$it" },
+                    ),
+                    VaultActions(onMoveGallerySaves = { moved++ }),
+                    loadThumbnail = thumbs,
+                )
+            },
+            verify = {
+                compose.onNodeWithText("12 earlier saves are still in your Gallery").assertIsDisplayed()
+                compose.onNodeWithTag("vault-gallery-saves-later").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-gallery-saves-move").assertHeightIsAtLeast(Tokens.TouchTarget)
+                assertEquals(0, moved)
+                compose.onNodeWithTag("vault-gallery-saves-move").performClick()
+            },
+        )
+        assertEquals(Variant.entries.size, moved)
     }
 }
