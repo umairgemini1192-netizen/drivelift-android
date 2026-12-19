@@ -55,12 +55,25 @@ class UploadBatchTracker {
             // Checking copies is not uploading (Codex review): it never starts a batch, and shows
             // the file being checked with its own progress. An open batch stays open and ends,
             // finished, once the checks are done and nothing is queued.
-            if (batchOpen) failuresInBatch += newFailures
+            if (batchOpen) {
+                failuresInBatch += newFailures
+            } else if (newFailures > 0) {
+                // A file failed during a check-only run (Codex review): keep it on show after the
+                // checks end, as a failure with no upload behind it.
+                lingerFigures = noBatchFailure()
+                lingerUntilMs = nowMs + FAILED_HOLD_MS
+            }
+            val blinking = nowMs < failedUntilMs
+            if (blinking) nextCheckAtMs = failedUntilMs
             return CockpitLiveActivity.DownloadFigures(
                 bytesDone = live.sent.coerceIn(0L, live.total.coerceAtLeast(0L)),
                 bytesTotal = if (live.total > 0L) live.total else -1L,
                 direction = CockpitLiveActivity.TransferDirection.UP,
-                status = CockpitLiveActivity.TransferState.CHECKING,
+                status = if (blinking) {
+                    CockpitLiveActivity.TransferState.FAILED
+                } else {
+                    CockpitLiveActivity.TransferState.CHECKING
+                },
             )
         }
         val active = live.phase != LiveProgress.Phase.IDLE
@@ -88,11 +101,7 @@ class UploadBatchTracker {
             failuresBeforeBatch = if (pendingBytes > 0L) failuresBeforeBatch + newFailures else 0
             if (newFailures > 0) {
                 // A file failed with no upload running, for example a missing file: say so.
-                lingerFigures = CockpitLiveActivity.DownloadFigures(
-                    bytesDone = 0L,
-                    direction = CockpitLiveActivity.TransferDirection.UP,
-                    status = CockpitLiveActivity.TransferState.FAILED,
-                )
+                lingerFigures = noBatchFailure()
                 lingerUntilMs = nowMs + FAILED_HOLD_MS
             }
             // No batch: only a finished or failed batch may still be on show.
@@ -161,6 +170,12 @@ class UploadBatchTracker {
             status = status,
         )
     }
+
+    private fun noBatchFailure() = CockpitLiveActivity.DownloadFigures(
+        bytesDone = 0L,
+        direction = CockpitLiveActivity.TransferDirection.UP,
+        status = CockpitLiveActivity.TransferState.FAILED,
+    )
 
     companion object {
         /** A failed file turns the pill red with one blink, for this long. */

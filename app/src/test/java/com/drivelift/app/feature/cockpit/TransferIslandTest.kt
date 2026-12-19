@@ -205,6 +205,21 @@ class TransferIslandTest {
     }
 
     @Test
+    fun aMissingFileDuringACheckOnlyRunStillShowsAfterTheChecks() {
+        val tracker = UploadBatchTracker()
+        assertEquals(
+            TransferState.CHECKING,
+            tracker.update(live(LiveProgress.Phase.VERIFYING, 5_000_000L, 10_000_000L), 80_000_000L, 0L, 0, 0L, null)!!.status,
+        )
+        // The next phone file is missing: it fails while the last check's state is still published.
+        val blink = tracker.update(live(LiveProgress.Phase.VERIFYING, 10_000_000L, 10_000_000L), 80_000_000L, 0L, 1, 1_000L, null)!!
+        assertEquals(TransferState.FAILED, blink.status)
+        // The checks end: the failure stays on show, then goes.
+        assertEquals(TransferState.FAILED, tracker.update(LiveProgress.State(), 80_000_000L, 0L, 1, 2_000L, null)!!.status)
+        assertNull(tracker.update(LiveProgress.State(), 80_000_000L, 0L, 1, 1_000L + UploadBatchTracker.FAILED_HOLD_MS + 1L, null))
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))
