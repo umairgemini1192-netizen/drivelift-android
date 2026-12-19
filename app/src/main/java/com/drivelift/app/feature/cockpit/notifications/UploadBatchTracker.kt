@@ -25,7 +25,8 @@ class UploadBatchTracker {
     /**
      * The figures for [live] and the queue's byte counts, or null when the island should show
      * nothing for uploads. [settledBytes] counts uploaded, verified and removed files,
-     * [pendingBytes] queued and uploading ones, [failedCount] every failed file.
+     * [pendingBytes] queued and uploading ones, [failedCount] every failed file, and
+     * [uploadingId] is the file the ledger marks as uploading, read with those counts.
      */
     fun update(
         live: LiveProgress.State,
@@ -33,6 +34,7 @@ class UploadBatchTracker {
         pendingBytes: Long,
         failedCount: Int,
         nowMs: Long,
+        uploadingId: Long?,
     ): CockpitLiveActivity.DownloadFigures? {
         nextCheckAtMs = null
         if (live.phase == LiveProgress.Phase.VERIFYING) {
@@ -60,13 +62,10 @@ class UploadBatchTracker {
             return held
         }
         val doneSettled = (settledBytes - startSettled).coerceAtLeast(0L)
-        // The live bytes count only until their file settles (Codex review): the worker marks a file
-        // uploaded before the next one publishes, so for that moment the file would count twice.
-        if (live.itemId != liveItemId) {
-            liveItemId = live.itemId
-            settledAtItemStart = settledBytes
-        }
-        val partial = if (live.phase == LiveProgress.Phase.UPLOADING && settledBytes == settledAtItemStart) {
+        // The live bytes count only while the ledger, in the same reading as the byte counts, still
+        // marks their file as uploading (Codex review): the worker marks a file uploaded before the
+        // next one publishes, so the file would otherwise count twice for that moment.
+        val partial = if (live.phase == LiveProgress.Phase.UPLOADING && live.itemId == uploadingId) {
             live.sent.coerceIn(0L, live.total.coerceAtLeast(0L))
         } else {
             0L
@@ -125,8 +124,6 @@ class UploadBatchTracker {
     }
 
     private var failuresShown = 0
-    private var liveItemId = Long.MIN_VALUE
-    private var settledAtItemStart = 0L
 
     companion object {
         /** A failed file turns the pill red with one blink, for this long. */

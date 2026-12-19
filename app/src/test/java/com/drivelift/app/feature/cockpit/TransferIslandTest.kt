@@ -53,7 +53,7 @@ class TransferIslandTest {
     fun anUploadBatchShowsOnTheIslandWithASteadyTotal() {
         val tracker = UploadBatchTracker()
         // Batch of three 10 MB files; 50 MB already settled from earlier batches.
-        val first = tracker.update(live(LiveProgress.Phase.UPLOADING, 4_000_000L, 10_000_000L), 50_000_000L, 30_000_000L, 0, 0L)
+        val first = tracker.update(live(LiveProgress.Phase.UPLOADING, 4_000_000L, 10_000_000L), 50_000_000L, 30_000_000L, 0, 0L, 1L)
         assertNotNull(first)
         first!!
         assertEquals(TransferDirection.UP, first.direction)
@@ -64,7 +64,7 @@ class TransferIslandTest {
         // The first file finishes: its bytes move to settled, the total stays the same.
         val second = tracker.update(
             live(LiveProgress.Phase.UPLOADING, 1_000_000L, 10_000_000L).copy(itemId = 2),
-            60_000_000L, 20_000_000L, 0, 10_000L,
+            60_000_000L, 20_000_000L, 0, 10_000L, 2L,
         )!!
         assertEquals(30_000_000L, second.bytesTotal)
         assertEquals(11_000_000L, second.bytesDone)
@@ -76,40 +76,46 @@ class TransferIslandTest {
     @Test
     fun retryPausesFailureBlinksRedAndTheEndShowsFinishedThenGoes() {
         val tracker = UploadBatchTracker()
-        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 20_000_000L, 2, 0L)
-        val paused = tracker.update(live(LiveProgress.Phase.RETRY_WAIT, total = 10_000_000L), 0L, 20_000_000L, 2, 1_000L)!!
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 20_000_000L, 2, 0L, 1L)
+        val paused = tracker.update(live(LiveProgress.Phase.RETRY_WAIT, total = 10_000_000L), 0L, 20_000_000L, 2, 1_000L, 1L)!!
         assertEquals(TransferState.PAUSED, paused.status)
         assertEquals(-1L, paused.secondsLeft)
-        val failed = tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L)!!
+        val failed = tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L, 1L)!!
         assertEquals(TransferState.FAILED, failed.status)
         assertNotNull(tracker.nextCheckAtMs)
-        val later = tracker.update(live(LiveProgress.Phase.UPLOADING, 5_000_000L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L + UploadBatchTracker.FAILED_BLINK_MS + 1L)!!
+        val later = tracker.update(live(LiveProgress.Phase.UPLOADING, 5_000_000L, 10_000_000L), 0L, 10_000_000L, 3, 2_000L + UploadBatchTracker.FAILED_BLINK_MS + 1L, 1L)!!
         assertEquals(TransferState.ACTIVE, later.status)
         // The queue runs empty after a failure: the batch ends in red, then the pill goes.
-        val end = tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L)!!
+        val end = tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L, null)!!
         assertEquals(TransferState.FAILED, end.status)
-        assertNull(tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L + UploadBatchTracker.FAILED_HOLD_MS + 1L))
+        assertNull(tracker.update(LiveProgress.State(), 10_000_000L, 0L, 3, 30_000L + UploadBatchTracker.FAILED_HOLD_MS + 1L, null))
 
         val clean = UploadBatchTracker()
-        clean.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 0, 0L)
-        val done = clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L)!!
+        clean.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 0L, 10_000_000L, 0, 0L, 1L)
+        val done = clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L, null)!!
         assertEquals(TransferState.FINISHED, done.status)
         assertEquals(done.bytesTotal, done.bytesDone)
-        assertNull(clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L + UploadBatchTracker.FINISHED_HOLD_MS + 1L))
+        assertNull(clean.update(LiveProgress.State(), 10_000_000L, 0L, 0, 5_000L + UploadBatchTracker.FINISHED_HOLD_MS + 1L, null))
     }
 
     @Test
-    fun aFileJustMarkedUploadedIsNotCountedTwice() {
+    fun liveBytesCountOnlyWhileTheLedgerMarksTheirFileUploading() {
         val tracker = UploadBatchTracker()
-        tracker.update(live(LiveProgress.Phase.UPLOADING, 9_000_000L, 10_000_000L), 0L, 20_000_000L, 0, 0L)
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 9_000_000L, 10_000_000L), 0L, 20_000_000L, 0, 0L, 1L)
         // The worker marks the first file uploaded; its last live bytes are still published.
-        val between = tracker.update(live(LiveProgress.Phase.UPLOADING, 10_000_000L, 10_000_000L), 10_000_000L, 10_000_000L, 0, 1_000L)!!
+        val between = tracker.update(live(LiveProgress.Phase.UPLOADING, 10_000_000L, 10_000_000L), 10_000_000L, 10_000_000L, 0, 1_000L, null)!!
         assertEquals(20_000_000L, between.bytesTotal)
         assertEquals(10_000_000L, between.bytesDone)
-        // The next file starts publishing: its bytes count again.
+        // The next file publishes before the ledger has caught up: it is not counted yet...
+        val early = tracker.update(
+            live(LiveProgress.Phase.UPLOADING, 2_000_000L, 10_000_000L).copy(itemId = 2),
+            0L, 20_000_000L, 0, 1_500L, 1L,
+        )!!
+        assertEquals(0L, early.bytesDone)
+        // ...and counts as soon as the ledger marks it uploading, however late that reading is.
         val next = tracker.update(
             live(LiveProgress.Phase.UPLOADING, 2_000_000L, 10_000_000L).copy(itemId = 2),
-            10_000_000L, 10_000_000L, 0, 2_000L,
+            10_000_000L, 10_000_000L, 0, 2_000L, 2L,
         )!!
         assertEquals(12_000_000L, next.bytesDone)
     }
@@ -118,25 +124,25 @@ class TransferIslandTest {
     fun checkingCopiesShowsItsOwnProgressAndThenTheBatchFinishes() {
         val tracker = UploadBatchTracker()
         // Checking alone opens no upload batch.
-        val alone = tracker.update(live(LiveProgress.Phase.VERIFYING, 3_000_000L, 12_000_000L), 50_000_000L, 0L, 0, 0L)!!
+        val alone = tracker.update(live(LiveProgress.Phase.VERIFYING, 3_000_000L, 12_000_000L), 50_000_000L, 0L, 0, 0L, null)!!
         assertEquals(TransferState.CHECKING, alone.status)
         assertEquals(3_000_000L, alone.bytesDone)
         assertEquals(12_000_000L, alone.bytesTotal)
         assertEquals("Checking", DownloadIslandModel.pill("PXL.mp4", alone).leftText)
-        assertNull(tracker.update(LiveProgress.State(), 50_000_000L, 0L, 0, 1_000L))
+        assertNull(tracker.update(LiveProgress.State(), 50_000_000L, 0L, 0, 1_000L, null))
         // After an upload batch, checking keeps the batch open until it ends, finished.
-        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 50_000_000L, 10_000_000L, 0, 2_000L)
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 50_000_000L, 10_000_000L, 0, 2_000L, 1L)
         assertEquals(
             TransferState.CHECKING,
-            tracker.update(live(LiveProgress.Phase.VERIFYING, 1L, 10_000_000L), 60_000_000L, 0L, 0, 3_000L)!!.status,
+            tracker.update(live(LiveProgress.Phase.VERIFYING, 1L, 10_000_000L), 60_000_000L, 0L, 0, 3_000L, null)!!.status,
         )
-        assertEquals(TransferState.FINISHED, tracker.update(LiveProgress.State(), 60_000_000L, 0L, 0, 4_000L)!!.status)
+        assertEquals(TransferState.FINISHED, tracker.update(LiveProgress.State(), 60_000_000L, 0L, 0, 4_000L, null)!!.status)
     }
 
     @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
-        assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L))
+        assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))
     }
 
     @Test

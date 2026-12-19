@@ -57,7 +57,12 @@ class DriveLiftTelemetryAdapter(
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
     // Declared before init: the collector below may run at once on another thread.
-    private data class UploadQueueBytes(val settled: Long, val pending: Long, val failedCount: Int)
+    private data class UploadQueueBytes(
+        val settled: Long,
+        val pending: Long,
+        val failedCount: Int,
+        val uploadingId: Long?,
+    )
 
     private val uploadTracker = UploadBatchTracker()
 
@@ -71,7 +76,7 @@ class DriveLiftTelemetryAdapter(
             combine(
                 desktopDropController.snapshot,
                 LiveProgress.state,
-                transferDao.observeCounts(),
+                transferDao.observeLedger(),
                 SaveProgress.state,
             ) { dropSnap, liveState, counts, saveState ->
                 val countsByStatus = counts.associateBy { it.status }
@@ -84,6 +89,7 @@ class DriveLiftTelemetryAdapter(
                         bytes(TransferStatus.REMOVED),
                     pending = bytes(TransferStatus.QUEUED) + bytes(TransferStatus.UPLOADING),
                     failedCount = countsByStatus[TransferStatus.FAILED.name]?.count ?: 0,
+                    uploadingId = countsByStatus[TransferStatus.UPLOADING.name]?.uploadingId?.takeIf { it >= 0L },
                 )
                 Triple(buildSummary(dropSnap, liveState, queued, verified), saveState, liveState to queue)
             }.collect { (next, saveState, upload) ->
@@ -213,7 +219,7 @@ class DriveLiftTelemetryAdapter(
      */
     @Synchronized
     private fun publishUpload(live: LiveProgress.State, queue: UploadQueueBytes) {
-        val figures = uploadTracker.update(live, queue.settled, queue.pending, queue.failedCount, clock())
+        val figures = uploadTracker.update(live, queue.settled, queue.pending, queue.failedCount, clock(), queue.uploadingId)
         uploadRecheck?.cancel()
         uploadTracker.nextCheckAtMs?.let { at ->
             uploadRecheck = scope.launch {
