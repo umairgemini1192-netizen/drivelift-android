@@ -91,6 +91,8 @@ import kotlinx.coroutines.withContext
 data class VaultActions(
     val onUnlock: () -> Unit = {},
     val onOpenSecuritySettings: () -> Unit = {},
+    /** Opens the vault on a phone with no screen lock and no fingerprint or face at all. */
+    val onOpenWithoutLock: () -> Unit = {},
     val onClose: () -> Unit = {},
     val onAdd: () -> Unit = {},
     val onOpen: (VaultEntry) -> Unit = {},
@@ -128,11 +130,13 @@ fun VaultScreen(
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             when {
                 !state.unlocked && !state.canUnlock -> VaultGateCard(
-                    title = "Set a screen lock first",
+                    title = "This phone has no screen lock",
                     body = "The vault opens with your fingerprint, face or phone screen lock, and this phone has none yet. " +
-                        "Your encrypted files stay as they are.",
+                        "You can open it now, but anyone holding the phone could too. Your encrypted files stay as they are.",
                     primaryLabel = "Open security settings",
                     onPrimary = actions.onOpenSecuritySettings,
+                    secondaryLabel = "Open the vault anyway",
+                    onSecondary = actions.onOpenWithoutLock,
                     onClose = actions.onClose,
                     tag = "vault-needs-screen-lock",
                 )
@@ -182,6 +186,8 @@ private fun VaultGateCard(
     onPrimary: () -> Unit,
     onClose: () -> Unit,
     tag: String,
+    secondaryLabel: String? = null,
+    onSecondary: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -223,6 +229,13 @@ private fun VaultGateCard(
                     onClick = onPrimary,
                     modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("vault-gate-primary"),
                 ) { Text(primaryLabel) }
+                if (secondaryLabel != null) {
+                    OutlinedButton(
+                        onClick = onSecondary,
+                        modifier = Modifier.padding(top = Tokens.Small).fillMaxWidth().heightIn(min = Tokens.TouchTarget)
+                            .testTag("vault-gate-secondary"),
+                    ) { Text(secondaryLabel) }
+                }
                 TextButton(
                     onClick = onClose,
                     modifier = Modifier.padding(top = Tokens.Small).fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("vault-gate-close"),

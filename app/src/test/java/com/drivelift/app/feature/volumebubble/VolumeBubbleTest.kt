@@ -161,4 +161,19 @@ class VolumeBubbleTest {
         assertTrue(bubbleDescription(true, true).contains("half hidden at the screen edge"))
         assertTrue(bubbleDescription(true, true).contains("ring turns red while media is muted"))
     }
+
+    /**
+     * Owner request, 19 December 2026: one DriveLift notification instead of two. The bubble lives
+     * in the accessibility service first, then the island's overlay service, and in its own service
+     * (with its own notification) only when neither runs.
+     */
+    @Test
+    fun theBubbleLivesInTheServiceThatAlreadyRuns() {
+        assertEquals(BubbleHost.ACCESSIBILITY, bubbleHost(true, true, accessibilityRunning = true, islandOverlayRunning = false))
+        assertEquals(BubbleHost.ACCESSIBILITY, bubbleHost(true, false, accessibilityRunning = true, islandOverlayRunning = false))
+        assertEquals(BubbleHost.ISLAND_OVERLAY, bubbleHost(true, true, accessibilityRunning = false, islandOverlayRunning = true))
+        assertEquals(BubbleHost.OWN_SERVICE, bubbleHost(true, true, accessibilityRunning = false, islandOverlayRunning = false))
+        assertEquals(BubbleHost.NONE, bubbleHost(true, false, accessibilityRunning = false, islandOverlayRunning = false))
+        assertEquals(BubbleHost.NONE, bubbleHost(false, true, accessibilityRunning = true, islandOverlayRunning = true))
+    }
 }

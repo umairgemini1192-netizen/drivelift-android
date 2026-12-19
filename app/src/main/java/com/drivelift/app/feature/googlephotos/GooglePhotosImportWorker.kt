@@ -83,7 +83,7 @@ class GooglePhotosImportWorker(context: Context, params: WorkerParameters) : Cor
             },
             lastTry = lastTry,
         )
-        GooglePhotosStatus.set(context, result.summary)
+        GooglePhotosStatus.set(context, GooglePhotosStatus.lineAfter(result))
         // Picks that met no connection or a busy server are tried again later, with WorkManager's
         // growing wait; the picking session is kept until then, and saved picks are not saved twice.
         return if (result.waiting > 0 && !lastTry) Result.retry() else Result.success()

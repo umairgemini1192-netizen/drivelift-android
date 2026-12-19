@@ -29,6 +29,9 @@ import com.drivelift.app.feature.desktopdrop.service.DropApprovalNotifier
 object DropBiometric {
     const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
+    fun isDeviceSecure(context: Context): Boolean =
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure ?: true
+
     fun canAuthenticate(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
 
@@ -45,6 +48,20 @@ object DropBiometric {
     ): Boolean {
         val activity = context.findFragmentActivity() ?: return false
         if (!canAuthenticate(activity)) {
+            if (!isDeviceSecure(activity)) {
+                // No screen lock and no biometric at all (owner report, 18 December 2026): the
+                // approval is a plain question on the phone instead of a dead end.
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Approve laptop connection?")
+                    .setMessage(
+                        "${knock.deviceLabel} at ${knock.peerIp}\n\nThe laptop must show match code ${knock.matchCode}. " +
+                            "This phone has no screen lock, so approval is a tap. Set a screen lock to require it.",
+                    )
+                    .setPositiveButton("Approve") { _, _ -> onApproved() }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                return true
+            }
             onMessage("Set up a fingerprint, face unlock or screen lock on this phone to approve a laptop")
             return true
         }

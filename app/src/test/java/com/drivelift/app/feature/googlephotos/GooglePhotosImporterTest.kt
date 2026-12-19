@@ -149,6 +149,9 @@ class GooglePhotosImporterTest {
             now = { clock }, pause = { clock += it },
         ).run("S1", 1_000, 500)
         assertEquals("Picking timed out. Tap to pick again.", result.summary)
+        // The tile goes back to its usual line rather than keeping the timeout (owner's main screen, 17 December 2026).
+        assertEquals(null, GooglePhotosStatus.lineAfter(result))
+        assertEquals("2 saved", GooglePhotosStatus.lineAfter(ImportResult(2, 0, 0)))
     }
 
     @Test

@@ -6,6 +6,8 @@ import com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator
 import com.drivelift.app.feature.cockpit.activities.MapsTurnDirection
 import com.drivelift.app.feature.cockpit.data.CockpitPrefsState
 import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService
+import com.drivelift.app.feature.cockpit.ui.collapsedIslandPrimary
+import com.drivelift.app.feature.cockpit.ui.collapsedIslandSecondary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -154,13 +156,27 @@ class CockpitSlotPriorityTest {
         assertEquals(mapsActivity.id, state.secondary?.id)
         assertEquals(2, state.activeIndex)
 
-        // Swipe left on the last activity wraps to the first.
+        // After the last activity comes the island's default view (owner report, 19 December
+        // 2026), with no satellite bubble, and the activities stay in the queue.
+        coordinator.cycleNext()
+        state = coordinator.slotState.value
+        assertTrue(state.primary is CockpitLiveActivity.IdleQuickDockActivity)
+        assertNull(state.secondary)
+        assertEquals(3, state.activeIndex)
+        assertEquals(4, state.pageCount)
+        assertEquals(3, state.visibleQueue.size)
+
+        // Swipe left on the default view wraps to the first activity.
         coordinator.cycleNext()
         state = coordinator.slotState.value
         assertEquals(mapsActivity.id, state.primary.id)
         assertEquals(0, state.activeIndex)
 
-        // Swipe right on the first activity wraps to the last.
+        // Swipe right on the first activity wraps to the default view, then the last activity.
+        coordinator.cyclePrevious()
+        state = coordinator.slotState.value
+        assertTrue(state.primary is CockpitLiveActivity.IdleQuickDockActivity)
+        assertEquals(-1, state.swapDirection)
         coordinator.cyclePrevious()
         state = coordinator.slotState.value
         assertEquals(whatsappActivity.id, state.primary.id)
@@ -173,15 +189,79 @@ class CockpitSlotPriorityTest {
     }
 
     @Test
-    fun swipingWithOneActivityDoesNothing() {
+    fun swipingAwayFromARingingCallDoesNothing() {
         val coordinator = CockpitStateCoordinator()
-        coordinator.upsertActivity(callActivity)
+        coordinator.upsertActivity(callActivity.copy(state = CallState.INCOMING))
+        assertEquals(1, coordinator.slotState.value.pageCount)
         coordinator.cycleNext()
         coordinator.cyclePrevious()
         val state = coordinator.slotState.value
         assertEquals(callActivity.id, state.primary.id)
         assertNull(state.secondary)
         assertEquals(0, state.swapDirection)
+    }
+
+    /**
+     * Owner report, 19 December 2026 on preview.90: while the phone recorded its screen the island
+     * showed only the recorder's dot and stop box, and a swipe no longer brought back the default
+     * view (signal, readout and speeds). One swipe reaches it and the next one goes back.
+     */
+    @Test
+    fun whileRecordingASwipeReachesTheDefaultViewAndTheNextOneGoesBack() {
+        val coordinator = CockpitStateCoordinator()
+        coordinator.upsertActivity(recordingActivity)
+        var state = coordinator.slotState.value
+        assertEquals(recordingActivity.id, state.primary.id)
+        assertEquals(2, state.pageCount)
+
+        coordinator.cycleNext()
+        state = coordinator.slotState.value
+        assertTrue(state.primary is CockpitLiveActivity.IdleQuickDockActivity)
+        assertTrue(collapsedIslandPrimary(state) is CockpitLiveActivity.IdleQuickDockActivity)
+        assertNull(state.secondary)
+        assertEquals(1, state.activeIndex)
+        assertEquals(1, state.swapDirection)
+        // The recording is still known, so the pill keeps clear of the recorder's timer.
+        assertEquals(listOf(recordingActivity.id), state.visibleQueue.map { it.id })
+
+        // A timer update while on the default view does not pull the island away from it.
+        coordinator.upsertActivity(recordingActivity.copy(updatedAtMs = 61L))
+        assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+
+        coordinator.cycleNext()
+        state = coordinator.slotState.value
+        assertEquals(recordingActivity.id, state.primary.id)
+        assertEquals(0, state.activeIndex)
+
+        // Swiping the other way works too.
+        coordinator.cyclePrevious()
+        assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+    }
+
+    @Test
+    fun aCallDuringTheDefaultViewTakesFocusAndTheDefaultViewReturnsWhenItEnds() {
+        val coordinator = CockpitStateCoordinator()
+        coordinator.upsertActivity(recordingActivity)
+        coordinator.cycleNext()
+        assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+
+        coordinator.upsertActivity(callActivity)
+        assertEquals(callActivity.id, coordinator.slotState.value.primary.id)
+
+        coordinator.removeByNotificationKey("notif_call_1")
+        assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+    }
+
+    @Test
+    fun withMediaInTheQueueNoExtraDefaultPageIsAdded() {
+        val coordinator = CockpitStateCoordinator()
+        coordinator.upsertActivity(recordingActivity)
+        coordinator.upsertActivity(mediaActivity)
+        val state = coordinator.slotState.value
+        // The media page already shows the default figures on the collapsed island.
+        assertEquals(2, state.pageCount)
+        coordinator.cycleNext()
+        assertTrue(collapsedIslandPrimary(coordinator.slotState.value) is CockpitLiveActivity.IdleQuickDockActivity)
     }
 
     @Test
@@ -403,5 +483,33 @@ class CockpitSlotPriorityTest {
         scope.advanceTimeBy(3_000L)
         scope.runCurrent()
         assertFalse(coordinator.slotState.value.isExpanded)
+    }
+
+    /**
+     * Owner request, 19 December 2026 (preview.87): playing media hid the island's figures, so the
+     * collapsed island shows the analytics instead, while the focus (and so the expanded card) stays
+     * on the media for its controls.
+     */
+    @Test
+    fun playingMediaNeverTakesTheCollapsedIsland() {
+        val coordinator = CockpitStateCoordinator()
+        coordinator.upsertActivity(mediaActivity)
+        val alone = coordinator.slotState.value
+        assertTrue(alone.primary is CockpitLiveActivity.MediaActivity)
+        assertTrue(collapsedIslandPrimary(alone) is CockpitLiveActivity.IdleQuickDockActivity)
+        assertNull(collapsedIslandSecondary(alone))
+
+        coordinator.upsertActivity(dropActivity)
+        val withTransfer = coordinator.slotState.value
+        assertEquals(dropActivity.id, collapsedIslandPrimary(withTransfer).id)
+        assertTrue(withTransfer.secondary is CockpitLiveActivity.MediaActivity)
+        assertNull("media gets no satellite bubble", collapsedIslandSecondary(withTransfer))
+
+        coordinator.removeActivity(dropActivity.id)
+        coordinator.upsertActivity(whatsappActivity)
+        val withChat = coordinator.slotState.value
+        assertTrue(withChat.primary is CockpitLiveActivity.MediaActivity)
+        assertTrue(collapsedIslandPrimary(withChat) is CockpitLiveActivity.IdleQuickDockActivity)
+        assertEquals(whatsappActivity.id, collapsedIslandSecondary(withChat)?.id)
     }
 }

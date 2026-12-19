@@ -56,6 +56,17 @@ interface DownloadDao {
     )
     fun observeRecent(limit: Int): Flow<List<DownloadEntity>>
 
+    /** When the oldest waiting or saving row was added, or null when nothing waits or saves. */
+    @Query("SELECT MIN(createdAt) FROM downloads WHERE status IN ('DOWNLOADING', 'QUEUED')")
+    fun observeOldestPending(): Flow<Long?>
+
+    /**
+     * Every row added since [since], cancelled ones left out, with no row limit: the Downloader's progress
+     * panel counts the whole batch from these, while the list below keeps its own limit (Codex review).
+     */
+    @Query("SELECT * FROM downloads WHERE createdAt >= :since AND status != 'CANCELLED' ORDER BY id")
+    fun observeSince(since: Long): Flow<List<DownloadEntity>>
+
     @Query(
         """SELECT * FROM downloads WHERE status IN ('DOWNLOADING', 'QUEUED')
             ORDER BY CASE status WHEN 'DOWNLOADING' THEN 0 ELSE 1 END, id LIMIT 1"""

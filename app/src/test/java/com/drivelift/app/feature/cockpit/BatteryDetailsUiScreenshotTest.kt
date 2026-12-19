@@ -5,28 +5,33 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -35,15 +40,23 @@ import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
 import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.data.CockpitPrefsState
 import com.drivelift.app.feature.cockpit.hardware.AlarmCountdownMode
+import com.drivelift.app.feature.cockpit.hardware.AppBatteryEstimate
+import com.drivelift.app.feature.cockpit.hardware.AppUsageSnapshot
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryHealth
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
-import com.drivelift.app.feature.cockpit.hardware.ChargeSession
 import com.drivelift.app.feature.cockpit.hardware.BatteryPlug
+import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
+import com.drivelift.app.feature.cockpit.hardware.ChargeSession
+import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.cockpit.hardware.NextAlarmUiModel
+import com.drivelift.app.feature.cockpit.hardware.OpenCharge
 import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
+import com.drivelift.app.feature.cockpit.ui.AndroidFiguresState
+import com.drivelift.app.feature.cockpit.ui.AppsSectionState
 import com.drivelift.app.feature.cockpit.ui.BatteryDetailsContent
+import com.drivelift.app.feature.cockpit.ui.BatteryIntelligenceText
 import com.drivelift.app.feature.cockpit.ui.ChargingIslandCard
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
@@ -52,6 +65,7 @@ import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -187,7 +201,7 @@ class BatteryDetailsUiScreenshotTest {
     fun batteryScreenWhileCharging() {
         launchAndAssert(
             name = "cockpit-battery-charging",
-            content = { BatteryDetailsContent(details = charging, onBack = {}) },
+            content = { BatteryDetailsContent(details = charging, onBack = {}, designCapacityMilliAmpHours = 5_050) },
             verify = {
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
                 compose.onNodeWithTag("battery-hero")
@@ -198,6 +212,9 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("25 W (9.0 V, 2.8 A)").assertExists()
                 scrollTo("battery")
                 compose.onNodeWithText("212").assertExists()
+                // 3,800 mAh at 76% is about 5,000 mAh, 99% of a Pixel 8 Pro's 5,050 mAh.
+                compose.onNodeWithText("Health estimate").assertExists()
+                compose.onNodeWithText("About 99%").assertExists()
                 scrollTo("hero")
             },
         )
@@ -466,5 +483,185 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithTag("cockpit-charging-card-see-all", useUnmergedTree = true).assertExists()
             },
         )
+    }
+    /** A day of levels for the battery intelligence sections (owner request, 17 December 2026). */
+    private val intelligenceLevels = listOf(
+        LevelSample(nowMs - 20 * hour, 90, charging = false, screenOn = false),
+        LevelSample(nowMs - 14 * hour, 84, charging = false, screenOn = true),
+        LevelSample(nowMs - 12 * hour, 67, charging = false, screenOn = false),
+        LevelSample(nowMs - 9 * hour, 62, charging = true, screenOn = false),
+        LevelSample(nowMs - 8 * hour, 92, charging = false, screenOn = true),
+        LevelSample(nowMs - 6 * hour, 80, charging = false, screenOn = true),
+        LevelSample(nowMs - 5 * hour, 71, charging = false, screenOn = false),
+        LevelSample(nowMs - 2 * hour, 66, charging = true, screenOn = false),
+        LevelSample(nowMs - 10 * 60_000L, 76, charging = true, screenOn = false),
+    )
+
+    private val intelligenceHistory = history.copy(
+        open = OpenCharge(
+            startMs = nowMs - 2 * hour,
+            startPercent = 66,
+            lastPercent = 76,
+            lastMs = nowMs - 60_000L,
+            wattSum = 30.0,
+            wattCount = 2,
+            peakWatts = 18.4,
+            chargerWatts = 24.9,
+        ),
+        levels = intelligenceLevels,
+    )
+
+    private val intelligenceApps = AppsSectionState(
+        hasUsageAccess = true,
+        snapshot = AppUsageSnapshot(
+            estimates = listOf(
+                AppBatteryEstimate("com.google.android.youtube", 95 * 60_000L, 9.4, nowMs - 6 * hour),
+                AppBatteryEstimate("com.whatsapp", 40 * 60_000L, 3.2, nowMs - 12 * hour),
+                AppBatteryEstimate("com.android.chrome", 20 * 60_000L, 0.6, null),
+            ),
+            labels = mapOf(
+                "com.google.android.youtube" to "YouTube",
+                "com.whatsapp" to "WhatsApp",
+                "com.android.chrome" to "Chrome",
+            ),
+            busiestHourApps = BatteryTimelineModel.busiestHours(
+                BatteryTimelineModel.hourly(intelligenceLevels, nowMs, ZoneOffset.UTC),
+            ).associate { it.startMs to "YouTube" },
+        ),
+        androidFigures = AndroidFiguresState.Loaded(
+            listOf("YouTube" to "322 mAh, 41%", "Android system" to "120 mAh, 15%", "WhatsApp" to "58 mAh, 7%"),
+        ),
+    )
+
+    @Test
+    fun batteryScreenShowsChargerCheckDayWeekAndApps() {
+        var reads = 0
+        launchAndAssert(
+            name = "cockpit-battery-intelligence",
+            content = {
+                BatteryDetailsContent(
+                    details = charging,
+                    onBack = {},
+                    history = intelligenceHistory,
+                    nowMs = nowMs,
+                    apps = intelligenceApps,
+                    onReadAndroidFigures = { reads++ },
+                    zone = ZoneOffset.UTC,
+                )
+            },
+            verify = {
+                scrollTo("charger-check")
+                compose.onNodeWithTag("battery-charger-check").assertExists()
+                // 9.9 W now from a 24.9 W charger, but this charge reached 18.4 W earlier: the phone
+                // slowed it, so the check credits the charger and cable (Pixel 8 Pro report, 17 Dec).
+                compose.onNodeWithTag("battery-charger-badge", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("Optimal"))
+                compose.onNodeWithText("18.4 W", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("24.9 W", useUnmergedTree = true).assertExists()
+                scrollTo("day")
+                compose.onNodeWithTag("battery-day-chart").assertExists()
+                // Until an hour is tapped, the readout says how to use the chart (owner report, 18 Dec).
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("battery-day-totals", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("Used 54% and charged 40% in the last 24 hours."))
+                compose.onNodeWithTag("battery-screen-rates", useUnmergedTree = true).assertExists()
+                // The three busiest hours, each with the app most on screen in it.
+                assertEquals(
+                    3,
+                    compose.onAllNodesWithText("mostly YouTube", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+                )
+                scrollTo("apps")
+                // YouTube is in the estimate and in Android's own figures.
+                assertEquals(2, compose.onAllNodesWithText("YouTube", useUnmergedTree = true).fetchSemanticsNodes().size)
+                compose.onNodeWithText("About 9%", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("Under 1%", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("Android system", useUnmergedTree = true).assertExists()
+                val before = reads
+                compose.onNodeWithTag("battery-android-figures-read")
+                    .assertHasClickAction()
+                    .assertHeightIsAtLeast(Tokens.TouchTarget)
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                pump(2)
+                assertEquals(before + 1, reads)
+                scrollTo("week")
+                compose.onNodeWithTag("battery-week").assertExists()
+                compose.onNodeWithText("Today", useUnmergedTree = true).assertExists()
+                scrollTo("charger-check")
+            },
+        )
+    }
+
+    /**
+     * Owner report, 18 December 2026 ("Chart is not cool, lack basic information, what should I do
+     * with these bars only"): the chart now has the battery level line with a % scale, hour labels,
+     * a Now marker, "No data" before the first reading, and a readout for the hour he taps or drags to.
+     */
+    @Test
+    fun dayChartShowsTheLevelLineAndReadsOutTheTappedHour() {
+        launchAndAssert(
+            name = "cockpit-battery-day-chart",
+            content = {
+                BatteryDetailsContent(
+                    details = charging,
+                    onBack = {},
+                    history = intelligenceHistory,
+                    nowMs = nowMs,
+                    apps = intelligenceApps,
+                    zone = ZoneOffset.UTC,
+                )
+            },
+            verify = {
+                scrollTo("day")
+                val canvas = compose.onNodeWithTag("battery-day-canvas")
+                canvas.assertIsDisplayed()
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertExists()
+                // The first three hours are before DriveLift's first reading in this record.
+                canvas.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.01f, height * 0.3f)) }
+                pump(4)
+                compose.onNodeWithTag("battery-hour-readout-detail", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("No readings for this hour", substring = true))
+                // Dragging moves the readout to the hour under the finger.
+                canvas.performTouchInput {
+                    swipe(
+                        androidx.compose.ui.geometry.Offset(width * 0.2f, height * 0.3f),
+                        androidx.compose.ui.geometry.Offset(width * 0.62f, height * 0.3f),
+                    )
+                }
+                pump(4)
+                compose.onNodeWithTag("battery-hour-readout-title", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("battery-hour-readout-detail", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("Battery ", substring = true))
+                compose.onNodeWithText(BatteryIntelligenceText.READOUT_HINT, useUnmergedTree = true).assertDoesNotExist()
+                compose.onNodeWithText("Battery level", useUnmergedTree = true).assertExists()
+            },
+        )
+    }
+
+    @Test
+    fun batteryAppsSectionAsksForUsageAccessFirst() {
+        var asked = 0
+        show(
+            content = {
+                BatteryDetailsContent(
+                    details = onBattery,
+                    onBack = {},
+                    history = intelligenceHistory.copy(open = null),
+                    nowMs = nowMs,
+                    apps = AppsSectionState(hasUsageAccess = false),
+                    onAllowUsageAccess = { asked++ },
+                    zone = ZoneOffset.UTC,
+                )
+            },
+        ) {
+            // On battery, nothing is plugged in, so there is no charger check.
+            compose.onNodeWithTag("battery-charger-check").assertDoesNotExist()
+            scrollTo("apps")
+            compose.onNodeWithTag("battery-apps-allow")
+                .assertHasClickAction()
+                .assertHeightIsAtLeast(Tokens.TouchTarget)
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            pump(2)
+            assertEquals(1, asked)
+        }
     }
 }

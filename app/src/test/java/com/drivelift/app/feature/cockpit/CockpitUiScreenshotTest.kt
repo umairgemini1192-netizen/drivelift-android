@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,6 +53,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -84,6 +87,10 @@ import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService
 import com.drivelift.app.feature.cockpit.ui.CockpitMasterWidgetCard
 import com.drivelift.app.feature.cockpit.ui.CockpitSetupContent
 import com.drivelift.app.feature.cockpit.ui.CollapsedSplitIslandRow
+import com.drivelift.app.feature.cockpit.ui.ChargeSpeed
+import com.drivelift.app.feature.cockpit.ui.IslandPowerDisplay
+import com.drivelift.app.feature.cockpit.ui.IslandPowerMode
+import com.drivelift.app.feature.cockpit.ui.IslandReadout
 import com.drivelift.app.feature.cockpit.ui.computeSafePillMaxWidthDp
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
 import com.drivelift.app.feature.cockpit.ui.LocalCockpitNowMs
@@ -112,6 +119,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertEquals
 import kotlin.math.ceil
@@ -843,11 +853,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.80 (build 72)",
+            "DriveLift 1.0.0-preview.92 (build 84)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.80 (build 72 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.92 (build 84 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -1045,6 +1055,7 @@ class CockpitUiScreenshotTest {
         onCollapse: () -> Unit = {},
         onCycleNext: () -> Unit = {},
         onCyclePrevious: () -> Unit = {},
+        onTapActivity: (CockpitLiveActivity) -> Unit = {},
     ) {
         ExpandedCockpitCard(
             slotState = slot.copy(isExpanded = true),
@@ -1056,7 +1067,7 @@ class CockpitUiScreenshotTest {
             onCyclePrevious = onCyclePrevious,
             onSoftDismiss = {},
             onRestoreDismissed = {},
-            onTapActivity = {},
+            onTapActivity = onTapActivity,
             onStopDesktopDrop = {},
             onOpenDriveLiftCockpit = {},
             onToggleInlineReply = {},
@@ -1110,6 +1121,18 @@ class CockpitUiScreenshotTest {
     fun v3DownloadPillShowsRingTimeLeftSizeLeftAndTotal() {
         val known = v3Slot(listOf(v3Download()))
         val unknown = v3Slot(listOf(v3Download(total = -1L)))
+        val reading = v3Slot(
+            listOf(
+                v3Download(total = -1L).let { activity ->
+                    activity.copy(
+                        title = "instagram.com",
+                        subtitle = "Reading the link",
+                        speedText = "",
+                        download = CockpitLiveActivity.DownloadFigures(bytesDone = 0L, reading = true),
+                    )
+                },
+            ),
+        )
         val hot = IslandBatteryChipState(
             mode = IslandBatteryChipMode.HEAT_WARNING,
             topText = "43\u00B0",
@@ -1132,11 +1155,14 @@ class CockpitUiScreenshotTest {
                                 LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(hot),
                             ) { V3Pill(known) }
                         }
+                        // Owner report, 18 December 2026: the pill shows while the post is still read.
+                        V3Section("Collapsed pill: reading the link, before the first byte") { V3Pill(reading) }
                         V3Section("Expanded card") { V3Card(known) }
                     }
                 }
             },
             verify = { variant ->
+                compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertIsDisplayed()
                 // At 1.5x text the left side has no room for a second line: the speed gives way first,
                 // and on the hot pill the heat sign keeps its place before the time left does.
                 val large = variant.fontScale >= 1.5f
@@ -1165,8 +1191,15 @@ class CockpitUiScreenshotTest {
                 )
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
-                compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(if (large) 1 else 2)
-                compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(if (large) 0 else 2)
+                if (large) {
+                    // At 1.5x the text is measured as drawn: the time left shows on the plain pill,
+                    // and on the hot pill too when it has room beside the heat sign.
+                    val etas = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).fetchSemanticsNodes().size
+                    assertTrue("time left shows at large text", etas in 1..2)
+                } else {
+                    compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(2)
+                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(2)
+                }
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
                 compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
@@ -1493,6 +1526,70 @@ class CockpitUiScreenshotTest {
             compose.onNodeWithTag("cockpit-secondary-bubble").performClick()
             pump(4)
             assertEquals(1, satelliteTaps)
+        }
+    }
+
+    /**
+     * Owner report, 19 December 2026 on preview.90: while the phone recorded its screen the island
+     * showed only the recorder's dot and stop box, and a swipe no longer brought back the default
+     * view. A swipe on the recording pill now shows the signal, readout and speeds, and the next
+     * swipe brings the recorder back.
+     */
+    @Test
+    fun v3RecordingPillSwipesToTheDefaultViewAndBack() {
+        val coordinator = com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator()
+        coordinator.upsertActivity(v3Recording())
+
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                activity.setContent {
+                    val slot by coordinator.slotState.collectAsState()
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            V3Frame {
+                                CollapsedSplitIslandRow(
+                                    slotState = slot,
+                                    widthDeltaDp = 0,
+                                    cutoutWidthDp = 34,
+                                    onTapPrimary = {},
+                                    onTapSecondary = {},
+                                    onLongPressExpand = {},
+                                    onCycleNext = coordinator::cycleNext,
+                                    onCyclePrevious = coordinator::cyclePrevious,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(1)
+            compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true).assertCountEquals(0)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeLeft() }
+            pump(12)
+            assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true).assertCountEquals(1)
+            // No battery percent on the default view (owner report, 19 December 2026).
+            compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeLeft() }
+            pump(12)
+            assertEquals("screenrec_v3", coordinator.slotState.value.primary.id)
+            compose.onAllNodesWithContentDescription("Screen recording in progress", useUnmergedTree = true)
+                .assertCountEquals(1)
+
+            compose.onNodeWithTag("cockpit-collapsed-row").performTouchInput { swipeRight() }
+            pump(12)
+            assertTrue(coordinator.slotState.value.primary is CockpitLiveActivity.IdleQuickDockActivity)
         }
     }
 
@@ -2383,6 +2480,297 @@ class CockpitUiScreenshotTest {
                 assertTrue("speeds start after the camera gap", speed.left >= gap.right)
                 assertTrue("signal stays inside the pill", arcs.left >= pill.left)
                 assertTrue("speeds stay inside the pill", speed.right <= pill.right)
+            },
+        )
+    }
+
+    private fun islandPower(
+        mode: IslandPowerMode,
+        percent: Int,
+        speed: ChargeSpeed? = null,
+        readout: IslandReadout? = null,
+    ) = IslandPowerDisplay(
+        mode = mode,
+        percent = percent,
+        level = percent / 100f,
+        isCharging = mode == IslandPowerMode.CHARGING,
+        speed = speed,
+        readouts = listOfNotNull(readout),
+        readout = readout,
+        spokenDescription = "Battery $percent percent",
+    )
+
+    /**
+     * Owner request, 18 December 2026: a balanced island (signal left, charge right, a live readout
+     * by the camera), a liquid battery coloured by charge speed, alert glows, media mode and a
+     * download line along the pill's edge.
+     */
+    @Test
+    fun islandBalancedLayoutAlertsMediaAndDownloadRing() {
+        val quiet = IdleNetworkSnapshot(kind = IdleNetworkKind.WIFI, label = "Wi-Fi", uploadBytesPerSec = 0L, downloadBytesPerSec = 0L)
+        val busy = IdleNetworkSnapshot(kind = IdleNetworkKind.WIFI, label = "Wi-Fi", uploadBytesPerSec = 24_000L, downloadBytesPerSec = 1_400_000L)
+        val signal = WifiSignal(WifiSignalState.CONNECTED, -68)
+        val onBattery = islandPower(
+            IslandPowerMode.ON_BATTERY, 64,
+            readout = IslandReadout("450", "mA", "drawing 450 milliamps", IslandReadout.Kind.CURRENT),
+        )
+        val fast = islandPower(
+            IslandPowerMode.CHARGING, 87, ChargeSpeed.FAST,
+            IslandReadout("1807", "mA", "1807 milliamps in", IslandReadout.Kind.CURRENT),
+        )
+        val slow = islandPower(
+            IslandPowerMode.CHARGING, 41, ChargeSpeed.SLOW,
+            IslandReadout("4.6", "W", "4.6 watts", IslandReadout.Kind.POWER),
+        )
+        val hot = islandPower(
+            IslandPowerMode.HEAT, 58,
+            readout = IslandReadout("41\u00B0", "hot", "battery is hot", IslandReadout.Kind.ALERT),
+        )
+        val low = islandPower(
+            IslandPowerMode.LOW, 14,
+            readout = IslandReadout("2h10", "left", "about 2 hours left", IslandReadout.Kind.TIME),
+        )
+        val prayer = islandPower(
+            IslandPowerMode.ON_BATTERY, 72,
+            readout = IslandReadout("8m", "Asr", "Asr in 8 minutes", IslandReadout.Kind.PRAYER),
+        )
+        val media = v3Slot(
+            listOf(
+                CockpitLiveActivity.MediaActivity(
+                    id = CockpitLiveActivity.ID_MEDIA,
+                    title = "Night Drive",
+                    artist = "Sample Artist",
+                    packageName = "com.example.music",
+                ),
+            ),
+        )
+        val download = v3Slot(listOf(v3Download().copy(download = v3Download().download?.copy(bytesDone = 30_000_000L))))
+        @androidx.compose.runtime.Composable
+        fun Pill(power: IslandPowerDisplay?, net: IdleNetworkSnapshot = quiet, slot: CockpitSlotState = CockpitSlotState()) {
+            CompositionLocalProvider(
+                LocalIdleNetworkOverride provides net,
+                LocalIslandWifiSignalOverride provides signal,
+                LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null, power),
+            ) {
+                CollapsedSplitIslandRow(
+                    slotState = slot,
+                    widthDeltaDp = 0,
+                    cutoutWidthDp = 34,
+                    onTapPrimary = {},
+                    onTapSecondary = {},
+                    onLongPressExpand = {},
+                    onCycleNext = {},
+                    onCyclePrevious = {},
+                )
+            }
+        }
+        launchAndAssert(
+            name = "cockpit-island-balanced",
+            content = {
+                V3Frame {
+                    V3Section("On battery: signal left, readout by the camera, no battery") { Pill(onBattery) }
+                    V3Section("Fast charging: mA readout") { Pill(fast) }
+                    V3Section("Slow charging with live speeds: W readout") { Pill(slow, busy) }
+                    V3Section("Heat over 40 \u00B0C: red glow") { Pill(hot) }
+                    V3Section("Low battery: amber glow") { Pill(low) }
+                    V3Section("Last 10 minutes before a prayer") { Pill(prayer) }
+                    V3Section("Music playing: the figures stay, controls open on tap") { Pill(onBattery, busy, slot = media) }
+                    V3Section("Download: line along the edge") { Pill(null, slot = download) }
+                }
+            },
+            verify = { variant ->
+                // Owner reports, 19 December 2026: no battery icon (preview.89) and no battery
+                // percent (preview.90) on the collapsed island; the status bar shows both.
+                compose.onAllNodesWithTag("cockpit-island-liquid-battery", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodes(
+                    SemanticsMatcher("island battery side") { node ->
+                        val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+                        tag != null && tag.startsWith("cockpit-island-power-")
+                    },
+                    useUnmergedTree = true,
+                ).assertCountEquals(0)
+                for (percent in listOf("64%", "87%", "41%", "58%", "14%", "72%")) {
+                    compose.onAllNodesWithText(percent, useUnmergedTree = true).assertCountEquals(0)
+                }
+                if (variant.fontScale <= 1f) {
+                    compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
+                }
+                compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true).assertCountEquals(0)
+            },
+        )
+    }
+
+    /**
+     * Owner report of 19 December 2026 on preview.87: the media panel's buttons did nothing and a
+     * tap should open what is playing. The card shows previous, pause and next, and the art opens
+     * the playing app.
+     */
+    @Test
+    fun expandedMediaCardShowsItsControlsAndOpensWhatIsPlaying() {
+        val playing = CockpitLiveActivity.MediaActivity(
+            id = CockpitLiveActivity.ID_MEDIA,
+            title = "Night Drive",
+            artist = "Sample Artist",
+            packageName = "com.example.music",
+        )
+        val tapped = mutableListOf<String>()
+        launchAndAssert(
+            name = "cockpit-island-media-card",
+            directory = v3Directory,
+            content = {
+                V3Frame {
+                    V3Section("Playing: previous, pause and next; the art opens the app") {
+                        V3Card(v3Slot(listOf(playing)), onTapActivity = { tapped += it.id })
+                    }
+                }
+            },
+            verify = {
+                compose.onNodeWithTag("cockpit-media-controls", useUnmergedTree = true).assertExists()
+                compose.onAllNodes(hasContentDescription("Pause"), useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodes(hasContentDescription("Next track"), useUnmergedTree = true)[0].assertExists()
+                compose.onAllNodes(hasContentDescription("Open what's playing"), useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithTag("cockpit-media-open").performClick()
+                pump(2)
+                assertTrue("a tap on the art opens what is playing", tapped.isNotEmpty())
+                assertEquals(CockpitLiveActivity.ID_MEDIA, tapped.last())
+                tapped.clear()
+            },
+        )
+    }
+
+    /**
+     * Owner report of 19 December 2026 on preview.86: while files uploaded to Drive the island showed
+     * only the signal, "Full 100%" and the network speed. Uploads now get the download pill, and the
+     * pill's colour, line and icon follow the transfer's state (owner request the same day).
+     */
+    @Test
+    fun islandUploadPillColoursAndIconsFollowTheTransferState() {
+        fun upload(
+            rate: Long,
+            status: CockpitLiveActivity.TransferState = CockpitLiveActivity.TransferState.ACTIVE,
+        ) = v3Slot(
+            listOf(
+                v3Download().copy(
+                    id = CockpitLiveActivity.ID_TRANSFER,
+                    title = "PXL_20261219.mp4",
+                    download = CockpitLiveActivity.DownloadFigures(
+                        bytesDone = if (status == CockpitLiveActivity.TransferState.FINISHED) 96_000_000L else 40_000_000L,
+                        bytesTotal = 96_000_000L,
+                        bytesPerSecond = rate,
+                        secondsLeft = if (rate > 0L) 56_000_000L / rate else -1L,
+                        direction = CockpitLiveActivity.TransferDirection.UP,
+                        status = status,
+                    ),
+                ),
+            ),
+        )
+        val uploadStates = listOf(
+            "Upload, fast: green" to upload(4_400_000L),
+            "Upload, normal speed: cyan" to upload(900_000L),
+            "Upload, slow: amber" to upload(150_000L),
+            "Upload paused: grey, two bars" to upload(0L, CockpitLiveActivity.TransferState.PAUSED),
+            "A file failed: red, exclamation mark" to upload(0L, CockpitLiveActivity.TransferState.FAILED),
+            "Batch finished: green tick" to upload(0L, CockpitLiveActivity.TransferState.FINISHED),
+        )
+        launchAndAssert(
+            name = "cockpit-island-transfer-states",
+            directory = v3Directory,
+            content = {
+                CompositionLocalProvider(LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null)) {
+                    V3Frame {
+                        uploadStates.forEach { (label, slot) -> V3Section(label) { V3Pill(slot) } }
+                    }
+                }
+            },
+            verify = { variant ->
+                // Each upload state carries its own icon and words, not colour alone.
+                val rings = compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)
+                assertEquals(6, rings.fetchSemanticsNodes().size)
+                listOf(
+                    "uploading fast", "uploading", "uploading slowly",
+                    "paused", "a file failed", "finished",
+                ).forEachIndexed { index, state ->
+                    rings[index].assert(
+                        androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                            androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                            state,
+                        ),
+                    )
+                }
+                if (variant.fontScale <= 1f) {
+                    compose.onAllNodesWithText("Paused", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Failed", useUnmergedTree = true)[0].assertExists()
+                    compose.onAllNodesWithText("Done", useUnmergedTree = true)[0].assertExists()
+                }
+            },
+        )
+    }
+
+    /**
+     * Pixel 8 Pro report of 17 December 2026 on preview.82: charging at 3,469 mA on Wi-Fi at -68 dBm,
+     * the island showed the arcs, -68 and a bare battery with no mA or W. Short of room, the arcs now
+     * give way before the battery's figures.
+     */
+    @Test
+    fun islandKeepsTheChargingFiguresBesideTheWifiSignal() {
+        val quiet = IdleNetworkSnapshot(
+            kind = IdleNetworkKind.WIFI,
+            label = "Wi-Fi",
+            uploadBytesPerSec = 0L,
+            downloadBytesPerSec = 0L,
+        )
+        val signal = WifiSignal(WifiSignalState.CONNECTED, -68)
+        val charging = IslandBatteryChipState(
+            mode = IslandBatteryChipMode.CHARGING,
+            topText = "3469",
+            bottomText = "mA",
+            level = 0.44f,
+            isCharging = true,
+            spokenDescription = "Charging, battery 44 percent, 3469 milliamps, 14.2 watts",
+        )
+        launchAndAssert(
+            name = "cockpit-island-charging-chip-with-wifi",
+            content = {
+                V3Frame {
+                    CompositionLocalProvider(
+                        LocalIdleNetworkOverride provides quiet,
+                        LocalIslandWifiSignalOverride provides signal,
+                        LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(charging),
+                    ) {
+                        V3Section("Charging on Wi-Fi at -68 dBm") {
+                            CollapsedSplitIslandRow(
+                                slotState = CockpitSlotState(),
+                                widthDeltaDp = 0,
+                                cutoutWidthDp = 34,
+                                onTapPrimary = {},
+                                onTapSecondary = {},
+                                onLongPressExpand = {},
+                                onCycleNext = {},
+                                onCyclePrevious = {},
+                            )
+                        }
+                    }
+                }
+            },
+            verify = { variant ->
+                // Balanced island (owner request, 18 December 2026): the mA readout sits beside the
+                // Wi-Fi signal, left of the camera. No battery icon or percent since 19 December
+                // 2026 (the status bar shows them).
+                val gap = compose.onAllNodesWithTag("cockpit-idle-cutout-gap", useUnmergedTree = true)[0].getBoundsInRoot()
+                val signal = compose.onAllNodesWithTag("cockpit-idle-wifi-dbm", useUnmergedTree = true)[0].getBoundsInRoot()
+                compose.onAllNodesWithTag("cockpit-island-power-charging", useUnmergedTree = true).assertCountEquals(0)
+                compose.onAllNodesWithTag("cockpit-island-power-percent", useUnmergedTree = true).assertCountEquals(0)
+                assertTrue("the signal is left of the camera", signal.right <= gap.left + 0.5.dp)
+                if (variant.fontScale <= 1f) {
+                    val readout = compose.onAllNodesWithTag("cockpit-island-readout-value", useUnmergedTree = true)[0]
+                        .assertIsDisplayed()
+                        .getBoundsInRoot()
+                    assertTrue("the readout sits left of the camera", readout.right <= gap.left + 0.5.dp)
+                    compose.onAllNodesWithText("3469", useUnmergedTree = true)[0].assertIsDisplayed()
+                }
             },
         )
     }

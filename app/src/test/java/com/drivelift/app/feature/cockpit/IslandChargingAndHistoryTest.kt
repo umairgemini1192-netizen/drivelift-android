@@ -307,19 +307,36 @@ class IslandChargingAndHistoryTest {
     }
 
     @Test
-    fun whenRoomIsShortTheChipTextGivesWayBeforeTheArcs() {
+    fun whenRoomIsShortTheArcsGiveWayBeforeTheChipText() {
+        // Pixel 8 Pro report, 17 December 2026: a few dp short, the chip lost its watts and mA.
         val full = IslandLeftClusterMath.fullWidthDp(
             hasActivityIcon = false,
-            figureText = "-71",
+            figureText = "-68",
             hasChip = true,
             fontScale = 1f,
         )
-        val roomy = IslandLeftClusterMath.plan(full, hasActivityIcon = false, figureText = "-71", hasChip = true)
+        val roomy = IslandLeftClusterMath.plan(full, hasActivityIcon = false, figureText = "-68", hasChip = true)
         assertEquals(IslandChipFit.FULL, roomy.chip)
-        assertTrue(roomy.showArcs && roomy.showFigure)
+        assertTrue(roomy.showArcs && roomy.showFigure && !roomy.tightArcs)
 
-        val tight = IslandLeftClusterMath.plan(full - 10f, hasActivityIcon = false, figureText = "-71", hasChip = true)
-        assertEquals(IslandChipFit.GLYPH, tight.chip)
-        assertTrue(tight.showArcs && tight.showFigure)
+        // A little short: the arcs move up to the figure and the chip keeps its text.
+        val snug = IslandLeftClusterMath.plan(full - 3f, hasActivityIcon = false, figureText = "-68", hasChip = true)
+        assertEquals(IslandChipFit.FULL, snug.chip)
+        assertTrue(snug.showArcs && snug.showFigure && snug.tightArcs)
+
+        // Shorter still: the arcs give way, the coloured figure and the chip's text stay.
+        val tight = IslandLeftClusterMath.plan(full - 10f, hasActivityIcon = false, figureText = "-68", hasChip = true)
+        assertEquals(IslandChipFit.FULL, tight.chip)
+        assertTrue(!tight.showArcs && tight.showFigure)
+
+        // Only when even that does not fit does the chip fall back to the battery alone.
+        val figureAndFullChip = IslandLeftClusterMath.widthDp(tight, "-68", 1f)
+        val narrow = IslandLeftClusterMath.plan(figureAndFullChip - 1f, hasActivityIcon = false, figureText = "-68", hasChip = true)
+        assertEquals(IslandChipFit.GLYPH, narrow.chip)
+        assertTrue(narrow.showFigure)
+
+        // With no chip the Wi-Fi order is as before: arcs and figure, then the figure alone.
+        val noChip = IslandLeftClusterMath.plan(full - 10f, hasActivityIcon = false, figureText = "-68", hasChip = false)
+        assertTrue(noChip.showArcs && noChip.showFigure)
     }
 }

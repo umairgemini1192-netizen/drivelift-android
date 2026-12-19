@@ -229,6 +229,8 @@ fun AppRoot(vm: AppViewModel) {
     var showStorage by rememberSaveable { mutableStateOf(false) }
     var showStorageIntelligence by rememberSaveable { mutableStateOf(false) }
     var showCleaner by rememberSaveable { mutableStateOf(false) }
+    // The Battery screen opens straight from its tile on the main screen (owner request, 17 December 2026).
+    var showBattery by rememberSaveable { mutableStateOf(false) }
     var showSleepMode by rememberSaveable { mutableStateOf(false) }
     var showAutoMode by rememberSaveable { mutableStateOf(false) }
     var showWhatsAppQuickSender by rememberSaveable { mutableStateOf(false) }
@@ -269,6 +271,7 @@ fun AppRoot(vm: AppViewModel) {
             showWhatsAppQuickSender = false
             showStorageIntelligence = false
             showIntelligence = false
+            showBattery = false
             // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
             pickingDestination = false
             showDestination = false
@@ -296,6 +299,8 @@ fun AppRoot(vm: AppViewModel) {
     val inStorage = tab == AppViewModel.TAB_PHONE && showStorage && openBucket == NO_BUCKET && hasPermission
     val inStorageIntelligence = tab == AppViewModel.TAB_PHONE && showStorageIntelligence && openBucket == NO_BUCKET && hasPermission
     val inCleaner = tab == AppViewModel.TAB_PHONE && showCleaner && openBucket == NO_BUCKET && hasPermission
+    // Like Auto Mode, the Battery screen needs no photo access.
+    val inBattery = tab == AppViewModel.TAB_PHONE && showBattery && openBucket == NO_BUCKET
     val inSleepMode = tab == AppViewModel.TAB_PHONE && showSleepMode && openBucket == NO_BUCKET && hasPermission
     // Auto Mode needs no photo access: the island's Private DNS tile sends people here for setup, and
     // that must work even when media access was revoked.
@@ -354,8 +359,8 @@ fun AppRoot(vm: AppViewModel) {
 
     // The level shown now and how it arrived: a step down into a folder or a screen opened over
     // a tab, a step back up, or a move across to another tab (Motion.kt).
-    val level = listOf(tab, openBucket, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination, hasPermission)
-    val depth = listOf(inFolder, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination).count { it }
+    val level = listOf(tab, openBucket, inBattery, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination, hasPermission)
+    val depth = listOf(inFolder, inBattery, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination).count { it }
     var lastLevel by remember { mutableStateOf(Pair(tab, depth)) }
     val levelStep = when {
         tab != lastLevel.first -> NavStep.ACROSS
@@ -380,7 +385,7 @@ fun AppRoot(vm: AppViewModel) {
                 // While a viewer fills the screen, messages show above it instead (below).
                 snackbarHost = { if (overlay.content == null) SnackbarHost(snackbar) },
                 bottomBar = {
-                    if (!inFolder && !inCockpit && !inAppLock && !inSettings && !inExplorer && !inFavorites && !inStorage && !inStorageIntelligence && !inAutoMode && !inCleaner && !inSleepMode && !inIntelligence && !inWhatsAppQuickSender && !inSaveLink && !pickingDestination && !viewingDriveFile) {
+                    if (!inFolder && !inBattery && !inCockpit && !inAppLock && !inSettings && !inExplorer && !inFavorites && !inStorage && !inStorageIntelligence && !inAutoMode && !inCleaner && !inSleepMode && !inIntelligence && !inWhatsAppQuickSender && !inSaveLink && !pickingDestination && !viewingDriveFile) {
                         NavigationBar(modifier = Modifier.glassBar(), containerColor = Color.Transparent) {
                             NavigationBarItem(
                                 selected = tab == AppViewModel.TAB_PHONE,
@@ -468,6 +473,10 @@ fun AppRoot(vm: AppViewModel) {
                             },
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
+                            // Its own Back handler closes it.
+                            inBattery -> com.drivelift.app.feature.cockpit.ui.BatteryDetailsScreen(
+                                onBack = { showBattery = false },
+                            )
                             // Without media access only Auto Mode shows; it needs none.
                             inAutoMode && !hasPermission -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
                                 onBack = { showAutoMode = false },
@@ -567,6 +576,7 @@ fun AppRoot(vm: AppViewModel) {
                                 onOpenWhatsAppQuickSender = { showWhatsAppQuickSender = true },
                                 onOpenSaveLink = { showSaveLink = true },
                                 onOpenSettings = { showSettings = true },
+                                onOpenBattery = { showBattery = true },
                                 onSendFolderToWhatsApp = { bucketId ->
                                     val folder = vm.folders.value.firstOrNull { it.bucketId == bucketId }
                                     if (folder != null) {

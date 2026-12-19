@@ -14,8 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Installs [NetworkCallTripwire] for the entire test run—covering tests that do not declare
  * [NetworkCallTripwireRule]—and records any network violations made by tests or container lifecycle
  * callbacks (`@BeforeClass`, `@AfterClass`, `@BeforeAll`, `@AfterAll`) that caught the exception
- * and otherwise finished [TestExecutionResult.Status.SUCCESSFUL] so Gradle fails the build at the
- * end of the test task.
+ * and otherwise finished [TestExecutionResult.Status.SUCCESSFUL] or
+ * [TestExecutionResult.Status.ABORTED] so Gradle fails the build at the end of the test task.
  */
 class TripwireTestExecutionListener : TestExecutionListener {
     private val reportLock = Any()
@@ -51,7 +51,10 @@ class TripwireTestExecutionListener : TestExecutionListener {
         val startId = startIds.remove(testIdentifier.uniqueId) ?: planStartId
         val unaccounted = NetworkCallTripwire.entriesSnapshot()
             .filter { it.id >= startId && accountedIds.add(it.id) }
-        if (unaccounted.isNotEmpty() && testExecutionResult.status == TestExecutionResult.Status.SUCCESSFUL) {
+        if (unaccounted.isNotEmpty() &&
+            (testExecutionResult.status == TestExecutionResult.Status.SUCCESSFUL ||
+                testExecutionResult.status == TestExecutionResult.Status.ABORTED)
+        ) {
             writeReportLines(testIdentifier.displayName, unaccounted.map { it.uri })
         }
     }

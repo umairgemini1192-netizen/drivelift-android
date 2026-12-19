@@ -3,7 +3,13 @@ package com.drivelift.app.ui
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,8 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +44,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -371,47 +381,108 @@ fun Modifier.destructiveGlowBorder(
 // Four rings leave the middle of the dome clear for the figure, up to "100%".
 private const val GAUGE_RINGS = 4
 private const val GAUGE_OUTER_DOTS = 31
+// With a file under way, the two outer rings show the whole batch and the two inner rings the file.
+private const val GAUGE_OVERALL_RINGS = 2
+private const val GAUGE_SHIMMER_MS = 1_600
+private const val GAUGE_SHIMMER_WIDTH = 0.12f
+private const val GAUGE_SHIMMER_GROWTH = 0.35f
 
 /**
- * The lead element of the Transfers screen: a dome of dots that lights up from left to right as
- * the batch completes, with the percentage inside it. Lit dots run from neon green (success)
- * through soft violet to electric cyan (primary); unlit dots stay as faint glass.
+ * The lead element of the Transfers and Downloader screens: a dome of dots that lights up from
+ * left to right, with the overall percentage inside it.
+ *
+ * Owner request, 16 December 2026: the upper arc shows the whole batch and the lower arc the file
+ * being moved now, with livelier colour and motion. With [fileFraction] set, the two outer rings
+ * follow [fraction] (neon green through soft violet to electric cyan) and the two inner rings
+ * follow the file (amber through violet to cyan). While [active], a band of light runs along the
+ * lit dots and the leading dot of each arc swells; the motion stops as soon as nothing is moving,
+ * with reduced motion, and whenever the screen is not drawn. Without a file every ring follows
+ * [fraction], as before.
  */
 @Composable
-fun DotArcGauge(fraction: Float, label: String, modifier: Modifier = Modifier) {
+fun DotArcGauge(
+    fraction: Float,
+    label: String,
+    modifier: Modifier = Modifier,
+    fileFraction: Float? = null,
+    active: Boolean = false,
+) {
     val shown by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
         animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
         label = "gauge",
     )
+    val fileShown by animateFloatAsState(
+        targetValue = (fileFraction ?: 0f).coerceIn(0f, 1f),
+        animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
+        label = "gauge-file",
+    )
+    val moving = active && !LocalReducedMotion.current
+    val shimmer: State<Float> = if (moving) {
+        rememberInfiniteTransition(label = "gauge-shimmer").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(GAUGE_SHIMMER_MS, easing = LinearEasing), RepeatMode.Restart),
+            label = "gauge-shimmer-phase",
+        )
+    } else {
+        remember { mutableFloatStateOf(-1f) }
+    }
     val start = MaterialTheme.colorScheme.tertiary
     val middle = MaterialTheme.colorScheme.secondary
     val end = MaterialTheme.colorScheme.primary
+    val fileStart = GlassPalette.HudAmber
+    val split = fileFraction != null
+    val spoken = if (split) {
+        "Overall ${(fraction.coerceIn(0f, 1f) * 100).toInt()} percent, " +
+            "this file ${(fileFraction!!.coerceIn(0f, 1f) * 100).toInt()} percent"
+    } else {
+        null
+    }
     Box(
         modifier
             .fillMaxWidth()
             .widthIn(max = Tokens.GaugeWidth)
             .height(Tokens.GaugeHeight)
-            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f) },
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                if (spoken != null) stateDescription = spoken
+            }
+            .testTag(if (split) "progress-gauge-split" else "progress-gauge"),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            // Read here, in drawing only, so the moving light redraws the dots without recomposing.
+            val phase = shimmer.value
             val radius = minOf(size.width / 2f, size.height) * 0.96f
             val centre = Offset(size.width / 2f, size.height)
             for (ring in 0 until GAUGE_RINGS) {
+                val fileRing = split && ring >= GAUGE_OVERALL_RINGS
+                val value = if (fileRing) fileShown else shown
+                val first = if (fileRing) fileStart else start
                 val ringRadius = radius * (1f - ring * 0.105f)
                 val dots = GAUGE_OUTER_DOTS - ring * 4
                 val dotRadius = radius * (0.034f - ring * 0.004f)
+                val lead = if (value > 0f) (value * (dots - 1)).toInt().coerceIn(0, dots - 1) else -1
                 for (i in 0 until dots) {
                     val along = i / (dots - 1f)
                     val angle = PI + along * PI
-                    val lit = shown > 0f && along <= shown
-                    val colour = if (!lit) GlassPalette.Dim
-                    else if (along < 0.5f) lerp(start, middle, along * 2f)
+                    val lit = value > 0f && along <= value
+                    var colour = if (!lit) GlassPalette.Dim
+                    else if (along < 0.5f) lerp(first, middle, along * 2f)
                     else lerp(middle, end, (along - 0.5f) * 2f)
+                    var r = dotRadius
+                    if (lit && phase >= 0f) {
+                        // A band of light runs along the lit part of the arc; the inner arc runs half a
+                        // turn behind the outer one so the two read as separate.
+                        val band = ((if (fileRing) phase + 0.5f else phase) % 1f) * value
+                        val near = 1f - (kotlin.math.abs(along - band) / GAUGE_SHIMMER_WIDTH).coerceIn(0f, 1f)
+                        colour = lerp(colour, Color.White, near * 0.55f)
+                        if (i == lead) r = dotRadius * (1f + GAUGE_SHIMMER_GROWTH * sin(phase * 2f * PI).toFloat().let { it * it })
+                    }
                     drawCircle(
                         color = colour,
-                        radius = dotRadius,
+                        radius = r,
                         center = Offset(
                             centre.x + ringRadius * cos(angle).toFloat(),
                             centre.y + ringRadius * sin(angle).toFloat() - dotRadius,
