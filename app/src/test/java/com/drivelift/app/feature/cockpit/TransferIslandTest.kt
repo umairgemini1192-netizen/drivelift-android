@@ -194,6 +194,17 @@ class TransferIslandTest {
     }
 
     @Test
+    fun aCopyCheckBackingOffWithNothingQueuedOpensNoBatch() {
+        val tracker = UploadBatchTracker()
+        val waiting = tracker.update(LiveProgress.State(phase = LiveProgress.Phase.RETRY_WAIT, itemId = 7), 80_000_000L, 0L, 0, 0L, null)!!
+        assertEquals(TransferState.PAUSED, waiting.status)
+        val pill = DownloadIslandModel.pill("PXL.mp4", waiting)
+        assertEquals("Will retry", pill.rightTopText)
+        // The check ends: no finished upload batch appears, since none ran.
+        assertNull(tracker.update(LiveProgress.State(), 80_000_000L, 0L, 0, 1_000L, null))
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))

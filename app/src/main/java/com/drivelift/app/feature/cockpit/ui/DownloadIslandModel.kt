@@ -49,6 +49,11 @@ internal object DownloadIslandModel {
             top = sizeText(figures.bytesTotal)
             bottom = if (figures.direction == CockpitLiveActivity.TransferDirection.UP) "uploaded" else "saved"
             leftBottom = ""
+        } else if (figures.status == CockpitLiveActivity.TransferState.PAUSED && !figures.hasTotal) {
+            // A wait with no size to show, such as the copy check backing off.
+            top = "Will retry"
+            bottom = "shortly"
+            leftBottom = ""
         } else if (figures.status == CockpitLiveActivity.TransferState.FAILED && !figures.hasTotal) {
             // A file failed before any upload ran (for example it was missing): point to the reason.
             top = "Tap to"

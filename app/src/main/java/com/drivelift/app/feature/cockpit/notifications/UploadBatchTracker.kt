@@ -64,6 +64,15 @@ class UploadBatchTracker {
             )
         }
         val active = live.phase != LiveProgress.Phase.IDLE
+        if (live.phase == LiveProgress.Phase.RETRY_WAIT && !batchOpen && pendingBytes <= 0L) {
+            // Nothing is queued, so this wait is the copy check backing off, not an upload (Codex
+            // review): show it paused without opening a batch.
+            return CockpitLiveActivity.DownloadFigures(
+                bytesDone = 0L,
+                direction = CockpitLiveActivity.TransferDirection.UP,
+                status = CockpitLiveActivity.TransferState.PAUSED,
+            )
+        }
         if (active && !batchOpen) {
             batchOpen = true
             lastSettled = settledBytes
