@@ -2,6 +2,7 @@ package com.drivelift.app.feature.volumebubble
 
 import android.media.AudioManager
 import android.view.KeyEvent
+import com.drivelift.app.feature.cockpit.overlay.AccessibilityHealth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,8 +43,10 @@ class VolumeKeyRulesTest {
 
     @Test
     fun theSettingSaysWhatItNeeds() {
-        assertTrue(volumeKeysDescription(on = true, serviceOn = false).contains("accessibility"))
-        assertTrue(volumeKeysDescription(on = true, serviceOn = true).contains("DriveLift's slider"))
-        assertTrue(volumeKeysDescription(on = false, serviceOn = true).contains("Android's own slider"))
+        val off = AccessibilityHealth.NOT_GRANTED
+        val connected = AccessibilityHealth.CONNECTED
+        assertTrue(volumeKeysDescription(on = true, health = off, keyFilterGranted = null, lastKey = null).contains("accessibility"))
+        assertTrue(volumeKeysDescription(on = true, health = connected, keyFilterGranted = true, lastKey = null).contains("DriveLift's slider"))
+        assertTrue(volumeKeysDescription(on = false, health = connected, keyFilterGranted = null, lastKey = null).contains("Android's own slider"))
     }
 }
