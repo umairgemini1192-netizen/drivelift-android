@@ -177,6 +177,19 @@ class Graph(app: Application) {
         )
     }
 
+    /** Encrypted, backup-excluded JARVIS Connections switches and Privacy mode (j2-2). */
+    val jarvisConnections: com.drivelift.app.feature.jarvis.connections.JarvisConnectionsController by lazy {
+        com.drivelift.app.feature.jarvis.connections.JarvisConnectionsController(
+            store = com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore(
+                dir = com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore.defaultDir(app),
+                box = com.drivelift.app.feature.savelink.KeystoreSecretBox(
+                    com.drivelift.app.feature.jarvis.connections.JarvisConnectionsStore.KEYSTORE_ALIAS,
+                ),
+            ),
+            actionRecords = jarvisActionRecords,
+        )
+    }
+
     internal fun onScreenOff() {
         lock.lock()
         if (appLockLazy.isInitialized()) appLock.onScreenOff()

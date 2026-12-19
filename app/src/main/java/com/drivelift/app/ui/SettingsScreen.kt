@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun SettingsScreen(
     vm: AppViewModel,
     onBack: () -> Unit,
+    onOpenConnections: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val wifiOnly by vm.prefs.wifiOnly.collectAsStateWithLifecycle()
@@ -128,6 +129,26 @@ fun SettingsScreen(
             com.drivelift.app.feature.savelink.IgAccountSection()
             Spacer(Modifier.size(Tokens.Small))
             com.drivelift.app.feature.savelink.FbAccountSection()
+            SectionHeading("JARVIS")
+            GlassPanel(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button, onClick = onOpenConnections)
+                        .padding(horizontal = Tokens.Gutter, vertical = Tokens.Row)
+                        .testTag("settings-jarvis-connections"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Connections", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Network feature switches and privacy mode.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             SectionHeading("About")
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)) {
