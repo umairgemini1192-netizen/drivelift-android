@@ -27,9 +27,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -342,6 +346,14 @@ fun VolumePanel(
                             }
                         },
                         label = { Text("Silent") },
+                        // The crossed bell, as on the Pixel lock screen's own silent shortcut.
+                        leadingIcon = {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Outlined.NotificationsOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
                         modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-panel-silent"),
                     )
                 }
