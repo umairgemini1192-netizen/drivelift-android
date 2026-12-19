@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -12,7 +13,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -78,6 +80,28 @@ class JarvisConnectionsUiScreenshotTest {
         Thread.sleep(10)
     }
 
+    // performScrollTo() waits for idle on an animated verticalScroll while mainClock.autoAdvance is false,
+    // which never returns. Swipe the root container manually until the target node is displayed.
+    private fun ensureVisible(tag: String) {
+        if (runCatching { compose.onNodeWithTag(tag).assertIsDisplayed() }.isSuccess) return
+        for ((startRatio, endRatio) in listOf(0.8f to 0.3f, 0.3f to 0.8f)) {
+            var swipes = 0
+            while (swipes < 12 && runCatching { compose.onNodeWithTag(tag).assertIsDisplayed() }.isFailure) {
+                compose.onRoot().performTouchInput {
+                    swipe(
+                        start = Offset(centerX, height * startRatio),
+                        end = Offset(centerX, height * endRatio),
+                        durationMillis = 200,
+                    )
+                }
+                pump(8)
+                swipes += 1
+            }
+            if (runCatching { compose.onNodeWithTag(tag).assertIsDisplayed() }.isSuccess) return
+        }
+        compose.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
     private fun newController(): JarvisConnectionsController {
         val passthroughBox = object : SecretBox {
             override fun seal(plain: ByteArray): ByteArray = plain
@@ -133,10 +157,9 @@ class JarvisConnectionsUiScreenshotTest {
             verify = {
                 compose.onNodeWithTag("jarvis-privacy-mode-row").assertIsDisplayed().assertIsOff()
                 for (feature in JarvisConnectionFeature.entries) {
-                    compose.onNodeWithTag("jarvis-connection-${feature.id}")
-                        .performScrollTo()
-                        .assertIsDisplayed()
-                        .assertIsOff()
+                    val tag = "jarvis-connection-${feature.id}"
+                    ensureVisible(tag)
+                    compose.onNodeWithTag(tag).assertIsOff()
                 }
             },
         )
@@ -155,9 +178,12 @@ class JarvisConnectionsUiScreenshotTest {
             },
             verify = {
                 compose.onNodeWithTag("jarvis-privacy-mode-row").assertIsDisplayed().assertIsOff()
-                compose.onNodeWithTag("jarvis-connection-cloud_ai").performScrollTo().assertIsOn()
-                compose.onNodeWithTag("jarvis-connection-drive").performScrollTo().assertIsOn()
-                compose.onNodeWithTag("jarvis-connection-network_speech").performScrollTo().assertIsOff()
+                ensureVisible("jarvis-connection-cloud_ai")
+                compose.onNodeWithTag("jarvis-connection-cloud_ai").assertIsOn()
+                ensureVisible("jarvis-connection-drive")
+                compose.onNodeWithTag("jarvis-connection-drive").assertIsOn()
+                ensureVisible("jarvis-connection-network_speech")
+                compose.onNodeWithTag("jarvis-connection-network_speech").assertIsOff()
             },
         )
     }
@@ -197,11 +223,13 @@ class JarvisConnectionsUiScreenshotTest {
             }
             pump(8)
 
-            compose.onNodeWithTag("jarvis-connection-cloud_ai").performScrollTo().performClick()
+            ensureVisible("jarvis-connection-cloud_ai")
+            compose.onNodeWithTag("jarvis-connection-cloud_ai").performClick()
             pump(4)
             assertTrue(controller.isNetworkAllowed(JarvisConnectionFeature.CLOUD_AI))
 
-            compose.onNodeWithTag("jarvis-privacy-mode-row").performScrollTo().performClick()
+            ensureVisible("jarvis-privacy-mode-row")
+            compose.onNodeWithTag("jarvis-privacy-mode-row").performClick()
             pump(4)
             assertTrue(controller.state.value.privacyMode)
             compose.onNodeWithTag("jarvis-privacy-mode-banner").assertIsDisplayed()
