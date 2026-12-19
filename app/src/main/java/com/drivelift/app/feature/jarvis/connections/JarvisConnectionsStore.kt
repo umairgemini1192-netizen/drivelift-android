@@ -48,7 +48,9 @@ class JarvisConnectionsStore(
                 "Unable to decrypt JARVIS connections settings.",
                 e,
             )
-        }
+        } ?: throw JarvisConnectionsStorageException(
+            "Unable to decrypt JARVIS connections settings.",
+        )
         decode(plain)
     }
 

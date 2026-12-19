@@ -365,6 +365,32 @@ class JarvisConnectionsControllerTest {
         assertTrue(file.readBytes().contentEquals(corrupt))
     }
 
+    @Test
+    fun loadThrowsStorageExceptionWhenSecretBoxReturnsNullWithoutOverwritingFile() {
+        val nullOpeningBox = object : SecretBox {
+            override fun seal(plain: ByteArray): ByteArray = box.seal(plain)
+            override fun open(sealed: ByteArray): ByteArray? = null
+        }
+        val store = JarvisConnectionsStore(dir = dir, box = nullOpeningBox)
+        store.save(
+            JarvisConnectionsState(
+                privacyMode = true,
+                enabledFeatures = setOf(JarvisConnectionFeature.CLOUD_AI),
+            ),
+        )
+        val file = File(dir, "connections.enc")
+        val originalBytes = file.readBytes()
+
+        var threw = false
+        try {
+            store.load()
+        } catch (_: JarvisConnectionsStorageException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(file.readBytes().contentEquals(originalBytes))
+    }
+
     private class InMemoryAesGcmBox : SecretBox {
         private val key: SecretKey = KeyGenerator.getInstance("AES").apply {
             init(256)
