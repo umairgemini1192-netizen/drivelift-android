@@ -140,6 +140,29 @@ class TransferIslandTest {
     }
 
     @Test
+    fun clearingFinishedHistoryMidBatchKeepsTheBatchsProgress() {
+        val tracker = UploadBatchTracker()
+        // 50 MB of finished history; two 10 MB files to upload.
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L), 50_000_000L, 20_000_000L, 1, 0L, 1L)
+        tracker.update(live(LiveProgress.Phase.UPLOADING, 0L, 10_000_000L).copy(itemId = 2), 60_000_000L, 10_000_000L, 1, 1_000L, 2L)
+        // "Clear finished" removes the history, the first file's 10 MB included, and the old failure.
+        val cleared = tracker.update(
+            live(LiveProgress.Phase.UPLOADING, 4_000_000L, 10_000_000L).copy(itemId = 2),
+            0L, 10_000_000L, 0, 2_000L, 2L,
+        )!!
+        assertEquals(20_000_000L, cleared.bytesTotal)
+        assertEquals(14_000_000L, cleared.bytesDone)
+        // A failure after the clear still shows.
+        val failed = tracker.update(
+            live(LiveProgress.Phase.UPLOADING, 5_000_000L, 10_000_000L).copy(itemId = 2),
+            0L, 10_000_000L, 1, 3_000L, 2L,
+        )!!
+        assertEquals(TransferState.FAILED, failed.status)
+        // The batch still ends, and in red, after the second file settles.
+        assertEquals(TransferState.FAILED, tracker.update(LiveProgress.State(), 10_000_000L, 0L, 1, 20_000L, null)!!.status)
+    }
+
+    @Test
     fun filesWaitingWithNothingRunningHideThePill() {
         val tracker = UploadBatchTracker()
         assertNull(tracker.update(LiveProgress.State(), 0L, 50_000_000L, 0, 0L, null))

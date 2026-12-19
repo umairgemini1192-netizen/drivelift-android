@@ -12,8 +12,11 @@ import com.drivelift.app.ui.Tokens
  * as files finish. A finished batch shows briefly in green; a batch with a failed file ends in red.
  */
 class UploadBatchTracker {
-    private var startSettled = -1L
-    private var startFailed = 0
+    private var batchOpen = false
+    private var lastSettled = 0L
+    private var completed = 0L
+    private var lastFailed = 0
+    private var failuresInBatch = 0
     private var failedUntilMs = 0L
     private var lingerUntilMs = 0L
     private var lingerFigures: CockpitLiveActivity.DownloadFigures? = null
@@ -49,19 +52,27 @@ class UploadBatchTracker {
             )
         }
         val active = live.phase != LiveProgress.Phase.IDLE
-        if (active && startSettled < 0L) {
-            startSettled = settledBytes
-            startFailed = failedCount
+        if (active && !batchOpen) {
+            batchOpen = true
+            lastSettled = settledBytes
+            completed = 0L
+            lastFailed = failedCount
+            failuresInBatch = 0
             lingerFigures = null
             lingerUntilMs = 0L
         }
-        if (startSettled < 0L) {
+        if (!batchOpen) {
             // No batch: only a finished or failed batch may still be on show.
             val held = lingerFigures?.takeIf { nowMs < lingerUntilMs }
             if (held != null) nextCheckAtMs = lingerUntilMs else lingerFigures = null
             return held
         }
-        val doneSettled = (settledBytes - startSettled).coerceAtLeast(0L)
+        // Count only what settles during the batch (Codex review): clearing finished files from the
+        // history lowers the settled total, which must not undo the batch's own progress.
+        val grew = settledBytes - lastSettled
+        if (grew > 0L) completed += grew
+        lastSettled = settledBytes
+        val doneSettled = completed
         // The live bytes count only while the ledger, in the same reading as the byte counts, still
         // marks their file as uploading (Codex review): the worker marks a file uploaded before the
         // next one publishes, so the file would otherwise count twice for that moment.
@@ -72,16 +83,18 @@ class UploadBatchTracker {
         }
         val total = doneSettled + pendingBytes.coerceAtLeast(0L)
         val done = (doneSettled + partial).coerceAtMost(total)
-        val failedInBatch = failedCount > startFailed
-        if (failedCount > startFailed + failuresShown) {
-            failuresShown = failedCount - startFailed
+        // Failures count the same way, so clearing old failed files does not hide a new one.
+        val newFailures = failedCount - lastFailed
+        lastFailed = failedCount
+        if (newFailures > 0) {
+            failuresInBatch += newFailures
             failedUntilMs = nowMs + FAILED_BLINK_MS
         }
+        val failedInBatch = failuresInBatch > 0
 
         if (!active && pendingBytes <= 0L) {
             // The queue ran empty: the batch is over.
-            startSettled = -1L
-            failuresShown = 0
+            batchOpen = false
             if (total <= 0L && !failedInBatch) return null
             lingerFigures = CockpitLiveActivity.DownloadFigures(
                 bytesDone = total,
@@ -123,7 +136,6 @@ class UploadBatchTracker {
         )
     }
 
-    private var failuresShown = 0
 
     companion object {
         /** A failed file turns the pill red with one blink, for this long. */
