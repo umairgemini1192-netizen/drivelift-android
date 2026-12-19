@@ -415,6 +415,27 @@ class AdbSilentExecutor(
         }
     }
 
+    /**
+     * Battery intelligence (owner request, 17 December 2026): Android's own per-app battery use since
+     * the last full charge, the figures Settings > Battery shows. The command is fixed, nothing in it
+     * comes from outside, and it only reads: `-c` prints the checkin format without `--checkin`'s
+     * side effect of deleting Android's saved checkin file. Only the summary and per-app lines are
+     * kept. Uses the active session, or opens and closes one of its own.
+     */
+    suspend fun readBatteryUsageStats(): Result<String> {
+        val command = CMD_BATTERY_USAGE
+        if (activeAutoSession.get()) {
+            return executeInsideActiveSession(command).map { it.stdout }
+        }
+        if (transport.isConnected()) {
+            return executeCheckedShell(command).map { it.stdout }
+        }
+        return when (val outcome = runWithAutoSession { executeInsideActiveSession(command).map { it.stdout } }) {
+            is AutoSessionOutcome.Completed -> outcome.value
+            is AutoSessionOutcome.FallbackToGuided -> Result.failure(IllegalStateException(outcome.reason))
+        }
+    }
+
     private suspend fun executeInsideActiveSession(command: String): Result<AdbCommandResult> {
         if (!transport.isConnected()) {
             reconnectOnceIfAllowed()
@@ -496,6 +517,9 @@ class AdbSilentExecutor(
 
     companion object {
         const val CMD_TRIM_CACHES = "pm trim-caches 999999999999"
+
+        /** Read-only: per-app (`pwi`) and summary (`pws`) lines of Android's battery stats. */
+        const val CMD_BATTERY_USAGE = "dumpsys batterystats -c | grep -E ',(pws|pwi),' || true"
         const val FALLBACK_REASON_NO_WIFI = "Auto Mode needs Wi-Fi - using guided steps this time"
         const val FALLBACK_REASON_CONNECT_FAILED = "Could not connect to Auto Mode - using guided steps this time"
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =

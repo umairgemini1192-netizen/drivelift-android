@@ -55,6 +55,23 @@ import kotlin.math.roundToInt
  * 80% and 90% (owner request, 14 December 2026). Tapping outside closes it.
  */
 class VolumePanelActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        isOpen = true
+    }
+
+    override fun onPause() {
+        isOpen = false
+        super.onPause()
+    }
+
+    companion object {
+        /** True while the panel is in front, so its own sliders never pop the volume key slider. */
+        @Volatile
+        var isOpen: Boolean = false
+            private set
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val audio = getSystemService(AudioManager::class.java)

@@ -190,6 +190,19 @@ object Tokens {
         val IslandBatteryGlyphWidth = 9.dp
         val IslandBatteryGlyphHeight = 15.dp
         val IslandBatteryGlyphCap = 2.dp
+
+        /** The sideways liquid battery at the right end of the island (owner request, 18 December 2026). */
+
+        /** Album art in the collapsed island and in the expanded card while music plays. */
+        val IslandMediaArt = 22.dp
+        val ExpandedMediaArt = 56.dp
+
+        /** Room for a few words of the song title beside the art in the collapsed island. */
+        val IslandMediaTitleWidth = 72.dp
+
+        /** The download ring in the island, big enough for the percent done inside it. */
+        val DownloadRingSize = 22.dp
+        val DownloadRingPercentSize = 8.sp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
@@ -230,6 +243,11 @@ object Tokens {
         val IdleLabelWidth = 42.dp
         val WifiSsidMarqueeVelocity = 24.dp
         val PinnedScrollFadeWidth = 28.dp
+
+        /** Pinned apps in the expanded island: the narrowest grid cell, the icon well and icon. */
+        val PinnedAppCell = 64.dp
+        val PinnedAppWell = 40.dp
+        val PinnedAppIcon = 30.dp
         val NavProgressHairline = 2.dp
         val NavTripTextSize = 11.sp
         val WidgetClockTextSize = 34.sp
@@ -273,6 +291,50 @@ object Tokens {
         const val COLLAPSED_SWIPE_DISMISS_PX = -24f
         const val CYCLE_SWIPE_THRESHOLD_PX = 48f
         const val OVERLAY_BLUR_RADIUS_PX = 32
+        /** The collapsed pill's own width spring: a little bounce as it grows or shrinks. */
+        const val PILL_MORPH_DAMPING = 0.62f
+        const val PILL_MORPH_STIFFNESS = 320f
+
+        /** Edge line widths: the alert glow and the download progress line. */
+        val AlertGlowStroke = 1.6.dp
+        val ProgressRingStroke = 2.dp
+
+        /** Frame limits for the island's moving graphics: the smooth loops, then slow glows. */
+        const val ISLAND_SMOOTH_FPS = 24
+        const val ISLAND_GLOW_FPS = 15
+
+        /** Island motion, in milliseconds (owner request, 18 December 2026: more animation, but robust). */
+        const val PROGRESS_RING_MS = 450
+        const val COMET_PERIOD_MS = 1_800L
+        const val ALERT_GLOW_PERIOD_MS = 1_400L
+        const val MORPH_POP_IN_MS = 110
+        const val CHARGE_WAVE_PERIOD_MS = 1_600L
+        const val CHARGE_BUBBLE_PERIOD_MS = 2_200L
+        const val SOUND_BAR_PERIOD_MS = 1_300L
+        const val READOUT_SLIDE_MS = 260
+        const val DOWNLOAD_SPIN_MS = 1_200L
+
+        /** Transfer speed bands for the pill's colour (owner request, 19 December 2026). */
+        const val TRANSFER_FAST_BYTES_PER_SEC = 2_000_000L
+        const val TRANSFER_SLOW_BYTES_PER_SEC = 200_000L
+
+        /** The pill's pulse: quick and bright when fast, slow when crawling. */
+        const val TRANSFER_FAST_PULSE_MS = 700L
+        const val TRANSFER_SLOW_PULSE_MS = 2_400L
+
+        /** One red blink for a failed file, and the green fill and fade for a finished batch. */
+        const val TRANSFER_FAIL_BLINK_MS = 700
+        const val TRANSFER_FINISH_FILL_MS = 500
+        const val TRANSFER_FINISH_FADE_MS = 1_400
+
+        /** How long the island keeps a failed file, a failed batch and a finished batch on show. */
+        const val TRANSFER_FAILED_SHOW_MS = 4_000L
+        const val TRANSFER_FAILED_HOLD_MS = 8_000L
+        const val TRANSFER_FINISHED_HOLD_MS = 3_000L
+
+        /** How long each figure stays in the island's middle readout, on the charger and on battery. */
+        const val READOUT_CHARGING_STEP_MS = 3_000L
+        const val READOUT_BATTERY_STEP_MS = 5_000L
         const val MORPH_SPRING_DAMPING = 0.80f
         const val MORPH_SPRING_STIFFNESS = 420f
         const val TELEMETRY_TICK_INTERVAL_MS = 2_000L
@@ -337,11 +399,22 @@ object Tokens {
         val BatteryBubbleMaxRadius = 5.dp
         val BatteryStatusIcon = 18.dp
 
+        /** Battery intelligence (owner request, 17 December 2026): the 24-hour chart, its legend and the charger badge. */
+        val BatteryChartHeight = 220.dp
+        val BatteryLegendDot = 8.dp
+        val BatteryBadgeRadius = 8.dp
+        val BatteryLevelStroke = 2.dp
+
         /** One sweep of the charging wave; the bubbles rise once or twice per sweep. */
         const val BATTERY_WAVE_PERIOD_MS = 2_800
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+        /** The main screen's Battery tile swaps its second line this often. */
+        const val BATTERY_TILE_SWAP_MS = 5_000L
+
+        /** How often the Battery screen reads app screen time again while it is open. */
+        const val BATTERY_APPS_REFRESH_MS = 60_000L
 
         /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
         val ChargeGlyphStroke = 1.5.dp
@@ -430,6 +503,28 @@ object Tokens {
         const val KEY_SPRING_STIFFNESS = 520f
         const val SHAKE_STEP_MS = 55
         const val LOCKOUT_TICK_MS = 1_000L
+    }
+
+    /** The slider DriveLift shows when the volume keys are pressed. */
+    object VolumeKeyHud {
+        val Width = 52.dp
+        val Height = 200.dp
+        val EdgeInset = 12.dp
+        val TrackInset = 10.dp
+        val LabelSpace = 22.dp
+        val RimWidth = 1.2.dp
+        /** In dp, like the slider itself, so the label always fits its fixed space. */
+        val LabelTextSize = 12.dp
+
+        /** The track's left and right edges as fractions of the slider's width. */
+        const val TRACK_START_FRACTION = 0.3f
+        const val TRACK_END_FRACTION = 0.7f
+
+        /** Where the percent label's baseline sits within the label space. */
+        const val LABEL_BASELINE_FRACTION = 0.7f
+
+        /** The slider hides this long after the last key press or touch. */
+        const val HIDE_AFTER_MS = 2_500L
     }
 }
 

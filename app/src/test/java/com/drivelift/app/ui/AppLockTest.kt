@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -173,8 +174,41 @@ class AppLockTest {
             assertLocked()
             assertEquals(0, auth.prompts)
             assertEquals(LockProblem.Unavailable, lock.state.value.problem)
-            compose.onNodeWithText("can't use fingerprint or face", substring = true).assertExists()
+            compose.onNodeWithText("can't check your fingerprint, face or screen lock", substring = true).assertExists()
         }
+
+    /**
+     * Maryam's OnePlus 7T Pro, 18 December 2026: no fingerprint and no screen lock left the app on
+     * a locked screen with only Try again. It now offers to open the app, and says how to lock it.
+     */
+    @Test
+    fun phoneWithNoScreenLockOffersToOpenTheApp() =
+        gate(configure = { it.available = BiometricAvailability.NO_SCREEN_LOCK }) { _, lock, auth ->
+            assertLocked()
+            assertEquals(0, auth.prompts)
+            assertEquals(LockProblem.NoScreenLock, lock.state.value.problem)
+            compose.onNodeWithText("no screen lock", substring = true).assertExists()
+            compose.onNodeWithText("Set a screen lock").assertExists()
+            compose.onNodeWithText("Open DriveLift").performClick()
+            pump()
+            compose.onNodeWithText("Private content").assertExists()
+        }
+
+    @Test
+    fun theScreenLockCountsAndNoScreenLockIsNeverADeadEnd() {
+        val map = BiometricAuthenticator.Companion::availabilityFor
+        // Fingerprint or face, or PIN, pattern or password, all count.
+        assertEquals(BiometricAvailability.READY, map(BiometricManager.BIOMETRIC_SUCCESS, true))
+        assertEquals(BiometricAvailability.NO_SCREEN_LOCK, map(BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED, false))
+        // The OnePlus answer: biometric hardware unavailable and no screen lock.
+        assertEquals(BiometricAvailability.NO_SCREEN_LOCK, map(BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE, false))
+        assertEquals(BiometricAvailability.UNAVAILABLE, map(BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE, true))
+        assertEquals(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            BiometricAuthenticator.AUTHENTICATORS,
+        )
+        assertEquals(LockProblem.NoScreenLock, BiometricAuthenticator.problemFor(BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL, ""))
+    }
 
     @Test
     fun lockoutExplainsWhatToDo() = gate { _, lock, _ ->

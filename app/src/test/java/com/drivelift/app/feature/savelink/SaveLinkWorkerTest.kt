@@ -42,8 +42,13 @@ private class MemorySink : SaveSink {
 
     val created = ArrayList<Saved>()
 
-    override fun create(kind: MediaKind, name: String, mime: String): SaveTarget =
-        Saved(kind, name, mime).also { created += it }
+    /** What the island read when each file was created: the save shows before its first byte. */
+    val progressAtCreate = ArrayList<SaveProgress.State>()
+
+    override fun create(kind: MediaKind, name: String, mime: String): SaveTarget {
+        progressAtCreate += SaveProgress.state.value
+        return Saved(kind, name, mime).also { created += it }
+    }
 }
 
 /** Real HTTP against a local server: quality, content types, errors, retries and shared files. */
@@ -107,6 +112,23 @@ class SaveLinkWorkerTest {
         assertTrue(!target.discarded)
         assertArrayEquals(png, target.bytes.toByteArray())
         assertEquals(target.uri, saved.savedUri)
+    }
+
+    @Test
+    fun theIslandShowsTheSaveWhileTheLinkIsReadAndIdlesOnceItIsSaved() {
+        // Owner report, 18 December 2026: "No video downloading visibility in the island". The
+        // save is published from its first moment, not only from inside the byte loop.
+        val mp4 = ByteArray(2_048) { 3 }
+        server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody(body(mp4)))
+        val id = add(server.url("/v/reel").toString())
+
+        run()
+
+        val early = sink.progressAtCreate.single()
+        assertEquals(id, early.id)
+        assertTrue(early.reading)
+        assertEquals(row(id).let { SaveLinkModel.fileNameFor(it.source, null) }, early.name)
+        assertEquals(SaveProgress.State(), SaveProgress.state.value)
     }
 
     @Test

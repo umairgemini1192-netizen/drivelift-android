@@ -90,6 +90,18 @@ class BatteryDetailsModelTest {
     }
 
     @Test
+    fun healthIsCapacityNowAgainstTheDesignSize() {
+        assertEquals(5_050, BatteryDetailsModel.designCapacityMilliAmpHours("Pixel 8 Pro"))
+        assertNull(BatteryDetailsModel.designCapacityMilliAmpHours("robolectric"))
+        assertEquals(99, BatteryDetailsModel.healthEstimatePercent(charging, 5_050))
+        // Pixel 8 Pro report of 17 December 2026: about 4,505 mAh now is about 89%.
+        assertEquals(89, BatteryDetailsModel.healthEstimatePercent(charging.copy(chargeMilliAmpHours = 1_982, percent = 44), 5_050))
+        assertNull(BatteryDetailsModel.healthEstimatePercent(charging, null))
+        // Readings above the design size cap at 100%.
+        assertEquals(100, BatteryDetailsModel.healthEstimatePercent(charging, 4_000))
+    }
+
+    @Test
     fun timeUntilFullPrefersAndroidsEstimateThenTheChargingRate() {
         assertEquals(45L, BatteryDetailsModel.minutesUntilFull(charging))
         // 1,200 mAh missing at 2,400 mA is 30 minutes.

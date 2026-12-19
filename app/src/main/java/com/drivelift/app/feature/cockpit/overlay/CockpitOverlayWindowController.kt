@@ -53,8 +53,10 @@ import com.drivelift.app.feature.cockpit.activities.TripDistanceFormat
 import com.drivelift.app.feature.cockpit.hardware.CockpitHaptics
 import com.drivelift.app.feature.cockpit.hardware.PrivateDnsToggleResult
 import com.drivelift.app.feature.cockpit.notifications.CockpitNotificationListener
+import com.drivelift.app.feature.cockpit.notifications.CockpitPendingIntents
 import com.drivelift.app.feature.cockpit.ui.CockpitActivityActions
 import com.drivelift.app.feature.cockpit.ui.DynamicIslandOverlay
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.transfer.Notifications
 import com.drivelift.app.ui.MainActivity
@@ -852,7 +854,12 @@ internal class CockpitOverlayWindowController(
                 }
             }
             is CockpitLiveActivity.MediaActivity -> {
-                if (!CockpitNotificationListener.launchNotification(activity.notificationKey)) {
+                // The session's own screen first, so a tap opens the video or song itself
+                // (owner report, 19 December 2026), then its notification, then the app.
+                val screen = CockpitWidgetExtras.playingScreen(serviceContext, activity.packageName)
+                if (!CockpitPendingIntents.send(screen) &&
+                    !CockpitNotificationListener.launchNotification(activity.notificationKey)
+                ) {
                     if (!cockpit.pinnedAppsRepo.launchApp(activity.packageName)) openDriveLiftApp()
                 }
             }
