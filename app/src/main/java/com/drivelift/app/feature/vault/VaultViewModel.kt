@@ -654,9 +654,6 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private companion object {
-        const val GALLERY_MOVES = "vault_gallery_moves"
-    }
 
     /** True when [uri] holds exactly [entry]'s bytes (size and SHA-256), false when not, null when it cannot be read. */
     private fun sameBytes(context: android.content.Context, uri: Uri, entry: VaultEntry): Boolean? = try {
@@ -689,6 +686,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val GALLERY_MOVES = "vault_gallery_moves"
         private const val FRAME_QUALITY = 95
         private const val THUMB_QUALITY = 82
         private const val THUMB_EDGE = 384
