@@ -152,6 +152,31 @@ class DriveLiftActionInventoryTest {
         assertNotNull("cleaner.clear_drivelift_cache must exist", driveliftCache)
         assertEquals(JarvisActionTag.ASK, driveliftCache!!.tag)
 
+        assertNull(
+            "Fictional combined preview/stream/zip cleanup action must not exist",
+            DriveLiftActionInventory.byId("cleaner.clear_media_and_preview_cache"),
+        )
+
+        val forgetVideoStream = DriveLiftActionInventory.byId("drive.forget_video_stream")
+        assertNotNull("drive.forget_video_stream must exist", forgetVideoStream)
+        assertEquals(JarvisActionCategory.CACHE_AND_TEMP, forgetVideoStream!!.category)
+        assertEquals(JarvisActionTag.AUTOMATIC_OK, forgetVideoStream.tag)
+        assertEquals("AppViewModel.forgetVideoStream / DriveClient.forgetVideoStream", forgetVideoStream.codeAnchor)
+        assertFalse(
+            "forgetVideoStream must not claim to delete thumbnails",
+            "thumbnail" in forgetVideoStream.description.lowercase(),
+        )
+
+        val cleanupStaleZips = DriveLiftActionInventory.byId("whatsapp.cleanup_stale_zip_archives")
+        assertNotNull("whatsapp.cleanup_stale_zip_archives must exist", cleanupStaleZips)
+        assertEquals(JarvisActionCategory.CACHE_AND_TEMP, cleanupStaleZips!!.category)
+        assertEquals(JarvisActionTag.AUTOMATIC_OK, cleanupStaleZips.tag)
+        assertEquals("FolderZipPreparer.cleanupStaleArchives", cleanupStaleZips.codeAnchor)
+        assertFalse(
+            "cleanupStaleArchives must not claim to clear thumbnails",
+            "thumbnail" in cleanupStaleZips.description.lowercase(),
+        )
+
         val smartRuleNonDelete = DriveLiftActionInventory.byId("intelligence.run_smart_rule")
         assertNotNull("intelligence.run_smart_rule must exist", smartRuleNonDelete)
         assertEquals(JarvisActionCategory.FILE_ORGANIZATION, smartRuleNonDelete!!.category)
