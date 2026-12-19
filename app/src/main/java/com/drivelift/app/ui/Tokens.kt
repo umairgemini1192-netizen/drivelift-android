@@ -505,26 +505,10 @@ object Tokens {
         const val LOCKOUT_TICK_MS = 1_000L
     }
 
-    /** The slider DriveLift shows when the volume keys are pressed. */
+    /** The volume keys (owner reports, 18 and 19 December 2026). */
     object VolumeKeyHud {
-        val Width = 52.dp
-        val Height = 200.dp
-        val EdgeInset = 12.dp
-        val TrackInset = 10.dp
-        val LabelSpace = 22.dp
-        val RimWidth = 1.2.dp
-        /** In dp, like the slider itself, so the label always fits its fixed space. */
-        val LabelTextSize = 12.dp
-
-        /** The track's left and right edges as fractions of the slider's width. */
-        const val TRACK_START_FRACTION = 0.3f
-        const val TRACK_END_FRACTION = 0.7f
-
-        /** Where the percent label's baseline sits within the label space. */
-        const val LABEL_BASELINE_FRACTION = 0.7f
-
-        /** The slider hides this long after the last key press or touch. */
-        const val HIDE_AFTER_MS = 2_500L
+        /** A panel the keys opened closes this long after the last key press, unless touched. */
+        const val PANEL_CLOSE_AFTER_MS = 4_000L
     }
 }
 
