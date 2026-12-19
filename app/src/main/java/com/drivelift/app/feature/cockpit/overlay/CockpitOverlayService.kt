@@ -24,6 +24,9 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
+import com.drivelift.app.feature.volumebubble.BubbleHost
+import com.drivelift.app.feature.volumebubble.VolumeBubbleService
+import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
 import com.drivelift.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +56,7 @@ class CockpitOverlayService :
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
     private var telemetryAcquired = false
+    private var volumeBubble: VolumeBubbleWindow? = null
     internal var startForegroundOverrideForTest: ((Notification) -> Unit)? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -141,12 +145,39 @@ class CockpitOverlayService :
             cockpit.telemetryMonitor.setWidgetBound(true)
         }
         controller?.attachIfNeeded(serviceScope)
+        activeInstance = this
+        applyVolumeBubble()
+        // The bubble moves here from its own service, and that service's notification goes.
+        VolumeBubbleService.sync(applicationContext)
         return START_STICKY
+    }
+
+    /**
+     * Owner request, 19 December 2026: one DriveLift notification instead of two. While this
+     * service runs and the accessibility service does not, it hosts the volume bubble, and its own
+     * notification carries the bubble's "Volume panel" and "Turn off" buttons.
+     */
+    private fun applyVolumeBubble() {
+        if (activeInstance !== this) return
+        val wanted = VolumeBubbleService.hostNow(this) == BubbleHost.ISLAND_OVERLAY
+        val wasShown = volumeBubble?.isShown == true
+        if (wanted) {
+            val window = volumeBubble
+                ?: VolumeBubbleWindow(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY).also { volumeBubble = it }
+            window.show()
+        } else {
+            volumeBubble?.remove()
+            volumeBubble = null
+        }
+        if ((volumeBubble?.isShown == true) != wasShown) {
+            runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification()) }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.updateMetrics()
+        volumeBubble?.onConfigurationChanged()
     }
 
     private fun releaseTelemetryIfAcquired() {
@@ -161,6 +192,7 @@ class CockpitOverlayService :
     }
 
     override fun onDestroy() {
+        releaseVolumeBubble()
         releaseTelemetryIfAcquired()
         controller?.detach()
         serviceScope.cancel()
@@ -173,7 +205,17 @@ class CockpitOverlayService :
         super.onDestroy()
     }
 
+    /** Takes the bubble away; its own service or the accessibility service hosts it from now on. */
+    private fun releaseVolumeBubble() {
+        val wasActive = activeInstance === this
+        if (wasActive) activeInstance = null
+        volumeBubble?.remove()
+        volumeBubble = null
+        if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }
+    }
+
     private fun stopOverlayAndSelf() {
+        releaseVolumeBubble()
         runCatching { Graph.get(this).cockpit.coordinator.setExpanded(false) }
         controller?.detach()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -203,7 +245,7 @@ class CockpitOverlayService :
                 .putExtra(EXTRA_OPEN_COCKPIT, true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(com.drivelift.app.R.drawable.ic_cockpit_tile)
             .setContentTitle("DriveLift Cockpit active")
             .setContentText("Tap to configure Dynamic Island and pinned apps")
@@ -211,7 +253,12 @@ class CockpitOverlayService :
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(openIntent)
-            .build()
+        if (volumeBubble?.isShown == true) {
+            builder.setContentText("Island and volume bubble are on")
+                .addAction(0, "Volume panel", VolumeBubbleService.panelIntent(this))
+                .addAction(0, "Turn off bubble", VolumeBubbleService.stopIntent(this))
+        }
+        return builder.build()
     }
 
     companion object {
@@ -236,6 +283,19 @@ class CockpitOverlayService :
             android.content.Intent(context, com.drivelift.app.ui.MainActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_OPEN_AUTO_MODE, true)
+        @Volatile
+        private var activeInstance: CockpitOverlayService? = null
+
+        /** True while this service runs in the foreground with the island attached. */
+        fun isRunning(): Boolean = activeInstance != null
+
+        /** Shows or takes away the volume bubble in the running service, after a settings change. */
+        fun syncVolumeBubble() {
+            activeInstance?.let { instance ->
+                instance.serviceScope.launch { instance.applyVolumeBubble() }
+            }
+        }
+
         const val ACTION_START = "com.drivelift.app.action.COCKPIT_START"
         const val ACTION_STOP = "com.drivelift.app.action.COCKPIT_STOP"
 

@@ -22,6 +22,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
+import com.drivelift.app.feature.volumebubble.VolumeBubbleService
+import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
 import com.drivelift.app.feature.volumebubble.VolumeKeyHud
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,8 +71,10 @@ class CockpitAccessibilityService :
     private var telemetryAcquired = false
     private var volumeKeyHud: VolumeKeyHud? = null
     private var volumeKeysOn = false
+    private var volumeBubble: VolumeBubbleWindow? = null
     private val volumePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == VolumeBubblePrefs.KEY_VOLUME_KEYS) applyVolumeKeys()
+        if (key == VolumeBubblePrefs.KEY_ENABLED) applyVolumeBubble()
     }
 
     override fun onCreate() {
@@ -106,6 +110,9 @@ class CockpitAccessibilityService :
         Graph.get(applicationContext).appLock.syncMonitoringMode()
         getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).registerOnSharedPreferenceChangeListener(volumePrefsListener)
         applyVolumeKeys()
+        applyVolumeBubble()
+        // The bubble moves here from its own service, and that service's notification goes.
+        VolumeBubbleService.sync(applicationContext)
         serviceScope.launch {
             cockpit.prefsRepo.state.collect { prefs ->
                 applyEnabledState(prefs.masterEnabled)
@@ -153,6 +160,23 @@ class CockpitAccessibilityService :
         }
     }
 
+    /**
+     * Owner request, 19 December 2026: one DriveLift notification instead of two. While this
+     * service runs it hosts the volume bubble as an accessibility overlay, which needs no
+     * notification and does not bring Android's "displaying over other apps" notice.
+     */
+    private fun applyVolumeBubble() {
+        if (activeInstance !== this) return
+        if (VolumeBubblePrefs(this).enabled) {
+            val window = volumeBubble
+                ?: VolumeBubbleWindow(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY).also { volumeBubble = it }
+            window.show()
+        } else {
+            volumeBubble?.remove()
+            volumeBubble = null
+        }
+    }
+
     override fun onInterrupt() {
         // No speech or feedback stream owned by this overlay service.
     }
@@ -160,6 +184,7 @@ class CockpitAccessibilityService :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.updateMetrics()
+        volumeBubble?.onConfigurationChanged()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -190,8 +215,13 @@ class CockpitAccessibilityService :
     }
 
     private fun teardownActiveOverlay() {
-        if (activeInstance === this) activeInstance = null
+        val wasActive = activeInstance === this
+        if (wasActive) activeInstance = null
         volumeKeyHud?.remove()
+        volumeBubble?.remove()
+        volumeBubble = null
+        // The bubble goes back to the island's overlay service or its own service.
+        if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }
         runCatching {
             getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(volumePrefsListener)
         }
@@ -238,6 +268,13 @@ class CockpitAccessibilityService :
             val shortName = ComponentName(context, CockpitAccessibilityService::class.java).flattenToShortString()
             return enabled.split(':').any { entry ->
                 entry.equals(expected, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
+            }
+        }
+
+        /** Shows or takes away the volume bubble in the running service, after a settings change. */
+        fun syncVolumeBubble() {
+            activeInstance?.let { instance ->
+                instance.serviceScope.launch { instance.applyVolumeBubble() }
             }
         }
 

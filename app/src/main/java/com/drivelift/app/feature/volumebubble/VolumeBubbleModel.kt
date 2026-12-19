@@ -191,3 +191,25 @@ object BrightnessCurve {
 
     private fun Double.roundToIntSafe(): Int = kotlin.math.round(this).toInt()
 }
+
+/** Which DriveLift service puts the volume bubble on screen. */
+enum class BubbleHost { ACCESSIBILITY, ISLAND_OVERLAY, OWN_SERVICE, NONE }
+
+/**
+ * Owner request, 19 December 2026: one DriveLift notification instead of two. The bubble lives in
+ * Cockpit's accessibility service when it runs (no notification, no "displaying over other apps"
+ * notice), then in the island's overlay service (inside its notification), and in its own service
+ * only when neither runs. The two overlay hosts need Android's "Display over other apps" access.
+ */
+fun bubbleHost(
+    enabled: Boolean,
+    canDrawOverlays: Boolean,
+    accessibilityRunning: Boolean,
+    islandOverlayRunning: Boolean,
+): BubbleHost = when {
+    !enabled -> BubbleHost.NONE
+    accessibilityRunning -> BubbleHost.ACCESSIBILITY
+    !canDrawOverlays -> BubbleHost.NONE
+    islandOverlayRunning -> BubbleHost.ISLAND_OVERLAY
+    else -> BubbleHost.OWN_SERVICE
+}

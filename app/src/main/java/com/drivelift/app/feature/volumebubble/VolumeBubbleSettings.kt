@@ -49,10 +49,13 @@ fun VolumeBubbleSection() {
     val context = LocalContext.current
     val prefs = remember(context) { VolumeBubblePrefs(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
-    var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    // Cockpit's accessibility service hosts the bubble without "Display over other apps" access
+    // (owner request, 19 December 2026), so either one lets the bubble show.
+    fun canShowBubble() = Settings.canDrawOverlays(context) || CockpitAccessibilityService.isRunning()
+    var overlayAllowed by remember { mutableStateOf(canShowBubble()) }
     var explain by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        overlayAllowed = Settings.canDrawOverlays(context)
+        overlayAllowed = canShowBubble()
         enabled = prefs.enabled
         VolumeBubbleService.sync(context)
     }
@@ -63,7 +66,7 @@ fun VolumeBubbleSection() {
                     if (on) {
                         prefs.enabled = true
                         enabled = true
-                        if (Settings.canDrawOverlays(context)) VolumeBubbleService.sync(context) else explain = true
+                        if (canShowBubble()) VolumeBubbleService.sync(context) else explain = true
                     } else {
                         prefs.enabled = false
                         enabled = false
@@ -90,7 +93,7 @@ fun VolumeBubbleSection() {
         AlertDialog(
             onDismissRequest = {
                 explain = false
-                if (!Settings.canDrawOverlays(context)) {
+                if (!canShowBubble()) {
                     prefs.enabled = false
                     enabled = false
                 }
