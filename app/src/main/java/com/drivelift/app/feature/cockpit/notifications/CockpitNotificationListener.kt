@@ -6,6 +6,7 @@ import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.session.MediaSession
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -118,6 +119,19 @@ class CockpitNotificationListener : NotificationListenerService() {
         @Volatile
         private var activeInstance: CockpitNotificationListener? = null
         private val cachedActions = ConcurrentHashMap<String, CachedNotificationActions>()
+
+        /**
+         * The media sessions that have a media notification posted now, the ones Android itself
+         * shows media controls for. Empty when the listener is not connected.
+         */
+        fun postedMediaSessions(): Set<MediaSession.Token> = runCatching {
+            activeInstance?.activeNotifications.orEmpty().mapNotNull { sbn ->
+                sbn.notification?.extras?.let { extras ->
+                    @Suppress("DEPRECATION")
+                    extras.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION)
+                }
+            }.toSet()
+        }.getOrDefault(emptySet())
 
         fun isPermissionGranted(context: Context): Boolean {
             val enabled = Settings.Secure.getString(

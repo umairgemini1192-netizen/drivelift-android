@@ -185,7 +185,7 @@ object CockpitWidgetExtras {
             ?: sessions.firstOrNull { it.playbackState?.state in SHOWN_STATES }
     }.getOrNull()
 
-    internal val SHOWN_STATES = setOf(
+    private val SHOWN_STATES = setOf(
         PlaybackState.STATE_PAUSED,
         PlaybackState.STATE_BUFFERING,
         PlaybackState.STATE_CONNECTING,
@@ -195,6 +195,11 @@ object CockpitWidgetExtras {
 
     fun readMedia(context: Context): WidgetMedia? {
         val controller = activeController(context) ?: return null
+        return mediaOf(context, controller)
+    }
+
+    /** Title, who made it and whether it plays, for one session. */
+    fun mediaOf(context: Context, controller: MediaController): WidgetMedia? {
         return runCatching {
             val meta = controller.metadata
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
