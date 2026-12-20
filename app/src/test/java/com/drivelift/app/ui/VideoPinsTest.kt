@@ -145,4 +145,36 @@ class VideoPinsTest {
             compose.onNodeWithTag("video-float-grip").assertDoesNotExist()
         }
     }
+
+    // Codex on PR #219: a saved shortcut this video doesn't offer can still be removed.
+    @Test
+    fun aSavedShortcutNotOfferedHereCanBeRemoved() {
+        var pins by mutableStateOf(listOf("video-pro-repeat", "video-pro-clip", "video-pro-capture", "video-pro-compare"))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        PinsDialog(
+                            choices = listOf(
+                                ProAction(ProTab.PLAYBACK, "Repeat video", "video-pro-repeat", Icons.Outlined.Repeat) {},
+                                ProAction(ProTab.UTILITIES, "Capture", "video-pro-capture", Icons.Outlined.Repeat) {},
+                            ),
+                            pins = pins,
+                            onChange = { p -> pins = p },
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-pin-remove-clip").performScrollTo().performClick()
+            pump()
+            assertEquals(listOf("video-pro-repeat", "video-pro-capture", "video-pro-compare"), pins)
+            compose.onNodeWithTag("video-pin-remove-compare").performScrollTo().performClick()
+            pump()
+            assertEquals(listOf("video-pro-repeat", "video-pro-capture"), pins)
+            assertEquals("Clip", pinLabel("video-pro-clip"))
+        }
+    }
 }
