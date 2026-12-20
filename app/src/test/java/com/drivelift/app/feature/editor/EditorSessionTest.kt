@@ -287,4 +287,19 @@ class EditorSessionTest {
         val clipped = short.withTrack(short.mainTrack.copy(clips = short.mainTrack.clips.map { it.copy(sourceInUs = 0L, sourceOutUs = minOf(it.sourceOutUs - it.sourceInUs, 4 * s)) }))
         assertTrue(EditorPlayback.slots(clipped).filter { it.isGap }.all { it.durationUs <= 4 * s })
     }
+
+    @Test
+    fun rollAndSlideFrameStepsUseRealFrameTimes() {
+        // Frames 40 ms apart around the 20 s cut, where the nominal frame is 33 ms.
+        val times = LongArray(1500) { it * 40_000L }
+        val index = mapOf("m1" to times)
+        var e = threeClips().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT)
+        e = e.step(frames = 1, frameIndex = index)
+        assertEquals(20 * s + 40_000L, e.selectedClip!!.endUs)
+        e = e.undo().chooseTrimMode(TrimMode.SLIDE).step(frames = -1, frameIndex = index)
+        assertEquals(10 * s - 40_000L, e.selectedClip!!.startUs)
+        // Without frame times the nominal frame is used.
+        e = e.undo().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT).step(frames = 1)
+        assertEquals(20 * s + media.frameUs, e.selectedClip!!.endUs)
+    }
 }

@@ -173,7 +173,7 @@ data class EditorSession(
                             // From the active edge (In or Out), so that edge lands on a real frame (Codex P2).
                             EditorTime.stepFrames(at, frames, media.frameUs, 0L, media.durationUs, frameTimes) - at
                         } else {
-                            frames * media.frameUs
+                            sequenceFrameDelta(clip, frames, frameIndex) ?: (frames * media.frameUs)
                         }
                     } else {
                         seconds * EditorTime.SECOND_US
@@ -210,6 +210,35 @@ data class EditorSession(
                 next
             }
         }
+    }
+
+    /**
+     * For Roll and Slide: how far [frames] real frames move the cut or the clip on the timeline.
+     * The edge that changes in its source is stepped through that source's frame times (Roll:
+     * the clip ending at the cut; Slide: the clip before, else the clip after) and the change is
+     * mapped back to timeline time (Codex P2). Null without frame times, for the nominal step.
+     */
+    private fun sequenceFrameDelta(clip: EditorClip, frames: Int, frameIndex: Map<String, LongArray>): Long? {
+        val p = history.current
+        val track = p.trackOf(clip.id) ?: return null
+        val cut = if (trimMode == TrimMode.ROLL) {
+            if (handle == EditorHandle.IN) clip.startUs else clip.endUs
+        } else {
+            clip.startUs
+        }
+        val before = track.clips.firstOrNull { it.endUs == cut && it.id != clip.id } ?: clip.takeIf { cut == it.endUs }
+        if (before != null) {
+            val times = frameIndex[before.mediaId] ?: return null
+            val media = p.mediaById(before.mediaId) ?: return null
+            val out = EditorTime.stepFrames(before.sourceOutUs, frames, media.frameUs, 0L, media.durationUs, times)
+            return ((out - before.sourceOutUs) * 100 / before.speedHundredths).takeIf { it != 0L }
+        }
+        // Slide with nothing touching before it: the clip after gives the frame times.
+        val after = track.clips.firstOrNull { it.startUs == clip.endUs && it.id != clip.id } ?: return null
+        val times = frameIndex[after.mediaId] ?: return null
+        val media = p.mediaById(after.mediaId) ?: return null
+        val inUs = EditorTime.stepFrames(after.sourceInUs, frames, media.frameUs, 0L, media.durationUs, times)
+        return ((inUs - after.sourceInUs) * 100 / after.speedHundredths).takeIf { it != 0L }
     }
 
     /** A typed time for the active handle, in the same units [handleTime] shows. */

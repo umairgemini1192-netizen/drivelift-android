@@ -967,7 +967,10 @@ internal fun VideoEditorHost(
             null
         }
         val target = if (at == null) {
-            p.playheadUs
+            // A gap left by Lift has no frames of its own: step through it by the video's frame
+            // length, so the buttons never stick there (Codex P2).
+            val frameUs = p.media.firstOrNull()?.frameUs ?: com.drivelift.app.feature.editor.EditorMedia.DEFAULT_FRAME_US
+            (p.playheadUs + if (forward) frameUs else -frameUs).coerceIn(0L, p.durationUs)
         } else {
             val (clip, sourceUs) = at
             val media = p.mediaById(clip.mediaId)
