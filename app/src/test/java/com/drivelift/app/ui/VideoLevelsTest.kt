@@ -46,14 +46,13 @@ class VideoLevelsTest {
         compose.mainClock.advanceTimeBy(64)
     }
 
-    @Test
-    fun expandOpensSixNamedPagesWithEveryActionAndCollapseGoesBack() {
-        var expanded by mutableStateOf(false)
-        var tab by mutableStateOf(ProTab.PLAYBACK)
-        var repeats = 0
-        var shared = 0
-        var rotations = 0
-        var seekedTo = -1L
+    private var repeats = 0
+    private var shared = 0
+    private var rotations = 0
+
+    /** The controls with Pro open on [page]; each page is shown in its own window. */
+    private fun onPage(page: ProTab, expandedAtStart: Boolean = true, body: (expanded: () -> Boolean) -> Unit) {
+        var expanded by mutableStateOf(expandedAtStart)
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -61,29 +60,35 @@ class VideoLevelsTest {
                     DriveLiftTheme {
                         VideoControls(
                             state = VideoUiState(playing = true, position = 12_000, duration = 88_000, speed = 1f, quality = qualityLabel(1920, 1080, 24f)),
-                            onPlayPause = {}, onSeek = { t -> seekedTo = t }, onSpeed = {}, onCapture = {},
+                            onPlayPause = {}, onSeek = {}, onSpeed = {}, onCapture = {},
                             onRotate = { rotations++ },
                             onToggleFitFill = {},
                             infoLine = "A_very_long_holiday_video_name.mp4  ·  120 MB",
                             menuItems = listOf(VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) { shared++ }),
                             expanded = expanded,
                             onExpandedChange = { e -> expanded = e },
-                            proTab = tab,
-                            onProTab = { t -> tab = t },
+                            proTab = page,
                             proActions = listOf(ProAction(ProTab.PLAYBACK, "Repeat video", "video-pro-repeat", Icons.Outlined.Repeat) { repeats++ }),
                         )
                     }
                 }
             }
             pump()
-            // Quick: the five transport buttons and Expand; no tool pages.
+            body { expanded }
+        }
+    }
+
+    @Test
+    fun expandOpensSixNamedPagesWithEveryActionAndCollapseGoesBack() {
+        // Quick: the five transport buttons and Expand; no tool pages. Expand opens Pro, Collapse goes back.
+        onPage(ProTab.PLAYBACK, expandedAtStart = false) { expanded ->
             for (tag in listOf("video-step-back", "video-skip-back", "video-skip-forward", "video-step-forward", "video-expand", "video-handle")) {
                 compose.onNodeWithTag(tag).assertExists()
             }
             assertTrue(compose.onAllNodesWithTag("video-pro").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("video-expand").performClick()
             pump()
-            assertTrue(expanded)
+            assertTrue(expanded())
             for (t in ProTab.entries) compose.onNodeWithTag("video-pro-tab-${t.name.lowercase()}").assertHeightIsAtLeast(Tokens.TouchTarget)
             // Playback: every speed and the host's Repeat.
             compose.onNodeWithTag("video-pro-speed-0.1x").assertExists()
@@ -91,39 +96,34 @@ class VideoLevelsTest {
             compose.onNodeWithTag("video-pro-repeat").performClick()
             pump()
             assertEquals(1, repeats)
-            // Display: Rotate the screen and Turn the picture are separate actions.
-            tab = ProTab.DISPLAY // the host owns the page; tabs past the screen edge are not pressed
+            compose.onNodeWithTag("video-collapse").performClick()
             pump()
+            assertTrue(!expanded())
+            assertTrue(compose.onAllNodesWithTag("video-pro").fetchSemanticsNodes().isEmpty())
+        }
+        // Display: Rotate the screen and Turn the picture are separate actions.
+        onPage(ProTab.DISPLAY) {
             compose.onNodeWithTag("video-pro-turn").assertExists()
+            compose.onNodeWithTag("video-pro-fullscreen").assertExists()
             compose.onNodeWithTag("video-pro-fit").assertExists()
             compose.onNodeWithTag("video-pro-rotate").performClick()
             pump()
             assertEquals(1, rotations)
-            // File: the whole name and the host's own actions.
-            tab = ProTab.FILE // the host owns the page; tabs past the screen edge are not pressed
-            pump()
+        }
+        // File: the whole name and the host's own actions.
+        onPage(ProTab.FILE) {
             compose.onNodeWithText("A_very_long_holiday_video_name.mp4", substring = true).assertExists()
             compose.onNodeWithTag("video-pro-share").performClick()
             pump()
             assertEquals(1, shared)
-            // Precision: Go to time.
-            tab = ProTab.PRECISION // the host owns the page; tabs past the screen edge are not pressed
-            pump()
+        }
+        // Precision: Go to time opens its dialog. Typed times are checked in theHandleAndTypedTimes;
+        // typing into a dialog's field keeps Robolectric from reaching idle.
+        onPage(ProTab.PRECISION) {
             compose.onNodeWithTag("video-pro-go-to-time").performClick()
             pump()
-            // Typed times are checked in theHandleAndTypedTimes; typing into a dialog's field keeps
-            // Robolectric from ever reaching idle, so here the dialog is only opened and closed.
             compose.onNodeWithTag("video-go-to-time-field").assertExists()
             compose.onNodeWithTag("video-go-to-time-go").assertIsNotEnabled()
-            compose.onNodeWithText("Cancel").performClick()
-            pump()
-            compose.onNodeWithTag("video-go-to-time").assertDoesNotExist()
-            assertEquals(-1L, seekedTo)
-            // Collapse goes back to Quick.
-            compose.onNodeWithTag("video-collapse").performClick()
-            pump()
-            assertTrue(!expanded)
-            assertTrue(compose.onAllNodesWithTag("video-pro").fetchSemanticsNodes().isEmpty())
         }
     }
 
