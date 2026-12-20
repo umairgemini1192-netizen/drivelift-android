@@ -276,7 +276,7 @@ class LibAdbTransport(
                 suspendCancellableCoroutine<Int?> { continuation ->
                     val completed = AtomicBoolean(false)
                     val registeredCallbacks = CopyOnWriteArrayList<Any>()
-                    val resolveExecutor = Executors.newSingleThreadExecutor()
+                    val resolveExecutor = NsdCallbackExecutor
 
                     fun finish(port: Int?) {
                         if (completed.compareAndSet(false, true) && continuation.isActive) {
@@ -311,8 +311,10 @@ class LibAdbTransport(
                                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = Unit
 
                                     override fun onServiceUpdated(info: NsdServiceInfo) {
-                                        if (info.port in 1..65535 && matchesThisDevice(info.hostAddresses)) {
-                                            finish(info.port)
+                                        runCatching {
+                                            if (info.port in 1..65535 && matchesThisDevice(info.hostAddresses)) {
+                                                finish(info.port)
+                                            }
                                         }
                                     }
 
@@ -348,7 +350,7 @@ class LibAdbTransport(
                     val released = AtomicBoolean(false)
                     val release = {
                         if (released.compareAndSet(false, true)) {
-                            cleanupDiscovery(nsdManager, discoveryListener, registeredCallbacks, resolveExecutor)
+                            cleanupDiscovery(nsdManager, discoveryListener, registeredCallbacks)
                         }
                     }
                     releaseDiscovery = release
@@ -377,7 +379,6 @@ class LibAdbTransport(
         nsdManager: NsdManager,
         discoveryListener: NsdManager.DiscoveryListener,
         callbacks: CopyOnWriteArrayList<Any>,
-        executor: java.util.concurrent.ExecutorService,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             for (cb in callbacks) {
@@ -388,7 +389,7 @@ class LibAdbTransport(
             callbacks.clear()
         }
         runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
-        runCatching { executor.shutdownNow() }
+        // The executor is never shut down: see [NsdCallbackExecutor].
     }
 
     private fun collectLocalIpAddresses(): Set<String> = runCatching {
@@ -502,5 +503,33 @@ internal suspend fun <S : Closeable> runCancellableShellStream(
         ioDispatcher.dispatch(EmptyCoroutineContext, task)
     } catch (t: Throwable) {
         finish(Result.failure(t))
+    }
+}
+
+/**
+ * Runs Android's NSD callbacks for Wireless debugging discovery. It lives as long as the process
+ * and is never shut down.
+ *
+ * Owner report on preview.96 (20 December 2026, screen recording): with Auto Mode on, Clean now
+ * showed "Auto Mode: trimming caches" and within half a second the whole of DriveLift closed, the
+ * island included. The same happened on Finish setup in preview.94. Both are the first step of
+ * an Auto Mode connection: finding the Wireless debugging port. Each look used to make its own
+ * executor and shut it down as soon as the port was found. Android still answers after that on
+ * its own NSD thread (the unregistration it was asked for, and late address updates) and hands
+ * those answers to the same executor. A shut-down executor refuses them, the refusal is thrown on
+ * Android's NSD thread where no code of ours can catch it, and Android ends the process.
+ *
+ * One daemon thread serves every look; callbacks after a look has ended find it already finished
+ * and do nothing. A callback that throws is dropped here instead of reaching that thread.
+ */
+internal object NsdCallbackExecutor : java.util.concurrent.Executor {
+    private val delegate: java.util.concurrent.ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "DriveLift-NSD").apply { isDaemon = true }
+        }
+    }
+
+    override fun execute(command: Runnable) {
+        runCatching { delegate.execute { runCatching { command.run() } } }
     }
 }

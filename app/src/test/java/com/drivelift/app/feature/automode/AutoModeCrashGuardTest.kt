@@ -60,4 +60,28 @@ class AutoModeCrashGuardTest {
             AutoModeCrashGuard.interruptedSetupMessage(null),
         )
     }
+
+    @Test
+    fun anErrorOnAndroidsNsdThreadIsKept() {
+        // preview.96: a discovery answer refused by a shut-down executor on Android's NSD thread
+        // closed the app and the island on Clean now.
+        val refused = thrownAt(
+            "android.net.nsd.NsdManager\$ServiceHandler",
+            java.util.concurrent.RejectedExecutionException("Task rejected"),
+        )
+        assertTrue(AutoModeCrashGuard.shouldContain(false, refused))
+        assertFalse(AutoModeCrashGuard.shouldContain(true, refused))
+    }
+
+    @Test
+    fun theCleanerSaysWhenTheLastAutoModeCleanWasCutShort() {
+        assertEquals(
+            "DriveLift closed during the last Auto Mode clean (RejectedExecutionException: Task rejected). This clean used one-tap steps instead of Auto Mode.",
+            AutoModeCrashGuard.interruptedSessionMessage("RejectedExecutionException: Task rejected"),
+        )
+        assertEquals(
+            "DriveLift closed during the last Auto Mode clean. This clean used one-tap steps instead of Auto Mode.",
+            AutoModeCrashGuard.interruptedSessionMessage(null),
+        )
+    }
 }

@@ -202,10 +202,11 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         Notifications.ensureChannels(this)
         com.drivelift.app.feature.automode.AdbPairingNotifier.ensureChannel(this)
         // If a previous Auto Mode run crashed mid-session, close the Wireless debugging port immediately.
-        com.drivelift.app.feature.automode.AdbSilentExecutor.recoverInterruptedSession(
+        val sessionCutShort = com.drivelift.app.feature.automode.AdbSilentExecutor.recoverInterruptedSession(
             preferences = com.drivelift.app.feature.automode.SharedPrefsAutoModePreferences(this),
             systemGateway = com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway(this),
         )
+        if (sessionCutShort) com.drivelift.app.feature.automode.AutoModeCrashGuard.noteInterruptedSession(this)
         // Pick up anything a reboot, crash or force-stop left unfinished.
         graph.transfers.recover()
         graph.saveLinks.recover()
