@@ -376,6 +376,31 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
     }
 }
 
+/**
+ * The decoded frame at a trim edge, drawn with the trimmed clip's picture settings at that time
+ * (scale, move, turn, opacity). On the main strip it sits on black, as the monitor does.
+ */
+@Composable
+private fun EditorEdgeFrame(frame: androidx.compose.ui.graphics.ImageBitmap, clip: com.drivelift.app.feature.editor.EditorClip?, atUs: Long, onLayer: Boolean) {
+    val look = clip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, atUs) }
+        ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+    Box(Modifier.fillMaxSize().then(if (onLayer) Modifier else Modifier.background(GlassPalette.OledBlack)).testTag("video-editor-edge-frame")) {
+        androidx.compose.foundation.Image(
+            frame,
+            contentDescription = "Frame at the edge",
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = look.scale
+                scaleY = look.scale
+                translationX = look.x * size.width
+                translationY = look.y * size.height
+                rotationZ = look.rotationDeg
+                alpha = look.opacity
+            },
+        )
+    }
+}
+
 /** Stage 4: the selected clip's picture, a press at a time, plus its keyframes. */
 @Composable
 private fun EditorPictureControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
@@ -1246,32 +1271,14 @@ internal fun VideoEditorHost(
                 if (inGap) {
                     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
                 }
+                // The trim edge frame takes the trimmed clip's place: a main-strip clip's under the
+                // layers, a layer's over the rest, each with its own picture settings (Codex P2).
+                val edgeClip = pendingClip ?: session.selectedClip
+                val edgeUs = edgeClip?.let { if (session.handle == EditorHandle.IN) it.startUs else it.endUs - 1L } ?: 0L
+                val edgeOnLayer = edgeClip?.let { committed.trackOf(it.id)?.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY } == true
+                if (!edgeOnLayer) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = false) }
                 EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
-                previewFrame?.let { frame ->
-                    // Trimming a picture layer shows its edge frame where the layer sits, at its size,
-                    // turn and opacity, over the rest; a main-strip clip's edge fills the monitor (Codex P2).
-                    val layerClip = session.selectedClip?.takeIf {
-                        committed.trackOf(it.id)?.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY
-                    }
-                    val edgeLook = layerClip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
-                    androidx.compose.foundation.Image(
-                        frame,
-                        contentDescription = "Frame at the edge",
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = if (edgeLook == null) {
-                            Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-edge-frame")
-                        } else {
-                            Modifier.fillMaxSize().graphicsLayer {
-                                scaleX = edgeLook.scale
-                                scaleY = edgeLook.scale
-                                translationX = edgeLook.x * size.width
-                                translationY = edgeLook.y * size.height
-                                rotationZ = edgeLook.rotationDeg
-                                alpha = edgeLook.opacity
-                            }.testTag("video-editor-edge-frame")
-                        },
-                    )
-                }
+                if (edgeOnLayer) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = true) }
             } }
         },
         onAction = ::act,
