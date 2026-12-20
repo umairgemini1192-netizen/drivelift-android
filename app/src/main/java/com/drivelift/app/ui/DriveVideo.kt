@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.TouchApp
@@ -842,6 +843,52 @@ internal fun VideoPlayer(
         rememberPlace()
     }
 
+    // Clips (stage 7): a part of a video on this phone saved as a new video; see VideoClip.kt.
+    val clipper = remember(context) { ClipExporter(context.applicationContext) }
+    DisposableEffect(clipper) { onDispose { clipper.cancel() } }
+    var clipOpen by remember(player) { mutableStateOf(false) }
+    var clipExporting by remember(player) { mutableStateOf(false) }
+    var clipProgress by remember(player) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(clipExporting) {
+        while (clipExporting) {
+            clipProgress = clipper.progress()
+            delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
+        }
+    }
+    val clipUri = remember(source.uri) { android.net.Uri.parse(source.uri) }
+    val canClip = source.local && !source.restricted && (clipUri.scheme == "content" || clipUri.scheme == "file")
+
+    fun sourceBytes(): Long = runCatching {
+        if (clipUri.scheme == "file") {
+            java.io.File(clipUri.path.orEmpty()).length()
+        } else {
+            context.contentResolver.query(clipUri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+            } ?: 0L
+        }
+    }.getOrDefault(0L)
+
+    fun saveClip(range: ClipRange) {
+        val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
+        if (!clipFits(free, sourceBytes(), duration, range)) {
+            say("There is not enough free space on the phone for this clip.")
+            return
+        }
+        val name = com.drivelift.app.data.clipFileName(source.name, range.startMs, range.endMs)
+        clipExporting = true
+        clipProgress = null
+        clipper.start(clipUri, range, name) { result ->
+            clipExporting = false
+            clipOpen = false
+            menuOpen = false
+            when (result) {
+                is ClipResult.Saved -> say("Clip saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: ""))
+                is ClipResult.Failed -> say("The clip was not saved: ${result.reason}.")
+                ClipResult.Cancelled -> Unit
+            }
+        }
+    }
+
     fun enterPictureInPicture() {
         val host = activity
         if (host == null || !pictureInPictureSupported(context)) {
@@ -1216,6 +1263,26 @@ internal fun VideoPlayer(
         gestureBadge?.let { text ->
             VideoGestureBadge(text, Modifier.align(Alignment.Center).zIndex(3f))
         }
+        if (clipOpen) {
+            ClipDialog(
+                sourceName = source.name,
+                suggested = remember(clipOpen) { suggestedClip(aMs, bMs, review?.range, nowMs(), duration) },
+                durationMs = duration,
+                progress = clipProgress,
+                exporting = clipExporting,
+                onSave = { saveClip(it) },
+                onCancel = {
+                    if (clipExporting) {
+                        clipper.cancel()
+                        clipExporting = false
+                        say("Clip stopped. Nothing was saved.")
+                    }
+                    clipOpen = false
+                    menuOpen = false
+                    touched()
+                },
+            )
+        }
         if (bookmarksOpen) {
             BookmarksDialog(
                 marks = bookmarks.toList(),
@@ -1527,6 +1594,20 @@ internal fun VideoPlayer(
                         repeatOn = !repeatOn
                         player.repeatMode = if (repeatOn) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         touched()
+                    },
+                    // Editing (stage 7): a clip of a video on this phone; the vault keeps none.
+                    if (!source.restricted) {
+                        ProAction(ProTab.EDITING, "Save a clip", "video-pro-clip", androidx.compose.material.icons.Icons.Outlined.ContentCut, enabled = duration > 0) {
+                            if (canClip) {
+                                clipOpen = true
+                                menuOpen = true
+                            } else {
+                                say("Clips can be saved from videos on this phone. Download this one first.")
+                            }
+                            touched()
+                        }
+                    } else {
+                        null
                     },
                     if (!source.restricted && pictureInPictureSupported(context)) {
                         ProAction(ProTab.DISPLAY, "Picture-in-picture", "video-pro-pip", androidx.compose.material.icons.Icons.Outlined.PictureInPictureAlt) {
