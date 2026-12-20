@@ -82,6 +82,8 @@ class EditorLooksTest {
         val short = (EditorEdits.trim(p, left.id, null, 1 * s, ripple = true) as EditOutcome.Applied).project
         assertTrue(EditorLooks.fitTransitions(short).isEmpty())
         assertEquals(EditOutcome.NoChange, EditorLooks.removeTransition(base, 10 * s))
+        val locked = (EditorFineEdits.setLocked(p, "V1", true) as EditOutcome.Applied).project
+        refused(EditorLooks.removeTransition(locked, 10 * s))
         assertTrue(EditorLooks.removeTransition(p, 10 * s).project().transitions.isEmpty())
     }
 }
