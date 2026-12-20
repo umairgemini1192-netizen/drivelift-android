@@ -145,12 +145,6 @@ class CleanerSleepModule(
         if (adbSilentExecutor.completeBootstrapIfGranted()) null else interrupted
     }
 
-    // DriveLift closed during the last Auto Mode session (owner report on preview.96: Clean now
-    // closed the app and the island). The next clean skips the Auto Mode connection once and
-    // uses the one-tap steps, so a fault there cannot close the app twice in a row, and says why.
-    @Volatile
-    private var skipAutoModeOnce: String? = AutoModeCrashGuard.takeInterruptedSession(app)
-
     private val _autoModeWizardState = MutableStateFlow(
         autoModeWizardMachine.onEnvironmentUpdated(
             AutoModeWizardState(),
@@ -334,8 +328,11 @@ class CleanerSleepModule(
             try {
                 if (cacheItems.isNotEmpty()) {
                     val cachePackages = cacheItems.mapNotNull { it.packageName }.distinct()
-                    val skipNote = skipAutoModeOnce
-                    if (skipNote != null) skipAutoModeOnce = null
+                    // DriveLift closed during the last Auto Mode session (owner report on preview.96:
+                    // Clean now closed the app and the island). This clean skips the Auto Mode
+                    // connection once and uses the one-tap steps, so a fault there cannot close the
+                    // app twice in a row, and says why. The mark stays on disk until a clean uses it.
+                    val skipNote = AutoModeCrashGuard.takeInterruptedSession(app)
                     autoModeSkipNote = skipNote
                     if (status.effectiveMode == HibernationMode.AUTO_SILENT && skipNote == null) {
                         val before = cachePackages.associateWith { cacheMeter.cacheBytes(it) }
