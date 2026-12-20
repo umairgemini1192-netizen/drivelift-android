@@ -70,6 +70,7 @@ class VideoCompareTest {
                             landscape = false,
                             swapped = false,
                             aAspect = 16f / 9f,
+                            aQuarterTurns = 1,
                             bAspect = 16f / 9f,
                             onATexture = {},
                             onBTexture = {},

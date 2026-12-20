@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -75,6 +78,7 @@ internal fun VideoCompareView(
     swapped: Boolean,
     aAspect: Float,
     bAspect: Float,
+    aQuarterTurns: Int,
     onATexture: (TextureView) -> Unit,
     onBTexture: (TextureView) -> Unit,
     bStill: Bitmap?,
@@ -101,7 +105,11 @@ internal fun VideoCompareView(
     ) {
         val a: @Composable (Modifier) -> Unit = { m ->
             ComparePane("A", aAspect, m) {
-                AndroidView(factory = { TextureView(it).also(onATexture) }, modifier = Modifier.fillMaxSize().testTag("video-compare-a"))
+                // A keeps the turn it has in the player, laid out unturned and turned as a whole,
+                // so the picture is never stretched.
+                TurnedSurface(aQuarterTurns) { surface ->
+                    AndroidView(factory = { TextureView(it).also(onATexture) }, modifier = surface.testTag("video-compare-a"))
+                }
             }
         }
         val b: @Composable (Modifier) -> Unit = { m ->
@@ -147,6 +155,19 @@ internal fun VideoCompareView(
             CompareButton("Swap sides", "video-compare-swap", onSwap)
             CompareButton("Exit compare", "video-compare-exit", onExit)
         }
+    }
+}
+
+/** Lays [content] out in the unturned shape of its box and turns it by [turns] quarter turns. */
+@Composable
+private fun TurnedSurface(turns: Int, content: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val sideways = isSideways(turns)
+        content(
+            Modifier
+                .requiredSize(if (sideways) maxHeight else maxWidth, if (sideways) maxWidth else maxHeight)
+                .graphicsLayer(rotationZ = quarterTurnDegrees(turns).toFloat()),
+        )
     }
 }
 

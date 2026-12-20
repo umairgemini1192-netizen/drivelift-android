@@ -931,6 +931,8 @@ internal fun VideoPlayer(
             }
         }
         c.addListener(listener)
+        // B starts lined up with A's place, not at its own beginning.
+        syncCompanion(player.currentPosition)
         onDispose {
             c.removeListener(listener)
             c.release()
@@ -1786,6 +1788,7 @@ internal fun VideoPlayer(
                 swapped = compareSwapped,
                 aAspect = shownAspect,
                 bAspect = compareAspect,
+                aQuarterTurns = quarterTurns,
                 onATexture = { view -> player.setVideoTextureView(view) },
                 onBTexture = { view -> companion?.setVideoTextureView(view) },
                 bStill = compareStill,
