@@ -626,7 +626,9 @@ internal fun VideoPlayer(
                 lastCheckpoint = now
                 rememberPlace()
             }
-            if (!isSeeking) {
+            // While the editor plays its own timeline, the source's place stays where the editor
+            // opened, so a rotation that closes the editor reopens the video there (Codex P2).
+            if (!isSeeking && editing == null) {
                 val reported = player.currentPosition.coerceAtLeast(0L)
                 val pending = pendingSeekTarget
                 val elapsed = android.os.SystemClock.elapsedRealtime() - pendingSeekAtMs

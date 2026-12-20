@@ -154,7 +154,7 @@ internal fun VideoEditorWorkspace(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("video-editor"),
     ) {
-        EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, onAction)
+        EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, landscape, onAction)
         if (landscape) {
             // A landscape phone has too little height for everything in one column, so the
             // picture and its transport sit on the left and the timeline and its controls on the
@@ -202,14 +202,9 @@ private fun EditorControls(session: EditorSession, onAction: (EditorAction) -> U
 }
 
 @Composable
-private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, canUndo: Boolean, canRedo: Boolean, onAction: (EditorAction) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
-        TextButton(onClick = { onAction(EditorAction.Back) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-back")) { Text("Done") }
-        Column(Modifier.weight(1f)) {
+private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, canUndo: Boolean, canRedo: Boolean, landscape: Boolean, onAction: (EditorAction) -> Unit) {
+    val titleBlock: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 when {
@@ -219,12 +214,45 @@ private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, can
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (saveFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
                 modifier = Modifier.testTag("video-editor-saved"),
             )
         }
-        TextButton(onClick = { onAction(EditorAction.Undo) }, enabled = canUndo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-undo")) { Text("Undo") }
-        TextButton(onClick = { onAction(EditorAction.Redo) }, enabled = canRedo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-redo")) { Text("Redo") }
-        FilledTonalButton(onClick = { onAction(EditorAction.Export) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export")) { Text("Export") }
+    }
+    val actions: @Composable () -> Unit = {
+        TextButton(onClick = { onAction(EditorAction.Undo) }, enabled = canUndo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-undo")) { Text("Undo", maxLines = 1) }
+        TextButton(onClick = { onAction(EditorAction.Redo) }, enabled = canRedo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-redo")) { Text("Redo", maxLines = 1) }
+        FilledTonalButton(onClick = { onAction(EditorAction.Export) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export")) { Text("Export", maxLines = 1) }
+    }
+    val done: @Composable () -> Unit = {
+        TextButton(onClick = { onAction(EditorAction.Back) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-back")) { Text("Done", maxLines = 1) }
+    }
+    if (landscape) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            done()
+            titleBlock(Modifier.weight(1f))
+            actions()
+        }
+    } else {
+        // Portrait: the title and save line get their own row and the actions scroll sideways,
+        // so neither is squeezed out on a narrow phone or at a large font (Codex P1).
+        Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                done()
+                titleBlock(Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) { actions() }
+            }
+        }
     }
 }
 
