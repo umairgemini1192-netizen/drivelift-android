@@ -365,8 +365,17 @@ class LocalExplorerGridTest {
                     compose.onRoot().captureRoboImage("build/outputs/screenshots/local-explorer-grid-${variant.name.lowercase()}.png")
                 }
 
-                // A long press opens every detail of the file.
+                // A long press picks the file for the app's shared actions (owner, 20 December 2026:
+                // "No option for delete or move?"); Details then opens every detail of it, with the
+                // same actions in the sheet.
                 compose.onNodeWithTag("explorer-file-tile-SYNTH_Beach.jpg").performSemanticsAction(SemanticsActions.OnLongClick)
+                waitForTag("selection-action-bar")
+                compose.onNodeWithTag("selection-move-to-drive").assertExists()
+                compose.onNodeWithTag("selection-delete").assertExists()
+                compose.onNodeWithTag("explorer-move-to-folder").assertExists()
+                compose.onNodeWithTag("explorer-send-whatsapp").assertExists()
+                compose.onNodeWithTag("explorer-move-to-vault").assertExists()
+                compose.onNodeWithTag("explorer-details-button").performClick()
                 waitForTag("explorer-details-sheet")
                 waitForText("4032x3024 (3024p)")
                 waitForText("Resolution")
@@ -379,6 +388,9 @@ class LocalExplorerGridTest {
 
                 if (variant == Variant.STANDARD) {
                     compose.onNodeWithText("Close").performClick()
+                    pump(20)
+                    // Clear ends the pick; a folder's long press still shows its details.
+                    compose.onNodeWithTag("selection-clear").performClick()
                     pump(20)
                     // A folder's details count every file inside it.
                     compose.onNodeWithTag("explorer-folder-tile-Edited").performSemanticsAction(SemanticsActions.OnLongClick)
