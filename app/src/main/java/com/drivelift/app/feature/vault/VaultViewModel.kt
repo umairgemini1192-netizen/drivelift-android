@@ -157,12 +157,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         // then removed from the vault) drops out of the grid.
         viewModelScope.launch {
             var lastMoving: Set<String>? = null
-            // The run's size grows as files are added and starts again once none are left.
-            var runFiles = 0
+            // Every vault file seen moving in this run, finished ones kept, until none are left (Codex P2).
+            val runIds = HashSet<String>()
             combine(graph.db.transfers().observeTrackedUris(), LiveProgress.state) { uris, live -> uris to live }
                 .collect { (uris, live) ->
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
-                    runFiles = if (moving.isEmpty()) 0 else maxOf(runFiles, moving.size)
+                    if (moving.isEmpty()) runIds.clear() else runIds.addAll(moving)
+                    val runFiles = runIds.size
                     val toUpload = if (moving.isEmpty()) 0 else withContext(Dispatchers.IO) {
                         // Counted in the database, so a long queue of phone files ahead cannot hide them (Codex P2).
                         runCatching { graph.db.transfers().countToUploadWithPrefix(VaultMoves.PREFIX) }.getOrDefault(moving.size)
