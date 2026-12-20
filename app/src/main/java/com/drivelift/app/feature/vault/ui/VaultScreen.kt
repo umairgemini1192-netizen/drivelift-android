@@ -987,6 +987,15 @@ private fun VaultMoveCard(progress: VaultMoveProgress) {
             modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag("vault-moving"),
         ) {
             Column(Modifier.fillMaxWidth().padding(Tokens.Gutter)) {
+                // The same dotted gauge as Transfers and the Downloader: outer arcs for the run,
+                // inner arcs for this file (owner report, 20 December 2026: "its not uniform").
+                com.drivelift.app.ui.DotArcGauge(
+                    fraction = progress.fraction,
+                    label = "${(progress.fraction * 100).toInt()}%",
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("vault-moving-gauge"),
+                    fileFraction = progress.fileFraction,
+                    active = !progress.checking,
+                )
                 Text(
                     (if (progress.checking) "Checking the Drive copy of " else "Moving to Drive: ") + progress.name,
                     style = MaterialTheme.typography.titleSmall,
@@ -1002,16 +1011,8 @@ private fun VaultMoveCard(progress: VaultMoveProgress) {
                     detail.removePrefix("  ·  "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Tokens.Tiny, bottom = Tokens.Small),
+                    modifier = Modifier.padding(top = Tokens.Tiny),
                 )
-                if (progress.total > 0) {
-                    LinearProgressIndicator(
-                        progress = { (progress.sent.toFloat() / progress.total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
             }
         }
     }
