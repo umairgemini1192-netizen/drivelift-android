@@ -57,6 +57,53 @@ class VideoEditorTest {
     }
 
     @Test
+    fun stageThreeControlsRollLiftMarkAndLock() {
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media)))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "drive.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            // Two cuts make three clips; select the middle one and roll its Out cut by a second.
+            session = session.seek(10 * s).split().seek(20 * s).split().seek(15 * s).selectAt(15 * s)
+            pump()
+            tap("video-editor-trim")
+            tap("video-editor-mode-roll")
+            tap("video-editor-handle-out")
+            tap("video-editor-plus-second")
+            assertEquals(21 * s, session.selectedClip!!.endUs)
+            assertEquals(30 * s, session.project.durationUs)
+            // Lift the middle clip: the gap stays and the length is kept.
+            tap("video-editor-trim")
+            tap("video-editor-lift")
+            assertEquals(30 * s, session.project.durationUs)
+            assertEquals(2, session.project.mainTrack.clips.size)
+            // A marker at the playhead, then lock the strip: a split is refused with the reason.
+            tap("video-editor-marker-add")
+            assertEquals(1, session.project.markers.size)
+            tap("video-editor-lock")
+            session = session.seek(5 * s)
+            pump()
+            tap("video-editor-split")
+            compose.onNodeWithText("Track V1 is locked. Unlock it to change it.").assertExists()
+        }
+    }
+
+    @Test
     fun theFirstWorkflowWithTheButtons() {
         var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media)))
         compose.mainClock.autoAdvance = false

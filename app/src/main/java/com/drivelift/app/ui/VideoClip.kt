@@ -134,10 +134,11 @@ internal class ClipExporter(private val context: Context) {
         val out = File(dir, "clip.mp4")
         temp = out
         val expectedMs = pieces.sumOf { it.durationUs } / 1000L
-        val items = pieces.map { piece ->
+        // A gap left by Lift has no video of its own: it is rendered as black with silence.
+        fun item(piece: com.drivelift.app.feature.editor.ExportPiece) =
             androidx.media3.transformer.EditedMediaItem.Builder(
                 MediaItem.Builder()
-                    .setUri(Uri.parse(piece.uri))
+                    .setUri(Uri.parse(piece.uri!!))
                     .setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
                             .setStartPositionMs(piece.startUs / 1000L)
@@ -146,7 +147,8 @@ internal class ClipExporter(private val context: Context) {
                     )
                     .build(),
             ).build()
-        }
+        val items = pieces.filterNot { it.isGap }.map(::item)
+        val hasGaps = pieces.any { it.isGap }
         val t = Transformer.Builder(context)
             // Copies most of a single clip as it is; a timeline of several pieces is encoded.
             .experimentalSetTrimOptimizationEnabled(pieces.size == 1)
@@ -170,11 +172,26 @@ internal class ClipExporter(private val context: Context) {
             })
             .build()
         transformer = t
-        if (items.size == 1) {
+        if (items.isEmpty()) {
+            transformer = null
+            dir.deleteRecursively()
+            if (jobDir == dir) jobDir = null
+            onDone(ClipResult.Failed("there is no video in that part"))
+            return
+        }
+        if (items.size == 1 && !hasGaps) {
             t.start(items.single(), out.absolutePath)
-        } else {
+        } else if (!hasGaps) {
             @Suppress("DEPRECATION")
             t.start(Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build(), out.absolutePath)
+        } else {
+            @Suppress("DEPRECATION")
+            val sequence = androidx.media3.transformer.EditedMediaItemSequence.Builder().apply {
+                for (piece in pieces) {
+                    if (piece.isGap) addGap(piece.durationUs) else addItem(item(piece))
+                }
+            }.build()
+            t.start(Composition.Builder(sequence).build(), out.absolutePath)
         }
     }
 

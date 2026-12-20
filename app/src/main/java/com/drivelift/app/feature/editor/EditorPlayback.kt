@@ -1,0 +1,74 @@
+package com.drivelift.app.feature.editor
+
+/**
+ * How the preview player walks the main strip: one slot per clip, and for a gap left by Lift one
+ * or more stand-in slots that play a stretch of a source muted, behind black, so the timing stays
+ * exact without the player needing a real gap (stage 3).
+ */
+data class EditorSlot(
+    /** The clip shown, or null for a gap. */
+    val clipId: String?,
+    val startUs: Long,
+    val durationUs: Long,
+    val uri: String,
+    val sourceInUs: Long,
+    val sourceOutUs: Long,
+) {
+    val isGap: Boolean get() = clipId == null
+    val endUs: Long get() = startUs + durationUs
+
+    /** The player's item id: the clip's id, or "gap@" and the start for a gap. */
+    val itemId: String get() = clipId ?: "$GAP_PREFIX$startUs"
+
+    companion object {
+        const val GAP_PREFIX = "gap@"
+    }
+}
+
+object EditorPlayback {
+
+    /** The main strip as slots in time order, gaps filled with muted, hidden stand-ins. */
+    fun slots(project: EditorProject): List<EditorSlot> {
+        val clips = project.mainTrack.clips.sortedBy { it.startUs }
+        val filler = clips.firstNotNullOfOrNull { project.mediaById(it.mediaId) } ?: return emptyList()
+        val out = ArrayList<EditorSlot>()
+        var cursor = 0L
+        for (c in clips) {
+            val media = project.mediaById(c.mediaId) ?: continue
+            if (c.startUs > cursor) out += gap(filler, cursor, c.startUs - cursor)
+            out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs)
+            cursor = c.endUs
+        }
+        return out
+    }
+
+    /** A gap as stand-ins no longer than the filler video, each starting at its start. */
+    private fun gap(filler: EditorMedia, startUs: Long, lengthUs: Long): List<EditorSlot> {
+        val piece = filler.durationUs.coerceAtLeast(EditorEdits.MIN_CLIP_US)
+        val out = ArrayList<EditorSlot>()
+        var at = startUs
+        var left = lengthUs
+        while (left > 0L) {
+            val take = minOf(left, piece)
+            out += EditorSlot(null, at, take, filler.uri, 0L, take)
+            at += take
+            left -= take
+        }
+        return out
+    }
+
+    /** The slot index and the millisecond inside it for sequence time [us]. */
+    fun locate(slots: List<EditorSlot>, us: Long): Pair<Int, Long> {
+        if (slots.isEmpty()) return 0 to 0L
+        val index = slots.indexOfFirst { us < it.endUs }.let { if (it < 0) slots.size - 1 else it }
+        val slot = slots[index]
+        val inside = (us - slot.startUs).coerceIn(0L, (slot.durationUs - 1L).coerceAtLeast(0L))
+        return index to inside / 1000L
+    }
+
+    /** Sequence time for the player at [positionMs] inside the item [itemId]; null if unknown. */
+    fun sequenceTime(slots: List<EditorSlot>, itemId: String?, positionMs: Long): Long? {
+        val slot = slots.firstOrNull { it.itemId == itemId } ?: return null
+        return (slot.startUs + positionMs.coerceAtLeast(0L) * 1000L).coerceAtMost(slot.endUs)
+    }
+}

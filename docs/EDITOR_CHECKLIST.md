@@ -17,7 +17,8 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Drafts saved after each edit, last good draft kept, Resume draft | Built, Robolectric tested; device check pending | `feature/editor/EditorDrafts.kt` (stage 2) |
 | Export whole timeline and export selected part (clip exporter) as new videos in Movies/DriveLift | Built; decoded output check on a phone pending | `ClipExporter.startPieces` (stage 2) |
 | Roll, slip, slide, lift with gaps, groups, markers, snapping, track targeting and locking (model) | Built, unit tested (ED-05) | `feature/editor/EditorFineEdits.kt` (stage 3a) |
-| Stage 3 on screen: roll, slip and slide handles, gap playback, snapping while dragging, markers on the ruler, group and lock controls, accessibility labels | Planned | stage 3b |
+| Stage 3 on screen: Trim, Roll, Slip and Slide modes, Lift, groups (long press adds to the selection), markers on the ruler with Previous and Next, Snap, Lock track, screen reader actions on the timeline | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 3b) |
+| Gaps left by Lift: preview plays a muted stand-in behind black; export renders black with silence | Built; preview unit tested, export pending a decoded check on a phone | `feature/editor/EditorPlayback.kt`, `ClipExporter.startPieces` (stage 3b) |
 | Overlay tracks (V2+), picture-in-picture, persistent scale, position and rotation with keyframes (§7C), V1-only sound check | Planned; needs a Media3 multi-sequence composition test first | stage 4 |
 | Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
@@ -25,7 +26,7 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 
 ## Known limits of stage 2
 
-- The main strip stays gapless: Cut and Delete close the gap. Lift and gaps come with stage 3.
+- Cut and Delete close the gap; Lift (stage 3) leaves one. Roll, Slip and Slide use the step buttons and typed times; only Trim has drag handles.
 - Times given to Media3 are rounded to whole milliseconds at that boundary (preview and export); the project keeps microseconds.
 - A rotation while the editor is open closes it; the draft is kept and Resume draft reopens it.
 - Sound: the main strip's own sound only, as the brief requires; there are no other tracks yet.

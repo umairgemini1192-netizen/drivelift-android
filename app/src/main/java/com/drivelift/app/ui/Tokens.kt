@@ -183,11 +183,16 @@ object Tokens {
     val EditorGripWidth = 10.dp
     val EditorGripInset = 26.dp
     val EditorGripStroke = 3.dp
+    /** Stage 3: how far a dragged edge reaches to snap, and the marker dot on the ruler. */
+    val EditorSnapReach = 12.dp
+    val EditorMarkerDot = 3.dp
     /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
     const val EDITOR_PX_PER_SECOND = 48f
     const val EDITOR_MIN_PX_PER_SECOND = 4f
     const val EDITOR_MAX_PX_PER_SECOND = 600f
     const val EDITOR_MARK_ALPHA = 0.22f
+    /** A locked strip is dimmed by this much. */
+    const val EDITOR_LOCK_ALPHA = 0.45f
     /** Frames read per source for the timeline, and their longest side in pixels. */
     const val EDITOR_THUMB_COUNT = 24
     const val EDITOR_THUMB_PX = 120
