@@ -96,6 +96,18 @@ class EditorDraftsTest {
     }
 
     @Test
+    fun speedColorTitlesAndDissolvesSurviveADraft() {
+        var p = edited()
+        val first = p.mainTrack.clips.first()
+        p = (EditorLooks.setSpeed(p, first.id, 37) as EditOutcome.Applied).project
+        p = (EditorLooks.setColor(p, first.id, ClipColor(0.1f, -0.2f, 0.3f)) as EditOutcome.Applied).project
+        p = (EditorLooks.addTitle(p, s, "Karachi", "کراچی") as EditOutcome.Applied).project
+        val cut = p.mainTrack.clips[1].startUs
+        p = (EditorLooks.addTransition(p, cut, s / 2) as EditOutcome.Applied).project
+        assertEquals(p, EditorDraftCodec.decode(EditorDraftCodec.encode(p)))
+    }
+
+    @Test
     fun aDraftThatPointsOutsideItsVideoIsRefused() {
         val p = edited()
         val broken = p.withTrack(p.mainTrack.copy(clips = p.mainTrack.clips.map { it.copy(sourceOutUs = 40 * s) }))
