@@ -16,7 +16,8 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Preview of the main strip through the shared player (one clipped item per clip) | Built; device check pending | `VideoEditorHost` (stage 2) |
 | Drafts saved after each edit, last good draft kept, Resume draft | Built, Robolectric tested; device check pending | `feature/editor/EditorDrafts.kt` (stage 2) |
 | Export whole timeline and export selected part (clip exporter) as new videos in Movies/DriveLift | Built; decoded output check on a phone pending | `ClipExporter.startPieces` (stage 2) |
-| Ripple, roll, slip, slide, grouped edits, snapping, markers, track targeting, lift with visible gaps | Planned | stage 3 |
+| Roll, slip, slide, lift with gaps, groups, markers, snapping, track targeting and locking (model) | Built, unit tested (ED-05) | `feature/editor/EditorFineEdits.kt` (stage 3a) |
+| Stage 3 on screen: roll, slip and slide handles, gap playback, snapping while dragging, markers on the ruler, group and lock controls, accessibility labels | Planned | stage 3b |
 | Overlay tracks (V2+), picture-in-picture, persistent scale, position and rotation with keyframes (§7C), V1-only sound check | Planned; needs a Media3 multi-sequence composition test first | stage 4 |
 | Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |

@@ -44,7 +44,9 @@ object EditorEdits {
 
     /** The track an edit goes to: the selected clip's track, or the main strip. */
     fun targetTrackId(project: EditorProject): String =
-        project.selectedClipIds.firstNotNullOfOrNull { project.trackOf(it)?.id } ?: EditorProject.MAIN_TRACK_ID
+        project.selectedClipIds.firstNotNullOfOrNull { project.trackOf(it)?.id }
+            ?: project.targetTrackId?.takeIf { project.track(it) != null }
+            ?: EditorProject.MAIN_TRACK_ID
 
     /** The main strip has no gap before its end: a paste past the end lands at the end. */
     private fun placeOn(track: EditorTrack, atUs: Long): Long {
