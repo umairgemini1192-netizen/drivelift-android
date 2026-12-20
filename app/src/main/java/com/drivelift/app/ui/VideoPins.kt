@@ -92,6 +92,10 @@ internal fun decodeFloat(raw: String?): FloatSpot {
     return settleFloat(FloatSpot(parts[0], parts[1]))
 }
 
+/** A readable name for a saved shortcut, from its tag, when the action itself isn't on offer. */
+internal fun pinLabel(tag: String): String =
+    tag.removePrefix("video-pro-").replace('-', ' ').replaceFirstChar { it.uppercase() }
+
 /** Quick shortcuts: tick up to four Pro actions, order them with Up and Down, or Reset. */
 @Composable
 internal fun PinsDialog(
@@ -142,6 +146,26 @@ internal fun PinsDialog(
                                 modifier = Modifier.testTag("video-pin-down-${action.tag.removePrefix("video-pro-")}"),
                             ) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Move ${action.label} later") }
                         }
+                    }
+                }
+                // A saved shortcut this video can't offer (the vault hides some) still counts toward
+                // the limit, so it is listed here and can be removed to make room.
+                pins.filter { t -> choices.none { it.tag == t } }.forEach { tag ->
+                    val name = tag.removePrefix("video-pro-")
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${pinLabel(tag)} (not offered for this video)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { onChange(pins - tag) },
+                            modifier = Modifier.testTag("video-pin-remove-$name"),
+                        ) { Text("Remove") }
                     }
                 }
             }

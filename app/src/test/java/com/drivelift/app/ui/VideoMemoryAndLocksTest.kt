@@ -194,4 +194,15 @@ class VideoMemoryAndLocksTest {
             assertEquals(1, restarts)
         }
     }
+
+    // Codex on PR #218: bookmarks kept under the source's own key move to the memory key.
+    @Test
+    fun bookmarksUnderTheOlderKeyMoveAcrossAndMerge() {
+        VideoBookmarks.save(context, "old-key", listOf(5_000L, 9_000L))
+        VideoBookmarks.save(context, "memory-key", listOf(9_100L, 20_000L))
+        assertEquals(listOf(5_000L, 9_100L, 20_000L), VideoBookmarks.loadMoving(context, "memory-key", "old-key"))
+        assertEquals(emptyList<Long>(), VideoBookmarks.load(context, "old-key"))
+        assertEquals(listOf(5_000L, 9_100L, 20_000L), VideoBookmarks.load(context, "memory-key"))
+        assertEquals(listOf(5_000L, 9_100L, 20_000L), VideoBookmarks.loadMoving(context, "memory-key", "memory-key"))
+    }
 }
