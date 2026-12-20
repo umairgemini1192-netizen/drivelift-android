@@ -731,6 +731,8 @@ internal fun VideoPlayer(
             }
         }
     }
+    // Compare (stage 8) is open while B's address is set; see the compare section below.
+    var compareUri by remember(player) { mutableStateOf<android.net.Uri?>(null) }
     val comparing = compareUri != null
     val locked = touchLocked || privacyLocked || inPip || comparing
     LaunchedEffect(controlsVisible, locked) { currentOnChrome(controlsVisible && !locked) }
@@ -894,7 +896,6 @@ internal fun VideoPlayer(
     }
 
     // Compare (stage 8): this video (A) beside one picked from the phone (B); see VideoCompare.kt.
-    var compareUri by remember(player) { mutableStateOf<android.net.Uri?>(null) }
     var compareSwapped by remember(player) { mutableStateOf(false) }
     var compareOffset by remember(player) { mutableLongStateOf(0L) }
     var compareSoundB by remember(player) { mutableStateOf(false) }
