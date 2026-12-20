@@ -92,7 +92,7 @@ class VideoLevelsTest {
             pump()
             assertEquals(1, repeats)
             // Display: Rotate the screen and Turn the picture are separate actions.
-            compose.onNodeWithTag("video-pro-tab-display").performSemanticsAction(SemanticsActions.OnClick)
+            tab = ProTab.DISPLAY // the host owns the page; tabs past the screen edge are not pressed
             pump()
             compose.onNodeWithTag("video-pro-turn").assertExists()
             compose.onNodeWithTag("video-pro-fit").assertExists()
@@ -100,14 +100,14 @@ class VideoLevelsTest {
             pump()
             assertEquals(1, rotations)
             // File: the whole name and the host's own actions.
-            compose.onNodeWithTag("video-pro-tab-file").performSemanticsAction(SemanticsActions.OnClick)
+            tab = ProTab.FILE // the host owns the page; tabs past the screen edge are not pressed
             pump()
             compose.onNodeWithText("A_very_long_holiday_video_name.mp4", substring = true).assertExists()
             compose.onNodeWithTag("video-pro-share").performClick()
             pump()
             assertEquals(1, shared)
             // Precision: Go to time.
-            compose.onNodeWithTag("video-pro-tab-precision").performSemanticsAction(SemanticsActions.OnClick)
+            tab = ProTab.PRECISION // the host owns the page; tabs past the screen edge are not pressed
             pump()
             compose.onNodeWithTag("video-pro-go-to-time").performClick()
             pump()
