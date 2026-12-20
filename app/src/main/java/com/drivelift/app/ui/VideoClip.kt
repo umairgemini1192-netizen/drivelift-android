@@ -24,13 +24,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.SpeedChangingAudioProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableList
 import java.io.File
 
 /**
@@ -149,9 +156,28 @@ internal class ClipExporter(private val context: Context) {
         fun item(
             piece: com.drivelift.app.feature.editor.ExportPiece,
             removeAudio: Boolean = false,
-            effects: androidx.media3.transformer.Effects? = null,
-        ) =
-            androidx.media3.transformer.EditedMediaItem.Builder(
+            mainEffects: androidx.media3.transformer.Effects? = null,
+        ): androidx.media3.transformer.EditedMediaItem {
+            val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+            // Effect order matches preview: speed, then color, then picture transform and opacity.
+            if (piece.speedHundredths != 100) {
+                val speed = piece.speedHundredths / 100f
+                val speedProvider = object : SpeedProvider {
+                    override fun getSpeed(timeUs: Long): Float = speed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                }
+                if (!removeAudio) audioProcessors += SpeedChangingAudioProcessor(speedProvider)
+                videoEffects += SpeedChangeEffect(speedProvider)
+            }
+            if (!piece.color.isNone) {
+                val rgb = com.drivelift.app.feature.editor.EditorLookRender.openGlRgbMatrix(piece.color)
+                videoEffects += androidx.media3.effect.RgbMatrix { _, _ -> rgb }
+            }
+            if (mainEffects != null) {
+                videoEffects += mainEffects.videoEffects
+            }
+            return androidx.media3.transformer.EditedMediaItem.Builder(
                 MediaItem.Builder()
                     .setUri(Uri.parse(piece.uri!!))
                     .setClippingConfiguration(
@@ -161,12 +187,20 @@ internal class ClipExporter(private val context: Context) {
                             .build(),
                     )
                     .build(),
-            ).setRemoveAudio(removeAudio).apply { if (effects != null) setEffects(effects) }.build()
+            ).setRemoveAudio(removeAudio)
+                .apply {
+                    if (audioProcessors.isNotEmpty() || videoEffects.isNotEmpty()) {
+                        setEffects(androidx.media3.transformer.Effects(audioProcessors, videoEffects))
+                    }
+                }
+                .build()
+        }
         val items = pieces.filterNot { it.isGap }.map { item(it) }
         val hasGaps = pieces.any { it.isGap }
+        val hasPieceLook = pieces.any { it.speedHundredths != 100 || !it.color.isNone }
         val t = Transformer.Builder(context)
-            // Copies most of a single clip as it is; a timeline of several pieces is encoded.
-            .experimentalSetTrimOptimizationEnabled(pieces.size == 1)
+            // Copies most of a single plain clip as it is; speed, color, titles, dissolves or layers re-encode.
+            .experimentalSetTrimOptimizationEnabled(pieces.size == 1 && layers == null && !hasPieceLook)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
@@ -207,7 +241,7 @@ internal class ClipExporter(private val context: Context) {
                         if (piece.isGap) {
                             addGap(piece.durationUs)
                         } else {
-                            addItem(item(piece, removeAudio = isLayer, effects = if (mainEffects) mainPictureEffects(layers) else null))
+                            addItem(item(piece, removeAudio = isLayer, mainEffects = if (mainEffects) mainPictureEffects(layers) else null))
                         }
                     }
                     if (list.firstOrNull()?.isGap == true) {
@@ -221,16 +255,30 @@ internal class ClipExporter(private val context: Context) {
             // sets it, else the first layer's.
             val frame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let(::frameSizeOf)
                 ?: androidx.media3.common.util.Size(FALLBACK_WIDTH, FALLBACK_HEIGHT)
-            val fixedFrame = androidx.media3.transformer.Effects(
-                emptyList(),
-                listOf(androidx.media3.effect.Presentation.createForWidthAndHeight(frame.width, frame.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT)),
+            val compositionVideoEffects = mutableListOf<androidx.media3.common.Effect>(
+                androidx.media3.effect.Presentation.createForWidthAndHeight(
+                    frame.width,
+                    frame.height,
+                    androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT,
+                ),
             )
+            val stage5Overlays = buildStage5Overlays(layers.project, frame)
+            if (stage5Overlays.isNotEmpty()) {
+                compositionVideoEffects += OverlayEffect(ImmutableList.copyOf(stage5Overlays))
+            }
+            val fixedFrame = androidx.media3.transformer.Effects(emptyList(), compositionVideoEffects)
             try {
                 if (withClips.isEmpty()) {
-                    // Only the main strip has picture settings: one input, so the settings go in as
-                    // effects on its frames; Media3 takes no compositor settings for one input (Codex P1).
+                    // Only the main strip has clips: attach picture transform effects only when needed.
                     t.start(
-                        Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = true))).setEffects(fixedFrame).build(),
+                        Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = layers.mainHasPictureTransform)))
+                            .apply {
+                                if (stage5Overlays.isNotEmpty()) {
+                                    setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                                }
+                            }
+                            .setEffects(fixedFrame)
+                            .build(),
                         out.absolutePath,
                     )
                 } else {
@@ -327,6 +375,108 @@ internal class ClipExporter(private val context: Context) {
             .setRotationDegrees(-t.rotationDeg)
             .setAlphaScale(t.opacity)
             .build()
+
+    /**
+     * Stage 5 overlays rendered in timeline time after the fixed frame size: cut dissolves first,
+     * then bilingual titles on top using the exact same `renderTitleBitmap` helper as preview.
+     */
+    private fun buildStage5Overlays(
+        project: com.drivelift.app.feature.editor.EditorProject,
+        frame: androidx.media3.common.util.Size,
+    ): List<androidx.media3.effect.TextureOverlay> {
+        val list = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        val empty = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+        if (project.transitions.isNotEmpty()) {
+            val framesByTransition = project.transitions.mapNotNull { tr ->
+                val left = project.clip(tr.leftClipId) ?: return@mapNotNull null
+                val right = project.clip(tr.rightClipId) ?: return@mapNotNull null
+                val leftUri = project.mediaById(left.mediaId)?.uri ?: return@mapNotNull null
+                val rightUri = project.mediaById(right.mediaId)?.uri ?: return@mapNotNull null
+                val leftFrame = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color)
+                val rightFrame = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color)
+                Triple(tr, leftFrame, rightFrame)
+            }.associateBy { it.first }
+            if (framesByTransition.isNotEmpty()) {
+                list += object : BitmapOverlay() {
+                    private fun active(timeUs: Long): Pair<android.graphics.Bitmap, Float>? {
+                        val hit = com.drivelift.app.feature.editor.EditorLooks.dissolveAt(project, timeUs) ?: return null
+                        val entry = framesByTransition[hit.first] ?: return null
+                        val cutUs = project.clip(hit.first.leftClipId)?.endUs ?: return null
+                        val progress = hit.second.coerceIn(0f, 1f)
+                        return if (timeUs < cutUs) entry.third to progress else entry.second to (1f - progress)
+                    }
+
+                    override fun getBitmap(presentationTimeUs: Long): android.graphics.Bitmap =
+                        active(presentationTimeUs)?.first ?: empty
+
+                    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings =
+                        androidx.media3.effect.StaticOverlaySettings.Builder()
+                            .setOverlayFrameAnchor(0f, 0f)
+                            .setBackgroundFrameAnchor(0f, 0f)
+                            .setAlphaScale(active(presentationTimeUs)?.second ?: 0f)
+                            .build()
+                }
+            }
+        }
+        if (project.titles.isNotEmpty()) {
+            val cache = HashMap<List<String>, android.graphics.Bitmap>()
+            val textArgb = android.graphics.Color.WHITE
+            val bgArgb = android.graphics.Color.argb(184, 0, 0, 0)
+            list += object : BitmapOverlay() {
+                override fun getBitmap(presentationTimeUs: Long): android.graphics.Bitmap {
+                    val active = com.drivelift.app.feature.editor.EditorLooks.titlesAt(project, presentationTimeUs)
+                    if (active.isEmpty()) return empty
+                    val key = active.map { it.id }
+                    return cache.getOrPut(key) {
+                        com.drivelift.app.feature.editor.EditorLookRender.renderTitleBitmap(
+                            active, frame.width, frame.height, textArgb, bgArgb,
+                        )
+                    }
+                }
+
+                override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings =
+                    androidx.media3.effect.StaticOverlaySettings.Builder()
+                        .setOverlayFrameAnchor(0f, 0f)
+                        .setBackgroundFrameAnchor(0f, 0f)
+                        .setAlphaScale(if (com.drivelift.app.feature.editor.EditorLooks.titlesAt(project, presentationTimeUs).isEmpty()) 0f else 1f)
+                        .build()
+            }
+        }
+        return list
+    }
+
+    /** Decodes one frame at [atUs], fits it into [width]x[height], and applies [color] for dissolves. */
+    private fun scaledFrameWithColor(
+        uri: String,
+        atUs: Long,
+        width: Int,
+        height: Int,
+        color: com.drivelift.app.feature.editor.ClipColor,
+    ): android.graphics.Bitmap {
+        val out = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+        val raw = runCatching {
+            android.media.MediaMetadataRetriever().use { r ->
+                r.setDataSource(context, Uri.parse(uri))
+                r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height)
+            }
+        }.getOrNull() ?: return out
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            if (!color.isNone) {
+                colorFilter = android.graphics.ColorMatrixColorFilter(
+                    com.drivelift.app.feature.editor.EditorLookRender.androidColorMatrix(color),
+                )
+            }
+        }
+        val scale = minOf(width.toFloat() / raw.width.coerceAtLeast(1), height.toFloat() / raw.height.coerceAtLeast(1))
+        val drawW = raw.width * scale
+        val drawH = raw.height * scale
+        val left = (width - drawW) / 2f
+        val top = (height - drawH) / 2f
+        canvas.drawBitmap(raw, null, android.graphics.RectF(left, top, left + drawW, top + drawH), paint)
+        raw.recycle()
+        return out
+    }
 
     /** 0 to 100, or null while it is not known yet. */
     fun progress(): Int? {

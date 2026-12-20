@@ -154,6 +154,67 @@ class VideoEditorTest {
     }
 
     @Test
+    fun stageFiveSpeedColorTitlesAndDissolvesWithTheButtons() {
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media)))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "drive.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            // Speed: 0.50x doubles the 30 s clip to 60 s; +0.01x moves to 0.51x.
+            tap("video-editor-speed-tool")
+            tap("video-editor-speed-50")
+            assertEquals(50, session.selectedClip!!.speedHundredths)
+            assertEquals(60 * s, session.project.durationUs)
+            tap("video-editor-speed-plus-1")
+            assertEquals(51, session.selectedClip!!.speedHundredths)
+            // Back to 1.00x and split at 15 s for a dissolve.
+            tap("video-editor-speed-100")
+            assertEquals(30 * s, session.project.durationUs)
+            // Color: brighter, more contrast, reset.
+            tap("video-editor-color-tool")
+            tap("video-editor-color-brighter")
+            tap("video-editor-color-contrast-up")
+            assertEquals(0.1f, session.selectedClip!!.color.brightness, 1e-4f)
+            assertEquals(0.1f, session.selectedClip!!.color.contrast, 1e-4f)
+            tap("video-editor-color-reset")
+            assertEquals(com.drivelift.app.feature.editor.ClipColor.NONE, session.selectedClip!!.color)
+            // Bilingual title (English + Urdu RTL), saved with default y/size.
+            session = session.on(EditorAction.SaveTitle(null, "Lahore", "لاہور", 0.35f, 0.06f))
+            pump()
+            assertEquals(1, session.project.titles.size)
+            assertEquals("لاہور", session.project.titles.single().secondText)
+            tap("video-editor-title-tool")
+            tap("video-editor-title-remove")
+            assertEquals(0, session.project.titles.size)
+            // Split and add/remove a 1.0 s dissolve.
+            session = session.seek(15 * s)
+            pump()
+            tap("video-editor-split")
+            tap("video-editor-dissolve-tool")
+            tap("video-editor-dissolve-1000")
+            assertEquals(1, session.project.transitions.size)
+            assertEquals(1 * s, session.project.transitions.single().durationUs)
+            tap("video-editor-dissolve-remove")
+            assertEquals(0, session.project.transitions.size)
+        }
+    }
+
+    @Test
     fun theFirstWorkflowWithTheButtons() {
         var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media)))
         compose.mainClock.autoAdvance = false

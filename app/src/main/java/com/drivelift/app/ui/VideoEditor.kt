@@ -1,5 +1,7 @@
 package com.drivelift.app.ui
 
+import android.graphics.ColorMatrixColorFilter
+import android.os.Build
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,8 +49,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,11 +69,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import com.drivelift.app.feature.editor.ClipColor
 import com.drivelift.app.feature.editor.EditorClip
 import com.drivelift.app.feature.editor.EditorDraftStore
 import com.drivelift.app.feature.editor.EditorHandle
+import com.drivelift.app.feature.editor.EditorLookRender
+import com.drivelift.app.feature.editor.EditorLooks
 import com.drivelift.app.feature.editor.EditorSession
 import com.drivelift.app.feature.editor.EditorTime
+import com.drivelift.app.feature.editor.EditorTitle
 import com.drivelift.app.feature.editor.EditorTool
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -127,6 +137,16 @@ internal sealed interface EditorAction {
     data object AddLayer : EditorAction
     data object RemoveLayer : EditorAction
     data object PastePicture : EditorAction
+    data class SetSpeed(val hundredths: Int) : EditorAction
+    data class NudgeSpeed(val deltaHundredths: Int) : EditorAction
+    data class NudgeColor(val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f) : EditorAction
+    data object ResetColor : EditorAction
+    data class OpenTitle(val title: EditorTitle?) : EditorAction
+    data class SaveTitle(val id: String?, val text: String, val secondText: String, val y: Float, val size: Float) : EditorAction
+    data class RemoveTitle(val id: String) : EditorAction
+    data class SelectTitle(val id: String?) : EditorAction
+    data class SetDissolve(val durationUs: Long) : EditorAction
+    data object RemoveDissolve : EditorAction
 }
 
 /** Applies a session action that needs no player; the host handles the rest. */
@@ -168,6 +188,15 @@ internal fun EditorSession.on(
     EditorAction.AddLayer -> addLayer()
     EditorAction.RemoveLayer -> removeEmptyLayer()
     EditorAction.PastePicture -> pastePicture()
+    is EditorAction.SetSpeed -> setClipSpeed(action.hundredths)
+    is EditorAction.NudgeSpeed -> nudgeClipSpeed(action.deltaHundredths)
+    is EditorAction.NudgeColor -> nudgeColor(action.brightness, action.contrast, action.saturation)
+    EditorAction.ResetColor -> resetColor()
+    is EditorAction.SaveTitle -> saveTitle(action.id, action.text, action.secondText, action.y, action.size)
+    is EditorAction.RemoveTitle -> removeTitle(action.id)
+    is EditorAction.SelectTitle -> selectTitle(action.id)
+    is EditorAction.SetDissolve -> setDissolve(action.durationUs)
+    EditorAction.RemoveDissolve -> removeDissolve()
     EditorAction.Undo -> undo()
     EditorAction.Redo -> redo()
     else -> this
@@ -348,6 +377,22 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
             EditorPictureControls(session, onAction)
             return@Column
         }
+        if (session.tool == EditorTool.SPEED) {
+            EditorSpeedControls(session, onAction)
+            return@Column
+        }
+        if (session.tool == EditorTool.COLOR) {
+            EditorColorControls(onAction)
+            return@Column
+        }
+        if (session.tool == EditorTool.TITLE) {
+            EditorTitleControls(session, onAction)
+            return@Column
+        }
+        if (session.tool == EditorTool.TRANSITION) {
+            EditorDissolveControls(onAction)
+            return@Column
+        }
         if (session.tool == EditorTool.TRIM) {
             // What the handles and steps change: the clip's own edges, the cut, its content or its place.
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-modes"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -384,11 +429,16 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
 private fun EditorEdgeFrame(frame: androidx.compose.ui.graphics.ImageBitmap, clip: com.drivelift.app.feature.editor.EditorClip?, atUs: Long, onLayer: Boolean) {
     val look = clip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, atUs) }
         ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+    val color = clip?.color ?: ClipColor.NONE
+    val filter = remember(color) {
+        if (color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(color)))
+    }
     Box(Modifier.fillMaxSize().then(if (onLayer) Modifier else Modifier.background(GlassPalette.OledBlack)).testTag("video-editor-edge-frame")) {
         androidx.compose.foundation.Image(
             frame,
             contentDescription = "Frame at the edge",
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            colorFilter = filter,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = look.scale
                 scaleY = look.scale
@@ -431,6 +481,67 @@ private fun EditorPictureControls(session: EditorSession, onAction: (EditorActio
     }
 }
 
+/** Stage 5: per-clip speed from 0.05x to 2.00x in hundredths. */
+@Composable
+private fun EditorSpeedControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    val current = session.selectedClip?.speedHundredths ?: 100
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        for (preset in listOf(5, 25, 50, 75, 100, 125, 150, 200)) {
+            EditorChip(EditorLooks.label(preset), "video-editor-speed-$preset", selected = current == preset) {
+                onAction(EditorAction.SetSpeed(preset))
+            }
+        }
+        EditorButton("-0.10x", "video-editor-speed-minus-10") { onAction(EditorAction.NudgeSpeed(-10)) }
+        EditorButton("-0.01x", "video-editor-speed-minus-1") { onAction(EditorAction.NudgeSpeed(-1)) }
+        EditorButton("+0.01x", "video-editor-speed-plus-1") { onAction(EditorAction.NudgeSpeed(1)) }
+        EditorButton("+0.10x", "video-editor-speed-plus-10") { onAction(EditorAction.NudgeSpeed(10)) }
+    }
+}
+
+/** Stage 5: per-clip brightness, contrast and saturation. */
+@Composable
+private fun EditorColorControls(onAction: (EditorAction) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-color"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        EditorButton("Darker", "video-editor-color-darker") { onAction(EditorAction.NudgeColor(brightness = -0.1f)) }
+        EditorButton("Brighter", "video-editor-color-brighter") { onAction(EditorAction.NudgeColor(brightness = 0.1f)) }
+        EditorButton("Less contrast", "video-editor-color-contrast-down") { onAction(EditorAction.NudgeColor(contrast = -0.1f)) }
+        EditorButton("More contrast", "video-editor-color-contrast-up") { onAction(EditorAction.NudgeColor(contrast = 0.1f)) }
+        EditorButton("Less color", "video-editor-color-sat-down") { onAction(EditorAction.NudgeColor(saturation = -0.1f)) }
+        EditorButton("More color", "video-editor-color-sat-up") { onAction(EditorAction.NudgeColor(saturation = 0.1f)) }
+        EditorButton("Reset color", "video-editor-color-reset") { onAction(EditorAction.ResetColor) }
+    }
+}
+
+/** Stage 5: bilingual titles (including right-to-left Urdu and Arabic). */
+@Composable
+private fun EditorTitleControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    val selected = session.selectedTitle
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-titles"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        EditorButton("Add title", "video-editor-title-add") { onAction(EditorAction.OpenTitle(null)) }
+        if (selected != null) {
+            EditorButton("Edit title", "video-editor-title-edit") { onAction(EditorAction.OpenTitle(selected)) }
+            EditorButton("Remove title", "video-editor-title-remove") { onAction(EditorAction.RemoveTitle(selected.id)) }
+        }
+        for (title in session.project.titles) {
+            val label = EditorLookRender.titleLines(title).firstOrNull()?.take(16) ?: title.id
+            EditorChip(label, "video-editor-title-${title.id}", selected = title.id == session.selectedTitleId) {
+                onAction(EditorAction.SelectTitle(title.id))
+            }
+        }
+    }
+}
+
+/** Stage 5: dissolves across the nearest cut on the main strip. */
+@Composable
+private fun EditorDissolveControls(onAction: (EditorAction) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-dissolves"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        for ((ms, label) in listOf(500L to "0.5s", 1000L to "1.0s", 1500L to "1.5s", 2000L to "2.0s")) {
+            EditorButton("Dissolve $label", "video-editor-dissolve-$ms") { onAction(EditorAction.SetDissolve(ms * 1_000L)) }
+        }
+        EditorButton("Remove dissolve", "video-editor-dissolve-remove") { onAction(EditorAction.RemoveDissolve) }
+    }
+}
+
 @Composable
 private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val hasClipboard = session.clipboard != null
@@ -441,6 +552,10 @@ private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> 
         EditorChip("Mark range", "video-editor-mark", selected = session.tool == EditorTool.MARK) { onAction(EditorAction.Tool(EditorTool.MARK)) }
         EditorChip("Trim clip", "video-editor-trim", selected = session.tool == EditorTool.TRIM) { onAction(EditorAction.Tool(EditorTool.TRIM)) }
         EditorChip("Picture", "video-editor-picture-tool", selected = session.tool == EditorTool.PICTURE) { onAction(EditorAction.Tool(EditorTool.PICTURE)) }
+        EditorChip("Speed", "video-editor-speed-tool", selected = session.tool == EditorTool.SPEED) { onAction(EditorAction.Tool(EditorTool.SPEED)) }
+        EditorChip("Color", "video-editor-color-tool", selected = session.tool == EditorTool.COLOR) { onAction(EditorAction.Tool(EditorTool.COLOR)) }
+        EditorChip("Titles", "video-editor-title-tool", selected = session.tool == EditorTool.TITLE) { onAction(EditorAction.Tool(EditorTool.TITLE)) }
+        EditorChip("Dissolve", "video-editor-dissolve-tool", selected = session.tool == EditorTool.TRANSITION) { onAction(EditorAction.Tool(EditorTool.TRANSITION)) }
         EditorButton("Split", "video-editor-split") { onAction(EditorAction.Split) }
         EditorButton("Copy", "video-editor-copy") { onAction(EditorAction.Copy) }
         EditorButton("Paste insert", "video-editor-paste-insert", enabled = hasClipboard) { onAction(EditorAction.PasteInsert) }
@@ -649,6 +764,32 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 drawRect(cyan.copy(alpha = Tokens.EDITOR_MARK_ALPHA), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
                 drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
             }
+            // Stage 5: title bars along the top edge of the track, and small markers at dissolve cuts.
+            for (title in project.titles) {
+                val l = timelineX(title.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(title.endUs, playhead, center, pxPerSecond)
+                if (r < 0f || l > size.width) continue
+                val lineColor = if (title.id == session.selectedTitleId) cyan else ink
+                drawLine(lineColor, Offset(l, rulerBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, rulerBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx() * 2f)
+            }
+            for (tr in project.transitions) {
+                val leftClip = project.clip(tr.leftClipId) ?: continue
+                val x = timelineX(leftClip.endUs, playhead, center, pxPerSecond)
+                if (x < 0f || x > size.width) continue
+                drawCircle(cyan, Tokens.EditorMarkerDot.toPx() * 1.4f, Offset(x, (trackTop + trackBottom) / 2f))
+            }
+            // Stage 5: subtle color dot and speed strip on edited clips.
+            for (clip in shown) {
+                val l = timelineX(clip.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(clip.endUs, playhead, center, pxPerSecond)
+                if (r < 0f || l > size.width) continue
+                if (clip.speedHundredths != 100) {
+                    drawLine(GlassPalette.HudAmber, Offset(l, trackBottom - Tokens.EditorMarkLine.toPx()), Offset(r, trackBottom - Tokens.EditorMarkLine.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
+                }
+                if (!clip.color.isNone) {
+                    drawCircle(GlassPalette.HudAmber, Tokens.EditorMarkerDot.toPx(), Offset(l + Tokens.EditorMarkerDot.toPx() * 2f, trackTop + Tokens.EditorMarkerDot.toPx() * 2f))
+                }
+            }
             // The fixed I playhead: a stem with short caps.
             val cap = Tokens.SeekCap.toPx() / 2f
             val stem = Tokens.SeekStem.toPx()
@@ -662,7 +803,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             // Roll, Slip and Slide use the step buttons and typed times; only Trim has drag handles.
             EditorTool.TRIM -> session.selectedClip?.takeIf { session.trimMode == com.drivelift.app.feature.editor.TrimMode.TRIM }
                 ?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
-            EditorTool.PICTURE, EditorTool.NONE -> emptyList()
+            EditorTool.PICTURE, EditorTool.SPEED, EditorTool.COLOR, EditorTool.TITLE, EditorTool.TRANSITION, EditorTool.NONE -> emptyList()
         }
         for ((handle, atUs) in handles) {
             val x = timelineX(atUs, playhead, center, pxPerSecond)
@@ -815,6 +956,57 @@ internal fun EditorTimeDialog(label: String, initial: String, onApply: (Long) ->
     )
 }
 
+/** Stage 5: edits a bilingual title (primary text plus optional Urdu/Arabic second line). */
+@Composable
+internal fun EditorTitleDialog(
+    initial: EditorTitle?,
+    onSave: (id: String?, text: String, secondText: String, y: Float, size: Float) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(initial?.text.orEmpty()) }
+    var second by remember(initial) { mutableStateOf(initial?.secondText.orEmpty()) }
+    var y by remember(initial) { mutableStateOf(initial?.y ?: 0.35f) }
+    var size by remember(initial) { mutableStateOf(initial?.size ?: 0.06f) }
+    val valid = text.isNotBlank() || second.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (initial == null) "Add title" else "Edit title") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small), modifier = Modifier.testTag("video-editor-title-dialog")) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Main line") },
+                    modifier = Modifier.fillMaxWidth().testTag("video-editor-title-main"),
+                )
+                OutlinedTextField(
+                    value = second,
+                    onValueChange = { second = it },
+                    label = { Text("Second language (Urdu, Arabic, etc.)") },
+                    modifier = Modifier.fillMaxWidth().testTag("video-editor-title-second"),
+                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    EditorChip("Top", "video-editor-title-pos-top", selected = y < -0.1f) { y = -0.35f }
+                    EditorChip("Middle", "video-editor-title-pos-mid", selected = y in -0.1f..0.1f) { y = 0f }
+                    EditorChip("Bottom", "video-editor-title-pos-bottom", selected = y > 0.1f) { y = 0.35f }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    EditorButton("Smaller text", "video-editor-title-smaller") { size = (size - 0.01f).coerceIn(0.02f, 0.3f) }
+                    EditorButton("Bigger text", "video-editor-title-bigger") { size = (size + 0.01f).coerceIn(0.02f, 0.3f) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(initial?.id, text, second, y, size) },
+                enabled = valid,
+                modifier = Modifier.testTag("video-editor-title-apply"),
+            ) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
 /** Export: the whole timeline or just the selection (the clip exporter), then the progress. */
 @Composable
 internal fun EditorExportDialog(
@@ -921,7 +1113,10 @@ internal fun EditorLayerPreview(
                     alpha = t.opacity
                 }
             if (frame != null) {
-                androidx.compose.foundation.Image(frame, contentDescription = "Picture layer", contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = place)
+                val filter = remember(clip.color) {
+                    if (clip.color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(clip.color)))
+                }
+                androidx.compose.foundation.Image(frame, contentDescription = "Picture layer", contentScale = androidx.compose.ui.layout.ContentScale.Fit, colorFilter = filter, modifier = place)
             } else {
                 Box(place.background(GlassPalette.Well))
             }
@@ -995,6 +1190,8 @@ internal fun VideoEditorHost(
     var thumbs by remember { mutableStateOf<EditorThumbs>(emptyMap()) }
     var frameTimes by remember { mutableStateOf<Map<String, LongArray>>(emptyMap()) }
     var typing by remember { mutableStateOf(false) }
+    var titleDialogOpen by remember { mutableStateOf(false) }
+    var editingTitle by remember { mutableStateOf<EditorTitle?>(null) }
     var exportOpen by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
@@ -1031,19 +1228,31 @@ internal fun VideoEditorHost(
     }
     // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
     val volumeOnOpen = remember(player) { player.volume }
+    val speedOnOpen = remember(player) { player.playbackParameters.speed }
     fun applyGap(itemId: String?) {
         val gap = itemId?.startsWith(com.drivelift.app.feature.editor.EditorSlot.GAP_PREFIX) == true
         if (gap != inGap) inGap = gap
         val wanted = if (gap) 0f else volumeOnOpen
         if (player.volume != wanted) player.volume = wanted
     }
-    androidx.compose.runtime.DisposableEffect(player) { onDispose { player.volume = volumeOnOpen } }
+    fun applySlotSpeed(itemId: String?) {
+        val slot = slots.firstOrNull { it.itemId == itemId }
+        val wanted = if (slot == null || slot.isGap) 1f else slot.speedHundredths / 100f
+        if (player.playbackParameters.speed != wanted) player.setPlaybackSpeed(wanted)
+    }
+    androidx.compose.runtime.DisposableEffect(player) {
+        onDispose {
+            player.volume = volumeOnOpen
+            player.setPlaybackSpeed(speedOnOpen)
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(player, slots) {
         while (true) {
             playing = player.isPlaying
             val itemId = player.currentMediaItem?.mediaId
             // The transition callback does this at once; this keeps it right if one was missed.
             applyGap(itemId)
+            applySlotSpeed(itemId)
             if (player.isPlaying) {
                 com.drivelift.app.feature.editor.EditorPlayback.sequenceTime(slots, itemId, player.currentPosition)?.let {
                     session = session.seek(it)
@@ -1062,6 +1271,7 @@ internal fun VideoEditorHost(
             // moment a clip starts, on every transition (playing on, a seek, a new playlist).
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 applyGap(mediaItem?.mediaId)
+                applySlotSpeed(mediaItem?.mediaId)
             }
         }
         player.addListener(listener)
@@ -1223,6 +1433,10 @@ internal fun VideoEditorHost(
                 }
             }
             is EditorAction.Frame -> stepFrame(action.forward)
+            is EditorAction.OpenTitle -> {
+                editingTitle = action.title
+                titleDialogOpen = true
+            }
             EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
             else -> {
                 // Codex P2: a marker jump moves the player too, like any other seek.
@@ -1257,10 +1471,12 @@ internal fun VideoEditorHost(
                 Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
                 contentAlignment = Alignment.Center,
             ) {
-                // The main strip's own picture settings at the playhead (stage 4) move the monitor.
-                val mainPicture = committed.mainAt(committed.playheadUs)?.first
+                // The main strip's own picture settings and color at the playhead (stages 4 and 5).
+                val mainClipAt = committed.mainAt(committed.playheadUs)?.first
+                val mainPicture = mainClipAt
                     ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
                     ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                val mainColor = mainClipAt?.color ?: ClipColor.NONE
                 EditorMonitor(
                     aspect,
                     onTexture = { player.setVideoTextureView(it) },
@@ -1273,11 +1489,42 @@ internal fun VideoEditorHost(
                         translationY = mainPicture.y * (fitWidth / aspect)
                         rotationZ = mainPicture.rotationDeg
                         alpha = mainPicture.opacity
+                        renderEffect = if (!mainColor.isNone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            android.graphics.RenderEffect.createColorFilterEffect(
+                                ColorMatrixColorFilter(EditorLookRender.androidColorMatrix(mainColor)),
+                            ).asComposeRenderEffect()
+                        } else {
+                            null
+                        }
                     },
                 )
                 // A gap on the main strip is black under the layers, never over them (Codex P2).
                 if (inGap) {
                     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
+                }
+                // Stage 5: dissolve preview across cuts using the exact same alpha math as export.
+                EditorLooks.dissolveAt(committed, committed.playheadUs)?.let { (tr, progress) ->
+                    val leftClip = committed.clip(tr.leftClipId)
+                    val rightClip = committed.clip(tr.rightClipId)
+                    if (leftClip != null && rightClip != null) {
+                        val beforeCut = committed.playheadUs < leftClip.endUs
+                        val blendClip = if (beforeCut) rightClip else leftClip
+                        val targetSource = if (beforeCut) rightClip.sourceInUs else (leftClip.sourceOutUs - 1L).coerceAtLeast(leftClip.sourceInUs)
+                        val blendFrame = thumbs[blendClip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - targetSource) }?.second
+                        val blendAlpha = if (beforeCut) progress else 1f - progress
+                        val blendFilter = remember(blendClip.color) {
+                            if (blendClip.color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(blendClip.color)))
+                        }
+                        if (blendFrame != null) {
+                            androidx.compose.foundation.Image(
+                                blendFrame,
+                                contentDescription = "Dissolve preview",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                colorFilter = blendFilter,
+                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = blendAlpha.coerceIn(0f, 1f) }.testTag("video-editor-dissolve-preview"),
+                            )
+                        }
+                    }
                 }
                 // The trim edge frame takes the trimmed clip's place: a main-strip clip's under the
                 // layers, a layer's over the rest, each with its own picture settings (Codex P2).
@@ -1292,6 +1539,25 @@ internal fun VideoEditorHost(
                     com.drivelift.app.feature.editor.EditorLayers.layersAt(session.project, session.project.playheadUs).any { it.first.id == layerEdge.first }
                 EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize(), edge = layerEdge.takeIf { layerShown })
                 if (edgeOnLayer && !layerShown) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = true) }
+                // Stage 5: bilingual titles drawn with the exact same renderer used by export.
+                val activeTitles = EditorLooks.titlesAt(committed, committed.playheadUs)
+                if (activeTitles.isNotEmpty()) {
+                    val textArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+                    val bgArgb = GlassPalette.OledBlack.copy(alpha = 0.72f).toArgb()
+                    BoxWithConstraints(Modifier.fillMaxSize().testTag("video-editor-title-preview")) {
+                        val density = LocalDensity.current
+                        val pxW = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
+                        val pxH = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(1)
+                        val titleBitmap = remember(activeTitles, pxW, pxH, textArgb, bgArgb) {
+                            EditorLookRender.renderTitleBitmap(activeTitles, pxW, pxH, textArgb, bgArgb).asImageBitmap()
+                        }
+                        androidx.compose.foundation.Image(
+                            titleBitmap,
+                            contentDescription = "Title preview",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             } }
         },
         onAction = ::act,
@@ -1315,6 +1581,20 @@ internal fun VideoEditorHost(
                 session = session.setHandleTime(us)
             },
             onCancel = { typing = false },
+        )
+    }
+    if (titleDialogOpen) {
+        EditorTitleDialog(
+            initial = editingTitle,
+            onSave = { id, text, second, y, size ->
+                titleDialogOpen = false
+                editingTitle = null
+                session = session.on(EditorAction.SaveTitle(id, text, second, y, size))
+            },
+            onCancel = {
+                titleDialogOpen = false
+                editingTitle = null
+            },
         )
     }
     if (exportOpen) {

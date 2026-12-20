@@ -23,8 +23,8 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Stage 4 on screen: Picture tool (bigger, smaller, move, turn by 1° or 90°, fainter, stronger, keyframes, reset), Paste as picture in picture, Add and Remove layer, layer rows on the timeline with keyframe dots | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 4b) |
 | Stage 4 in the picture: the main strip's settings move the monitor; layers show over it from their nearest timeline frame (a placement guide); a whole-video export composites every frame through Media3's compositor with layer sound removed | Built; preview and export pending a decoded check on a phone (ED-06, ED-15) | `EditorLayerPreview`, `ClipExporter.startPieces` with `ExportLayerPlan` (stage 4b) |
 | Speed 0.05x to 2.00x in hundredths (all 196 settings), color, titles with a second language line, dissolves at cuts (model) | Built, unit tested (ED-13, model half of ED-07 and ED-16) | `feature/editor/EditorLooks.kt` (stage 5a) |
-| Stage 5 on screen and in the picture: speed selector, color sliders, title editor, dissolve control, rendering in preview and export, effect order | Planned | stage 5b |
-| Speed curves (ramps) and smooth slow motion with frame blending (§7A, §7B) | Not built yet: Media3 has no frame blending; needs a design decision | stage 5c |
+| Stage 5 on screen and in the picture: speed selector (0.05x to 2.00x in hundredths), color controls, bilingual titles (incl. Urdu and Arabic RTL), cut dissolves, shared render helpers for preview and export, effect order | Built, unit and Robolectric tested; device check pending | `feature/editor/EditorLookRender.kt`, `ui/VideoEditor.kt`, `ui/VideoClip.kt` (stage 5b) |
+| Speed curves (ramps) and smooth slow motion with frame blending (§7A, §7B) | Options written for Umair decision; not built | `docs/EDITOR_STAGE5C_OPTIONS.md` (stage 5c) |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
 | Full export options (aspect, codec, bitrate, HDR), profiling, cross-device regression | On the list, not built now (owner decision) | stage 7 |
 
@@ -36,6 +36,16 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 - Sound: the main strip's own sound only, as the brief requires; there are no other tracks yet.
 
 ## Known limits of stage 4
+
+- The preview draws layers from the nearest of the timeline's 24 frames per video, as a guide for placing them; the exported video renders every frame.
+- Layers and picture settings render in a whole-video export. "Selected part only" exports the plain main strip.
+- The compositor's direction for turns and its input order have not been checked on a phone yet (ED-15).
+
+## Known limits of stage 5b
+
+- On Android 11 (API 30), the live `TextureView` monitor cannot apply `RenderEffect` color filters; color still renders in edge frames, layer thumbnails, and the exported video. Android 12+ shows color live on the monitor.
+- Cut dissolves cross-fade across the cut using the incoming clip's start frame and outgoing clip's end frame (exact same formula in preview and export), keeping timeline length unchanged and audio cut cleanly at the cut without requiring extra handles outside clip bounds.
+- Effect order is speed, then color, then picture transform and opacity, then fixed frame size, then dissolves, then titles.
 
 - The preview draws layers from the nearest of the timeline's 24 frames per video, as a guide for placing them; the exported video renders every frame.
 - Layers and picture settings render in a whole-video export. "Selected part only" exports the plain main strip.
