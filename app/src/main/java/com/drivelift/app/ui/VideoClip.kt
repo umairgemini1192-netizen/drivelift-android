@@ -106,44 +106,76 @@ internal class ClipExporter(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
     private var temp: File? = null
+    private var jobDir: File? = null
 
     val running: Boolean get() = transformer != null
 
     fun start(source: Uri, range: ClipRange, name: String, onDone: (ClipResult) -> Unit) {
-        if (transformer != null) return
-        val dir = File(context.cacheDir, "clips").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "clip-${System.currentTimeMillis()}.mp4")
+        startPieces(
+            listOf(com.drivelift.app.feature.editor.ExportPiece(source.toString(), range.startMs * 1000L, range.endMs * 1000L)),
+            name,
+            onDone,
+        )
+    }
+
+    /**
+     * Renders [pieces] one after another into one new video (the editor's whole timeline or a
+     * selection; a single piece is Save a clip). Each job works in its own folder in the cache, so
+     * one export never removes another's files, and keeps its folder until it has been published
+     * or has failed. Times are rounded to whole milliseconds here, where Media3 takes them.
+     */
+    fun startPieces(pieces: List<com.drivelift.app.feature.editor.ExportPiece>, name: String, onDone: (ClipResult) -> Unit) {
+        if (transformer != null || pieces.isEmpty()) return
+        val root = File(context.cacheDir, "clips")
+        // Only folders of jobs this process no longer runs; never a live job's.
+        root.listFiles()?.filter { it.isFile || (it.isDirectory && it != jobDir) }?.forEach { it.deleteRecursively() }
+        val dir = File(root, "job-${System.currentTimeMillis()}").apply { mkdirs() }
+        jobDir = dir
+        val out = File(dir, "clip.mp4")
         temp = out
-        val item = MediaItem.Builder()
-            .setUri(source)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(range.startMs)
-                    .setEndPositionMs(range.endMs)
+        val expectedMs = pieces.sumOf { it.durationUs } / 1000L
+        val items = pieces.map { piece ->
+            androidx.media3.transformer.EditedMediaItem.Builder(
+                MediaItem.Builder()
+                    .setUri(Uri.parse(piece.uri))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(piece.startUs / 1000L)
+                            .setEndPositionMs((piece.endUs + 999L) / 1000L)
+                            .build(),
+                    )
                     .build(),
-            )
-            .build()
+            ).build()
+        }
         val t = Transformer.Builder(context)
-            .experimentalSetTrimOptimizationEnabled(true)
+            // Copies most of a single clip as it is; a timeline of several pieces is encoded.
+            .experimentalSetTrimOptimizationEnabled(pieces.size == 1)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
                     Thread {
-                        val result = publish(out, name, range)
+                        val result = publish(out, name, expectedMs)
+                        dir.deleteRecursively()
+                        if (jobDir == dir) jobDir = null
                         main.post { onDone(result) }
                     }.start()
                 }
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     transformer = null
-                    out.delete()
+                    dir.deleteRecursively()
+                    if (jobDir == dir) jobDir = null
                     onDone(ClipResult.Failed(exportException.message ?: "the video could not be cut"))
                 }
             })
             .build()
         transformer = t
-        t.start(item, out.absolutePath)
+        if (items.size == 1) {
+            t.start(items.single(), out.absolutePath)
+        } else {
+            @Suppress("DEPRECATION")
+            t.start(Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build(), out.absolutePath)
+        }
     }
 
     /** 0 to 100, or null while it is not known yet. */
@@ -157,9 +189,11 @@ internal class ClipExporter(private val context: Context) {
         transformer?.cancel()
         transformer = null
         temp?.delete()
+        jobDir?.deleteRecursively()
+        jobDir = null
     }
 
-    private fun publish(out: File, name: String, range: ClipRange): ClipResult {
+    private fun publish(out: File, name: String, expectedMs: Long): ClipResult {
         try {
             if (!out.exists() || out.length() == 0L) return ClipResult.Failed("the clip came out empty")
             val actual = runCatching {
@@ -170,7 +204,7 @@ internal class ClipExporter(private val context: Context) {
             }.getOrNull()
             val saved = com.drivelift.app.data.saveClipToMovies(context, out, name)
                 ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
-            return ClipResult.Saved(name, clipLengthNote(range.durationMs, actual))
+            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
         } finally {
             out.delete()
         }

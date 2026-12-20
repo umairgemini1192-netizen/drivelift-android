@@ -1,0 +1,162 @@
+package com.drivelift.app.feature.editor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Stage 2: the brief's first workflow (§2) through the editor screen's own state, as the buttons
+ * drive it, plus the clip exporter's pieces (owner, 20 December 2026: "there should be a clip
+ * exporter as well").
+ */
+class EditorSessionTest {
+    private val s = EditorTime.SECOND_US
+    private val media = EditorMedia("m1", "content://media/1", "drive.mp4", 30 * s, 1_000L, 5L)
+    private val project = EditorProject.startingWith("p1", "drive.mp4", media)
+
+    private fun EditorSession.sourceAt(seconds: Double): Long? = project.mainAt((seconds * s).toLong())?.second
+
+    /** Steps 1 to 3: mark 00:05 to 00:12 with the handles and copy it. */
+    private fun markedAndCopied(): EditorSession {
+        var e = EditorSession.open(project)
+        e = e.chooseTool(EditorTool.MARK)
+        assertEquals(TimeRange(0L, 30 * s), e.project.mark)
+        e = e.setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s)
+        assertEquals("In 00:05 · Out 00:12 · Duration 7s", e.rangeSummary())
+        e = e.copyNow()
+        assertEquals("Copied 7s", e.message)
+        assertEquals(30 * s, e.project.durationUs)
+        return e
+    }
+
+    @Test
+    fun theFirstWorkflowInsertsUndoesOverwritesAndTrimsOnlyThePaste() {
+        var e = markedAndCopied()
+        // Step 3-4: scrub to 00:20 and paste insert: 37 s, the copy selected, the playhead at its end.
+        e = e.seek(20 * s).pasteInsert()
+        assertEquals(37 * s, e.project.durationUs)
+        assertEquals(5 * s, e.sourceAt(20.0))
+        assertEquals(20 * s, e.sourceAt(27.0))
+        assertEquals(27 * s, e.project.playheadUs)
+        // Step 5: undo once, the exact 30 s arrangement; then overwrite at 00:20 keeps 30 s.
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+        assertEquals(1, e.project.mainTrack.clips.size)
+        e = e.seek(20 * s).pasteOverwrite()
+        assertEquals(30 * s, e.project.durationUs)
+        assertEquals(27 * s, e.sourceAt(27.0))
+        // Step 6: trim the pasted clip by one second at its Out.
+        val pasted = e.selectedClip!!
+        e = e.chooseTool(EditorTool.TRIM).chooseHandle(EditorHandle.OUT).step(seconds = -1)
+        assertEquals(11 * s, e.project.clip(pasted.id)!!.sourceOutUs)
+        assertEquals(29 * s, e.project.durationUs)
+        // The earlier occurrence, the clipboard and the source are unchanged.
+        assertEquals(5 * s, e.sourceAt(5.0))
+        assertEquals(12 * s, e.sourceAt(12.0))
+        assertEquals(7 * s, e.clipboard!!.durationUs)
+        assertEquals(media, e.project.mediaById("m1"))
+        // Undo and redo the trim.
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+        e = e.redo()
+        assertEquals(29 * s, e.project.durationUs)
+    }
+
+    @Test
+    fun aTrimDragShowsLiveAndBecomesOneUndoStepOnRelease() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.TRIM).chooseHandle(EditorHandle.IN)
+        val before = e.history
+        e = e.dragTrim(EditorHandle.IN, 2 * s).dragTrim(EditorHandle.IN, 4 * s)
+        assertEquals(26 * s, e.project.durationUs)
+        assertEquals(before, e.history)
+        e = e.releaseTrim()
+        assertNull(e.pending)
+        assertEquals(26 * s, e.project.durationUs)
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+        // A cancelled drag leaves everything as it was.
+        val cancelled = EditorSession.open(project).chooseTool(EditorTool.TRIM).dragTrim(EditorHandle.OUT, 20 * s).cancelTrim()
+        assertEquals(30 * s, cancelled.project.durationUs)
+        assertFalse(cancelled.history.canUndo)
+    }
+
+    @Test
+    fun stepsMoveTheActiveHandleKeepingTheFraction() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.IN, 5_250_000L)
+        e = e.chooseHandle(EditorHandle.IN).step(seconds = 1)
+        assertEquals(6_250_000L, e.project.mark!!.startUs)
+        e = e.step(frames = 1)
+        assertEquals(6_283_333L, e.project.mark!!.startUs)
+        // A handle never passes the other end.
+        e = e.setMarkEdge(EditorHandle.IN, 40 * s)
+        assertTrue(e.project.mark!!.startUs < e.project.mark!!.endUs)
+        // Marking changes nothing in the timeline and adds no undo step.
+        assertFalse(e.history.canUndo)
+    }
+
+    @Test
+    fun aReviewOrABRangeOpensAsTheMarkWithTheWholeVideoKept() {
+        val e = EditorSession.open(project, TimeRange(5 * s, 12 * s))
+        assertEquals(EditorTool.MARK, e.tool)
+        assertEquals(TimeRange(5 * s, 12 * s), e.project.mark)
+        assertEquals(30 * s, e.project.durationUs)
+    }
+
+    @Test
+    fun cutMovesTheRangeToTheClipboardAndARefusedCopyKeepsTheOldOne() {
+        var e = markedAndCopied()
+        val old = e.clipboard
+        e = e.cut()
+        assertEquals("Cut 7s", e.message)
+        assertEquals(23 * s, e.project.durationUs)
+        assertEquals(12 * s, e.sourceAt(5.0))
+        assertEquals(old, e.clipboard)
+        // Nothing selected and no mark: the copy is refused and the clipboard stays.
+        val empty = EditorSession(EditorHistory(project.copy(playheadUs = 30 * s)), clipboard = old)
+        val refused = empty.copyNow()
+        assertEquals(old, refused.clipboard)
+        assertEquals("Select a clip or mark a range first.", refused.message)
+    }
+
+    @Test
+    fun theTimelineNeverEndsEmpty() {
+        val e = EditorSession.open(project).selectAt(s).delete()
+        assertEquals("The timeline needs at least one clip.", e.message)
+        assertEquals(30 * s, e.project.durationUs)
+        assertFalse(e.history.canUndo)
+    }
+
+    @Test
+    fun splitAtTheSameCutTwiceSaysSo() {
+        var e = EditorSession.open(project).seek(10 * s).split()
+        assertEquals(2, e.project.mainTrack.clips.size)
+        e = e.split()
+        assertEquals("The playhead is on a cut already.", e.message)
+        assertEquals(2, e.project.mainTrack.clips.size)
+    }
+
+    @Test
+    fun theClipExporterRendersOnlyTheSelectionAndTheWholeExportEverything() {
+        var e = markedAndCopied().seek(20 * s).pasteInsert()
+        val whole = e.exportPieces(selectionOnly = false)!!
+        assertEquals(37 * s, whole.sumOf { it.durationUs })
+        assertEquals(listOf(0L to 20 * s, 5 * s to 12 * s, 20 * s to 30 * s), whole.map { it.startUs to it.endUs })
+        // The pasted clip is selected: exporting the selection is just that clip.
+        val part = e.exportPieces(selectionOnly = true)!!
+        assertEquals(listOf(ExportPiece("content://media/1", 5 * s, 12 * s)), part)
+        // A marked range across a cut: both parts, in order.
+        e = e.chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.OUT, 22 * s).setMarkEdge(EditorHandle.IN, 18 * s)
+        val across = e.exportPieces(selectionOnly = true)!!
+        assertEquals(listOf(18 * s to 20 * s, 5 * s to 7 * s), across.map { it.startUs to it.endUs })
+    }
+
+    @Test
+    fun duplicatePlacesTheCopyAfterTheClipUnderThePlayhead() {
+        val e = EditorSession.open(project).seek(10 * s).split().selectAt(5 * s).duplicate()
+        assertEquals(40 * s, e.project.durationUs)
+        assertEquals(0L, e.sourceAt(10.0))
+        assertEquals(10 * s, e.sourceAt(20.0))
+    }
+}

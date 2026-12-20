@@ -1,0 +1,283 @@
+package com.drivelift.app.feature.editor
+
+/**
+ * What the editor screen shows and does, as one value: the project with its undo history, the
+ * private clipboard, the active tool and handle, and the last message. Every action returns a
+ * new session, so the screen stays a plain view of it and the whole workflow is testable without
+ * a phone.
+ *
+ * The main strip stays gapless here: Cut and Delete close the gap and trims ripple, as in a
+ * phone editor. Lift and gaps come with the stage 3 tools.
+ */
+enum class EditorTool {
+    /** Plain timeline: tap selects a clip, the playhead scrubs. */
+    NONE,
+
+    /** A range in sequence time for Copy, Cut and Export selection; nothing is changed by marking. */
+    MARK,
+
+    /** The selected clip's own In and Out, in source time; each change is an edit. */
+    TRIM,
+}
+
+enum class EditorHandle { IN, OUT }
+
+data class EditorSession(
+    val history: EditorHistory,
+    val clipboard: EditorClipboard? = null,
+    val tool: EditorTool = EditorTool.NONE,
+    val handle: EditorHandle = EditorHandle.IN,
+    val message: String? = null,
+    /** A trim being dragged, shown but not yet an edit; released, it becomes one undo step. */
+    val pending: EditorProject? = null,
+) {
+    val project: EditorProject get() = pending ?: history.current
+    val main: EditorTrack get() = project.mainTrack
+    val selectedClip: EditorClip? get() = project.selectedClipIds.singleOrNull()?.let { project.clip(it) }
+
+    // --- Moving around (not edits) ------------------------------------------------------------
+
+    fun seek(us: Long): EditorSession =
+        copy(history = history.move { it.copy(playheadUs = us.coerceIn(0L, it.durationUs)) })
+
+    /** Selects the main-strip clip at [us], or clears the selection in empty space. */
+    fun selectAt(us: Long): EditorSession {
+        val clip = history.current.mainTrack.clips.firstOrNull { it.contains(us) }
+        return copy(history = history.move { it.copy(selectedClipIds = setOfNotNull(clip?.id)) }, message = null)
+    }
+
+    fun chooseTool(next: EditorTool): EditorSession {
+        val p = history.current
+        return when (next) {
+            EditorTool.MARK -> {
+                // The mark starts as before, else the selected clip, else the whole video.
+                val mark = p.mark ?: selectedClip?.let { TimeRange(it.startUs, it.endUs) } ?: TimeRange(0L, p.durationUs)
+                copy(tool = EditorTool.MARK, history = history.move { it.copy(mark = mark) }, message = null)
+            }
+            EditorTool.TRIM -> {
+                val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
+                    ?: return copy(message = "Select a clip to trim.")
+                copy(tool = EditorTool.TRIM, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
+            }
+            EditorTool.NONE -> copy(tool = EditorTool.NONE, message = null)
+        }
+    }
+
+    fun chooseHandle(handle: EditorHandle): EditorSession = copy(handle = handle)
+
+    /** Puts the active mark edge at the playhead (Mark In / Mark Out). */
+    fun markAtPlayhead(handle: EditorHandle): EditorSession =
+        setMarkEdge(handle, history.current.playheadUs).copy(handle = handle)
+
+    fun setMarkEdge(handle: EditorHandle, us: Long): EditorSession {
+        val p = history.current
+        val mark = p.mark ?: TimeRange(0L, p.durationUs)
+        val min = EditorEdits.MIN_CLIP_US
+        val next = when (handle) {
+            EditorHandle.IN -> mark.copy(startUs = us.coerceIn(0L, (mark.endUs - min).coerceAtLeast(0L)))
+            EditorHandle.OUT -> mark.copy(endUs = us.coerceIn(mark.startUs + min, p.durationUs))
+        }
+        return copy(tool = EditorTool.MARK, history = history.move { it.copy(mark = next) }, message = null)
+    }
+
+    fun clearMark(): EditorSession = copy(tool = EditorTool.NONE, history = history.move { it.copy(mark = null) })
+
+    // --- The handle under the step buttons -----------------------------------------------------
+
+    /** The active handle's time: sequence time for the mark, source time for a trim. */
+    fun handleTime(): Long? = when (tool) {
+        EditorTool.MARK -> project.mark?.let { if (handle == EditorHandle.IN) it.startUs else it.endUs }
+        EditorTool.TRIM -> selectedClip?.let { if (handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs }
+        EditorTool.NONE -> null
+    }
+
+    /** Moves the active handle by whole seconds (the fraction stays) or by frames. */
+    fun step(seconds: Int = 0, frames: Int = 0, frameTimes: LongArray? = null): EditorSession {
+        val at = handleTime() ?: return copy(message = "Choose Mark or Trim first.")
+        return when (tool) {
+            EditorTool.MARK -> {
+                val target = if (frames != 0) {
+                    EditorTime.stepFrames(at, frames, frameUsAt(at), 0L, project.durationUs)
+                } else {
+                    EditorTime.stepSeconds(at, seconds, 0L, project.durationUs)
+                }
+                setMarkEdge(handle, target)
+            }
+            EditorTool.TRIM -> {
+                val clip = selectedClip!!
+                val media = project.mediaById(clip.mediaId) ?: return copy(message = "This clip's video is offline.")
+                val target = if (frames != 0) {
+                    EditorTime.stepFrames(at, frames, media.frameUs, 0L, media.durationUs, frameTimes)
+                } else {
+                    EditorTime.stepSeconds(at, seconds, 0L, media.durationUs)
+                }
+                setTrim(handle, target)
+            }
+            EditorTool.NONE -> this
+        }
+    }
+
+    private fun frameUsAt(sequenceUs: Long): Long =
+        project.mainAt(sequenceUs)?.first?.let { project.mediaById(it.mediaId)?.frameUs } ?: EditorMedia.DEFAULT_FRAME_US
+
+    /** Sets the selected clip's In or Out (source time) as one edit; the main strip ripples. */
+    fun setTrim(handle: EditorHandle, sourceUs: Long): EditorSession {
+        val clip = selectedClip ?: return copy(message = "Select a clip to trim.")
+        val outcome = if (handle == EditorHandle.IN) {
+            EditorEdits.trim(history.current, clip.id, sourceUs, null, ripple = true)
+        } else {
+            EditorEdits.trim(history.current, clip.id, null, sourceUs, ripple = true)
+        }
+        return apply(outcome).copy(handle = handle)
+    }
+
+    /** A trim drag in progress: shown live, not yet in the history. */
+    fun dragTrim(handle: EditorHandle, sourceUs: Long): EditorSession {
+        val clip = history.current.selectedClipIds.singleOrNull()?.let { history.current.clip(it) } ?: return this
+        val outcome = if (handle == EditorHandle.IN) {
+            EditorEdits.trim(history.current, clip.id, sourceUs, null, ripple = true)
+        } else {
+            EditorEdits.trim(history.current, clip.id, null, sourceUs, ripple = true)
+        }
+        return when (outcome) {
+            is EditOutcome.Applied -> copy(pending = outcome.project, handle = handle, message = null)
+            is EditOutcome.Refused -> copy(message = outcome.reason)
+            EditOutcome.NoChange -> copy(pending = null)
+        }
+    }
+
+    /** The drag ended: the shown trim becomes one undo step. */
+    fun releaseTrim(): EditorSession {
+        val shown = pending ?: return this
+        return copy(pending = null).apply(EditOutcome.Applied(shown, "Trim"))
+    }
+
+    /** The drag was cancelled: back to how it was. */
+    fun cancelTrim(): EditorSession = copy(pending = null)
+
+    // --- Edits -------------------------------------------------------------------------------
+
+    private fun apply(outcome: EditOutcome): EditorSession = when (outcome) {
+        is EditOutcome.Applied -> copy(history = history.commit(outcome), message = null, pending = null)
+        is EditOutcome.Refused -> copy(message = outcome.reason, pending = null)
+        EditOutcome.NoChange -> copy(pending = null)
+    }
+
+    /** Copy: the marked range when marking, else the selected clips, else the clip under the playhead. */
+    fun copyNow(): EditorSession {
+        val p = history.current
+        val result = copySource(p)
+        return result.fold(
+            onSuccess = { copy(clipboard = it, message = "Copied ${EditorTime.formatDuration(it.durationUs)}") },
+            // A refused copy keeps the clipboard as it was.
+            onFailure = { copy(message = it.message) },
+        )
+    }
+
+    private fun copySource(p: EditorProject): Result<EditorClipboard> {
+        val mark = p.mark
+        return when {
+            tool == EditorTool.MARK && mark != null -> EditorEdits.copyRange(p, EditorProject.MAIN_TRACK_ID, mark)
+            p.selectedClipIds.isNotEmpty() -> EditorEdits.copyClips(p, p.selectedClipIds)
+            else -> p.mainAt(p.playheadUs)?.first?.let { EditorEdits.copyClips(p, setOf(it.id)) }
+                ?: Result.failure(EditRefusal("Select a clip or mark a range first."))
+        }
+    }
+
+    fun pasteInsert(): EditorSession = apply(
+        EditorEdits.pasteInsert(history.current, clipboard, EditorEdits.targetTrackId(history.current), history.current.playheadUs),
+    ).copy(tool = EditorTool.NONE)
+
+    fun pasteOverwrite(): EditorSession = apply(
+        EditorEdits.pasteOverwrite(history.current, clipboard, EditorEdits.targetTrackId(history.current), history.current.playheadUs),
+    ).copy(tool = EditorTool.NONE)
+
+    /** Cut: copies, then removes and closes the gap, as one undo step. A refused copy changes nothing. */
+    fun cut(): EditorSession {
+        val p = history.current
+        val copied = copySource(p).getOrElse { return copy(message = it.message) }
+        val mark = p.mark
+        val outcome = when {
+            tool == EditorTool.MARK && mark != null -> EditorEdits.deleteRange(p, EditorProject.MAIN_TRACK_ID, mark, ripple = true)
+            p.selectedClipIds.isNotEmpty() -> EditorEdits.deleteClips(p, p.selectedClipIds, ripple = true)
+            else -> EditorEdits.deleteClips(p, setOfNotNull(p.mainAt(p.playheadUs)?.first?.id), ripple = true)
+        }
+        if (outcome !is EditOutcome.Applied) return apply(outcome)
+        if (outcome.project.mainTrack.clips.isEmpty()) return copy(message = "The timeline needs at least one clip.")
+        return apply(outcome.copy(label = "Cut")).copy(clipboard = copied, tool = EditorTool.NONE, message = "Cut ${EditorTime.formatDuration(copied.durationUs)}")
+    }
+
+    /** Delete: removes the marked range or the selected clips and closes the gap. */
+    fun delete(): EditorSession {
+        val p = history.current
+        val mark = p.mark
+        val outcome = when {
+            tool == EditorTool.MARK && mark != null -> EditorEdits.deleteRange(p, EditorProject.MAIN_TRACK_ID, mark, ripple = true)
+            p.selectedClipIds.isNotEmpty() -> EditorEdits.deleteClips(p, p.selectedClipIds, ripple = true)
+            else -> EditOutcome.Refused("Select a clip or mark a range first.")
+        }
+        if (outcome is EditOutcome.Applied && outcome.project.mainTrack.clips.isEmpty()) {
+            return copy(message = "The timeline needs at least one clip.")
+        }
+        return apply(outcome).copy(tool = EditorTool.NONE)
+    }
+
+    fun split(): EditorSession = apply(
+        EditorEdits.split(history.current, EditorProject.MAIN_TRACK_ID, history.current.playheadUs),
+    ).let { if (it.history === history) it.copy(message = it.message ?: "The playhead is on a cut already.") else it }
+
+    fun duplicate(): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorEdits.duplicate(history.current, clip.id))
+    }
+
+    fun undo(): EditorSession = copy(history = history.undo(), pending = null, message = null)
+    fun redo(): EditorSession = copy(history = history.redo(), pending = null, message = null)
+
+    // --- Reading back ------------------------------------------------------------------------
+
+    /** "In 00:05 · Out 00:12 · Duration 7s" for the mark or the selected clip's source range. */
+    fun rangeSummary(): String? = when (tool) {
+        EditorTool.MARK -> project.mark?.let { summary(it.startUs, it.endUs, it.durationUs) }
+        EditorTool.TRIM -> selectedClip?.let { summary(it.sourceInUs, it.sourceOutUs, it.durationUs) }
+        EditorTool.NONE -> null
+    }
+
+    private fun summary(inUs: Long, outUs: Long, lengthUs: Long) =
+        "In ${EditorTime.format(inUs)} · Out ${EditorTime.format(outUs)} · Duration ${EditorTime.formatDuration(lengthUs)}"
+
+    /**
+     * What an export renders, in order: for the whole video every main-strip clip, for a
+     * selection the marked range or the selected clips (the clip exporter). Null with a reason
+     * in [message] when there is nothing to export.
+     */
+    fun exportPieces(selectionOnly: Boolean): List<ExportPiece>? {
+        val p = history.current
+        val clips: List<EditorClipboard.Entry> = if (!selectionOnly) {
+            p.mainTrack.clips.map { EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths) }
+        } else {
+            copySource(p).getOrNull()?.entries ?: return null
+        }
+        return clips.mapNotNull { e ->
+            p.mediaById(e.mediaId)?.let { ExportPiece(it.uri, e.sourceInUs, e.sourceOutUs) }
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    companion object {
+        /** A new session on [project]; [startRange] (from Review or A-B) becomes the mark. */
+        fun open(project: EditorProject, startRange: TimeRange? = null): EditorSession {
+            val withMark = startRange?.takeIf { !it.isEmpty && it.endUs <= project.durationUs }
+                ?.let { project.copy(mark = it) } ?: project
+            return EditorSession(
+                history = EditorHistory(withMark),
+                tool = if (withMark.mark != null && startRange != null) EditorTool.MARK else EditorTool.NONE,
+            )
+        }
+    }
+}
+
+/** One stretch of a source to render, in source time. */
+data class ExportPiece(val uri: String, val startUs: Long, val endUs: Long) {
+    val durationUs: Long get() = endUs - startUs
+}
