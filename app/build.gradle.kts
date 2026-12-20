@@ -74,6 +74,11 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "1536m"
+                // Robolectric's native graphics keep memory outside the heap that only a new test
+                // process gives back; one process for all 169 classes reached the large CI
+                // executor's 8 GB and was killed (exit 137). A fresh process every 40 classes keeps
+                // the peak well under it.
+                it.setForkEvery(40L)
                 // Each test is named in the CI log as it starts and ends, with full failures, so a
                 // test that stalls until the job times out (no report is uploaded then) can still
                 // be identified and a failed check explained.
