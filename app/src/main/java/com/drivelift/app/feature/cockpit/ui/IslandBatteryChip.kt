@@ -49,6 +49,9 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
 import com.drivelift.app.feature.cockpit.overlay.rememberBoundedLoopPhase
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
+import com.drivelift.app.feature.cockpit.widget.PrayerTime
+import com.drivelift.app.feature.cockpit.widget.PrayerTimesModel
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LocalReducedMotion
@@ -317,20 +320,41 @@ class HeatWarningTracker(
  * Previews and tests fix the battery chip here. While set, its [state] is used as is (null means
  * no chip), and the phone's battery is not read.
  */
-data class IslandBatteryChipOverride(val state: IslandBatteryChipState?)
+data class IslandBatteryChipOverride(
+    val state: IslandBatteryChipState?,
+    /** The idle pill's power side; made from [state] when not given. */
+    val power: IslandPowerDisplay? = null,
+)
 
 val LocalIslandBatteryChipOverride = compositionLocalOf<IslandBatteryChipOverride?> { null }
+
+/** The battery chip and the power side of the island, from one battery reading. */
+internal data class IslandBatteryNow(
+    val chip: IslandBatteryChipState?,
+    val power: IslandPowerDisplay?,
+)
 
 /**
  * The battery chip for the island right now, read every second on the charger and every 5 s on
  * battery, and not at all while the screen is off. It also records the reading in the charge history, so drain is tracked whenever the island is on.
  */
 @Composable
-internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
+internal fun rememberIslandBatteryChip(): IslandBatteryChipState? = rememberIslandBatteryNow().chip
+
+/**
+ * One battery reading for the whole collapsed island: the chip (kept for the activity pills and
+ * the expanded heat warning) and the power side of the idle pill (liquid battery, middle readout,
+ * low battery and the prayer countdown). Previews and tests that fix the chip get the same chip
+ * and a power side made from it.
+ */
+@Composable
+internal fun rememberIslandBatteryNow(): IslandBatteryNow {
     val override = LocalIslandBatteryChipOverride.current
-    if (override != null) return override.state
+    if (override != null) {
+        return IslandBatteryNow(override.state, override.power ?: override.state?.let(IslandPowerModel::fromChip))
+    }
     // Fixed previews and screenshot tests never read the phone's battery.
-    if (LocalInspectionMode.current || LocalIdleNetworkOverride.current != null) return null
+    if (LocalInspectionMode.current || LocalIdleNetworkOverride.current != null) return IslandBatteryNow(null, null)
     val context = LocalContext.current
     val store: BatteryHistoryStore? = remember(context) {
         runCatching { Graph.get(context).cockpit.batteryHistory }.getOrNull()
@@ -340,6 +364,7 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
     val threshold by (store?.drainWarningMilliAmps ?: remember { MutableStateFlow(BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA) })
         .collectAsState()
     val tracker = remember { DrainWarningTracker() }
+    val lowTracker = remember { LowBatteryTracker() }
     // One heat tracker for the whole island, so the collapsed chip and the expanded banner keep the
     // same on and off state and opening the island never clears the warning early.
     val heatTracker = remember(context) {
@@ -349,6 +374,8 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var warning by remember { mutableStateOf(false) }
     var hot by remember { mutableStateOf(false) }
+    var low by remember { mutableStateOf(false) }
+    var prayer by remember { mutableStateOf<PrayerTime?>(null) }
     // The island stays composed while the screen is off (it is only hidden), so the reading stops
     // there by hand: reading the battery every second all night was the island's main background cost.
     val screenOnFlow = remember(context) {
@@ -364,21 +391,44 @@ internal fun rememberIslandBatteryChip(): IslandBatteryChipState? {
                 details = read
                 warning = tracker.update(now, read, threshold)
                 hot = heatTracker.update(read.temperatureTenthsC)
+                low = lowTracker.update(read)
                 withContext(Dispatchers.Default) { runCatching { store?.record(now, read) } }
+            }
+            // The next prayer, for the countdown in its last 10 minutes. Worked out from the clock
+            // and the place the widget already uses (no location request).
+            if (prayer.let { it == null || it.timeMs <= now }) {
+                prayer = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val (lat, lon) = CockpitWidgetExtras.prayerPlace(context, now)
+                        PrayerTimesModel.next(now, lat, lon)
+                    }.getOrNull()
+                }
             }
             nowMs = now
             val onCharger = read?.let { BatteryHistoryModel.isOnCharger(it) } ?: false
             delay(IslandBatteryChipModel.nextReadDelayMs(System.currentTimeMillis(), onCharger))
         }
     }
-    val current = details ?: return null
-    return IslandBatteryChipModel.state(
+    val current = details ?: return IslandBatteryNow(null, null)
+    val minutesLeft = BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, current)
+    val chip = IslandBatteryChipModel.state(
         details = current,
         nowMs = nowMs,
-        minutesLeftOnBattery = BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, current),
+        minutesLeftOnBattery = minutesLeft,
         drainWarning = warning,
         heatWarning = hot,
     )
+    val power = IslandPowerModel.display(
+        details = current,
+        nowMs = nowMs,
+        minutesLeftOnBattery = minutesLeft,
+        drainWarning = warning,
+        heatWarning = hot,
+        lowBattery = low,
+        prayerLabel = prayer?.prayer?.label,
+        prayerAtMs = prayer?.timeMs,
+    )
+    return IslandBatteryNow(chip, power)
 }
 
 /** Where the wave and the pulse rest: the pulse is at full brightness there. */

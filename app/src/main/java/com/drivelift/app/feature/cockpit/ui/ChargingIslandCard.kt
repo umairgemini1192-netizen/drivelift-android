@@ -49,7 +49,6 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.Graph
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.text.style.TextOverflow
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.Tokens
@@ -86,6 +85,9 @@ data class ChargingIslandHistoryLines(
 )
 
 object ChargingIslandCardModel {
+    /** Below this many milliamps either way, a full battery counts as resting. */
+    private const val FULL_FLOW_MIN_MA = 50
+
 
     /**
      * Time left on battery (only while off the charger), the last charge, and up to seven recent
@@ -116,7 +118,13 @@ object ChargingIslandCardModel {
     fun figures(alert: CockpitSystemAlert.BatteryCharging, details: BatteryDetails?): ChargingIslandFigures {
         val card = cardDetails(alert, details)
         val title = when {
-            card.status == BatteryChargeStatus.FULL -> "Battery full"
+            // Owner report, 19 December 2026: "Battery full" beside -4,687 mA and 20.4 W read as a
+            // contradiction. Full on the charger, the title now says which way the current flows.
+            card.status == BatteryChargeStatus.FULL -> when {
+                (card.currentMilliAmps ?: 0) > FULL_FLOW_MIN_MA -> "Full, still topping up"
+                (card.currentMilliAmps ?: 0) < -FULL_FLOW_MIN_MA -> "Full, phone using battery"
+                else -> "Battery full"
+            }
             !card.isCharging -> BatteryDetailsModel.statusLabel(card)
             alert.isFastCharging -> "Fast charging"
             else -> "Charging"
@@ -330,11 +338,12 @@ fun ChargingIslandCard(
                     if (historyLines.recent.isNotEmpty()) {
                         Text("Recent charges", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
                         historyLines.recent.forEach { line ->
+                            // Owner report, 19 December 2026: two lines ended in "...". A line now
+                            // wraps rather than lose its figures.
                             Text(
                                 text = line,
                                 style = MaterialTheme.typography.bodySmall.merge(onLiquid),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("cockpit-charging-card-recent"),
                             )
                         }
                     }

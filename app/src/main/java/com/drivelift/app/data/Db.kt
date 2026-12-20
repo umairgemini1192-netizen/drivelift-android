@@ -46,6 +46,9 @@ data class TransferEntity(
 
 data class StatusCount(val status: String, val count: Int, val bytes: Long)
 
+/** [StatusCount] with the id of the file uploading now, read in one query so the two agree. */
+data class LedgerCount(val status: String, val count: Int, val bytes: Long, val uploadingId: Long)
+
 @Entity(tableName = "presets")
 data class PresetEntity(
     @PrimaryKey val folderId: String,
@@ -69,6 +72,13 @@ interface TransferDao {
     @Query("SELECT status, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM transfers GROUP BY status")
     fun observeCounts(): Flow<List<StatusCount>>
 
+    @Query(
+        """SELECT status, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes,
+            MAX(CASE WHEN status = 'UPLOADING' THEN id ELSE -1 END) AS uploadingId
+            FROM transfers GROUP BY status"""
+    )
+    fun observeLedger(): Flow<List<LedgerCount>>
+
     @Query("SELECT mediaUri FROM transfers WHERE status NOT IN ('REMOVED', 'CANCELLED', 'FAILED')")
     fun observeTrackedUris(): Flow<List<String>>
 
@@ -80,6 +90,14 @@ interface TransferDao {
 
     @Query("SELECT * FROM transfers WHERE status = :status ORDER BY id LIMIT :limit")
     suspend fun byStatus(status: String, limit: Int): List<TransferEntity>
+
+    /** Rows in [status] whose address starts with [prefix] (vault files: `vault:`), filtered before the limit. */
+    @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) = :prefix ORDER BY id LIMIT :limit")
+    suspend fun byStatusWithPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>
+
+    /** Rows in [status] whose address does not start with [prefix], filtered before the limit. */
+    @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) != :prefix ORDER BY id LIMIT :limit")
+    suspend fun byStatusWithoutPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>
 
     @Query("SELECT * FROM transfers WHERE id = :id")
     suspend fun get(id: Long): TransferEntity?

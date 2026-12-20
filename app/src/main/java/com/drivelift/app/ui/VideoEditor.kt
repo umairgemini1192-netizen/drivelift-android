@@ -1,0 +1,1038 @@
+package com.drivelift.app.ui
+
+import android.view.TextureView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
+import com.drivelift.app.feature.editor.EditorClip
+import com.drivelift.app.feature.editor.EditorDraftStore
+import com.drivelift.app.feature.editor.EditorHandle
+import com.drivelift.app.feature.editor.EditorSession
+import com.drivelift.app.feature.editor.EditorTime
+import com.drivelift.app.feature.editor.EditorTool
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/**
+ * The video editor's screen (owner request, 20 December 2026: "an intuitive trimmer for precise,
+ * second-by-second cuts and the ability to copy and paste clips directly on the timeline, like in
+ * CapCut", and "there should be a clip exporter as well").
+ *
+ * It opens only from Pro > Editing > Edit timeline, over the player, and plays through the
+ * player's own media player (the shared one; see DriveVideo.kt). Picture on top, then the
+ * transport, the timeline with its fixed I playhead, the range line and the actions. Everything
+ * the gestures do is also a button, so nothing needs a precise drag.
+ */
+internal sealed interface EditorAction {
+    data object Back : EditorAction
+    data object Undo : EditorAction
+    data object Redo : EditorAction
+    data object Export : EditorAction
+    data object PlayPause : EditorAction
+    data class Frame(val forward: Boolean) : EditorAction
+    data class Seek(val us: Long) : EditorAction
+    /** A scrub by a distance, applied to the playhead as it is when it arrives. */
+    data class SeekBy(val deltaUs: Long) : EditorAction
+    data class SelectAt(val us: Long) : EditorAction
+    data class Tool(val tool: EditorTool) : EditorAction
+    data class Handle(val handle: EditorHandle) : EditorAction
+    data class Step(val seconds: Int = 0, val frames: Int = 0) : EditorAction
+    data class MarkHere(val handle: EditorHandle) : EditorAction
+    /** A handle dragged: sequence time for the mark, source time for a trim. */
+    data class DragHandle(val handle: EditorHandle, val us: Long) : EditorAction
+    data object ReleaseHandle : EditorAction
+    data object TypeTime : EditorAction
+    data object Copy : EditorAction
+    data object PasteInsert : EditorAction
+    data object PasteOverwrite : EditorAction
+    data object Cut : EditorAction
+    data object Split : EditorAction
+    data object Duplicate : EditorAction
+    data object Delete : EditorAction
+}
+
+/** Applies a session action that needs no player; the host handles the rest. */
+internal fun EditorSession.on(
+    action: EditorAction,
+    frameTimes: LongArray? = null,
+    frameIndex: Map<String, LongArray> = emptyMap(),
+): EditorSession = when (action) {
+    is EditorAction.Seek -> seek(action.us)
+    is EditorAction.SeekBy -> seek(project.playheadUs + action.deltaUs)
+    is EditorAction.SelectAt -> seek(action.us).selectAt(action.us)
+    is EditorAction.Tool -> chooseTool(if (tool == action.tool) EditorTool.NONE else action.tool)
+    is EditorAction.Handle -> chooseHandle(action.handle)
+    is EditorAction.Step -> step(action.seconds, action.frames, frameTimes, frameIndex)
+    is EditorAction.MarkHere -> markAtPlayhead(action.handle)
+    is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else setMarkEdge(action.handle, action.us)
+    EditorAction.ReleaseHandle -> releaseTrim()
+    EditorAction.Copy -> copyNow()
+    EditorAction.PasteInsert -> pasteInsert()
+    EditorAction.PasteOverwrite -> pasteOverwrite()
+    EditorAction.Cut -> cut()
+    EditorAction.Split -> split()
+    EditorAction.Duplicate -> duplicate()
+    EditorAction.Delete -> delete()
+    EditorAction.Undo -> undo()
+    EditorAction.Redo -> redo()
+    else -> this
+}
+
+/** Frames along a source, for the timeline's clips: (source time, picture), in time order. */
+internal typealias EditorThumbs = Map<String, List<Pair<Long, ImageBitmap>>>
+
+@Composable
+internal fun VideoEditorWorkspace(
+    session: EditorSession,
+    title: String,
+    saved: Boolean,
+    saveFailed: Boolean = false,
+    playing: Boolean,
+    landscape: Boolean,
+    thumbs: EditorThumbs,
+    monitor: @Composable (Modifier) -> Unit,
+    onAction: (EditorAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val project = session.project
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(GlassPalette.OledBlack)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .testTag("video-editor"),
+    ) {
+        EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, landscape, onAction)
+        if (landscape) {
+            // A landscape phone has too little height for everything in one column, so the
+            // picture and its transport sit on the left and the timeline and its controls on the
+            // right, where the controls scroll (Codex P2).
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.weight(0.45f).fillMaxHeight()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
+                        contentAlignment = Alignment.Center,
+                    ) { monitor(Modifier.fillMaxSize()) }
+                    EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+                }
+                Column(Modifier.weight(0.55f).fillMaxHeight()) {
+                    EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        EditorControls(session, onAction)
+                    }
+                }
+            }
+        } else {
+            Box(
+                Modifier.weight(0.45f).fillMaxWidth().padding(horizontal = Tokens.Small),
+                contentAlignment = Alignment.Center,
+            ) { monitor(Modifier.fillMaxSize()) }
+            EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+            EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
+            EditorControls(session, onAction)
+        }
+    }
+}
+
+/** The range line, any message and the edit buttons, under the timeline. */
+@Composable
+private fun EditorControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    EditorRangeBar(session, onAction)
+    session.message?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny).testTag("video-editor-message"),
+        )
+    }
+    EditorActionBar(session, onAction)
+}
+
+@Composable
+private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, canUndo: Boolean, canRedo: Boolean, landscape: Boolean, onAction: (EditorAction) -> Unit) {
+    val titleBlock: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when {
+                    saveFailed -> "Draft not saved, trying again"
+                    saved -> "Draft saved"
+                    else -> "Saving draft"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (saveFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                modifier = Modifier.testTag("video-editor-saved"),
+            )
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        TextButton(onClick = { onAction(EditorAction.Undo) }, enabled = canUndo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-undo")) { Text("Undo", maxLines = 1) }
+        TextButton(onClick = { onAction(EditorAction.Redo) }, enabled = canRedo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-redo")) { Text("Redo", maxLines = 1) }
+        FilledTonalButton(onClick = { onAction(EditorAction.Export) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export")) { Text("Export", maxLines = 1) }
+    }
+    val done: @Composable () -> Unit = {
+        TextButton(onClick = { onAction(EditorAction.Back) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-back")) { Text("Done", maxLines = 1) }
+    }
+    if (landscape) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            done()
+            titleBlock(Modifier.weight(1f))
+            actions()
+        }
+    } else {
+        // Portrait: the title and save line get their own row and the actions scroll sideways,
+        // so neither is squeezed out on a narrow phone or at a large font (Codex P1).
+        Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                done()
+                titleBlock(Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) { actions() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorTransport(playheadUs: Long, durationUs: Long, playing: Boolean, onAction: (EditorAction) -> Unit) {
+    // The timecode has its own line and the buttons scroll sideways, so neither is squeezed out
+    // on a narrow phone or at a large font size (Codex P1).
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        Text(
+            "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.testTag("video-editor-time"),
+        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                EditorButton("Back a frame", "video-editor-frame-back") { onAction(EditorAction.Frame(false)) }
+                FilledTonalButton(
+                    onClick = { onAction(EditorAction.PlayPause) },
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-play"),
+                ) { Text(if (playing) "Pause" else "Play", maxLines = 1) }
+                EditorButton("Forward a frame", "video-editor-frame-forward") { onAction(EditorAction.Frame(true)) }
+            }
+        }
+    }
+}
+
+/** The In and Out line, the handle choice and the step buttons for the active tool. */
+@Composable
+private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    val summary = session.rangeSummary() ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        Text(
+            summary,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
+        )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+            EditorChip("In", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
+            EditorChip("Out", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
+            EditorButton("−1s", "video-editor-minus-second") { onAction(EditorAction.Step(seconds = -1)) }
+            EditorButton("+1s", "video-editor-plus-second") { onAction(EditorAction.Step(seconds = 1)) }
+            EditorButton("−1 frame", "video-editor-minus-frame") { onAction(EditorAction.Step(frames = -1)) }
+            EditorButton("+1 frame", "video-editor-plus-frame") { onAction(EditorAction.Step(frames = 1)) }
+            if (session.tool == EditorTool.MARK) {
+                EditorButton("Set at playhead", "video-editor-mark-here") { onAction(EditorAction.MarkHere(session.handle)) }
+            }
+            EditorButton("Type time", "video-editor-type-time") { onAction(EditorAction.TypeTime) }
+        }
+    }
+}
+
+@Composable
+private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    val hasClipboard = session.clipboard != null
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(Tokens.Small).testTag("video-editor-actions"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        EditorChip("Mark range", "video-editor-mark", selected = session.tool == EditorTool.MARK) { onAction(EditorAction.Tool(EditorTool.MARK)) }
+        EditorChip("Trim clip", "video-editor-trim", selected = session.tool == EditorTool.TRIM) { onAction(EditorAction.Tool(EditorTool.TRIM)) }
+        EditorButton("Split", "video-editor-split") { onAction(EditorAction.Split) }
+        EditorButton("Copy", "video-editor-copy") { onAction(EditorAction.Copy) }
+        EditorButton("Paste insert", "video-editor-paste-insert", enabled = hasClipboard) { onAction(EditorAction.PasteInsert) }
+        EditorButton("Paste overwrite", "video-editor-paste-overwrite", enabled = hasClipboard) { onAction(EditorAction.PasteOverwrite) }
+        EditorButton("Cut", "video-editor-cut") { onAction(EditorAction.Cut) }
+        EditorButton("Duplicate", "video-editor-duplicate") { onAction(EditorAction.Duplicate) }
+        EditorButton("Delete", "video-editor-delete") { onAction(EditorAction.Delete) }
+    }
+}
+
+@Composable
+private fun EditorButton(label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag)) {
+        Text(label, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EditorChip(label: String, tag: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag).semantics { contentDescription = "$label, on" }) {
+            Text(label, maxLines = 1)
+        }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag)) { Text(label, maxLines = 1) }
+    }
+}
+
+// --- Timeline -------------------------------------------------------------------------------------
+
+
+/** Where on the timeline [timeUs] is drawn, with the playhead fixed at [centerX]. */
+internal fun timelineX(timeUs: Long, playheadUs: Long, centerX: Float, pxPerSecond: Float): Float =
+    centerX + (timeUs - playheadUs) / 1_000_000f * pxPerSecond
+
+/** The sequence time under [x]. */
+internal fun timelineTime(x: Float, playheadUs: Long, centerX: Float, pxPerSecond: Float): Long =
+    playheadUs + ((x - centerX) / pxPerSecond * 1_000_000f).toLong()
+
+/** Seconds between ruler marks: one-second ticks when they have room, else fewer; majors every five. */
+internal fun rulerStepSeconds(pxPerSecond: Float, minGapPx: Float): Int = when {
+    pxPerSecond >= minGapPx -> 1
+    pxPerSecond * 5 >= minGapPx -> 5
+    pxPerSecond * 15 >= minGapPx -> 15
+    else -> 60
+}
+
+@Composable
+internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onAction: (EditorAction) -> Unit, modifier: Modifier = Modifier) {
+    val project = session.project
+    var pxPerSecond by remember { mutableStateOf(Tokens.EDITOR_PX_PER_SECOND) }
+    val density = LocalDensity.current
+    val minGap = with(density) { Tokens.SeekTickMinGap.toPx() * 2 }
+    val handleWidth = with(density) { Tokens.TouchTarget.toPx() }
+    val cyan = GlassPalette.PrimaryCyan
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // The gesture handlers outlive recompositions, so they read the latest playhead and callback.
+    val currentPlayhead by rememberUpdatedState(project.playheadUs)
+    val currentOnAction by rememberUpdatedState(onAction)
+    BoxWithConstraints(modifier.testTag("video-editor-timeline").semantics { contentDescription = "Timeline" }) {
+        val width = with(density) { maxWidth.toPx() }
+        val center = width / 2f
+        val playhead = project.playheadUs
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(project.durationUs) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        if (zoom != 1f) pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
+                        if (pan.x != 0f) currentOnAction(EditorAction.SeekBy((-pan.x / pxPerSecond * 1_000_000f).toLong()))
+                    }
+                }
+                .pointerInput(project.durationUs) {
+                    detectTapGestures { at -> currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) }
+                },
+        ) {
+            val rulerBottom = Tokens.EditorRulerBottom.toPx()
+            val trackTop = Tokens.EditorTrackTop.toPx()
+            val trackBottom = size.height - Tokens.EditorTrackBottomInset.toPx()
+            // Ruler: a mark every step, a taller one every five seconds anchored at zero.
+            val step = rulerStepSeconds(pxPerSecond, minGap)
+            val firstSecond = ((timelineTime(0f, playhead, center, pxPerSecond) / 1_000_000L) - 1).coerceAtLeast(0L)
+            val lastSecond = timelineTime(size.width, playhead, center, pxPerSecond) / 1_000_000L + 1
+            var sec = firstSecond - firstSecond % step
+            while (sec <= lastSecond) {
+                val x = timelineX(sec * 1_000_000L, playhead, center, pxPerSecond)
+                val major = sec % 5L == 0L
+                drawLine(if (major) ink else muted, Offset(x, rulerBottom - (if (major) Tokens.EditorTickMajor else Tokens.EditorTick).toPx()), Offset(x, rulerBottom), strokeWidth = Tokens.SeekTickWidth.toPx())
+                sec += step
+            }
+            // Clips on the main strip, with their frames.
+            val shown = project.mainTrack.clips
+            for (clip in shown) {
+                val left = timelineX(clip.startUs, playhead, center, pxPerSecond)
+                val right = timelineX(clip.endUs, playhead, center, pxPerSecond)
+                if (right < 0f || left > size.width) continue
+                val selected = clip.id in project.selectedClipIds
+                drawRoundRect(GlassPalette.Well, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()))
+                drawClipFrames(clip, thumbs[clip.mediaId].orEmpty(), left, right, trackTop, trackBottom, playhead, center, pxPerSecond)
+                // The cut line between clips.
+                drawLine(ink, Offset(left, trackTop), Offset(left, trackBottom), strokeWidth = Tokens.EditorCutLine.toPx())
+                if (selected) {
+                    drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
+                }
+            }
+            // The marked range.
+            project.mark?.let { m ->
+                val l = timelineX(m.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(m.endUs, playhead, center, pxPerSecond)
+                drawRect(cyan.copy(alpha = Tokens.EDITOR_MARK_ALPHA), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
+                drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
+            }
+            // The fixed I playhead: a stem with short caps.
+            val cap = Tokens.SeekCap.toPx() / 2f
+            val stem = Tokens.SeekStem.toPx()
+            drawLine(ink, Offset(center, rulerBottom), Offset(center, size.height), strokeWidth = stem)
+            drawLine(ink, Offset(center - cap, rulerBottom), Offset(center + cap, rulerBottom), strokeWidth = Tokens.SeekCapThickness.toPx())
+            drawLine(ink, Offset(center - cap, size.height - 1f), Offset(center + cap, size.height - 1f), strokeWidth = Tokens.SeekCapThickness.toPx())
+        }
+        // Drag handles: the mark's ends, or the selected clip's ends while trimming.
+        val handles: List<Pair<EditorHandle, Long>> = when (session.tool) {
+            EditorTool.MARK -> project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
+            EditorTool.TRIM -> session.selectedClip?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
+            EditorTool.NONE -> emptyList()
+        }
+        for ((handle, atUs) in handles) {
+            val x = timelineX(atUs, playhead, center, pxPerSecond)
+            val active = handle == session.handle
+            EditorHandleGrip(
+                handle = handle,
+                active = active,
+                modifier = Modifier
+                    .offset { IntOffset((x - handleWidth / 2f).roundToInt(), 0) }
+                    .width(Tokens.TouchTarget)
+                    .fillMaxHeight(),
+                onDrag = { dxPx, startUs ->
+                    val deltaUs = (dxPx / pxPerSecond * 1_000_000f).toLong()
+                    onAction(EditorAction.DragHandle(handle, startUs + deltaUs))
+                },
+                startValue = {
+                    when (session.tool) {
+                        EditorTool.TRIM -> session.selectedClip?.let { if (handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs } ?: 0L
+                        else -> atUs
+                    }
+                },
+                onRelease = { onAction(EditorAction.ReleaseHandle) },
+                onChoose = { onAction(EditorAction.Handle(handle)) },
+            )
+        }
+    }
+}
+
+/** Draws [clip]'s frames from [frames] in tiles across its width. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawClipFrames(
+    clip: EditorClip,
+    frames: List<Pair<Long, ImageBitmap>>,
+    left: Float,
+    right: Float,
+    top: Float,
+    bottom: Float,
+    playhead: Long,
+    center: Float,
+    pxPerSecond: Float,
+) {
+    if (frames.isEmpty()) return
+    val tileHeight = bottom - top
+    val first = frames.first().second
+    val tileWidth = (tileHeight * first.width / first.height.coerceAtLeast(1)).coerceAtLeast(8f)
+    clipRect(left.coerceAtLeast(0f), top, right.coerceAtMost(size.width), bottom) {
+        var x = left.coerceAtLeast(-tileWidth)
+        while (x < right && x < size.width) {
+            val atUs = timelineTime(x + tileWidth / 2f, playhead, center, pxPerSecond).coerceIn(clip.startUs, clip.endUs - 1)
+            val sourceUs = clip.sourceAt(atUs)
+            val frame = frames.minByOrNull { kotlin.math.abs(it.first - sourceUs) }!!.second
+            drawImage(
+                frame,
+                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                srcSize = IntSize(frame.width, frame.height),
+                dstOffset = IntOffset(x.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(tileWidth.roundToInt(), tileHeight.roundToInt()),
+            )
+            x += tileWidth
+        }
+    }
+}
+
+@Composable
+private fun EditorHandleGrip(
+    handle: EditorHandle,
+    active: Boolean,
+    modifier: Modifier,
+    startValue: () -> Long,
+    onDrag: (Float, Long) -> Unit,
+    onRelease: () -> Unit,
+    onChoose: () -> Unit,
+) {
+    val tag = if (handle == EditorHandle.IN) "video-editor-grip-in" else "video-editor-grip-out"
+    // The drag outlives recompositions, so it reads the latest callbacks.
+    val currentStart by rememberUpdatedState(startValue)
+    val currentDrag by rememberUpdatedState(onDrag)
+    val currentRelease by rememberUpdatedState(onRelease)
+    val currentChoose by rememberUpdatedState(onChoose)
+    var start by remember { mutableStateOf(0L) }
+    var moved by remember { mutableStateOf(0f) }
+    val inactive = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier
+            .testTag(tag)
+            .semantics { contentDescription = if (handle == EditorHandle.IN) "In handle" else "Out handle" }
+            .pointerInput(handle) {
+                detectTapGestures { currentChoose() }
+            }
+            .pointerInput(handle) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        start = currentStart()
+                        moved = 0f
+                        currentChoose()
+                    },
+                    onDragEnd = { currentRelease() },
+                    onDragCancel = { currentRelease() },
+                ) { change, dx ->
+                    change.consume()
+                    moved += dx
+                    currentDrag(moved, start)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.width(Tokens.EditorGripWidth).fillMaxHeight().padding(vertical = Tokens.EditorGripInset)) {
+            val color = if (active) GlassPalette.PrimaryCyan else inactive
+            val w = size.width
+            val bracket = Tokens.EditorGripStroke.toPx()
+            drawRect(color, Offset(w / 2f - bracket / 2f, 0f), Size(bracket, size.height))
+            val inward = if (handle == EditorHandle.IN) 1f else -1f
+            drawLine(color, Offset(w / 2f, 0f), Offset(w / 2f + inward * w, 0f), strokeWidth = bracket)
+            drawLine(color, Offset(w / 2f, size.height), Offset(w / 2f + inward * w, size.height), strokeWidth = bracket)
+        }
+    }
+}
+
+// --- Dialogs ----------------------------------------------------------------------------------------
+
+/** Types an exact time for the active handle: 5, 5.25, 0:05 or 00:12.5. */
+@Composable
+internal fun EditorTimeDialog(label: String, initial: String, onApply: (Long) -> Unit, onCancel: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val parsed = EditorTime.parse(text)
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(label) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    label = { Text("Time") },
+                    modifier = Modifier.fillMaxWidth().testTag("video-editor-time-field"),
+                )
+                Text(
+                    if (parsed == null) "Type a time like 5, 5.25, 0:05 or 00:12.5." else EditorTime.format(parsed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (parsed == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { parsed?.let(onApply) }, enabled = parsed != null, modifier = Modifier.testTag("video-editor-time-apply")) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+/** Export: the whole timeline or just the selection (the clip exporter), then the progress. */
+@Composable
+internal fun EditorExportDialog(
+    wholeUs: Long,
+    selectionUs: Long?,
+    exporting: Boolean,
+    progress: Int?,
+    onExport: (selectionOnly: Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var selectionOnly by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!exporting) onCancel() },
+        title = { Text("Export") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny), modifier = Modifier.testTag("video-editor-export-dialog")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = !selectionOnly, onClick = { selectionOnly = false }, enabled = !exporting, modifier = Modifier.testTag("video-editor-export-whole"))
+                    Text("Whole video, ${EditorTime.formatDuration(wholeUs)}", color = MaterialTheme.colorScheme.onSurface)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = selectionOnly,
+                        onClick = { selectionOnly = true },
+                        enabled = !exporting && selectionUs != null,
+                        modifier = Modifier.testTag("video-editor-export-selection"),
+                    )
+                    Text(
+                        selectionUs?.let { "Selected part only, ${EditorTime.formatDuration(it)}" } ?: "Selected part only (mark a range or select a clip first)",
+                        color = if (selectionUs != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. The original video and this draft stay as they are.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (exporting) {
+                    if (progress != null) {
+                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().testTag("video-editor-export-progress"))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag("video-editor-export-progress"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onExport(selectionOnly) }, enabled = !exporting, modifier = Modifier.testTag("video-editor-export-save")) { Text("Save video") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("video-editor-export-cancel")) { Text(if (exporting) "Stop" else "Cancel") }
+        },
+    )
+}
+
+/** The picture: the shared player's surface, or the test stand-in. */
+@Composable
+internal fun EditorMonitor(aspect: Float, onTexture: (TextureView) -> Unit, modifier: Modifier = Modifier) {
+    val override = LocalVideoSurfaceOverride.current
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val frame = Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).testTag("video-editor-monitor")
+        if (override != null) {
+            override(frame)
+        } else {
+            AndroidView(factory = { TextureView(it).also(onTexture) }, modifier = frame)
+        }
+    }
+}
+
+/** A name for an exported video: "drive_edit_20261220_143005.mp4" or "_part_" for a selection. */
+internal fun editorExportName(sourceName: String, selection: Boolean, nowMs: Long): String {
+    val base = sourceName.substringBeforeLast('.').ifBlank { "video" }.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60)
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(nowMs))
+    return "${base}_${if (selection) "part" else "edit"}_$stamp.mp4"
+}
+
+// --- The working editor over the shared player ------------------------------------------------------
+
+/** The main-strip clip and the millisecond inside it where the player should be for [us]. */
+internal fun editorLocate(project: com.drivelift.app.feature.editor.EditorProject, us: Long): Pair<Int, Long> {
+    val clips = project.mainTrack.clips
+    if (clips.isEmpty()) return 0 to 0L
+    val index = clips.indexOfFirst { us < it.endUs }.let { if (it < 0) clips.size - 1 else it }
+    val clip = clips[index]
+    val inside = (us - clip.startUs).coerceIn(0L, (clip.durationUs - 1L).coerceAtLeast(0L))
+    return index to inside / 1000L
+}
+
+/**
+ * The real frame start times of a video's picture track, read from the file's index (no
+ * decoding), so frame steps land on actual frames even when the timing is irregular. Null when
+ * the file does not say.
+ */
+internal fun readFrameTimes(context: android.content.Context, uri: android.net.Uri, limit: Int = 300_000): LongArray? = runCatching {
+    val extractor = android.media.MediaExtractor()
+    try {
+        extractor.setDataSource(context, uri, null)
+        val track = (0 until extractor.trackCount).firstOrNull { i ->
+            extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true
+        } ?: return@runCatching null
+        extractor.selectTrack(track)
+        val times = ArrayList<Long>()
+        var complete = false
+        while (times.size < limit) {
+            val t = extractor.sampleTime
+            if (t < 0) { complete = true; break }
+            times.add(t)
+            if (!extractor.advance()) { complete = true; break }
+        }
+        // An index cut short by the limit would make frame steps past its end jump backwards, so
+        // a very long video steps by its nominal frame length instead (Codex P2).
+        if (!complete) return@runCatching null
+        times.sorted().toLongArray().takeIf { it.isNotEmpty() }
+    } finally {
+        extractor.release()
+    }
+}.getOrNull()
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun VideoEditorHost(
+    player: androidx.media3.exoplayer.ExoPlayer,
+    initial: EditorSession,
+    sourceBytes: Long,
+    landscape: Boolean,
+    exporter: ClipExporter,
+    drafts: com.drivelift.app.feature.editor.EditorDraftStore,
+    say: (String) -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var session by remember { mutableStateOf(initial) }
+    var saved by remember { mutableStateOf(true) }
+    var saveFailed by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(false) }
+    var aspect by remember { androidx.compose.runtime.mutableFloatStateOf(16f / 9f) }
+    var thumbs by remember { mutableStateOf<EditorThumbs>(emptyMap()) }
+    var frameTimes by remember { mutableStateOf<Map<String, LongArray>>(emptyMap()) }
+    var typing by remember { mutableStateOf(false) }
+    var exportOpen by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val committed = session.history.current
+
+    fun seekPlayer(us: Long) {
+        val (index, ms) = editorLocate(session.history.current, us)
+        if (index < player.mediaItemCount) player.seekTo(index, ms)
+    }
+
+    // The player plays the main strip: one clipped item per clip, rebuilt after each edit.
+    val playlistKey = committed.mainTrack.clips.map { listOf(it.id, it.mediaId, it.sourceInUs, it.sourceOutUs) }
+    androidx.compose.runtime.LaunchedEffect(playlistKey) {
+        val p = session.history.current
+        val items = p.mainTrack.clips.mapNotNull { c ->
+            val media = p.mediaById(c.mediaId) ?: return@mapNotNull null
+            androidx.media3.common.MediaItem.Builder()
+                .setUri(media.uri)
+                .setMediaId(c.id)
+                .setClippingConfiguration(
+                    androidx.media3.common.MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(c.sourceInUs / 1000L)
+                        .setEndPositionMs((c.sourceOutUs + 999L) / 1000L)
+                        .build(),
+                )
+                .build()
+        }
+        if (items.isEmpty()) return@LaunchedEffect
+        val (index, ms) = editorLocate(p, p.playheadUs)
+        player.setMediaItems(items, index, ms)
+        player.prepare()
+    }
+    // While it plays, the playhead follows the player.
+    androidx.compose.runtime.LaunchedEffect(player) {
+        while (true) {
+            playing = player.isPlaying
+            if (player.isPlaying) {
+                val clip = player.currentMediaItem?.mediaId?.let { session.history.current.clip(it) }
+                if (clip != null) session = session.seek(clip.startUs + player.currentPosition.coerceAtLeast(0L) * 1000L)
+            }
+            kotlinx.coroutines.delay(Tokens.Motion.EDITOR_POSITION_REFRESH.toLong())
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(player) {
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
+        }
+        player.addListener(listener)
+        player.videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { aspect = it.width * it.pixelWidthHeightRatio / it.height }
+        onDispose { player.removeListener(listener) }
+    }
+    // Draft: saved after every committed edit; the last good one is kept beside it. Keyed on the
+    // edit itself, not the playhead, so playing a preview never holds a save back (Codex P1).
+    val editKey = committed.copy(playheadUs = 0L, selectedClipIds = emptySet(), mark = null)
+    androidx.compose.runtime.LaunchedEffect(editKey) {
+        saved = false
+        saveFailed = false
+        kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_DELAY.toLong())
+        // "Draft saved" shows only after a write that worked; a failed write (storage full) says so
+        // and keeps trying until it works or the next edit replaces it (Codex P2).
+        while (true) {
+            val latest = session.history.current
+            val stamp = EditorDraftStore.nextStamp()
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest, stamp) }
+            if (ok) break
+            saveFailed = true
+            kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_RETRY.toLong())
+        }
+        saveFailed = false
+        saved = true
+    }
+    // Leaving the editor in any way (Done, a rotation, the app closing) saves where it stood.
+    val latestProject by rememberUpdatedState(committed)
+    androidx.compose.runtime.DisposableEffect(drafts) {
+        onDispose {
+            val last = latestProject
+            val stamp = EditorDraftStore.nextStamp()
+            Thread { drafts.save(last, stamp) }.start()
+        }
+    }
+    // Frames for the timeline and the real frame times, read once per source, off the main thread.
+    val mediaKey = committed.media.map { it.id to it.uri }
+    androidx.compose.runtime.LaunchedEffect(mediaKey) {
+        for (m in session.history.current.media) {
+            if (thumbs.containsKey(m.id)) continue
+            val uri = android.net.Uri.parse(m.uri)
+            val frames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readEditorThumbs(context, uri, m.durationUs) }
+            thumbs = thumbs + (m.id to frames)
+            val times = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readFrameTimes(context, uri) }
+            if (times != null) frameTimes = frameTimes + (m.id to times)
+        }
+    }
+    // While a trim edge is dragged, the frame it now starts or ends on.
+    val pendingClip = session.pending?.let { p -> session.selectedClip?.let { p.clip(it.id) } }
+    val previewKey = pendingClip?.let { if (session.handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs - 1L }
+    androidx.compose.runtime.LaunchedEffect(previewKey) {
+        if (previewKey == null || pendingClip == null) {
+            previewFrame = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(Tokens.Motion.EDITOR_PREVIEW_DELAY.toLong())
+        val uri = session.project.mediaById(pendingClip.mediaId)?.uri?.let(android.net.Uri::parse) ?: return@LaunchedEffect
+        previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L)?.let { it.asImageBitmap() }
+    }
+    androidx.compose.runtime.LaunchedEffect(exporting) {
+        while (exporting) {
+            progress = exporter.progress()
+            kotlinx.coroutines.delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
+        }
+    }
+
+    fun clipFrameTimes(): LongArray? = session.selectedClip?.let { frameTimes[it.mediaId] }
+
+    fun stepFrame(forward: Boolean) {
+        player.pause()
+        val p = session.history.current
+        // At the very end no clip holds the playhead (clip ends are open), so Back a frame starts
+        // from the end of the last clip (Codex P2).
+        val at = p.mainAt(p.playheadUs) ?: if (!forward && p.playheadUs >= p.durationUs) {
+            p.mainTrack.clips.maxByOrNull { it.endUs }?.let { it to it.sourceOutUs }
+        } else {
+            null
+        }
+        val target = if (at == null) {
+            p.playheadUs
+        } else {
+            val (clip, sourceUs) = at
+            val media = p.mediaById(clip.mediaId)
+            val next = EditorTime.stepFrames(
+                sourceUs, if (forward) 1 else -1, media?.frameUs ?: com.drivelift.app.feature.editor.EditorMedia.DEFAULT_FRAME_US,
+                0L, media?.durationUs ?: clip.sourceOutUs, frameTimes[clip.mediaId],
+            )
+            when {
+                // A frame index that has run out returns the same time; go on to the next clip
+                // rather than stay stuck in this one (Codex P2).
+                forward && next <= sourceUs -> clip.endUs
+                !forward && next >= sourceUs -> (clip.startUs - 1L).coerceAtLeast(0L)
+                next >= clip.sourceOutUs -> clip.endUs
+                next < clip.sourceInUs -> (clip.startUs - 1L).coerceAtLeast(0L)
+                else -> clip.startUs + (next - clip.sourceInUs) * 100 / clip.speedHundredths
+            }
+        }
+        session = session.seek(target)
+        seekPlayer(session.project.playheadUs)
+    }
+
+    fun export(selectionOnly: Boolean) {
+        val pieces = session.exportPieces(selectionOnly)
+        if (pieces == null) {
+            session = session.copy(message = "Mark a range or select a clip to export a part.")
+            return
+        }
+        val expectedMs = pieces.sumOf { it.durationUs } / 1000L
+        val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
+        val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
+        if (!clipFits(free, sourceBytes, sourceMs, ClipRange(0L, expectedMs.coerceAtLeast(1L)))) {
+            session = session.copy(message = "There is not enough free space on the phone for this video.")
+            return
+        }
+        val name = editorExportName(session.project.name, selectionOnly, System.currentTimeMillis())
+        player.pause()
+        exporting = true
+        progress = null
+        exporter.startPieces(pieces, name) { result ->
+            exporting = false
+            exportOpen = false
+            val text = when (result) {
+                is ClipResult.Saved -> "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                is ClipResult.Failed -> "The video was not saved: ${result.reason}."
+                ClipResult.Cancelled -> null
+            }
+            if (text != null) {
+                session = session.copy(message = text)
+                say(text)
+            }
+        }
+    }
+
+    fun act(action: EditorAction) {
+        when (action) {
+            EditorAction.Back -> {
+                player.pause()
+                val last = session.history.current
+                val stamp = EditorDraftStore.nextStamp()
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
+                onExit()
+            }
+            EditorAction.Export -> exportOpen = true
+            EditorAction.PlayPause -> {
+                if (player.isPlaying) {
+                    player.pause()
+                } else {
+                    // Codex P2: a preview that played to its end starts again from the beginning.
+                    if (player.playbackState == androidx.media3.common.Player.STATE_ENDED || session.project.playheadUs >= session.project.durationUs) {
+                        session = session.seek(0L)
+                        seekPlayer(0L)
+                    }
+                    player.play()
+                }
+            }
+            is EditorAction.Frame -> stepFrame(action.forward)
+            EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
+            else -> {
+                if (action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt) player.pause()
+                session = session.on(action, clipFrameTimes(), frameTimes)
+                when {
+                    action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt ->
+                        seekPlayer(session.project.playheadUs)
+                    // Dragging a mark edge shows the frame there.
+                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK -> seekPlayer(action.us)
+                    action is EditorAction.MarkHere -> Unit
+                }
+            }
+        }
+    }
+
+    androidx.activity.compose.BackHandler { act(EditorAction.Back) }
+    VideoEditorWorkspace(
+        session = session,
+        title = session.project.name,
+        saved = saved,
+        saveFailed = saveFailed,
+        playing = playing,
+        landscape = landscape,
+        thumbs = thumbs,
+        monitor = { m ->
+            Box(m, contentAlignment = Alignment.Center) {
+                EditorMonitor(aspect, onTexture = { player.setVideoTextureView(it) }, modifier = Modifier.fillMaxSize())
+                previewFrame?.let { frame ->
+                    androidx.compose.foundation.Image(
+                        frame,
+                        contentDescription = "Frame at the edge",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-edge-frame"),
+                    )
+                }
+            }
+        },
+        onAction = ::act,
+        modifier = modifier,
+    )
+    if (typing) {
+        val handleName = if (session.handle == EditorHandle.IN) "In" else "Out"
+        EditorTimeDialog(
+            label = if (session.tool == EditorTool.TRIM) "Clip $handleName (time in the original video)" else "Range $handleName",
+            initial = session.handleTime()?.let(EditorTime::format).orEmpty(),
+            onApply = { us ->
+                typing = false
+                session = if (session.tool == EditorTool.TRIM) session.setTrim(session.handle, us) else session.setMarkEdge(session.handle, us)
+            },
+            onCancel = { typing = false },
+        )
+    }
+    if (exportOpen) {
+        val selection = session.exportPieces(selectionOnly = true)?.sumOf { it.durationUs }
+        EditorExportDialog(
+            wholeUs = session.project.durationUs,
+            selectionUs = selection,
+            exporting = exporting,
+            progress = progress,
+            onExport = ::export,
+            onCancel = {
+                if (exporting) {
+                    exporter.cancel()
+                    exporting = false
+                    session = session.copy(message = "Export stopped. Nothing was saved.")
+                }
+                exportOpen = false
+            },
+        )
+    }
+}
+
+/** A decoded frame as the timeline draws it. */
+internal fun editorFrame(bitmap: android.graphics.Bitmap): ImageBitmap = bitmap.asImageBitmap()
+
+/** A few small frames spread across a source, for the timeline. */
+internal fun readEditorThumbs(context: android.content.Context, uri: android.net.Uri, durationUs: Long, count: Int = Tokens.EDITOR_THUMB_COUNT): List<Pair<Long, ImageBitmap>> =
+    runCatching {
+        android.media.MediaMetadataRetriever().use { r ->
+            r.setDataSource(context, uri)
+            (0 until count).mapNotNull { i ->
+                val at = durationUs * i / count
+                r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
+                    ?.let { at to it.asImageBitmap() }
+            }
+        }
+    }.getOrDefault(emptyList())
+

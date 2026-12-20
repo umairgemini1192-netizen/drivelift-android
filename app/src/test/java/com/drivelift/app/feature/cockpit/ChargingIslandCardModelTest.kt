@@ -92,7 +92,12 @@ class ChargingIslandCardModelTest {
         assertEquals("On battery", figures.title)
         assertFalse(ChargingIslandCardModel.cardDetails(alert, unplugged).isCharging)
         assertNull(figures.untilFullText)
-        assertEquals("Battery full", ChargingIslandCardModel.figures(alert, reading.copy(status = BatteryChargeStatus.FULL, percent = 100)).title)
+        val full = reading.copy(status = BatteryChargeStatus.FULL, percent = 100)
+        assertEquals("Battery full", ChargingIslandCardModel.figures(alert, full.copy(currentMilliAmps = 0)).title)
+        // Owner report, 19 December 2026: "Battery full" beside -4,687 mA and 20.4 W. The title now
+        // says which way the current flows.
+        assertEquals("Full, still topping up", ChargingIslandCardModel.figures(alert, full.copy(currentMilliAmps = 4_687)).title)
+        assertEquals("Full, phone using battery", ChargingIslandCardModel.figures(alert, full.copy(currentMilliAmps = -450)).title)
     }
 
     @Test

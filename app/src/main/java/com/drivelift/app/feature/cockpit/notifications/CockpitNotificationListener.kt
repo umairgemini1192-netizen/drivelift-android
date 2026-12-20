@@ -1,16 +1,19 @@
 package com.drivelift.app.feature.cockpit.notifications
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.session.MediaSession
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -34,15 +37,18 @@ class CockpitNotificationListener : NotificationListenerService() {
         runCatching {
             activeNotifications?.forEach(::handlePosted)
         }
+        CockpitMediaIsland.onMediaNotificationChanged(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        refreshWidgetIfMedia(sbn)
         handlePosted(sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        refreshWidgetIfMedia(sbn)
         cachedActions.remove(sbn.key)
         runCatching {
             val cockpit = Graph.get(applicationContext).cockpit
@@ -57,9 +63,20 @@ class CockpitNotificationListener : NotificationListenerService() {
             val cockpit = Graph.get(applicationContext).cockpit
             cockpit.callActionsController.clearAll()
             cockpit.coordinator.clearNotificationBackedActivities()
+            cockpit.coordinator.removeActivity(CockpitLiveActivity.ID_MEDIA)
         }
         if (activeInstance === this) activeInstance = null
         super.onListenerDisconnected()
+    }
+
+    /** The home screen widget's media row follows play, pause, track changes and stop. */
+    private fun refreshWidgetIfMedia(sbn: StatusBarNotification) {
+        runCatching {
+            if (sbn.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) {
+                CockpitWidgetExtras.onMediaNotificationChanged(applicationContext)
+                CockpitMediaIsland.onMediaNotificationChanged(applicationContext)
+            }
+        }
     }
 
     private fun handlePosted(sbn: StatusBarNotification) {
@@ -102,6 +119,19 @@ class CockpitNotificationListener : NotificationListenerService() {
         @Volatile
         private var activeInstance: CockpitNotificationListener? = null
         private val cachedActions = ConcurrentHashMap<String, CachedNotificationActions>()
+
+        /**
+         * The media sessions that have a media notification posted now, the ones Android itself
+         * shows media controls for. Empty when the listener is not connected.
+         */
+        fun postedMediaSessions(): Set<MediaSession.Token> = runCatching {
+            activeInstance?.activeNotifications.orEmpty().mapNotNull { sbn ->
+                sbn.notification?.extras?.let { extras ->
+                    @Suppress("DEPRECATION")
+                    extras.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION)
+                }
+            }.toSet()
+        }.getOrDefault(emptySet())
 
         fun isPermissionGranted(context: Context): Boolean {
             val enabled = Settings.Secure.getString(

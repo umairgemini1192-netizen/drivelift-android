@@ -4,8 +4,8 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags=""
     android:canPerformGestures="false"
-    android:canRequestFilterKeyEvents="false"
-    android:canRetrieveWindowContent="false"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="true"
     android:description="@string/cockpit_accessibility_description"
     android:notificationTimeout="0"
     android:settingsActivity="com.drivelift.app.ui.MainActivity" />

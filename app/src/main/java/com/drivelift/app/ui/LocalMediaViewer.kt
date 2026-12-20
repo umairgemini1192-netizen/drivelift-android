@@ -281,6 +281,7 @@ private fun LocalVideoContent(
     val source = remember(item.id, reload) {
         VideoSource(
             key = "local:${item.id}",
+            memoryKey = videoMemoryKey("local", null, item.id.toString(), "${item.size}/${item.dateModifiedMs}"),
             name = item.name,
             uri = item.uri.toString(),
             // Reads content:// URIs through the content resolver; no network data source is used.

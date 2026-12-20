@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
@@ -122,6 +123,11 @@ fun SaveLinkContent(
     density: GridDensity? = null,
     onDensityChange: ((GridDensity) -> Unit)? = null,
     onSizeKnown: (id: Long, width: Int, height: Int) -> Unit = { _, _, _ -> },
+    /**
+     * The whole batch for the progress panel, read without the list's row limit (Codex review); null
+     * counts from [items], which is enough when the queue is short (previews and tests).
+     */
+    batchItems: List<DownloadEntity>? = null,
 ) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -131,6 +137,13 @@ fun SaveLinkContent(
         if (onDensityChange != null) onDensityChange(next) else localDensity = next
     }
     var query by rememberSaveable { mutableStateOf("") }
+    // Codex review: the batch keeps its start while files finish one by one, so finished files stay in
+    // Done and the totals, and the gauge never falls back between files. It resets once nothing waits.
+    val batchStartHolder = rememberSaveable { longArrayOf(NO_BATCH) }
+    val batchSource = batchItems ?: items
+    val batchStart = SaveBatchModel.batchStart(batchSource, batchStartHolder[0].takeIf { it != NO_BATCH })
+    batchStartHolder[0] = batchStart ?: NO_BATCH
+    val batch = remember(batchSource, progress, batchStart) { SaveBatchModel.summary(batchSource, progress, batchStart) }
     var sort by rememberSaveable { mutableStateOf(FileSort.PHONE_DEFAULT) }
     var selected by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     var detailsId by rememberSaveable { mutableStateOf(-1L) }
@@ -291,6 +304,13 @@ fun SaveLinkContent(
                             text = ""
                         },
                     )
+                }
+                // Owner request, 16 December 2026: the same progress view as Transfers while files are
+                // waiting or saving: gauge, totals, counts and each file's size, speed and folder.
+                if (batch != null) {
+                    item(key = "progress", span = { GridItemSpan(maxLineSpan) }) {
+                        SaveBatchPanel(summary = batch, onCancel = onCancel, onRetry = onRetry)
+                    }
                 }
                 if (items.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -522,6 +542,7 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
     Column(Modifier.padding(bottom = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
         Text(
             "Pictures and videos are saved at the largest quality the link gives. " +
+                "Saves from X, Instagram and Facebook go into your vault, out of the Gallery and Google Photos. " +
                 "You can also share a picture or link to DriveLift from another app.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -567,7 +588,7 @@ private fun SaveTile(
     // An older saved video has no stored size: read it from the file once and keep it on the row.
     LaunchedEffect(item.id, item.status, item.width, item.height) {
         val uri = item.savedUri
-        val needs = item.status == DownloadStatus.SAVED.name && uri != null &&
+        val needs = item.status == DownloadStatus.SAVED.name && uri != null && !SaveVaultRule.isVaultUri(uri) &&
             (item.width <= 0 || item.height <= 0) && (media?.isVideo ?: SaveTiles.isVideo(item))
         if (needs && uri != null) {
             SaveTiles.readVideoSize(context, uri)?.let { onSizeKnown(item.id, it.first, it.second) }
@@ -611,7 +632,19 @@ private fun SaveTile(
                 tile.speedText?.let { TileTag(it, Modifier.align(Alignment.BottomEnd).testTag("save-link-speed-${item.id}")) }
             }
             TileKind.FAILED, TileKind.CANCELLED -> ErrorBadge(cancelled = tile.kind == TileKind.CANCELLED)
-            TileKind.SAVED -> if (tile.isVideo) {
+            TileKind.SAVED -> if (tile.inVault) {
+                // Nothing of a vault file shows outside the vault: a lock, and a tap opens the vault.
+                Icon(
+                    Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.align(Alignment.Center).size(Tokens.TouchTarget)
+                        .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.6f), CircleShape)
+                        .padding(Tokens.Small)
+                        .testTag("save-link-vault-${item.id}"),
+                )
+                TileTag(VaultSaveSink.FOLDER_LABEL, Modifier.align(Alignment.TopStart))
+            } else if (tile.isVideo) {
                 Icon(
                     Icons.Outlined.PlayArrow,
                     contentDescription = null,
@@ -764,3 +797,5 @@ private fun readClipboard(context: Context): String {
     if (clip.itemCount == 0) return ""
     return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
 }
+
+private const val NO_BATCH = Long.MIN_VALUE

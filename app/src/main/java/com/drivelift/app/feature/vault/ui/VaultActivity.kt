@@ -23,7 +23,15 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.drivelift.app.data.PresetEntity
 import com.drivelift.app.feature.vault.VaultModule
+import com.drivelift.app.feature.vault.VaultMoves
+import com.drivelift.app.transfer.Destination
+import com.drivelift.app.ui.AppViewModel
+import com.drivelift.app.ui.DestinationSheet
+import com.drivelift.app.ui.DriveBrowser
 import com.drivelift.app.feature.vault.VaultViewModel
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.ui.DriveLiftTheme
@@ -39,6 +47,9 @@ import kotlinx.coroutines.launch
  */
 class VaultActivity : FragmentActivity() {
     private val vm: VaultViewModel by viewModels()
+
+    /** The app's own view model, for the shared player, Drive sheet and folder picker. */
+    private val appVm: AppViewModel by viewModels()
     private lateinit var prompt: BiometricPrompt
 
     /** True while a picker, Android's trash dialog or Settings that the vault opened is on top. */
@@ -48,6 +59,7 @@ class VaultActivity : FragmentActivity() {
     private lateinit var createDocument: ActivityResultLauncher<VaultEntry>
     private lateinit var trashRequest: ActivityResultLauncher<IntentSenderRequest>
     private lateinit var securitySettings: ActivityResultLauncher<Intent>
+    private lateinit var driveConsent: ActivityResultLauncher<IntentSenderRequest>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +83,22 @@ class VaultActivity : FragmentActivity() {
         securitySettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             awaitingExternal = false
             vm.setCanUnlock(canUnlock())
+        }
+        // Google's own consent screen, when the Drive sheet asks to connect Drive.
+        driveConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            awaitingExternal = false
+            appVm.onConsentResult(result.data)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    appVm.consentRequests.collect {
+                        awaitingExternal = true
+                        driveConsent.launch(IntentSenderRequest.Builder(it.intentSender).build())
+                    }
+                }
+                launch { appVm.messages.collect { vm.showMessage(it) } }
+            }
         }
 
         if (savedInstanceState == null) {
@@ -106,6 +134,11 @@ class VaultActivity : FragmentActivity() {
                             awaitingExternal = true
                             securitySettings.launch(Intent(Settings.ACTION_SECURITY_SETTINGS))
                         },
+                        onOpenWithoutLock = {
+                            // Only when the phone truly has nothing to check (owner report,
+                            // 18 December 2026: a phone without a screen lock had no way in).
+                            if (!canUnlock() && !isDeviceSecure()) vm.onUnlocked()
+                        },
                         onClose = ::finish,
                         onAdd = {
                             awaitingExternal = true
@@ -130,12 +163,57 @@ class VaultActivity : FragmentActivity() {
                         },
                         onKeepOriginals = vm::keepOriginals,
                         onDismissNotice = vm::dismissNotice,
+                        onToggleSelect = vm::toggleSelected,
+                        onSelectAll = vm::selectAll,
+                        onClearSelection = vm::clearSelection,
+                        onMoveToDrive = vm::askMoveToDrive,
+                        onCancelMove = vm::cancelMoveToDrive,
+                        onBrowseFolders = vm::browseDriveFolders,
+                        onCloseFolders = vm::closeDriveFolders,
+                        onMoveTo = { dest -> pinIfAsked(dest); vm.moveToDrive(dest) },
+                        onMoveGallerySaves = vm::moveGallerySaves,
+                        onDismissGallerySaves = vm::dismissGallerySaves,
                     ),
                     loadThumbnail = { entry -> loadVaultThumbnail(store, entry) },
-                    viewer = { entry, chromeActions -> VaultViewer(store, entry, chromeActions) },
+                    viewer = { entry, chromeActions -> VaultViewer(appVm, store, entry, chromeActions, saveFrame = vm::saveFrame) },
+                    driveParts = VaultDriveParts(
+                        destinationSheet = { title, body, onDismiss, onBrowse, onChosen ->
+                            DestinationSheet(
+                                vm = appVm,
+                                title = title,
+                                body = body,
+                                autoLabel = "Auto-organize into ${VaultViewModel.AUTO_LABEL}",
+                                autoNote = "Puts the files in My Drive, in ${Destination.AUTO_ROOT}, ${VaultMoves.FOLDER}.",
+                                onDismiss = onDismiss,
+                                onBrowseFolders = onBrowse,
+                                onChosen = onChosen,
+                            )
+                        },
+                        folderPicker = { onClose, onPick ->
+                            DriveBrowser(
+                                vm = appVm,
+                                pickMode = true,
+                                onClose = onClose,
+                                onPick = { dest, pin ->
+                                    pendingPin = pin
+                                    onPick(dest)
+                                },
+                            )
+                        },
+                    ),
                 )
             }
         }
+    }
+
+    /** Set by the folder picker's "pin as preset" switch, read when the destination is used. */
+    private var pendingPin = false
+
+    private fun pinIfAsked(dest: Destination) {
+        if (pendingPin && dest.folderId != null) {
+            appVm.pin(PresetEntity(dest.folderId, dest.label.substringAfterLast(" / "), dest.label))
+        }
+        pendingPin = false
     }
 
     override fun onResume() {
@@ -155,6 +233,9 @@ class VaultActivity : FragmentActivity() {
         // without leaving the vault; anything else locks it.
         if (!isChangingConfigurations && !vm.prompting && !awaitingExternal) vm.lock()
     }
+
+    private fun isDeviceSecure(): Boolean =
+        getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure ?: true
 
     private fun canUnlock(): Boolean =
         BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS

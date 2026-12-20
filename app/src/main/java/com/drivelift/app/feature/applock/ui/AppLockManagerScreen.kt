@@ -555,7 +555,7 @@ private fun MonitoringEngineCard(
     }
     val statusDetail = when (mode) {
         AppLockMonitorMode.ACCESSIBILITY_ACTIVE ->
-            "Instant lock via Cockpit AccessibilityService. Reads package transitions only, zero window content."
+            "Instant lock via Cockpit AccessibilityService. Reads package transitions only; it reads Android Settings only while Storage Cleaner clears caches."
         AppLockMonitorMode.USAGE_STATS_FALLBACK ->
             "Accessibility is off. Polling foreground transitions via UsageStatsManager."
         AppLockMonitorMode.NEEDS_PERMISSION ->

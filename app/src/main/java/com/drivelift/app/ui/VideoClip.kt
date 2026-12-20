@@ -1,0 +1,283 @@
+package com.drivelift.app.ui
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import java.io.File
+
+/**
+ * Clips (player brief stage 7, 20 December 2026): a part of a video on this phone saved as a new
+ * video in Movies/DriveLift. The original is never changed, and nothing is sent or shared.
+ *
+ * - The part comes from the A-B loop, else Review's range, else the ten seconds before now, and
+ *   both ends can be typed. B must be after A and inside the video.
+ * - Media3 Transformer cuts it. Most of the clip is copied as it is; only the stretch before the
+ *   first full frame is encoded again, so the clip starts exactly at the chosen start and never
+ *   holds footage from before it. The saved clip's length is read back and any difference is said.
+ * - The clip is made in the app's own cache and copied into Movies/DriveLift only when complete;
+ *   a cancel, error or full storage leaves nothing behind.
+ * - Only for a video on this phone and never for the vault.
+ */
+internal data class ClipRange(val startMs: Long, val endMs: Long) {
+    val durationMs: Long get() = endMs - startMs
+}
+
+/** The part to offer first: A-B, else Review's range, else the ten seconds before [positionMs]. */
+internal fun suggestedClip(aMs: Long?, bMs: Long?, review: LoopRange?, positionMs: Long, durationMs: Long): ClipRange? {
+    abLoop(aMs, bMs)?.let { return validClip(it.startMs, it.endMs, durationMs) }
+    review?.let { return validClip(it.startMs, it.endMs, durationMs) }
+    val end = positionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+    return validClip((end - DEFAULT_CLIP_MS).coerceAtLeast(0L), end, durationMs)
+}
+
+internal const val DEFAULT_CLIP_MS = 10_000L
+
+/** A clip of at least a tenth of a second inside a video of known length, or null. */
+internal fun validClip(startMs: Long, endMs: Long, durationMs: Long): ClipRange? {
+    if (durationMs <= 0L || startMs < 0L || endMs > durationMs || endMs - startMs < MIN_CLIP_MS) return null
+    return ClipRange(startMs, endMs)
+}
+
+internal const val MIN_CLIP_MS = 100L
+
+/** Typed ends ("1:05", "65", "0:12.5"), checked against the video. */
+internal fun parseClip(startText: String, endText: String, durationMs: Long): ClipRange? {
+    val start = parsePlaybackTime(startText) ?: return null
+    val end = parsePlaybackTime(endText) ?: return null
+    return validClip(start, end, durationMs)
+}
+
+/** Room for the clip in the cache and again in Movies: a share of the source, with margin. */
+internal fun clipFits(freeBytes: Long, sourceBytes: Long, sourceDurationMs: Long, clip: ClipRange): Boolean {
+    if (sourceBytes <= 0L || sourceDurationMs <= 0L) return freeBytes > CLIP_SPACE_MARGIN
+    val share = clip.durationMs.toDouble() / sourceDurationMs
+    val estimate = (sourceBytes * share * 1.5).toLong()
+    return freeBytes > estimate * 2 + CLIP_SPACE_MARGIN
+}
+
+private const val CLIP_SPACE_MARGIN = 50L * 1024 * 1024
+
+/** What to say about a saved clip whose read-back length differs from the chosen one. */
+internal fun clipLengthNote(expectedMs: Long, actualMs: Long?): String? = when {
+    actualMs == null -> "Its length could not be read back."
+    kotlin.math.abs(actualMs - expectedMs) <= CLIP_LENGTH_TOLERANCE_MS -> null
+    else -> "It is ${formatPreciseTime(actualMs)} long instead of ${formatPreciseTime(expectedMs)}."
+}
+
+internal const val CLIP_LENGTH_TOLERANCE_MS = 300L
+
+internal sealed interface ClipResult {
+    data class Saved(val name: String, val note: String?) : ClipResult
+    data class Failed(val reason: String) : ClipResult
+    data object Cancelled : ClipResult
+}
+
+/** Cuts one clip at a time; results come back on the main thread. */
+@OptIn(UnstableApi::class)
+internal class ClipExporter(private val context: Context) {
+    private val main = Handler(Looper.getMainLooper())
+    private var transformer: Transformer? = null
+    private var temp: File? = null
+    private var jobDir: File? = null
+
+    val running: Boolean get() = transformer != null
+
+    fun start(source: Uri, range: ClipRange, name: String, onDone: (ClipResult) -> Unit) {
+        startPieces(
+            listOf(com.drivelift.app.feature.editor.ExportPiece(source.toString(), range.startMs * 1000L, range.endMs * 1000L)),
+            name,
+            onDone,
+        )
+    }
+
+    /**
+     * Renders [pieces] one after another into one new video (the editor's whole timeline or a
+     * selection; a single piece is Save a clip). Each job works in its own folder in the cache, so
+     * one export never removes another's files, and keeps its folder until it has been published
+     * or has failed. Times are rounded to whole milliseconds here, where Media3 takes them.
+     */
+    fun startPieces(pieces: List<com.drivelift.app.feature.editor.ExportPiece>, name: String, onDone: (ClipResult) -> Unit) {
+        if (transformer != null || pieces.isEmpty()) return
+        val root = File(context.cacheDir, "clips")
+        // Only folders of jobs this process no longer runs; never a live job's.
+        root.listFiles()?.filter { it.isFile || (it.isDirectory && it != jobDir) }?.forEach { it.deleteRecursively() }
+        val dir = File(root, "job-${System.currentTimeMillis()}").apply { mkdirs() }
+        jobDir = dir
+        val out = File(dir, "clip.mp4")
+        temp = out
+        val expectedMs = pieces.sumOf { it.durationUs } / 1000L
+        val items = pieces.map { piece ->
+            androidx.media3.transformer.EditedMediaItem.Builder(
+                MediaItem.Builder()
+                    .setUri(Uri.parse(piece.uri))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(piece.startUs / 1000L)
+                            .setEndPositionMs((piece.endUs + 999L) / 1000L)
+                            .build(),
+                    )
+                    .build(),
+            ).build()
+        }
+        val t = Transformer.Builder(context)
+            // Copies most of a single clip as it is; a timeline of several pieces is encoded.
+            .experimentalSetTrimOptimizationEnabled(pieces.size == 1)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    transformer = null
+                    Thread {
+                        val result = publish(out, name, expectedMs)
+                        dir.deleteRecursively()
+                        if (jobDir == dir) jobDir = null
+                        main.post { onDone(result) }
+                    }.start()
+                }
+
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    transformer = null
+                    dir.deleteRecursively()
+                    if (jobDir == dir) jobDir = null
+                    onDone(ClipResult.Failed(exportException.message ?: "the video could not be cut"))
+                }
+            })
+            .build()
+        transformer = t
+        if (items.size == 1) {
+            t.start(items.single(), out.absolutePath)
+        } else {
+            @Suppress("DEPRECATION")
+            t.start(Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build(), out.absolutePath)
+        }
+    }
+
+    /** 0 to 100, or null while it is not known yet. */
+    fun progress(): Int? {
+        val t = transformer ?: return null
+        val holder = ProgressHolder()
+        return if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress else null
+    }
+
+    fun cancel() {
+        transformer?.cancel()
+        transformer = null
+        temp?.delete()
+        jobDir?.deleteRecursively()
+        jobDir = null
+    }
+
+    private fun publish(out: File, name: String, expectedMs: Long): ClipResult {
+        try {
+            if (!out.exists() || out.length() == 0L) return ClipResult.Failed("the clip came out empty")
+            val actual = runCatching {
+                android.media.MediaMetadataRetriever().use { r ->
+                    r.setDataSource(out.absolutePath)
+                    r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                }
+            }.getOrNull()
+            val saved = com.drivelift.app.data.saveClipToMovies(context, out, name)
+                ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
+            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
+        } finally {
+            out.delete()
+        }
+    }
+}
+
+/** Shows the source, the exact part, its length and where it goes; then the progress. */
+@Composable
+internal fun ClipDialog(
+    sourceName: String,
+    suggested: ClipRange?,
+    durationMs: Long,
+    progress: Int?,
+    exporting: Boolean,
+    onSave: (ClipRange) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var startText by remember { mutableStateOf(suggested?.let { formatPreciseTime(it.startMs) }.orEmpty()) }
+    var endText by remember { mutableStateOf(suggested?.let { formatPreciseTime(it.endMs) }.orEmpty()) }
+    val range = parseClip(startText, endText, durationMs)
+    AlertDialog(
+        onDismissRequest = { if (!exporting) onCancel() },
+        title = { Text("Save a clip") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(com.drivelift.app.ui.Tokens.Small), modifier = Modifier.testTag("video-clip")) {
+                Text(sourceName, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(com.drivelift.app.ui.Tokens.Small)) {
+                    OutlinedTextField(
+                        value = startText,
+                        onValueChange = { startText = it },
+                        label = { Text("Start") },
+                        enabled = !exporting,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.weight(1f).testTag("video-clip-start"),
+                    )
+                    OutlinedTextField(
+                        value = endText,
+                        onValueChange = { endText = it },
+                        label = { Text("End") },
+                        enabled = !exporting,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.weight(1f).testTag("video-clip-end"),
+                    )
+                }
+                Text(
+                    range?.let { "${formatPreciseTime(it.durationMs)} long. Saved as a new video in Movies/$MOVIES_FOLDER_LABEL; the original stays as it is." }
+                        ?: "The end has to be after the start, inside the video.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (range == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-clip-summary"),
+                )
+                if (exporting) {
+                    if (progress != null) {
+                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().testTag("video-clip-progress"))
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag("video-clip-progress"))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { range?.let(onSave) },
+                enabled = range != null && !exporting,
+                modifier = Modifier.testTag("video-clip-save"),
+            ) { Text("Save clip") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("video-clip-cancel")) { Text(if (exporting) "Stop" else "Cancel") }
+        },
+    )
+}
+
+private const val MOVIES_FOLDER_LABEL = com.drivelift.app.data.CLIP_FOLDER

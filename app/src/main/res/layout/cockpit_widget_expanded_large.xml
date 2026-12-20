@@ -174,6 +174,21 @@
                             android:textSize="10sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_signal_mobile_speed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:textColor="@color/cockpit_primary"
+                            android:textSize="9.5sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -203,6 +218,21 @@
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
                             android:textSize="10sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/cockpit_widget_signal_wifi_speed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:textColor="@color/cockpit_primary"
+                            android:textSize="9.5sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
                     </LinearLayout>
@@ -356,6 +386,131 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
+        <!-- Filler row 1 (owner request, 18 Dec 2026): next prayer with countdown, and the battery's last 24 hours.
+             Shown only when the widget is tall enough; the spacers take the room otherwise. -->
+        <LinearLayout
+            android:id="@+id/cockpit_widget_info_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/cockpit_widget_prayer_card"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/cockpit_widget_well_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp">
+
+                <ImageView
+                    android:id="@+id/cockpit_widget_prayer_icon"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_cockpit_prayer"
+                    android:tint="@color/cockpit_tertiary" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/cockpit_widget_prayer_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFeatureSettings="tnum"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="@color/cockpit_on_surface"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/cockpit_widget_prayer_later"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:fontFeatureSettings="tnum"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="@color/cockpit_on_surface_variant"
+                        android:textSize="9sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/cockpit_widget_battery_trend_card"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/cockpit_widget_well_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp">
+
+                <ImageView
+                    android:id="@+id/cockpit_widget_battery_spark"
+                    android:layout_width="44dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/cockpit_widget_battery_trend_text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFeatureSettings="tnum"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:textColor="@color/cockpit_on_surface"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/cockpit_widget_battery_trend_caption"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="Battery, last 24 h"
+                        android:textColor="@color/cockpit_on_surface_variant"
+                        android:textSize="9sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <!-- Row 2: Balanced Alarm chip + Network chip -->
         <LinearLayout
             android:id="@+id/cockpit_widget_chips_row"
@@ -453,6 +608,67 @@
                     android:layout_height="wrap_content"
                     android:visibility="gone" />
             </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!-- Filler row 2 (owner request, 18 Dec 2026): play, pause and skip for what is playing.
+             Hidden when nothing plays (the next alarm stays in the row above). -->
+        <LinearLayout
+            android:id="@+id/cockpit_widget_media_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/cockpit_widget_well_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/cockpit_widget_media_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textColor="@color/cockpit_on_surface"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/cockpit_widget_media_previous"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Previous track"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_cockpit_media_previous"
+                android:tint="@color/cockpit_on_surface" />
+
+            <ImageView
+                android:id="@+id/cockpit_widget_media_play"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Pause"
+                android:padding="14dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_cockpit_media_pause"
+                android:tint="@color/cockpit_on_surface" />
+
+            <ImageView
+                android:id="@+id/cockpit_widget_media_next"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Next track"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_cockpit_media_next"
+                android:tint="@color/cockpit_on_surface" />
         </LinearLayout>
 
         <LinearLayout
@@ -640,7 +856,7 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="58dp"
+                    android:layout_height="70dp"
                     android:baselineAligned="false"
                     android:gravity="top"
                     android:orientation="horizontal">
@@ -672,8 +888,8 @@
 
                         <ImageView
                             android:id="@+id/cockpit_widget_app_icon_0"
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
                             android:contentDescription="@null"
                             android:scaleType="fitCenter" />
 
@@ -687,7 +903,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="10sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -701,8 +917,8 @@
 
                         <ImageView
                             android:id="@+id/cockpit_widget_app_icon_1"
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
                             android:contentDescription="@null"
                             android:scaleType="fitCenter" />
 
@@ -716,7 +932,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="10sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -730,8 +946,8 @@
 
                         <ImageView
                             android:id="@+id/cockpit_widget_app_icon_2"
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
                             android:contentDescription="@null"
                             android:scaleType="fitCenter" />
 
@@ -745,7 +961,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="10sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -759,8 +975,8 @@
 
                         <ImageView
                             android:id="@+id/cockpit_widget_app_icon_3"
-                            android:layout_width="24dp"
-                            android:layout_height="24dp"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
                             android:contentDescription="@null"
                             android:scaleType="fitCenter" />
 
@@ -774,7 +990,7 @@
                             android:maxLines="1"
                             android:singleLine="true"
                             android:textColor="@color/cockpit_on_surface"
-                            android:textSize="10sp" />
+                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <TextView

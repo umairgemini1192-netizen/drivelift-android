@@ -71,6 +71,14 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
 import com.drivelift.app.Graph
+import com.drivelift.app.feature.cockpit.hardware.AppBatteryModel
+import com.drivelift.app.feature.cockpit.hardware.AppUsageReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
+import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.util.Locale
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
@@ -115,6 +123,28 @@ fun BatteryDetailsScreen(
     val history = store?.state?.collectAsState()?.value
     val drainWarning = store?.drainWarningMilliAmps?.collectAsState()?.value
         ?: BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA
+
+    // Battery intelligence: app screen time is read when the screen opens and once a minute after.
+    var apps by remember(context) { mutableStateOf(AppsSectionState(hasUsageAccess = AppUsageReader.hasUsageAccess(context))) }
+    LaunchedEffect(lifecycleOwner, context) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val access = AppUsageReader.hasUsageAccess(context)
+                val snapshot = if (access) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            AppUsageReader.estimates(context, store?.state?.value ?: BatteryHistoryState(), System.currentTimeMillis())
+                        }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                apps = apps.copy(hasUsageAccess = access, snapshot = snapshot ?: apps.snapshot?.takeIf { access })
+                delay(Tokens.Cockpit.BATTERY_APPS_REFRESH_MS)
+            }
+        }
+    }
+    val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
     BatteryDetailsContent(
         details = details,
@@ -123,7 +153,39 @@ fun BatteryDetailsScreen(
         history = history,
         drainWarningMilliAmps = drainWarning,
         onChangeDrainWarning = { store?.setDrainWarningMilliAmps(it) },
+        apps = apps,
+        is24Hour = android.text.format.DateFormat.is24HourFormat(context),
+        onAllowUsageAccess = { runCatching { context.startActivity(AppUsageReader.usageAccessIntent(context)) } },
+        onReadAndroidFigures = {
+            if (apps.androidFigures != AndroidFiguresState.Loading) {
+                apps = apps.copy(androidFigures = AndroidFiguresState.Loading)
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) { readAndroidFigures(context) }
+                    apps = apps.copy(androidFigures = result)
+                }
+            }
+        },
     )
+}
+
+/** Reads Android's per-app battery figures through Auto Mode and names each app. Never throws. */
+private suspend fun readAndroidFigures(context: android.content.Context): AndroidFiguresState {
+    val executor = runCatching { Graph.get(context).cleanerAndSleep.adbSilentExecutor }.getOrNull()
+        ?: return AndroidFiguresState.Failed("Auto Mode is not available on this phone.")
+    val status = runCatching { executor.inspectStatus() }.getOrNull()
+    if (status == null || !status.isConfigured) {
+        return AndroidFiguresState.Failed("Set up Auto Mode once from the Phone tab, then try again. Until then, the screen-time estimate above is what DriveLift can show.")
+    }
+    val text = executor.readBatteryUsageStats().getOrElse { error ->
+        return AndroidFiguresState.Failed(
+            "DriveLift could not read Android's figures this time" + (error.message?.let { ": $it" } ?: "."),
+        )
+    }
+    val stats = AppBatteryModel.parseCheckin(text)
+    if (stats.apps.isEmpty()) {
+        return AndroidFiguresState.Failed("Android gave no per-app figures. They fill in once the phone has been on battery for a while after a full charge.")
+    }
+    return AndroidFiguresState.Loaded(androidFigureRows(stats, labelFor = { AppUsageReader.labelForUid(context, it) }))
 }
 
 /** The Battery screen for given figures, without reading the phone (screenshots and tests). */
@@ -137,6 +199,12 @@ fun BatteryDetailsContent(
     drainWarningMilliAmps: Int = BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA,
     onChangeDrainWarning: (Int) -> Unit = {},
     nowMs: Long = System.currentTimeMillis(),
+    apps: AppsSectionState? = null,
+    onAllowUsageAccess: () -> Unit = {},
+    onReadAndroidFigures: () -> Unit = {},
+    zone: ZoneId = ZoneId.systemDefault(),
+    is24Hour: Boolean = false,
+    designCapacityMilliAmpHours: Int? = BatteryDetailsModel.designCapacityMilliAmpHours(android.os.Build.MODEL),
 ) {
     Column(modifier = modifier.fillMaxSize().testTag("battery-screen")) {
         TopAppBar(
@@ -160,6 +228,43 @@ fun BatteryDetailsContent(
             verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
         ) {
             item(key = "hero") { ChargingLiquidCard(details) }
+            // Battery intelligence (owner request, 17 December 2026).
+            ChargerCheckModel.check(details, history?.open?.peakWatts)?.let { check ->
+                item(key = "charger-check") { BatterySection("Charger check") { ChargerCheckPanel(check) } }
+            }
+            if (history != null) {
+                item(key = "day") {
+                    val hours = BatteryTimelineModel.hourly(history.levels, nowMs, zone)
+                    BatterySection("Last 24 hours") {
+                        DayChartPanel(
+                            hours = hours,
+                            levels = history.levels,
+                            nowMs = nowMs,
+                            drain = BatteryTimelineModel.screenDrain(history.levels, nowMs),
+                            busyHourApps = apps?.snapshot?.busiestHourApps.orEmpty(),
+                            zone = zone,
+                            is24Hour = is24Hour,
+                        )
+                    }
+                }
+            }
+            if (apps != null) {
+                item(key = "apps") {
+                    BatterySection("Apps using the battery") {
+                        AppsPanel(apps, zone, is24Hour, onAllowUsageAccess, onReadAndroidFigures)
+                    }
+                }
+            }
+            if (history != null) {
+                item(key = "week") {
+                    BatterySection("Last 7 days") {
+                        WeekPanel(
+                            days = BatteryTimelineModel.daily(history.levels, nowMs, zone),
+                            today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate(),
+                        )
+                    }
+                }
+            }
             item(key = "power") {
                 BatterySection("Power") {
                     LabelValueRow(
@@ -202,6 +307,17 @@ fun BatteryDetailsContent(
                         "Worked out from the charge now and the percentage",
                         BatteryDetailsModel.capacityText(details),
                     )
+                    BatteryDetailsModel.healthEstimatePercent(details, designCapacityMilliAmpHours)?.let { percent ->
+                        LabelValueRow(
+                            "Health estimate",
+                            String.format(
+                                Locale.US,
+                                "Capacity now against the %,d mAh it had new. A rough guide that moves a little with each reading.",
+                                designCapacityMilliAmpHours,
+                            ),
+                            "About $percent%",
+                        )
+                    }
                     LabelValueRow("Temperature", null, BatteryDetailsModel.temperatureText(details.temperatureTenthsC))
                     LabelValueRow("Health", null, BatteryDetailsModel.healthLabel(details.health))
                     LabelValueRow(
@@ -280,6 +396,13 @@ fun BatteryDetailsContent(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    BatteryHistoryModel.sessionChargerText(session)?.let {
+                                        Text(
+                                            it,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }

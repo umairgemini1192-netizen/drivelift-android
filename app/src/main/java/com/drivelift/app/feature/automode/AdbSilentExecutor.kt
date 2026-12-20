@@ -246,6 +246,9 @@ class AdbSilentExecutor(
      * automatically turn Wireless debugging OFF once setup completes (unless keep-on is enabled).
      */
     suspend fun runOneTimeBootstrap(): Result<Unit> {
+        // Android already holds the grant (an earlier Finish got that far before DriveLift was
+        // closed): finish the rest from here, with no Wireless debugging connection at all.
+        if (completeBootstrapIfGranted()) return Result.success(Unit)
         if (!systemGateway.isOnWifi()) {
             return Result.failure(IllegalStateException("Connect to Wi-Fi to finish Auto Mode setup."))
         }
@@ -288,6 +291,12 @@ class AdbSilentExecutor(
             }
         }
     }
+
+    /**
+     * Finishes step 3 without Wireless debugging when Android already granted
+     * `WRITE_SECURE_SETTINGS`. See the companion [completeBootstrapIfGranted].
+     */
+    fun completeBootstrapIfGranted(): Boolean = completeBootstrapIfGranted(preferences, systemGateway)
 
     /**
      * Turns off Built-in Auto Mode, deletes DriveLift's Keystore-protected RSA key pair, and clears
@@ -415,6 +424,27 @@ class AdbSilentExecutor(
         }
     }
 
+    /**
+     * Battery intelligence (owner request, 17 December 2026): Android's own per-app battery use since
+     * the last full charge, the figures Settings > Battery shows. The command is fixed, nothing in it
+     * comes from outside, and it only reads: `-c` prints the checkin format without `--checkin`'s
+     * side effect of deleting Android's saved checkin file. Only the summary and per-app lines are
+     * kept. Uses the active session, or opens and closes one of its own.
+     */
+    suspend fun readBatteryUsageStats(): Result<String> {
+        val command = CMD_BATTERY_USAGE
+        if (activeAutoSession.get()) {
+            return executeInsideActiveSession(command).map { it.stdout }
+        }
+        if (transport.isConnected()) {
+            return executeCheckedShell(command).map { it.stdout }
+        }
+        return when (val outcome = runWithAutoSession { executeInsideActiveSession(command).map { it.stdout } }) {
+            is AutoSessionOutcome.Completed -> outcome.value
+            is AutoSessionOutcome.FallbackToGuided -> Result.failure(IllegalStateException(outcome.reason))
+        }
+    }
+
     private suspend fun executeInsideActiveSession(command: String): Result<AdbCommandResult> {
         if (!transport.isConnected()) {
             reconnectOnceIfAllowed()
@@ -496,6 +526,9 @@ class AdbSilentExecutor(
 
     companion object {
         const val CMD_TRIM_CACHES = "pm trim-caches 999999999999"
+
+        /** Read-only: per-app (`pwi`) and summary (`pws`) lines of Android's battery stats. */
+        const val CMD_BATTERY_USAGE = "dumpsys batterystats -c | grep -E ',(pws|pwi),' || true"
         const val FALLBACK_REASON_NO_WIFI = "Auto Mode needs Wi-Fi - using guided steps this time"
         const val FALLBACK_REASON_CONNECT_FAILED = "Could not connect to Auto Mode - using guided steps this time"
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =
@@ -548,6 +581,33 @@ class AdbSilentExecutor(
                 runCatching { systemGateway.setAdbWifiEnabled(false) }
             }
             preferences.isSessionOpen = false
+            return true
+        }
+
+        /**
+         * Step 3 is two commands: grant `WRITE_SECURE_SETTINGS`, then keep the pairing from
+         * expiring. If DriveLift is closed after the grant but before setup is saved (the owner's
+         * report on preview.94: Finish closed the app and the island), the next launch would show
+         * step 3 again and repeat the same connection. Once the grant is in place DriveLift can
+         * write the timeout setting itself, so this finishes setup with no connection and returns
+         * true. It returns false, changing nothing, when setup is already complete, the phone was
+         * never paired, the grant is missing or the setting cannot be written.
+         */
+        fun completeBootstrapIfGranted(
+            preferences: AutoModePreferences,
+            systemGateway: AutoModeSystemGateway,
+        ): Boolean {
+            if (preferences.isBootstrapComplete || !preferences.isPaired) return false
+            if (!runCatching { systemGateway.hasWriteSecureSettings() }.getOrDefault(false)) return false
+            val timeoutSet = runCatching { systemGateway.getAdbAllowedConnectionTime() }.getOrNull() == 0L ||
+                runCatching { systemGateway.setAdbAllowedConnectionTime(0L) }.getOrDefault(false)
+            if (!timeoutSet) return false
+            preferences.isBootstrapComplete = true
+            preferences.isEnabled = true
+            preferences.storedHibernationMode = HibernationMode.AUTO_SILENT
+            if (!preferences.keepWirelessDebuggingOn) {
+                runCatching { systemGateway.setAdbWifiEnabled(false) }
+            }
             return true
         }
 

@@ -56,6 +56,17 @@ interface DownloadDao {
     )
     fun observeRecent(limit: Int): Flow<List<DownloadEntity>>
 
+    /** When the oldest waiting or saving row was added, or null when nothing waits or saves. */
+    @Query("SELECT MIN(createdAt) FROM downloads WHERE status IN ('DOWNLOADING', 'QUEUED')")
+    fun observeOldestPending(): Flow<Long?>
+
+    /**
+     * Every row added since [since], cancelled ones left out, with no row limit: the Downloader's progress
+     * panel counts the whole batch from these, while the list below keeps its own limit (Codex review).
+     */
+    @Query("SELECT * FROM downloads WHERE createdAt >= :since AND status != 'CANCELLED' ORDER BY id")
+    fun observeSince(since: Long): Flow<List<DownloadEntity>>
+
     @Query(
         """SELECT * FROM downloads WHERE status IN ('DOWNLOADING', 'QUEUED')
             ORDER BY CASE status WHEN 'DOWNLOADING' THEN 0 ELSE 1 END, id LIMIT 1"""
@@ -88,6 +99,14 @@ interface DownloadDao {
             WHERE id = :id AND status != 'CANCELLED'"""
     )
     suspend fun markSaved(id: Long, savedUri: String, bytes: Long)
+
+    /** Saved rows whose file is in the phone's media store (Pictures/DriveLift or Movies/DriveLift). */
+    @Query("SELECT * FROM downloads WHERE status = 'SAVED' AND savedUri LIKE 'content://media/%' ORDER BY id DESC")
+    suspend fun savedInMediaStore(): List<DownloadEntity>
+
+    /** Points rows at a file's new place, for example the vault after the file was moved there. */
+    @Query("UPDATE downloads SET savedUri = :newUri WHERE savedUri = :oldUri")
+    suspend fun repointSaved(oldUri: String, newUri: String)
 
     @Query("UPDATE downloads SET status = :status, lastError = :error WHERE id = :id AND status != 'CANCELLED'")
     suspend fun setStatus(id: Long, status: String, error: String?)

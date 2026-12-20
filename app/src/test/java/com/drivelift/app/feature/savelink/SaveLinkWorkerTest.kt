@@ -42,8 +42,13 @@ private class MemorySink : SaveSink {
 
     val created = ArrayList<Saved>()
 
-    override fun create(kind: MediaKind, name: String, mime: String): SaveTarget =
-        Saved(kind, name, mime).also { created += it }
+    /** What the island read when each file was created: the save shows before its first byte. */
+    val progressAtCreate = ArrayList<SaveProgress.State>()
+
+    override fun create(kind: MediaKind, name: String, mime: String): SaveTarget {
+        progressAtCreate += SaveProgress.state.value
+        return Saved(kind, name, mime).also { created += it }
+    }
 }
 
 /** Real HTTP against a local server: quality, content types, errors, retries and shared files. */
@@ -61,6 +66,9 @@ class SaveLinkWorkerTest {
         server = MockWebServer().apply { start() }
         sink = MemorySink()
         graph.saveSink = { sink }
+        // X, Instagram and Facebook saves go to the vault sink; most tests here only look at what
+        // was written, so both point at the same memory sink unless a test separates them.
+        graph.vaultSaveSink = { sink }
         graph.xEmbedBase = server.url("/").toString().trimEnd('/')
         runBlocking { graph.db.downloads().clearFinished() }
     }
@@ -107,6 +115,23 @@ class SaveLinkWorkerTest {
         assertTrue(!target.discarded)
         assertArrayEquals(png, target.bytes.toByteArray())
         assertEquals(target.uri, saved.savedUri)
+    }
+
+    @Test
+    fun theIslandShowsTheSaveWhileTheLinkIsReadAndIdlesOnceItIsSaved() {
+        // Owner report, 18 December 2026: "No video downloading visibility in the island". The
+        // save is published from its first moment, not only from inside the byte loop.
+        val mp4 = ByteArray(2_048) { 3 }
+        server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody(body(mp4)))
+        val id = add(server.url("/v/reel").toString())
+
+        run()
+
+        val early = sink.progressAtCreate.single()
+        assertEquals(id, early.id)
+        assertTrue(early.reading)
+        assertEquals(row(id).let { SaveLinkModel.fileNameFor(it.source, null) }, early.name)
+        assertEquals(SaveProgress.State(), SaveProgress.state.value)
     }
 
     @Test
@@ -255,6 +280,28 @@ class SaveLinkWorkerTest {
     }
 
     private val postLink = "https://x.com/someone/status/1234567890123"
+
+    @Test
+    fun anXPostGoesToTheVaultAndAPlainLinkToThePhoneFolder() {
+        val vault = MemorySink()
+        graph.vaultSaveSink = { vault }
+        val pic = ByteArray(1_200) { 5 }
+        val json = """{"id_str":"1234567890123","mediaDetails":[{"type":"photo","media_url_https":"${server.url("/p/x.jpg")}"}]}"""
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(json))
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(pic)))
+        val plain = ByteArray(900) { 6 }
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(plain)))
+        val post = add(postLink)
+        val other = add(server.url("/photos/other.jpg").toString())
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(post).status)
+        assertEquals(DownloadStatus.SAVED.name, row(other).status)
+        assertArrayEquals("the X picture is written to the vault", pic, vault.created.single().bytes.toByteArray())
+        assertEquals(vault.created.single().uri, row(post).savedUri)
+        assertArrayEquals("a plain link still goes to the phone folder", plain, sink.created.single().bytes.toByteArray())
+    }
 
     @Test
     fun anXVideoPostSavesTheHighestBitrateMp4() {

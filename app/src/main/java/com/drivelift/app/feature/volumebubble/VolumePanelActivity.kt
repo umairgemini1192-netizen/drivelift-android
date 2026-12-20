@@ -1,11 +1,16 @@
 package com.drivelift.app.feature.volumebubble
 
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,15 +27,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.drivelift.app.ui.DriveLiftTheme
@@ -55,13 +66,112 @@ import kotlin.math.roundToInt
  * 80% and 90% (owner request, 14 December 2026). Tapping outside closes it.
  */
 class VolumePanelActivity : ComponentActivity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val autoClose = Runnable { finish() }
+
+    /** Bumped on every volume, mute or ringer change, so the sliders follow the volume keys. */
+    private val changes = mutableIntStateOf(0)
+    private var closesByItself = false
+    private var soundReceiver: BroadcastReceiver? = null
+
+    override fun onResume() {
+        super.onResume()
+        isOpen = true
+        shown = this
+    }
+
+    override fun onPause() {
+        isOpen = false
+        if (shown === this) shown = null
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_FROM_KEYS, false)) {
+            closesByItself = true
+            keepOpenAWhile()
+        }
+    }
+
+    /** Once touched, the panel stays until it is closed, as when the bubble opens it. */
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        if (closesByItself) {
+            closesByItself = false
+            handler.removeCallbacks(autoClose)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun keepOpenAWhile() {
+        handler.removeCallbacks(autoClose)
+        if (closesByItself) handler.postDelayed(autoClose, VolumeKeyRules.PANEL_CLOSE_AFTER_MS)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_CLOSES_BY_ITSELF, closesByItself)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(autoClose)
+        soundReceiver?.let { runCatching { unregisterReceiver(it) } }
+        soundReceiver = null
+        super.onDestroy()
+    }
+
+    companion object {
+        /** Set when the volume keys opened the panel: it then closes by itself unless touched. */
+        const val EXTRA_FROM_KEYS = "com.drivelift.app.volumepanel.FROM_KEYS"
+
+        private const val STATE_CLOSES_BY_ITSELF = "closes_by_itself"
+        private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
+
+        /** True while the panel is in front, so its own sliders never reopen it. */
+        @Volatile
+        var isOpen: Boolean = false
+            private set
+
+        @Volatile
+        private var shown: VolumePanelActivity? = null
+
+        /**
+         * A volume key was pressed while the panel shows. At the top or bottom of the range the
+         * volume does not change, so no broadcast comes; the press still keeps a panel the keys
+         * opened on screen (Codex review). A touched panel stays open regardless.
+         */
+        fun onVolumeKeyPressed() {
+            val panel = shown ?: return
+            panel.runOnUiThread { panel.keepOpenAWhile() }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val audio = getSystemService(AudioManager::class.java)
+        // A fresh launch by the keys closes by itself; after a rotation the panel keeps the state
+        // it had, so a panel the owner touched stays open (Codex review).
+        closesByItself = savedInstanceState?.getBoolean(STATE_CLOSES_BY_ITSELF)
+            ?: (intent?.getBooleanExtra(EXTRA_FROM_KEYS, false) == true)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                changes.intValue++
+                keepOpenAWhile()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(VolumeKeyRules.VOLUME_CHANGED_ACTION)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(STREAM_MUTE_CHANGED_ACTION)
+        }
+        if (runCatching { ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
+            soundReceiver = receiver
+        }
+        keepOpenAWhile()
         setContent {
             DriveLiftTheme {
                 VolumePanel(
-                    reader = remember { AudioVolumes(audio) },
+                    reader = remember { AudioVolumes(audio, getSystemService(android.app.NotificationManager::class.java)) },
                     brightness = remember { SystemBrightness(applicationContext) },
                     onAllowBrightness = {
                         val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
@@ -70,6 +180,11 @@ class VolumePanelActivity : ComponentActivity() {
                     },
                     onClose = { finish() },
                     onNotice = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() },
+                    changes = changes.intValue,
+                    onAllowSilent = {
+                        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                            .onFailure { Toast.makeText(this, "Android has no screen to allow this here.", Toast.LENGTH_SHORT).show() }
+                    },
                 )
             }
         }
@@ -86,6 +201,9 @@ interface VolumeReader {
     fun toggleMediaMute()
     fun ringerMode(): Int
     fun setRingerMode(mode: Int): Boolean
+
+    /** True when Android lets DriveLift turn on silent mode (Do Not Disturb access is allowed). */
+    fun canSilence(): Boolean = true
 }
 
 /**
@@ -120,7 +238,10 @@ class SystemBrightness(private val context: Context) : BrightnessControl {
     }.getOrDefault(false)
 }
 
-class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
+class AudioVolumes(
+    private val audio: AudioManager?,
+    private val notifications: android.app.NotificationManager? = null,
+) : VolumeReader {
     override fun level(stream: PanelStream) = audio?.getStreamVolume(stream.stream) ?: 0
     override fun max(stream: PanelStream) = audio?.getStreamMaxVolume(stream.stream) ?: 1
     override fun min(stream: PanelStream) = audio?.getStreamMinVolume(stream.stream) ?: 0
@@ -131,9 +252,12 @@ class AudioVolumes(private val audio: AudioManager?) : VolumeReader {
         audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
     }
     override fun ringerMode() = audio?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
-    override fun setRingerMode(mode: Int) = runCatching { audio?.ringerMode = mode }.isSuccess
+    override fun setRingerMode(mode: Int) = runCatching { audio?.ringerMode = mode }.isSuccess &&
+        (audio == null || audio.ringerMode == mode)
+    override fun canSilence() = notifications?.isNotificationPolicyAccessGranted ?: false
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun VolumePanel(
     reader: VolumeReader,
@@ -141,6 +265,9 @@ fun VolumePanel(
     onNotice: (String) -> Unit = {},
     brightness: BrightnessControl? = null,
     onAllowBrightness: () -> Unit = {},
+    changes: Int = 0,
+    /** Opens Android's Do Not Disturb access screen, which Silent needs. */
+    onAllowSilent: () -> Unit = {},
 ) {
     val outside = remember { MutableInteractionSource() }
     Box(
@@ -170,7 +297,15 @@ fun VolumePanel(
                 Text("Volume", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 var muted by remember { mutableStateOf(reader.mediaMuted()) }
                 var ringer by remember { mutableIntStateOf(reader.ringerMode()) }
-                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                // The volume keys and other apps change volumes while the panel shows.
+                LaunchedEffect(changes) {
+                    muted = reader.mediaMuted()
+                    ringer = reader.ringerMode()
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
                     FilterChip(
                         selected = muted,
                         onClick = {
@@ -187,7 +322,7 @@ fun VolumePanel(
                             val next = nextRingerMode(ringer)
                             if (reader.setRingerMode(next)) {
                                 ringer = reader.ringerMode()
-                                onNotice(if (ringer == AudioManager.RINGER_MODE_VIBRATE) "Vibrate on" else "Ringer on")
+                                onNotice(ringerNotice(ringer))
                             } else {
                                 onNotice("Android did not let DriveLift change the ringer while Do Not Disturb is on.")
                             }
@@ -195,9 +330,35 @@ fun VolumePanel(
                         label = { Text("Vibrate") },
                         modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-panel-vibrate"),
                     )
+                    FilterChip(
+                        selected = ringer == AudioManager.RINGER_MODE_SILENT,
+                        onClick = {
+                            if (!reader.canSilence()) {
+                                // Android only lets an app with Do Not Disturb access turn sound and vibration off.
+                                onNotice(SILENT_NEEDS_ACCESS)
+                                onAllowSilent()
+                            } else if (reader.setRingerMode(silentTap(ringer))) {
+                                ringer = reader.ringerMode()
+                                onNotice(ringerNotice(ringer))
+                            } else {
+                                ringer = reader.ringerMode()
+                                onNotice("Android did not let DriveLift turn on silent mode.")
+                            }
+                        },
+                        label = { Text("Silent") },
+                        // The crossed bell, as on the Pixel lock screen's own silent shortcut.
+                        leadingIcon = {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Outlined.NotificationsOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("volume-panel-silent"),
+                    )
                 }
                 PanelStream.entries.forEach { stream ->
-                    StreamSlider(stream, reader, muted = stream == PanelStream.MEDIA && muted)
+                    StreamSlider(stream, reader, muted = stream == PanelStream.MEDIA && muted, changes = changes)
                 }
                 if (brightness != null) BrightnessRow(brightness, onAllowBrightness, onNotice)
                 TextButton(
@@ -210,10 +371,11 @@ fun VolumePanel(
 }
 
 @Composable
-private fun StreamSlider(stream: PanelStream, reader: VolumeReader, muted: Boolean) {
+private fun StreamSlider(stream: PanelStream, reader: VolumeReader, muted: Boolean, changes: Int = 0) {
     val min = reader.min(stream)
     val max = reader.max(stream).coerceAtLeast(min + 1)
     var value by remember(stream) { mutableIntStateOf(reader.level(stream)) }
+    LaunchedEffect(changes) { value = reader.level(stream) }
     Column(Modifier.fillMaxWidth().testTag("volume-row-${stream.name.lowercase()}")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(stream.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)

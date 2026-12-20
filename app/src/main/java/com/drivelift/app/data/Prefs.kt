@@ -51,6 +51,51 @@ class Prefs(context: Context) : AccountPinStore {
         _videoFill.value = value
     }
 
+    // What a sideways swipe on a video does: seek (true, the owner's gesture table, 20 December
+    // 2026) or turn to the next or previous file in the viewer (false).
+    private val _videoSwipeSeek = MutableStateFlow(sp.getBoolean(KEY_VIDEO_SWIPE_SEEK, true))
+    val videoSwipeSeek: StateFlow<Boolean> = _videoSwipeSeek
+
+    fun setVideoSwipeSeek(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_SWIPE_SEEK, value).apply()
+        _videoSwipeSeek.value = value
+    }
+
+    // The video player's Quick shortcuts and floating strip (player brief stage 5); see
+    // ui/VideoPins.kt. The strip's place is kept apart for portrait and landscape.
+    private val _videoPins = MutableStateFlow(com.drivelift.app.ui.decodePins(sp.getString(KEY_VIDEO_PINS, null)))
+    val videoPins: StateFlow<List<String>> = _videoPins
+
+    fun setVideoPins(value: List<String>) {
+        sp.edit().putString(KEY_VIDEO_PINS, com.drivelift.app.ui.encodePins(value)).apply()
+        _videoPins.value = value
+    }
+
+    // A video's sound keeps playing after leaving DriveLift (player brief stage 6). Off by default:
+    // leaving pauses, as it always has.
+    private val _videoBackgroundAudio = MutableStateFlow(sp.getBoolean(KEY_VIDEO_BACKGROUND_AUDIO, false))
+    val videoBackgroundAudio: StateFlow<Boolean> = _videoBackgroundAudio
+
+    fun setVideoBackgroundAudio(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_BACKGROUND_AUDIO, value).apply()
+        _videoBackgroundAudio.value = value
+    }
+
+    private val _videoFloating = MutableStateFlow(sp.getBoolean(KEY_VIDEO_FLOATING, false))
+    val videoFloating: StateFlow<Boolean> = _videoFloating
+
+    fun setVideoFloating(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_FLOATING, value).apply()
+        _videoFloating.value = value
+    }
+
+    internal fun videoFloatSpot(landscape: Boolean): com.drivelift.app.ui.FloatSpot =
+        com.drivelift.app.ui.decodeFloat(sp.getString(if (landscape) KEY_VIDEO_FLOAT_LAND else KEY_VIDEO_FLOAT_PORT, null))
+
+    internal fun setVideoFloatSpot(landscape: Boolean, spot: com.drivelift.app.ui.FloatSpot) {
+        sp.edit().putString(if (landscape) KEY_VIDEO_FLOAT_LAND else KEY_VIDEO_FLOAT_PORT, com.drivelift.app.ui.encodeFloat(spot)).apply()
+    }
+
     // How many seconds the video player's skip back and forward buttons jump (1 to 60).
     private val _skipSeconds = MutableStateFlow(clampSkipSeconds(sp.getInt(KEY_SKIP_SECONDS, DEFAULT_SKIP_SECONDS)))
     val skipSeconds: StateFlow<Int> = _skipSeconds
@@ -107,6 +152,12 @@ class Prefs(context: Context) : AccountPinStore {
     companion object {
         /** Fill is the owner's default (preview.56): the video fills the screen. */
         const val DEFAULT_VIDEO_FILL = true
+        private const val KEY_VIDEO_SWIPE_SEEK = "video_swipe_seek"
+        private const val KEY_VIDEO_PINS = "video_pins"
+        private const val KEY_VIDEO_FLOATING = "video_floating"
+        private const val KEY_VIDEO_BACKGROUND_AUDIO = "video_background_audio"
+        private const val KEY_VIDEO_FLOAT_PORT = "video_float_portrait"
+        private const val KEY_VIDEO_FLOAT_LAND = "video_float_landscape"
         private const val KEY_VIDEO_FILL = "video_fill"
         private const val KEY_WIFI = "wifi_only"
         private const val KEY_AUTO_REMOVE = "auto_remove"

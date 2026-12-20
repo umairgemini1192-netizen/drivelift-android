@@ -101,6 +101,25 @@ fun bubbleRingDescription(ring: BubbleRing): String = when (ring) {
 fun nextRingerMode(current: Int): Int =
     if (current == AudioManager.RINGER_MODE_VIBRATE) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
 
+/**
+ * The Silent button: silent (no sound and no vibration) from any other mode, and back to normal
+ * ring when silent is already on (owner request, 20 December 2026: "There's no silent mode, i
+ * want a mode where even vibration is off").
+ */
+fun silentTap(current: Int): Int =
+    if (current == AudioManager.RINGER_MODE_SILENT) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_SILENT
+
+/** What the panel says after the ringer changed to [now]. */
+fun ringerNotice(now: Int): String = when (now) {
+    AudioManager.RINGER_MODE_SILENT -> "Silent: no sound and no vibration"
+    AudioManager.RINGER_MODE_VIBRATE -> "Vibrate on"
+    else -> "Ringer on"
+}
+
+/** Shown when Silent is tapped before DriveLift has Do Not Disturb access, as Android's screen for it opens. */
+const val SILENT_NEEDS_ACCESS =
+    "Allow DriveLift under Do Not Disturb access. Android needs it before an app can turn off sound and vibration."
+
 /** The short message shown after a double or triple tap. */
 fun gestureToast(gesture: BubbleGesture, mutedNow: Boolean, ringerNow: Int): String = when (gesture) {
     BubbleGesture.TOGGLE_MEDIA_MUTE -> if (mutedNow) "Media muted" else "Media unmuted"
@@ -130,6 +149,26 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_RIGHT, true)
         set(value) = prefs.edit().putBoolean(KEY_RIGHT, value).apply()
 
+    /**
+     * True when the phone's volume keys open DriveLift's own slider instead of Android's (owner
+     * request, 18 December 2026). Works through DriveLift Cockpit's accessibility service.
+     */
+    var volumeKeys: Boolean
+        get() = prefs.getBoolean(KEY_VOLUME_KEYS, false)
+        set(value) = prefs.edit().putBoolean(KEY_VOLUME_KEYS, value).apply()
+
+    /**
+     * The last volume key that reached DriveLift and what became of it (a [VolumeKeyVerdict] name),
+     * so the volume keys row can say whether the keys arrive at all (owner report, 19 December
+     * 2026: "tapping volume key did not opening my DriveLift volume sliders").
+     */
+    val lastKeyAtMs: Long get() = prefs.getLong(KEY_LAST_KEY_AT, 0L)
+    val lastKeyVerdict: String? get() = prefs.getString(KEY_LAST_KEY_VERDICT, null)
+
+    fun recordKey(atMs: Long, verdict: VolumeKeyVerdict) {
+        prefs.edit().putLong(KEY_LAST_KEY_AT, atMs).putString(KEY_LAST_KEY_VERDICT, verdict.name).apply()
+    }
+
     /** The bubble's top, in pixels; -1 before it has been moved. */
     var y: Int
         get() = prefs.getInt(KEY_Y, -1)
@@ -140,6 +179,9 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_ENABLED = "enabled"
         const val KEY_RIGHT = "on_right"
         const val KEY_Y = "y"
+        const val KEY_VOLUME_KEYS = "volume_keys"
+        const val KEY_LAST_KEY_AT = "last_volume_key_at"
+        const val KEY_LAST_KEY_VERDICT = "last_volume_key_verdict"
     }
 }
 
@@ -181,4 +223,26 @@ object BrightnessCurve {
     fun label(auto: Boolean, percent: Int): String = if (auto) "Auto" else "$percent%"
 
     private fun Double.roundToIntSafe(): Int = kotlin.math.round(this).toInt()
+}
+
+/** Which DriveLift service puts the volume bubble on screen. */
+enum class BubbleHost { ACCESSIBILITY, ISLAND_OVERLAY, OWN_SERVICE, NONE }
+
+/**
+ * Owner request, 19 December 2026: one DriveLift notification instead of two. The bubble lives in
+ * Cockpit's accessibility service when it runs (no notification, no "displaying over other apps"
+ * notice), then in the island's overlay service (inside its notification), and in its own service
+ * only when neither runs. The two overlay hosts need Android's "Display over other apps" access.
+ */
+fun bubbleHost(
+    enabled: Boolean,
+    canDrawOverlays: Boolean,
+    accessibilityRunning: Boolean,
+    islandOverlayRunning: Boolean,
+): BubbleHost = when {
+    !enabled -> BubbleHost.NONE
+    accessibilityRunning -> BubbleHost.ACCESSIBILITY
+    !canDrawOverlays -> BubbleHost.NONE
+    islandOverlayRunning -> BubbleHost.ISLAND_OVERLAY
+    else -> BubbleHost.OWN_SERVICE
 }

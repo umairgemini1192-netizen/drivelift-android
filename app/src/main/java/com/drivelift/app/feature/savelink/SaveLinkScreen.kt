@@ -64,6 +64,8 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
 
     val items: StateFlow<List<DownloadEntity>> =
         repo.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val batchItems: StateFlow<List<DownloadEntity>> =
+        repo.observeBatch().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val progress: StateFlow<SaveProgress.State> = SaveProgress.state
     val message = MutableStateFlow<String?>(null)
 
@@ -121,9 +123,19 @@ fun downloadStatusLine(context: Context, item: DownloadEntity, progress: SavePro
     else -> "Cancelled"
 }
 
-/** The phone folder a saved or saving picture or video goes to. */
-fun folderOf(item: DownloadEntity): String =
-    if (SaveLinkModel.mediaKindOf(item.mime) == MediaKind.VIDEO) "Movies/DriveLift" else "Pictures/DriveLift"
+/**
+ * Where a saved or saving picture or video goes: the vault for X, Instagram and Facebook
+ * ([SaveVaultRule]), otherwise the phone folder. A file saved before the vault rule keeps the
+ * folder it was saved in.
+ */
+fun folderOf(item: DownloadEntity): String {
+    val inVault = item.savedUri?.let { SaveVaultRule.isVaultUri(it) } ?: SaveVaultRule.toVault(item.source)
+    return when {
+        inVault -> VaultSaveSink.FOLDER_LABEL
+        SaveLinkModel.mediaKindOf(item.mime) == MediaKind.VIDEO -> "Movies/DriveLift"
+        else -> "Pictures/DriveLift"
+    }
+}
 
 private fun timeLeft(seconds: Long): String = when {
     seconds < 60 -> "$seconds s"
@@ -162,6 +174,7 @@ fun SaveLinkScreen(
     var viewingId by rememberSaveable { mutableStateOf(-1L) }
     val viewing = remember(viewingId, media) { media.firstOrNull { it.id == viewingId } }
     val items by vm.items.collectAsStateWithLifecycle()
+    val batchItems by vm.batchItems.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val density by (appVm?.gridDensity ?: remember { MutableStateFlow(com.drivelift.app.ui.GridDensity.MEDIUM) })
@@ -172,6 +185,7 @@ fun SaveLinkScreen(
     }
     SaveLinkContent(
         items = items,
+        batchItems = batchItems,
         progress = progress,
         message = message,
         onBack = onBack,
@@ -187,8 +201,13 @@ fun SaveLinkScreen(
         onOpen = { item ->
             // Open in DriveLift's own viewer (full player controls, swipe to the next saved file). Only when
             // the file is not in the media list does the phone's own app get it.
+            // A vault file opens only inside the vault, after its unlock.
             val found = savedMediaItem(item.savedUri, media)
-            if (found != null) viewingId = found.id else openSaved(context, item)
+            when {
+                SaveVaultRule.isVaultUri(item.savedUri) -> com.drivelift.app.feature.vault.ui.VaultActivity.launch(context)
+                found != null -> viewingId = found.id
+                else -> openSaved(context, item)
+            }
         },
         media = media,
         density = density,

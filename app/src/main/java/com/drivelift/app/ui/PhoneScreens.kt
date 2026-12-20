@@ -44,6 +44,8 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
@@ -154,6 +156,8 @@ fun PhoneScreen(
     onOpenSettings: () -> Unit = {},
     /** Offline OCR search and Smart rules; the row is hidden when null. */
     onOpenIntelligence: (() -> Unit)? = null,
+    /** Opens the full Battery screen from the Battery tile (owner request, 17 December 2026). */
+    onOpenBattery: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val favoriteCounts by vm.favoriteCounts.collectAsStateWithLifecycle()
@@ -167,6 +171,7 @@ fun PhoneScreen(
     val conn by vm.driveConn.collectAsStateWithLifecycle()
     val account by vm.account.collectAsStateWithLifecycle()
     val totalBytes = remember(media) { media.sumOf { it.size } }
+    val batteryTile by com.drivelift.app.feature.cockpit.ui.rememberBatteryTileText()
 
     val listState = rememberPersistentLazyListState(vm.scrollPositions, "tab:phone:root")
     val folderLayoutPrefs = remember(context) { PhoneFolderLayoutPrefs(context) }
@@ -213,6 +218,8 @@ fun PhoneScreen(
                 onOpenDownloader = onOpenSaveLink,
                 googlePhotosSubtitle = googlePhotosStatus ?: GOOGLE_PHOTOS_IDLE,
                 onOpenGooglePhotos = openGooglePhotos,
+                battery = batteryTile,
+                onOpenBattery = onOpenBattery,
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -544,6 +551,8 @@ private fun PhoneCommandBentoGrid(
     onOpenDownloader: () -> Unit = {},
     googlePhotosSubtitle: String = GOOGLE_PHOTOS_IDLE,
     onOpenGooglePhotos: () -> Unit = {},
+    battery: com.drivelift.app.feature.cockpit.ui.BatteryTileText? = null,
+    onOpenBattery: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -616,44 +625,53 @@ private fun PhoneCommandBentoGrid(
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-google-photos-tile"),
             )
         }
-        // The encrypted vault is the big tile beside Favorites and All Files, so it is always on
-        // screen (owner request, 12 December 2026: the Vault chip at the end of the category row
-        // was out of sight, and the vault should be a bigger tile in this header area).
-        // Measured by hand: the right column sets the height, and the vault tile matches it exactly.
-        // An intrinsic-height row gave the second column tile no height at all (CI, 12 December 2026).
-        VaultBesideStackLayout(
-            gap = Tokens.Small,
-            vault = {
-                CommandBentoTile(
-                    title = "Vault",
-                    subtitle = "Encrypted, opens with fingerprint",
-                    icon = Icons.Outlined.EnhancedEncryption,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    onClick = onOpenVault,
-                    modifier = Modifier.fillMaxSize().testTag("bento-vault-tile"),
-                )
-            },
-            stack = {
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                    CommandBentoTile(
-                        title = "Favorites",
-                        subtitle = favoriteSubtitle,
-                        icon = Icons.Filled.Star,
-                        iconTint = MaterialTheme.colorScheme.secondary,
-                        onClick = onOpenFavorites,
-                        modifier = Modifier.fillMaxWidth().testTag("bento-favorites-tile"),
-                    )
-                    CommandBentoTile(
-                        title = "All Files",
-                        subtitle = "Device storage",
-                        icon = Icons.Outlined.FolderOpen,
-                        iconTint = MaterialTheme.colorScheme.tertiary,
-                        onClick = onOpenAllFiles,
-                        modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
-                    )
-                }
-            },
-        )
+        // The encrypted vault keeps its own tile, now the same size as the others, so Battery can sit
+        // under it and both columns line up (owner requests, 12 and 17 December 2026).
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            CommandBentoTile(
+                title = "Vault",
+                subtitle = "Encrypted, opens with fingerprint",
+                icon = Icons.Outlined.EnhancedEncryption,
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = onOpenVault,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-vault-tile"),
+            )
+            CommandBentoTile(
+                title = "Favorites",
+                subtitle = favoriteSubtitle,
+                icon = Icons.Filled.Star,
+                iconTint = MaterialTheme.colorScheme.secondary,
+                onClick = onOpenFavorites,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-favorites-tile"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            // Battery on the main screen (owner request, 17 December 2026): the level, the live power
+            // and the charger check, and a tap opens the full Battery screen.
+            CommandBentoTile(
+                title = battery?.title ?: "Battery",
+                subtitle = battery?.subtitle ?: com.drivelift.app.feature.cockpit.ui.BatteryTileModel.IDLE_LINE,
+                icon = if (battery?.isCharging == true) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                iconTint = if (battery?.isCharging == true) GlassPalette.SuccessGreen else MaterialTheme.colorScheme.tertiary,
+                onClick = onOpenBattery,
+                spokenDescription = battery?.spoken,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-battery-tile"),
+            )
+            CommandBentoTile(
+                title = "All Files",
+                subtitle = "Device storage",
+                icon = Icons.Outlined.FolderOpen,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                onClick = onOpenAllFiles,
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-explorer-tile"),
+            )
+        }
     }
 }
 
@@ -668,35 +686,6 @@ private fun MainSettingsButton(onOpenSettings: () -> Unit) {
     }
 }
 
-/** Vault on the left at half the width; the stack on the right sets the height and the vault matches it. */
-@Composable
-private fun VaultBesideStackLayout(
-    gap: androidx.compose.ui.unit.Dp,
-    vault: @Composable @androidx.compose.ui.UiComposable () -> Unit,
-    stack: @Composable @androidx.compose.ui.UiComposable () -> Unit,
-) {
-    androidx.compose.ui.layout.Layout(
-        contents = listOf(vault, stack),
-        modifier = Modifier.fillMaxWidth(),
-    ) { (vaultMeasurables, stackMeasurables), constraints ->
-        val gapPx = gap.roundToPx()
-        val total = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
-        val half = ((total - gapPx) / 2).coerceAtLeast(0)
-        val other = (total - gapPx - half).coerceAtLeast(0)
-        val stackPlaceables = stackMeasurables.map {
-            it.measure(androidx.compose.ui.unit.Constraints(minWidth = other, maxWidth = other))
-        }
-        val height = stackPlaceables.maxOfOrNull { it.height } ?: 0
-        val vaultPlaceables = vaultMeasurables.map {
-            it.measure(androidx.compose.ui.unit.Constraints.fixed(half, height))
-        }
-        layout(total, height) {
-            vaultPlaceables.forEach { it.placeRelative(0, 0) }
-            stackPlaceables.forEach { it.placeRelative(half + gapPx, 0) }
-        }
-    }
-}
-
 @Composable
 private fun CommandBentoTile(
     title: String,
@@ -705,6 +694,8 @@ private fun CommandBentoTile(
     iconTint: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Read out in place of the title and line, for a tile whose line changes on its own. */
+    spokenDescription: String? = null,
 ) {
     val wellShape = Tokens.concentricShape(Tokens.PanelRadius, Tokens.Small)
     GlassSurface(
@@ -717,6 +708,13 @@ private fun CommandBentoTile(
         Row(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (spokenDescription != null) {
+                        Modifier.clearAndSetSemantics { contentDescription = spokenDescription }
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = Tokens.Medium, vertical = Tokens.Small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1255,46 +1253,29 @@ fun FolderScreen(
             if (selection.isNotEmpty()) barSelection = selection
             val barBytes = remember(barSelection, items) { items.sumOf { if (it.id in barSelection) it.size else 0L } }
             RisingBar(visible = selection.isNotEmpty()) {
-                Box(Modifier.fillMaxWidth().glassBar()) {
-                    // The count and size sit on their own line above the actions (Clear, trash, move
-                    // to another folder, Move to Drive), so they are never squeezed at any size.
-                    val summary: @Composable () -> Unit = {
-                        Text("${barSelection.size} items", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            formatBytes(context, barBytes),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Medium)) {
-                        // Rename sits with the count when exactly one file is selected, so the
-                        // action row below keeps its width at every text size.
-                        SummaryWithRename(
-                            showRename = barSelection.size == 1,
-                            onRename = { renaming = barSelection.first() },
-                        ) { summary() }
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = Tokens.Small),
-                            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                            verticalAlignment = Alignment.CenterVertically,
+                SelectionActionBar(
+                    count = barSelection.size,
+                    bytes = barBytes,
+                    onClear = vm::clearSelection,
+                    onMoveToDrive = onMove,
+                    onDelete = { deleting = items.filter { it.id in barSelection }.map { it.id }.toLongArray() },
+                    onRename = { renaming = barSelection.first() },
+                    tools = {
+                        IconButton(
+                            onClick = {
+                                vm.holdPhoneForMove(barSelection, bucketId, title)
+                                vm.clearSelection()
+                            },
+                            enabled = !phoneMoving,
+                            modifier = Modifier.size(Tokens.TouchTarget),
                         ) {
-                            OutlinedButton(onClick = vm::clearSelection) { Text("Clear") }
-                            DeleteSelectedButton { deleting = items.filter { it.id in barSelection }.map { it.id }.toLongArray() }
-                            IconButton(
-                                onClick = {
-                                    vm.holdPhoneForMove(barSelection, bucketId, title)
-                                    vm.clearSelection()
-                                },
-                                enabled = !phoneMoving,
-                                modifier = Modifier.size(Tokens.TouchTarget),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.DriveFileMove,
-                                    contentDescription = "Move selected to another folder on this phone",
-                                )
-                            }
-                            Button(onClick = onMove, modifier = Modifier.weight(1f)) { Text("Move to Drive") }
+                            Icon(
+                                Icons.AutoMirrored.Outlined.DriveFileMove,
+                                contentDescription = "Move selected to another folder on this phone",
+                            )
                         }
+                    },
+                    extras = {
                         OutlinedButton(
                             onClick = { onSendWhatsApp(items.filter { it.id in barSelection }, title) },
                             modifier = Modifier
@@ -1340,8 +1321,8 @@ fun FolderScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = Tokens.Tiny).testTag("folder-move-to-vault-note"),
                         )
-                    }
-                }
+                    },
+                )
             }
 
             PhoneMovePillBar(
@@ -1387,17 +1368,6 @@ fun FolderScreen(
 private const val NOT_VIEWING = -1L
 
 /** Moves the selected files to the phone's trash, after confirmation (issue #36). */
-@Composable
-private fun DeleteSelectedButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(Tokens.TouchTarget)) {
-        Icon(
-            Icons.Outlined.DeleteOutline,
-            contentDescription = "Move selected to this phone's trash",
-            tint = MaterialTheme.colorScheme.error,
-        )
-    }
-}
-
 /** Remembers which cell a long press selected during the current touch. */
 internal class LongPressGuard {
     var id: Long? = null

@@ -67,6 +67,44 @@ object Tokens {
 
     /** Video scrubber thumb, round and joined to the track. */
     val ScrubberThumb = 20.dp
+
+    /**
+     * The video seek bar's upright I playhead (owner, 20 December 2026: "instead of ball type
+     * marker use I vertical easy to move"): a thin stem with short flat caps, a little taller
+     * while held, inside a touch area at least [TouchTarget] square.
+     */
+    val SeekStem = 3.dp
+    val SeekHandleHeight = 26.dp
+    val SeekHandleHeldHeight = 32.dp
+    val SeekCap = 14.dp
+    val SeekCapThickness = 3.dp
+    val SeekTrack = 4.dp
+
+    /** Five-second marks on the seek bar: ordinary, and every 30 seconds. */
+    val SeekTick = 8.dp
+    val SeekTickMajor = 14.dp
+    val SeekTickWidth = 1.dp
+
+    /** Closest two drawn marks may be; closer marks switch to a coarser step on the full track. */
+    val SeekTickMinGap = 4.dp
+
+    /**
+     * Fine scrubbing: lifting the finger this far above the seek bar while dragging slows it to a
+     * quarter, and twice this far to a tenth.
+     */
+    val SeekFineBand = 56.dp
+
+    /**
+     * Tallest a Pro tool page grows before it scrolls inside itself, so the transport and seek
+     * bar above it stay in reach (about 45 percent of a 800 dp tall screen with them).
+     */
+    val VideoProPageMax = 168.dp
+
+    /** The floating transport strip's widest (player brief stage 5). */
+    val VideoFloatMax = 320.dp
+
+    /** Side strips where a swipe on the video does nothing (system back gesture, volume bubble). */
+    val VideoEdgeGuard = 32.dp
     val AutoScrollEdge = 72.dp
 
     /** How far a folder slides toward the swipe edge at the end of a predictive back gesture. */
@@ -74,6 +112,9 @@ object Tokens {
 
     /** How far a new folder or screen slides in from the side as it arrives. */
     val NavigateShift = 48.dp
+
+    /** Width of the cyan edge around a browsed file picked for the shared file actions. */
+    val SelectedEdge = 2.dp
 
     /** Height of the electric cyan glow around a selected thumbnail. */
     val SelectGlow = 10.dp
@@ -128,7 +169,36 @@ object Tokens {
     const val DROP_GRID_THREE_COL_WIDTH_DP = 420
 
     /** Durations in milliseconds. */
+    // Video editor (owner request, 20 December 2026): the timeline and its handles.
+    val EditorTimelineHeight = 132.dp
+    val EditorRulerBottom = 22.dp
+    val EditorTrackTop = 30.dp
+    val EditorTrackBottomInset = 14.dp
+    val EditorTick = 6.dp
+    val EditorTickMajor = 12.dp
+    val EditorClipCorner = 6.dp
+    val EditorCutLine = 2.dp
+    val EditorMarkLine = 3.dp
+    val EditorMarkLineGap = 4.dp
+    val EditorGripWidth = 10.dp
+    val EditorGripInset = 26.dp
+    val EditorGripStroke = 3.dp
+    /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
+    const val EDITOR_PX_PER_SECOND = 48f
+    const val EDITOR_MIN_PX_PER_SECOND = 4f
+    const val EDITOR_MAX_PX_PER_SECOND = 600f
+    const val EDITOR_MARK_ALPHA = 0.22f
+    /** Frames read per source for the timeline, and their longest side in pixels. */
+    const val EDITOR_THUMB_COUNT = 24
+    const val EDITOR_THUMB_PX = 120
+
     object Motion {
+        /** Video editor: how often the playhead follows playback, the pause before a draft save and before an edge frame is read. */
+        const val EDITOR_POSITION_REFRESH = 40
+        const val EDITOR_SAVE_DELAY = 300
+        const val EDITOR_SAVE_RETRY = 2_000
+        const val EDITOR_PREVIEW_DELAY = 60
+
         const val SELECTION = 160
         const val PROGRESS = 300
 
@@ -169,6 +239,24 @@ object Tokens {
          */
         const val VIDEO_HOLD_STEP_MIN = 80
         const val VIDEO_HOLD_STEP_MAX = 400
+
+        /** How long a gesture's readout (seek target, brightness, volume, skip total) stays up. */
+        const val VIDEO_GESTURE_BADGE = 900
+
+        /** Double taps on one side within this long add up into one shown total. */
+        const val VIDEO_SKIP_STREAK = 1_500
+
+        /** Playback memory writes a playing video's place at most this often (and on pause or close). */
+        const val VIDEO_MEMORY_CHECKPOINT = 10_000
+
+        /** How long "Resumed at 1:23" with Restart stays when a video opens where it was left. */
+        const val VIDEO_RESUME_NOTE = 6_000
+
+        /** Touch lock's Unlock button is full strength this long after a touch. */
+        const val VIDEO_UNLOCK_HINT = 3_000
+
+        /** How often compare checks that B still matches A's time while both play. */
+        const val VIDEO_COMPARE_SYNC = 500
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */
@@ -190,6 +278,19 @@ object Tokens {
         val IslandBatteryGlyphWidth = 9.dp
         val IslandBatteryGlyphHeight = 15.dp
         val IslandBatteryGlyphCap = 2.dp
+
+        /** The sideways liquid battery at the right end of the island (owner request, 18 December 2026). */
+
+        /** Album art in the collapsed island and in the expanded card while music plays. */
+        val IslandMediaArt = 22.dp
+        val ExpandedMediaArt = 56.dp
+
+        /** Room for a few words of the song title beside the art in the collapsed island. */
+        val IslandMediaTitleWidth = 72.dp
+
+        /** The download ring in the island, big enough for the percent done inside it. */
+        val DownloadRingSize = 22.dp
+        val DownloadRingPercentSize = 8.sp
         val StatusBarSafeSideMargin = 68.dp
         val StatusBarCompactSideMargin = 48.dp
         val WidgetStatusPillMaxWidth = 124.dp
@@ -230,6 +331,11 @@ object Tokens {
         val IdleLabelWidth = 42.dp
         val WifiSsidMarqueeVelocity = 24.dp
         val PinnedScrollFadeWidth = 28.dp
+
+        /** Pinned apps in the expanded island: the narrowest grid cell, the icon well and icon. */
+        val PinnedAppCell = 64.dp
+        val PinnedAppWell = 40.dp
+        val PinnedAppIcon = 30.dp
         val NavProgressHairline = 2.dp
         val NavTripTextSize = 11.sp
         val WidgetClockTextSize = 34.sp
@@ -273,6 +379,50 @@ object Tokens {
         const val COLLAPSED_SWIPE_DISMISS_PX = -24f
         const val CYCLE_SWIPE_THRESHOLD_PX = 48f
         const val OVERLAY_BLUR_RADIUS_PX = 32
+        /** The collapsed pill's own width spring: a little bounce as it grows or shrinks. */
+        const val PILL_MORPH_DAMPING = 0.62f
+        const val PILL_MORPH_STIFFNESS = 320f
+
+        /** Edge line widths: the alert glow and the download progress line. */
+        val AlertGlowStroke = 1.6.dp
+        val ProgressRingStroke = 2.dp
+
+        /** Frame limits for the island's moving graphics: the smooth loops, then slow glows. */
+        const val ISLAND_SMOOTH_FPS = 24
+        const val ISLAND_GLOW_FPS = 15
+
+        /** Island motion, in milliseconds (owner request, 18 December 2026: more animation, but robust). */
+        const val PROGRESS_RING_MS = 450
+        const val COMET_PERIOD_MS = 1_800L
+        const val ALERT_GLOW_PERIOD_MS = 1_400L
+        const val MORPH_POP_IN_MS = 110
+        const val CHARGE_WAVE_PERIOD_MS = 1_600L
+        const val CHARGE_BUBBLE_PERIOD_MS = 2_200L
+        const val SOUND_BAR_PERIOD_MS = 1_300L
+        const val READOUT_SLIDE_MS = 260
+        const val DOWNLOAD_SPIN_MS = 1_200L
+
+        /** Transfer speed bands for the pill's colour (owner request, 19 December 2026). */
+        const val TRANSFER_FAST_BYTES_PER_SEC = 2_000_000L
+        const val TRANSFER_SLOW_BYTES_PER_SEC = 200_000L
+
+        /** The pill's pulse: quick and bright when fast, slow when crawling. */
+        const val TRANSFER_FAST_PULSE_MS = 700L
+        const val TRANSFER_SLOW_PULSE_MS = 2_400L
+
+        /** One red blink for a failed file, and the green fill and fade for a finished batch. */
+        const val TRANSFER_FAIL_BLINK_MS = 700
+        const val TRANSFER_FINISH_FILL_MS = 500
+        const val TRANSFER_FINISH_FADE_MS = 1_400
+
+        /** How long the island keeps a failed file, a failed batch and a finished batch on show. */
+        const val TRANSFER_FAILED_SHOW_MS = 4_000L
+        const val TRANSFER_FAILED_HOLD_MS = 8_000L
+        const val TRANSFER_FINISHED_HOLD_MS = 3_000L
+
+        /** How long each figure stays in the island's middle readout, on the charger and on battery. */
+        const val READOUT_CHARGING_STEP_MS = 3_000L
+        const val READOUT_BATTERY_STEP_MS = 5_000L
         const val MORPH_SPRING_DAMPING = 0.80f
         const val MORPH_SPRING_STIFFNESS = 420f
         const val TELEMETRY_TICK_INTERVAL_MS = 2_000L
@@ -337,11 +487,22 @@ object Tokens {
         val BatteryBubbleMaxRadius = 5.dp
         val BatteryStatusIcon = 18.dp
 
+        /** Battery intelligence (owner request, 17 December 2026): the 24-hour chart, its legend and the charger badge. */
+        val BatteryChartHeight = 220.dp
+        val BatteryLegendDot = 8.dp
+        val BatteryBadgeRadius = 8.dp
+        val BatteryLevelStroke = 2.dp
+
         /** One sweep of the charging wave; the bubbles rise once or twice per sweep. */
         const val BATTERY_WAVE_PERIOD_MS = 2_800
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+        /** The main screen's Battery tile swaps its second line this often. */
+        const val BATTERY_TILE_SWAP_MS = 5_000L
+
+        /** How often the Battery screen reads app screen time again while it is open. */
+        const val BATTERY_APPS_REFRESH_MS = 60_000L
 
         /** Island charging alert (owner request, 10 December 2026): the small battery that fills and moves. */
         val ChargeGlyphStroke = 1.5.dp
@@ -430,6 +591,12 @@ object Tokens {
         const val KEY_SPRING_STIFFNESS = 520f
         const val SHAKE_STEP_MS = 55
         const val LOCKOUT_TICK_MS = 1_000L
+    }
+
+    /** The volume keys (owner reports, 18 and 19 December 2026). */
+    object VolumeKeyHud {
+        /** A panel the keys opened closes this long after the last key press, unless touched. */
+        const val PANEL_CLOSE_AFTER_MS = 4_000L
     }
 }
 

@@ -18,6 +18,12 @@ interface SaveTarget {
 /** Where saved files go. Replaced by an in-memory one in tests, which have no media store. */
 interface SaveSink {
     fun create(kind: MediaKind, name: String, mime: String): SaveTarget?
+
+    /** Where a file of [kind] lands, as the list and the island name it. */
+    fun folderLabel(kind: MediaKind): String = SaveLinkSink.relativePath(kind)
+
+    /** Removes half-written files left behind when the app stopped mid-save. Called before any save starts. */
+    fun clearLeftovers() {}
 }
 
 /** The phone's media store ([SaveLinkSink] rules), the sink the app uses. */

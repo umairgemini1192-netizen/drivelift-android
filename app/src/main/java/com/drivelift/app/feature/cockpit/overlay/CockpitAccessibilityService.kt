@@ -1,6 +1,11 @@
 package com.drivelift.app.feature.cockpit.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.view.KeyEvent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +13,7 @@ import android.content.res.Configuration
 import android.provider.Settings
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -18,6 +24,11 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
+import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
+import com.drivelift.app.feature.volumebubble.VolumeBubbleService
+import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
+import com.drivelift.app.feature.volumebubble.VolumeKeyHud
+import com.drivelift.app.feature.volumebubble.VolumeKeyRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,7 +53,10 @@ enum class AccessibilityHealth {
 /**
  * Privacy-strict AccessibilityService whose sole purpose is mounting the Dynamic Island overlay
  * via `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` so touches clear Pixel SystemUI's
- * top status-bar touch dead zone. Subscribes to zero accessibility events and reads zero window content.
+ * top status-bar touch dead zone. Subscribes to zero accessibility events. It reads window content only while Storage Cleaner's
+ * one-tap clean runs, and only Android Settings' App info pages ([settingsScreen]).
+ * When the owner turns on "Volume keys open DriveLift's sliders" it also asks for key events, and
+ * acts only on the two volume keys; every other key passes straight through.
  */
 class CockpitAccessibilityService :
     AccessibilityService(),
@@ -60,6 +74,14 @@ class CockpitAccessibilityService :
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: CockpitOverlayWindowController? = null
     private var telemetryAcquired = false
+    private var volumeKeyHud: VolumeKeyHud? = null
+    private var volumeKeysOn = false
+    private var volumeBubble: VolumeBubbleWindow? = null
+    private var volumeChangeReceiver: BroadcastReceiver? = null
+    private val volumePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == VolumeBubblePrefs.KEY_VOLUME_KEYS) applyVolumeKeys()
+        if (key == VolumeBubblePrefs.KEY_ENABLED) applyVolumeBubble()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -77,6 +99,7 @@ class CockpitAccessibilityService :
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        connectedAtMs = System.currentTimeMillis()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
@@ -92,6 +115,11 @@ class CockpitAccessibilityService :
         }
         cockpit.syncOverlayService()
         Graph.get(applicationContext).appLock.syncMonitoringMode()
+        getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).registerOnSharedPreferenceChangeListener(volumePrefsListener)
+        applyVolumeKeys()
+        applyVolumeBubble()
+        // The bubble moves here from its own service, and that service's notification goes.
+        VolumeBubbleService.sync(applicationContext)
         serviceScope.launch {
             cockpit.prefsRepo.state.collect { prefs ->
                 applyEnabledState(prefs.masterEnabled)
@@ -100,12 +128,97 @@ class CockpitAccessibilityService :
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Observes foreground package transitions only (canRetrieveWindowContent is false).
+        // Observes foreground package transitions only; window content is read only by the cache clean.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             Graph.get(applicationContext).appLock.onForegroundWindowChanged(
                 packageName = event.packageName?.toString(),
                 className = event.className?.toString(),
             )
+        }
+    }
+
+    /**
+     * Volume keys (owner request, 18 December 2026): with the setting on, the keys change media
+     * volume and open DriveLift's volume panel. Calls, a ringing phone and the screen being off stay
+     * Android's. Keys are only seen at all while the setting is on (see [applyVolumeKeys]).
+     */
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null || !volumeKeysOn) return false
+        val hud = volumeKeyHud ?: VolumeKeyHud(this).also { volumeKeyHud = it }
+        return runCatching { hud.onKeyEvent(event, enabled = true) }.getOrDefault(false)
+    }
+
+    /** Asks Android for key events only while the volume keys setting is on. */
+    private fun applyVolumeKeys() {
+        val on = VolumeBubblePrefs(this).volumeKeys
+        volumeKeysOn = on
+        if (!on) volumeKeyHud?.remove()
+        runCatching {
+            val info = serviceInfo ?: return@runCatching
+            val wanted = if (on) {
+                info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            } else {
+                info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+            }
+            if (wanted != info.flags) {
+                info.flags = wanted
+                serviceInfo = info
+            }
+        }
+        // Owner report, 19 December 2026 on preview.90: the keys did not open DriveLift's slider.
+        // Read back what Android granted, so the setting can say when the keys cannot arrive.
+        keyFilterGranted = if (on) {
+            runCatching {
+                val info = serviceInfo
+                info != null &&
+                    (info.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS) != 0 &&
+                    (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0
+            }.getOrNull()
+        } else {
+            null
+        }
+        applyVolumeChangeFallback(on)
+    }
+
+    /**
+     * While the setting is on, a media volume change opens DriveLift's volume panel too, for phones where
+     * Android does not pass the keys on (see [VolumeKeyHud.onMediaVolumeChanged]).
+     */
+    private fun applyVolumeChangeFallback(on: Boolean) {
+        if (!on) {
+            volumeChangeReceiver?.let { runCatching { unregisterReceiver(it) } }
+            volumeChangeReceiver = null
+            return
+        }
+        if (volumeChangeReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val stream = intent?.getIntExtra(VolumeKeyRules.EXTRA_VOLUME_STREAM_TYPE, -1) ?: -1
+                if (stream != VolumeKeyRules.STREAM || !volumeKeysOn) return
+                val hud = volumeKeyHud ?: VolumeKeyHud(this@CockpitAccessibilityService).also { volumeKeyHud = it }
+                runCatching { hud.onMediaVolumeChanged(enabled = true) }
+            }
+        }
+        val filter = IntentFilter(VolumeKeyRules.VOLUME_CHANGED_ACTION)
+        if (runCatching { ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
+            volumeChangeReceiver = receiver
+        }
+    }
+
+    /**
+     * Owner request, 19 December 2026: one DriveLift notification instead of two. While this
+     * service runs it hosts the volume bubble as an accessibility overlay, which needs no
+     * notification and does not bring Android's "displaying over other apps" notice.
+     */
+    private fun applyVolumeBubble() {
+        if (activeInstance !== this) return
+        if (VolumeBubblePrefs(this).enabled) {
+            val window = volumeBubble
+                ?: VolumeBubbleWindow(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY).also { volumeBubble = it }
+            window.show()
+        } else {
+            volumeBubble?.remove()
+            volumeBubble = null
         }
     }
 
@@ -116,6 +229,7 @@ class CockpitAccessibilityService :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.updateMetrics()
+        volumeBubble?.onConfigurationChanged()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -146,7 +260,18 @@ class CockpitAccessibilityService :
     }
 
     private fun teardownActiveOverlay() {
-        if (activeInstance === this) activeInstance = null
+        val wasActive = activeInstance === this
+        if (wasActive) activeInstance = null
+        volumeKeyHud?.remove()
+        applyVolumeChangeFallback(false)
+        keyFilterGranted = null
+        volumeBubble?.remove()
+        volumeBubble = null
+        // The bubble goes back to the island's overlay service or its own service.
+        if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }
+        runCatching {
+            getSharedPreferences(VolumeBubblePrefs.PREFS, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(volumePrefsListener)
+        }
         controller?.detach()
         Graph.get(applicationContext).cockpit.let { cockpit ->
             if (telemetryAcquired) {
@@ -167,6 +292,19 @@ class CockpitAccessibilityService :
         private var activeInstance: CockpitAccessibilityService? = null
 
         fun isRunning(): Boolean = activeInstance != null
+
+        /**
+         * Whether Android lets the running service see key events with the volume keys setting on:
+         * null when the service is not running or the setting is off.
+         */
+        @Volatile
+        var keyFilterGranted: Boolean? = null
+            private set
+
+        /** When Android last connected the service; 0 before it has. */
+        @Volatile
+        var connectedAtMs: Long = 0L
+            private set
 
         /** True only while Android has bound the service (`onServiceConnected` ran, `onUnbind` did not). */
         val isConnected: Boolean get() = activeInstance != null
@@ -190,6 +328,26 @@ class CockpitAccessibilityService :
             val shortName = ComponentName(context, CockpitAccessibilityService::class.java).flattenToShortString()
             return enabled.split(':').any { entry ->
                 entry.equals(expected, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
+            }
+        }
+
+        /**
+         * Screen access for one-tap cache clearing (Storage Cleaner): reads Android Settings and
+         * taps Storage & cache, then Clear cache. Null when the service is not running.
+         */
+        internal fun settingsScreen(context: Context): com.drivelift.app.feature.cleaner.cache.SettingsScreen? =
+            activeInstance?.let { service ->
+                com.drivelift.app.feature.cleaner.cache.AccessibilitySettingsScreen(
+                    context = context.applicationContext,
+                    root = { service.rootInActiveWindow },
+                    startActivity = { service.startActivity(it) },
+                )
+            }
+
+        /** Shows or takes away the volume bubble in the running service, after a settings change. */
+        fun syncVolumeBubble() {
+            activeInstance?.let { instance ->
+                instance.serviceScope.launch { instance.applyVolumeBubble() }
             }
         }
 
