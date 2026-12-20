@@ -268,6 +268,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val videoPins: StateFlow<List<String>> = graph.prefs.videoPins
     fun setVideoPins(pins: List<String>) = graph.prefs.setVideoPins(pins)
     val videoFloating: StateFlow<Boolean> = graph.prefs.videoFloating
+    val videoBackgroundAudio: StateFlow<Boolean> = graph.prefs.videoBackgroundAudio
+    fun setVideoBackgroundAudio(on: Boolean) = graph.prefs.setVideoBackgroundAudio(on)
     fun setVideoFloating(on: Boolean) = graph.prefs.setVideoFloating(on)
     fun videoFloatSpot(landscape: Boolean): FloatSpot = graph.prefs.videoFloatSpot(landscape)
     fun setVideoFloatSpot(landscape: Boolean, spot: FloatSpot) = graph.prefs.setVideoFloatSpot(landscape, spot)

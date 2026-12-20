@@ -21,6 +21,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -372,7 +374,19 @@ internal fun VideoPlayer(
             )
             .build()
             .apply {
-                setMediaItem(MediaItem.fromUri(source.uri), savedPosition)
+                // The name is the title Android's media notification and the small window show;
+                // a vault video has none.
+                setMediaItem(
+                    MediaItem.Builder()
+                        .setUri(source.uri)
+                        .setMediaMetadata(
+                            androidx.media3.common.MediaMetadata.Builder()
+                                .setTitle(if (source.restricted) null else source.name)
+                                .build(),
+                        )
+                        .build(),
+                    savedPosition,
+                )
                 setPlaybackSpeed(savedSpeed)
                 prepare()
                 playWhenReady = savedPlay && !startPaused && !privacyLocked
@@ -652,8 +666,24 @@ internal fun VideoPlayer(
     }
     // No background playback: leaving the screen pauses, and the user resumes with play. A
     // rotation also stops the activity briefly; that keeps playing where it was.
+    // Background audio (stage 6, off by default) keeps the sound going instead; never through a
+    // lock or for the vault.
+    val backgroundAudio by vm.videoBackgroundAudio.collectAsStateWithLifecycle()
+    val mayLeave = mayLeaveThePlayer(touchLocked, privacyLocked, source.restricted)
+    val keepPlayingOnLeave by rememberUpdatedState(keepsPlayingWhenLeaving(backgroundAudio, touchLocked, privacyLocked, source.restricted))
+    // Picture-in-picture: the small window shows the picture only, never the controls.
+    var inPip by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    DisposableEffect(activity) {
+        val provider = activity as? androidx.core.app.OnPictureInPictureModeChangedProvider
+        val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> { info ->
+            inPip = info.isInPictureInPictureMode
+        }
+        provider?.addOnPictureInPictureModeChangedListener(listener)
+        onDispose { provider?.removeOnPictureInPictureModeChangedListener(listener) }
+    }
+    VideoMediaSession(player, enabled = wantsMediaSession(backgroundAudio, inPip, mayLeave))
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (activity?.isChangingConfigurations != true) player.pause()
+        if (activity?.isChangingConfigurations != true && !keepPlayingOnLeave) player.pause()
         rememberPlace()
     }
     // The resume note steps aside after a moment.
@@ -699,7 +729,7 @@ internal fun VideoPlayer(
             }
         }
     }
-    val locked = touchLocked || privacyLocked
+    val locked = touchLocked || privacyLocked || inPip
     LaunchedEffect(controlsVisible, locked) { currentOnChrome(controlsVisible && !locked) }
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
@@ -810,6 +840,28 @@ internal fun VideoPlayer(
         privacyProblem = null
         privacyLocked = true
         rememberPlace()
+    }
+
+    fun enterPictureInPicture() {
+        val host = activity
+        if (host == null || !pictureInPictureSupported(context)) {
+            say("This phone does not offer picture-in-picture.")
+            return
+        }
+        if (!mayLeave) {
+            say(if (source.restricted) "Vault videos stay in DriveLift." else "Turn the lock off first.")
+            return
+        }
+        controlsExpanded = false
+        menuOpen = false
+        val size = player.videoSize
+        val turned = isSideways(quarterTurns)
+        val params = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(if (turned) pipAspect(size.height, size.width) else pipAspect(size.width, size.height))
+            .build()
+        if (runCatching { host.enterPictureInPictureMode(params) }.getOrDefault(false) != true) {
+            say("Picture-in-picture could not open now.")
+        }
     }
 
     fun unlockPrivacy() {
@@ -1451,11 +1503,37 @@ internal fun VideoPlayer(
                     } else {
                         null
                     },
+                    // Background audio (stage 6): off by default; never for the vault.
+                    if (!source.restricted) {
+                        ProAction(
+                            ProTab.PLAYBACK,
+                            if (backgroundAudio) "Background audio: on" else "Background audio: off",
+                            "video-pro-background",
+                            androidx.compose.material.icons.Icons.Outlined.Headphones,
+                            selected = backgroundAudio,
+                        ) {
+                            vm.setVideoBackgroundAudio(!backgroundAudio)
+                            say(
+                                if (!backgroundAudio) "The sound keeps playing when you leave DriveLift. Pause or stop it from the notification."
+                                else "Leaving DriveLift pauses the video again.",
+                            )
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
                     // Whole-video repeat (the brief's Repeat, apart from Rotate and Turn).
                     ProAction(ProTab.PLAYBACK, "Repeat video", "video-pro-repeat", androidx.compose.material.icons.Icons.Outlined.Repeat, selected = repeatOn) {
                         repeatOn = !repeatOn
                         player.repeatMode = if (repeatOn) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         touched()
+                    },
+                    if (!source.restricted && pictureInPictureSupported(context)) {
+                        ProAction(ProTab.DISPLAY, "Picture-in-picture", "video-pro-pip", androidx.compose.material.icons.Icons.Outlined.PictureInPictureAlt) {
+                            enterPictureInPicture()
+                        }
+                    } else {
+                        null
                     },
                     if (zoom.scale > ZOOMED_THRESHOLD) {
                         ProAction(ProTab.DISPLAY, "Reset zoom", "video-pro-reset-zoom", androidx.compose.material.icons.Icons.Outlined.ZoomOutMap) {

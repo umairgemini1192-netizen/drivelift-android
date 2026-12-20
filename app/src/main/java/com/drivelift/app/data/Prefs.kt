@@ -71,6 +71,16 @@ class Prefs(context: Context) : AccountPinStore {
         _videoPins.value = value
     }
 
+    // A video's sound keeps playing after leaving DriveLift (player brief stage 6). Off by default:
+    // leaving pauses, as it always has.
+    private val _videoBackgroundAudio = MutableStateFlow(sp.getBoolean(KEY_VIDEO_BACKGROUND_AUDIO, false))
+    val videoBackgroundAudio: StateFlow<Boolean> = _videoBackgroundAudio
+
+    fun setVideoBackgroundAudio(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_BACKGROUND_AUDIO, value).apply()
+        _videoBackgroundAudio.value = value
+    }
+
     private val _videoFloating = MutableStateFlow(sp.getBoolean(KEY_VIDEO_FLOATING, false))
     val videoFloating: StateFlow<Boolean> = _videoFloating
 
@@ -145,6 +155,7 @@ class Prefs(context: Context) : AccountPinStore {
         private const val KEY_VIDEO_SWIPE_SEEK = "video_swipe_seek"
         private const val KEY_VIDEO_PINS = "video_pins"
         private const val KEY_VIDEO_FLOATING = "video_floating"
+        private const val KEY_VIDEO_BACKGROUND_AUDIO = "video_background_audio"
         private const val KEY_VIDEO_FLOAT_PORT = "video_float_portrait"
         private const val KEY_VIDEO_FLOAT_LAND = "video_float_landscape"
         private const val KEY_VIDEO_FILL = "video_fill"
