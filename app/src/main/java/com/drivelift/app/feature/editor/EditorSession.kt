@@ -576,6 +576,11 @@ data class EditorSession(
         }
         // A gap at the very start or end of the export is left out: it would only add black.
         while (pieces.firstOrNull()?.isGap == true) pieces.removeAt(0)
+        // Only picture layers left (the main strip lifted away): the whole video is black under
+        // them, as long as the timeline (Codex P2).
+        if (!selectionOnly && pieces.none { !it.isGap } && p.tracks.any { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }) {
+            return listOf(ExportPiece(null, 0L, p.durationUs))
+        }
         return pieces.takeIf { list -> list.any { !it.isGap } }
     }
 
@@ -640,7 +645,8 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
                     out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs)
                     cursor = c.endUs
                 }
-                if (total > cursor && out.isNotEmpty()) out += ExportPiece(null, 0L, total - cursor)
+                // An empty layer stays empty; an empty main strip is black for the whole timeline.
+                if (total > cursor && (out.isNotEmpty() || t.kind == TrackKind.MAIN)) out += ExportPiece(null, 0L, total - cursor)
                 return out
             }
             val layers = project.tracks.filter { it.kind == TrackKind.OVERLAY }.reversed().map(::piecesOf)

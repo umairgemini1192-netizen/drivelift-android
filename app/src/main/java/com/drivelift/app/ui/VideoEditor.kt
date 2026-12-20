@@ -1125,7 +1125,9 @@ internal fun VideoEditorHost(
             session = session.copy(message = "Mark a range or select a clip to export a part.")
             return
         }
-        val expectedMs = pieces.sumOf { it.durationUs } / 1000L
+        // Picture layers and picture settings render on a whole-video export (stage 4).
+        val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
+        val expectedMs = maxOf(pieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
         val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
         val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
         if (!clipFits(free, sourceBytes, sourceMs, ClipRange(0L, expectedMs.coerceAtLeast(1L)))) {
@@ -1136,8 +1138,6 @@ internal fun VideoEditorHost(
         player.pause()
         exporting = true
         progress = null
-        // Picture layers and picture settings render on a whole-video export (stage 4).
-        val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
         exporter.startPieces(pieces, name, layers) { result ->
             exporting = false
             exportOpen = false

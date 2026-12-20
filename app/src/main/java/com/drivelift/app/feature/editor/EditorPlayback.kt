@@ -30,7 +30,9 @@ object EditorPlayback {
     /** The main strip as slots in time order, gaps filled with muted, hidden stand-ins. */
     fun slots(project: EditorProject): List<EditorSlot> {
         val clips = project.mainTrack.clips.sortedBy { it.startUs }
-        val filler = clips.firstNotNullOfOrNull { project.mediaById(it.mediaId) } ?: return emptyList()
+        // Any clip's video can stand in for a gap, a layer's too when the main strip is empty.
+        val filler = (clips + project.tracks.flatMap { it.clips }).firstNotNullOfOrNull { project.mediaById(it.mediaId) }
+            ?: return emptyList()
         val out = ArrayList<EditorSlot>()
         var cursor = 0L
         for (c in clips) {

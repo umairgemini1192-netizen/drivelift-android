@@ -377,4 +377,23 @@ class EditorSessionTest {
         assertEquals(2, e.project.track("V2")!!.clips.size)
         assertEquals(0, e.project.track("V3")!!.clips.size)
     }
+
+    @Test
+    fun onlyPictureLayersLeftStillExportAndPlay() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        // The screen keeps one clip on the main strip, so lifting the last one is refused ...
+        assertEquals("The timeline needs at least one clip.", e.chooseTool(EditorTool.NONE).selectAt(1 * s).lift().message)
+        // ... but a project with only picture layers left (an older draft, say) still exports and plays.
+        val layersOnly = e.project.withTrack(e.project.mainTrack.copy(clips = emptyList()))
+        e = EditorSession(EditorHistory(layersOnly))
+        assertEquals(listOf(ExportPiece(null, 0L, 27 * s)), e.exportPieces(selectionOnly = false))
+        val plan = ExportLayerPlan.of(e.project)!!
+        assertEquals(listOf(ExportPiece(null, 0L, 27 * s)), plan.main)
+        // The preview plays black, as long as the timeline.
+        val slots = EditorPlayback.slots(e.project)
+        assertEquals(true, slots.all { it.isGap })
+        assertEquals(27 * s, slots.last().endUs)
+    }
 }
