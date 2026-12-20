@@ -20,6 +20,7 @@ import com.drivelift.app.feature.automode.AutoSessionOutcome
 import com.drivelift.app.feature.automode.LibAdbTransport
 import com.drivelift.app.feature.automode.NotificationAccessState
 import com.drivelift.app.feature.automode.SharedPrefsAutoModePreferences
+import com.drivelift.app.feature.cleaner.cache.GuidedPillState
 import com.drivelift.app.feature.cleaner.cache.AndroidAppStorageStatsSource
 import com.drivelift.app.feature.cleaner.cache.AndroidCacheMeter
 import com.drivelift.app.feature.cleaner.cache.AutoCacheClearNotice
@@ -460,25 +461,27 @@ class CleanerSleepModule(
 
     fun confirmGuidedCleanStep() {
         val nextPill = guidedCleanController.confirmCurrentStep()
-        if (nextPill == null) {
-            val prev = _cleanerState.value.guidedPill
-            _cleanerState.update {
-                it.copy(
-                    guidedPill = null,
-                    celebrationReclaimedBytes = (prev?.reclaimedBytes ?: 0L) + carriedReclaimed,
-                    celebrationDeletedCount = (prev?.completedCount ?: 0) + 1 + carriedCount,
-                    autoClearSummary = carriedSummary,
-                )
-            }
-            clearCarried()
-        } else {
-            _cleanerState.update { it.copy(guidedPill = nextPill) }
-        }
+        if (nextPill == null) endGuidedClean(confirmedLast = true) else _cleanerState.update { it.copy(guidedPill = nextPill) }
     }
 
     fun skipGuidedCleanStep() {
         val nextPill = guidedCleanController.skipCurrentStep()
-        _cleanerState.update { it.copy(guidedPill = nextPill) }
+        // Skipping the last guided app still shows what the automatic pass and the earlier
+        // steps freed; the skipped app itself is not counted.
+        if (nextPill == null) endGuidedClean(confirmedLast = false) else _cleanerState.update { it.copy(guidedPill = nextPill) }
+    }
+
+    private fun endGuidedClean(confirmedLast: Boolean) {
+        val end = guidedCleanEnd(_cleanerState.value.guidedPill, confirmedLast, carriedReclaimed, carriedCount)
+        val summary = carriedSummary
+        clearCarried()
+        _cleanerState.update {
+            if (end != null) {
+                it.copy(guidedPill = null, celebrationReclaimedBytes = end.reclaimedBytes, celebrationDeletedCount = end.count, autoClearSummary = summary)
+            } else {
+                it.copy(guidedPill = null)
+            }
+        }
     }
 
     fun cancelGuidedCleanSession() {
@@ -1169,3 +1172,17 @@ private const val PAIRING_WATCH_INTERVAL_MS = 1_500L
 
 /** Short re-check that the pairing dialog found earlier is still open. */
 private const val PAIRING_WATCH_RECHECK_TIMEOUT_MS = 4_000L
+
+/** What the celebration shows when the guided clean ends. */
+internal data class GuidedCleanEnd(val reclaimedBytes: Long, val count: Int)
+
+/**
+ * The guided steps' own results ([last] is the pill before the end, counting the steps already
+ * confirmed), plus the app confirmed just now when [confirmedLast], plus what the automatic pass
+ * freed before them. Null when nothing at all was cleared, so no celebration shows.
+ */
+internal fun guidedCleanEnd(last: GuidedPillState?, confirmedLast: Boolean, carriedReclaimed: Long, carriedCount: Int): GuidedCleanEnd? {
+    val count = (last?.completedCount ?: 0) + (if (confirmedLast) 1 else 0) + carriedCount
+    val bytes = (last?.reclaimedBytes ?: 0L) + carriedReclaimed
+    return if (count > 0 || bytes > 0L) GuidedCleanEnd(bytes, count) else null
+}

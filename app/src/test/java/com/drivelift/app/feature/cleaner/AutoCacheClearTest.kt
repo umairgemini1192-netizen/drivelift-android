@@ -192,4 +192,25 @@ class AutoCacheClearTest {
         val stopped = AutoClearResult(cleared = 1, alreadyEmpty = 0, skipped = emptyList(), freedBytes = 0L, stopped = true)
         assertEquals("Stopped. Cleared 1 app cache by itself.", autoClearSummary(stopped))
     }
+
+    // Codex on PR #211: skipping the last guided app still shows what was already freed.
+    @Test
+    fun skippingTheLastGuidedAppStillShowsWhatWasFreed() {
+        val last = com.drivelift.app.feature.cleaner.cache.GuidedPillState(
+            mode = com.drivelift.app.feature.cleaner.cache.GuidedPillMode.GUIDED_CLEAN,
+            isActive = true,
+            currentIndex = 2,
+            totalCount = 3,
+            currentAppLabel = "Maps",
+            currentPackageName = "com.google.android.apps.maps",
+            instruction = "Tap Clear cache",
+            completedCount = 1,
+            skippedCount = 1,
+            reclaimedBytes = 4_000L,
+        )
+        assertEquals(GuidedCleanEnd(54_000L, 6), guidedCleanEnd(last, confirmedLast = false, carriedReclaimed = 50_000L, carriedCount = 5))
+        assertEquals(GuidedCleanEnd(54_000L, 7), guidedCleanEnd(last, confirmedLast = true, carriedReclaimed = 50_000L, carriedCount = 5))
+        assertEquals(GuidedCleanEnd(50_000L, 5), guidedCleanEnd(null, confirmedLast = false, carriedReclaimed = 50_000L, carriedCount = 5))
+        assertEquals(null, guidedCleanEnd(last.copy(completedCount = 0, reclaimedBytes = 0L), confirmedLast = false, carriedReclaimed = 0L, carriedCount = 0))
+    }
 }
