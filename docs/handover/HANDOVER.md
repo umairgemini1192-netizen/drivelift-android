@@ -88,3 +88,65 @@ Other spinners (`CircularProgressIndicator` while a list or page loads, in Phone
 3. Download `drivelift-debug-apk/app-debug.apk` from main's `android-build` artifacts; check its sha256 equals `launch-smoke/launched-apk.sha256`.
 4. Put the kit in `/mnt/project-files/releases/v1.0.0-preview.N/`: `drivelift-1.0.0-preview.N.apk`, `SHA256SUMS.txt`, `release-notes.md` (opens with a Claude Stance block, plain English, no dashes, then a numbered phone test list).
 5. Nothing counts as fixed until Umair's phone confirms it.
+
+## 10. Night run (21 Dec 2026)
+
+Antigravity Stance for Umair: Autonomous overnight run executed from `origin/main` at `fb562763744556e0714b871df97c6bd16beab77d` (after PR #233). No local `./gradlew` run, no APK or version bump, no force push, and PRs #126, #140, #176, #178, and #203 were left untouched. All Python checks (`glass_lint.py` and 49 unit tests under `.github/gate`) passed locally on edited branches.
+
+Note on UI PRs (#234, #236, #237, #240): CircleCI builds and generates contact sheets (`ui-evidence-sheets=SUCCESS`), but `EVIDENCE_PUSH_TOKEN` is not configured in CircleCI, so CircleCI leaves `_sheet-{standard,large_font,compact}.png` in job artifacts instead of pushing them to branch `evidence` (still at `ddb7a81d` from PR #233). This overnight session had no `CIRCLE_TOKEN` and no active Chrome remote debugging port, so it could not download those artifacts or inspect CircleCI failure logs. As a result, `android-ui-contract` timed out after 30 minutes on #234, #236, and #237 without bypassing any check.
+
+### Summary table
+
+| Item | PR | Branch | Head SHA | Merged | Merge commit | CI and Codex status | Blocker / next step |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A1: Live drag seek | #234 | `fix/live-drag-seek` | `6acb0a1f969a23fddbcc1b4c26c73ce24f285b68` | No (open) | - | `android-build=SUCCESS`, `ui-evidence-sheets=SUCCESS`, `android-ui-contract=FAILURE` (30-min timeout), Codex clean | Publish 3 contact sheets to `evidence/6acb0a1f.../`, merge `origin/main`, re-run CI, merge |
+| A2: Hidden caches not freed | #235 | `fix/cleaner-hidden-caches` | `b2362f8f801e695ce114329e1a971765a2f402e6` | Yes | `ba6113992c1500f7496a0e04ddf7c7c5e7f9d1cc` | All 3 CI checks green, Codex clean | Merged; needs phone check |
+| A3: Shared media to vault | #236 | `fix/shared-media-to-vault` | `da6a244c20c25e4d9548d82ee3cd23d90a7b64be` | No (open) | - | `android-build=SUCCESS`, `ui-evidence-sheets=SUCCESS`, `android-ui-contract=FAILURE` (30-min timeout), Codex clean | Publish 3 contact sheets to `evidence/da6a244c.../`, merge `origin/main`, re-run CI, merge |
+| A4: Vault to Drive gauge check | #233 | `claude/vault-move-gauge` | `4f890564f2102b18f2a0ad515d087b70fe931ae6` | Already on `main` | `fb562763744556e0714b871df97c6bd16beab77d` | Already green before run | Verified intact and untouched across all branches |
+| B: Shared `DotArcGauge` progress | #237 | `feat/unify-progress-gauges` | `51a6cc8a49a9afee8891d0b9c6b5c727540ad176` | No (open) | - | `android-build=SUCCESS`, `ui-evidence-sheets=SUCCESS`, `android-ui-contract=FAILURE` (30-min timeout), Codex clean | Publish 3 contact sheets to `evidence/51a6cc8a.../`, merge `origin/main`, re-run CI, merge |
+| C1: Editor stage 5a model | #238 | `claude/editor-stage5-model-draft` | `e00816de4c4646a465f6276432dd8e267b0bc2b1` | Yes | `525ce1740e3214c5666de450601761d74fcbf3b2` | All 3 CI checks green, Codex clean | Merged (includes lock check fix in `EditorLooks.removeTransition`) |
+| C2: Editor stage 5b screen/preview/export | #240 | `feat/editor-stage5-screen` (retargeted to `main`) | `a6b1d52698032779010f9d1b1450d1b4a8eb42a6` | No (draft) | - | `android-build=FAILURE` after ~18m 35s, Codex clean | Open CircleCI job `1f35334c-1449-4c4a-aafb-52bce45a77be`, fix failure, merge `origin/main`, publish evidence sheets |
+| C3 / C5 note: Editor stage 5c options | #239 | `docs/editor-stage5c-options` | `a992346e0f57a2fd67bf494efa54f064f43a5a25` | Yes | `933280603544c8ac86838651e43767e115e19a27` | All 3 CI checks green, Codex clean | Merged (`docs/EDITOR_STAGE5C_OPTIONS.md`); awaits Umair decision before building stage 5c |
+| HANDOVER + Night run summary | #241 | `docs/handover` | Updated in this PR commit | Pending CI | - | Prior head `0341b064` was green + Codex clean | Will merge once this final commit passes CI and Codex |
+
+### Key fixes made during Codex review
+- **PR #234 (A1):** paused loop-message jumps while seeking and synced Compare pane B during live drag previews (plus still fallback and cancel rollback).
+- **PR #235 (A2):** tracked union of `clearedPackages` so a partially trimmed app cleared by fallback is counted once; fixed `GuidedCleanTarget.cacheBytes` compile error from earlier attempts.
+- **PR #237 (B):** added `indeterminate` sweep mode and accessibility state to `DotArcGauge` for unknown-progress states; kept `displaySmall` scaling inside narrow dialogs.
+- **PR #238 (C1):** refused `EditorLooks.removeTransition` when the track is locked.
+- **PR #240 (C2):** bounded single-transition dissolve and title bitmap caches; moved main-strip dissolves before layer compositing; removed double `pieceStartUs` offset; applied boundary-time `ClipTransform` (including moving `mainPictureEffects` onto main items when layers coincide with dissolves); reused `GlassPalette` theme colors for titles; routed `SelectTitle` through player seek; removed `speedOnOpen` disposal overwrite of `DriveVideo.exitEditor`; unified monitor/bitmap/dissolve/export color adjustments in linear RGB via Media3 `RgbMatrix` and row-by-row `applyLinearColor` on Android 11+; made title text/padding/gap/radius proportional to frame dimensions; decoded exact dissolve preview boundary frames off the main thread via `decodeSourceFrame`; initialized Media3 effects sink on open and cleared it synchronously in `DriveVideo.exitEditor`; replaced no-op same-position seek on paused color change with `stop()` / `seekTo` / `prepare()`.
+
+### Morning actions needed from Umair
+1. Configure `EVIDENCE_PUSH_TOKEN` in CircleCI (or download `_sheet-{standard,large_font,compact}.png` from the `ui-evidence-sheets` artifacts for PRs #234, #236, and #237 and push them to branch `evidence` under each full head SHA). Once merged into `main`, update the next PR with `origin/main` as GitHub branch protection requires up-to-date branches.
+2. Open the failed CircleCI job on PR #240: `https://app.circleci.com/workflow/fb21b842-e8ab-4b8d-8f81-613e6070c5b8/job/1f35334c-1449-4c4a-aafb-52bce45a77be` (failed on `a6b1d526` after ~18m 35s), and either paste the failing test/log or set `CIRCLE_TOKEN` so the failure can be fixed directly.
+3. Read `docs/EDITOR_STAGE5C_OPTIONS.md` (merged in PR #239) and pick the desired option for stage 5c (speed curves / smooth slow motion).
+4. Note: `main` still sits at `versionCode 90` / `versionName 1.0.0-preview.98`; no APK has been built yet. Request a release kit only after the PRs you want included are merged.
+
+### Phone-test steps (after merging and releasing a new preview APK)
+1. **A2 Cleaner hidden caches (already merged in PR #235):**
+   - Open Cleaner, run a scan, note the Hidden app caches size and item count.
+   - Run Clean now with Auto Mode on.
+   - Confirm the result count matches only apps whose cache bytes actually dropped (not all scanned apps), the category bar rescans and reflects the real remaining cache size, and if `pm trim-caches` frees under 10% of measured cache bytes, the remaining apps are handed to `AutoCacheClearRunner`.
+   - Check logcat tag `DriveLiftCleaner` for before/after cache sizes if needed.
+2. **A4 Vault to Drive gauge (already merged in PR #233):**
+   - Move multiple files from the Vault to Drive.
+   - Confirm the moving card uses `DotArcGauge` (outer arc for the run, inner arc for the active file).
+3. **A1 Live drag seek (PR #234, once merged):**
+   - Open a local video in the shared player.
+   - Drag the seek bar slowly back and forth and confirm the picture previews live every ~120 ms and settles on the exact frame on lift.
+   - Swipe sideways on the video picture and confirm the same live preview behavior.
+   - Test with an A-B loop active (confirm the loop does not jump during drag) and with Compare mode paused (confirm pane B tracks live previews).
+4. **A3 Shared media to vault (PR #236, once merged):**
+   - Share a photo and a video from Google Photos (or another app) to "Save to DriveLift".
+   - Confirm the toast says "Saving to the vault..." and the item lands in the encrypted Vault (not Gallery / MediaStore), showing the vault lock instead of a plain thumbnail in the Downloader.
+5. **B Unified `DotArcGauge` progress (PR #237, once merged):**
+   - Check Vault import (`VaultBusyCard`), Desktop Drop active/paused transfers, WhatsApp sender zipping, Clip export, and Editor export.
+   - Confirm all five show the shared `DotArcGauge` (with a sweeping indeterminate arc when total/progress is unknown) and text fits cleanly without clipping at large font size.
+   - Confirm Transfers list rows, Downloader tile rings, Dynamic Island ring, and loading spinners are unchanged.
+6. **C2 Editor stage 5b (PR #240, once fixed and merged):**
+   - Open a video in the editor, tap Speed, test `0.50x` and `+0.01x`; confirm duration updates, playback slows to match, and leaving the editor restores the player's prior speed (including non-1x speeds).
+   - Tap Color while paused and while playing; test Brighter, More contrast, and Reset color; confirm live preview updates on the monitor and matches the exported MP4.
+   - Tap Titles, add an English line plus an Urdu or Arabic second line; confirm RTL letters join cleanly, compact preview sizing matches export, and tapping a title chip seeks the video to that title.
+   - Split a clip, tap Dissolve, choose `1.0s`; confirm timeline length stays unchanged, audio cuts cleanly at the cut, picture layers stay above the dissolve, clip transforms/colors apply cleanly to both sides, and preview/export cross-fade smoothly.
+   - Export the edited video (including multiple cuts/titles) and confirm it opens cleanly in `Movies/DriveLift`.
+7. **Dynamic Island check:** Confirm the Dynamic Island still behaves normally with no regressions after release.
