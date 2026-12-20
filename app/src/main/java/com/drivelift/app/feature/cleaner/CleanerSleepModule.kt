@@ -124,6 +124,11 @@ class CleanerSleepModule(
     var autoModeSetupOpen: Boolean = false
     private val autoSleepCancelRequested = AtomicBoolean(false)
 
+    // Step 3 running now (from Finish or the pairing notification). While it runs, a status refresh
+    // must not finish setup from the grant itself: that would turn Wireless debugging off under
+    // the live connection.
+    private val bootstrapRunning = java.util.concurrent.atomic.AtomicInteger(0)
+
     // Set before the wizard state below is first worked out, so a launch after setup was cut
     // short opens on the right step and says what happened.
     private val interruptedSetupMessage: String? = run {
@@ -431,7 +436,7 @@ class CleanerSleepModule(
     // -------------------------------------------------------------------------
 
     fun refreshAutoModeStatus(): AutoModeStatusSnapshot {
-        adbSilentExecutor.completeBootstrapIfGranted()
+        if (bootstrapRunning.get() == 0) adbSilentExecutor.completeBootstrapIfGranted()
         val status = adbSilentExecutor.inspectStatus()
         val env = adbSilentExecutor.environmentSnapshot()
         val previousStep = _autoModeWizardState.value.step
@@ -662,6 +667,7 @@ class CleanerSleepModule(
      * can say so. Any exception becomes a reported failure instead of ending the app.
      */
     private suspend fun guardedBootstrap(): Result<Unit> {
+        bootstrapRunning.incrementAndGet()
         AutoModeCrashGuard.beginSetup(app)
         return try {
             adbSilentExecutor.runOneTimeBootstrap()
@@ -671,6 +677,7 @@ class CleanerSleepModule(
             Result.failure(t)
         } finally {
             AutoModeCrashGuard.endSetup(app)
+            bootstrapRunning.decrementAndGet()
         }
     }
 
