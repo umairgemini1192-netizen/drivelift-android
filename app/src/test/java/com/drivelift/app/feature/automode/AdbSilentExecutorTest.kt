@@ -857,4 +857,56 @@ class AdbSilentExecutorTest {
             AutoModeWizardStateMachine().evaluateStep(after),
         )
     }
+
+    // Owner, preview.94: "Whenever i tap finish it closes all". If DriveLift closes after the
+    // grant went through, the next Finish (or the next launch) completes setup with no connection.
+    @Test
+    fun finishAfterTheGrantAlreadyWentThroughCompletesWithoutConnecting() = runBlocking {
+        val transport = FakeAdbTransport()
+        val gateway = FakeSystemGateway(writeSecureSettings = true, onWifi = false, adbWifiEnabled = true, adbTimeout = null)
+        val prefs = FakePreferences(isPaired = true, isEnabled = true, isBootstrapComplete = false)
+        val executor = AdbSilentExecutor(
+            transport = transport,
+            systemGateway = gateway,
+            keyStorage = FakeAdbKeyStorage().apply { loadOrCreateKeyPair() },
+            preferences = prefs,
+            discoveryRetryDelayMs = 0L,
+        )
+
+        assertTrue(executor.runOneTimeBootstrap().isSuccess)
+        assertEquals(0, transport.connectCount)
+        assertTrue(transport.executedCommands.isEmpty())
+        assertEquals(0L, gateway.adbTimeout)
+        assertTrue(prefs.isBootstrapComplete)
+        assertEquals(HibernationMode.AUTO_SILENT, prefs.storedHibernationMode)
+        // Wireless debugging goes back off, as after a normal Finish.
+        assertFalse(gateway.adbWifiEnabled)
+    }
+
+    @Test
+    fun completingFromTheGrantChangesNothingWhenNotPairedOrNotGrantedOrAlreadyDone() {
+        val notGranted = FakeSystemGateway(writeSecureSettings = false)
+        val unpaired = FakePreferences(isPaired = false)
+        assertFalse(AdbSilentExecutor.completeBootstrapIfGranted(unpaired, FakeSystemGateway(writeSecureSettings = true)))
+        assertFalse(unpaired.isBootstrapComplete)
+
+        val paired = FakePreferences(isPaired = true)
+        assertFalse(AdbSilentExecutor.completeBootstrapIfGranted(paired, notGranted))
+        assertFalse(paired.isBootstrapComplete)
+
+        val done = FakePreferences(isPaired = true, isBootstrapComplete = true)
+        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true)
+        assertFalse(AdbSilentExecutor.completeBootstrapIfGranted(done, gateway))
+        assertTrue(gateway.adbWifiWrites.isEmpty())
+    }
+
+    @Test
+    fun keepOnLeavesWirelessDebuggingAloneWhenCompletingFromTheGrant() {
+        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true, adbTimeout = 0L)
+        val prefs = FakePreferences(isPaired = true, keepWirelessDebuggingOn = true)
+        assertTrue(AdbSilentExecutor.completeBootstrapIfGranted(prefs, gateway))
+        assertTrue(prefs.isBootstrapComplete)
+        assertTrue(gateway.adbWifiEnabled)
+        assertTrue(gateway.adbWifiWrites.isEmpty())
+    }
 }

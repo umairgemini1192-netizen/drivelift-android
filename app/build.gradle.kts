@@ -15,8 +15,8 @@ android {
         applicationId = "com.drivelift.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 87
-        versionName = "1.0.0-preview.95"
+        versionCode = 88
+        versionName = "1.0.0-preview.96"
         buildConfigField(
             "String",
             "BUILD_STAMP",
@@ -165,6 +165,10 @@ dependencies {
     implementation("com.google.crypto.tink:tink-android:1.15.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    // The video player's media session: background audio, headset buttons, picture-in-picture.
+    implementation("androidx.media3:media3-session:1.4.1")
+    // Clips cut from a video on this phone (Pro > Editing > Save a clip).
+    implementation("androidx.media3:media3-transformer:1.4.1")
 
     implementation("io.ktor:ktor-server-core:3.0.3")
     implementation("io.ktor:ktor-server-cio:3.0.3")

@@ -191,6 +191,8 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // First, so nothing Auto Mode's connection library throws later can end the process.
+        com.drivelift.app.feature.automode.AutoModeCrashGuard.install(this)
         graph = Graph(this)
         // Restore widget monitoring when another component starts a new app process, including
         // an existing overlay service. The widget receiver may not run again after process death.

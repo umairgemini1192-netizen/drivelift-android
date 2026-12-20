@@ -509,6 +509,7 @@ private fun LocalFileVideo(
     val source = remember(file.path, reload) {
         VideoSource(
             key = "file:${file.path}",
+            memoryKey = videoMemoryKey("file", null, file.path, "${file.length()}/${file.lastModified()}"),
             name = file.name,
             uri = Uri.fromFile(file).toString(),
             dataSourceFactory = DefaultDataSource.Factory(context),
