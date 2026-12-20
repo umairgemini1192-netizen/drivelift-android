@@ -210,6 +210,15 @@ object Tokens {
 
         /** Double taps on one side within this long add up into one shown total. */
         const val VIDEO_SKIP_STREAK = 1_500
+
+        /** Playback memory writes a playing video's place at most this often (and on pause or close). */
+        const val VIDEO_MEMORY_CHECKPOINT = 10_000
+
+        /** How long "Resumed at 1:23" with Restart stays when a video opens where it was left. */
+        const val VIDEO_RESUME_NOTE = 6_000
+
+        /** Touch lock's Unlock button is full strength this long after a touch. */
+        const val VIDEO_UNLOCK_HINT = 3_000
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */

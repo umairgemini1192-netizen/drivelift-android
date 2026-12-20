@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
@@ -115,6 +116,11 @@ internal class VideoSource(
      * bookmarks for it and reads no frame outside the player's own decoder. Fails closed.
      */
     val restricted: Boolean = false,
+    /**
+     * Where the video's place and bookmarks are kept on this phone (see [videoMemoryKey]): the
+     * source, the account, the video's id and its revision. Null keeps nothing (the vault).
+     */
+    val memoryKey: String? = null,
 )
 
 /** Turns a player error into what the viewer shows. */
@@ -221,7 +227,13 @@ internal fun VideoPreviewContent(
         val current = stream
         if (current != null && problem == null) {
             val source = remember(current) {
-                VideoSource(file.id, file.name, current.url, OkHttpDataSource.Factory(current.callFactory), local = false)
+                VideoSource(
+                    file.id, file.name, current.url, OkHttpDataSource.Factory(current.callFactory), local = false,
+                    // Kept per account, and forgotten when the file on Drive is replaced.
+                    memoryKey = vm.connectedAccountHash.value?.let { account ->
+                        videoMemoryKey("drive", account, file.id, "${file.size}/${file.modifiedTime.orEmpty()}")
+                    },
+                )
             }
             VideoPlayer(
                 vm,
@@ -301,10 +313,30 @@ internal fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    // Playback memory (player brief stage 5; see VideoMemory.kt): where this video was left last
+    // time, at what speed and turned which way. Nothing is kept for the vault.
+    val memoryKey = source.memoryKey?.takeIf { !source.restricted }
+    var memoryOn by remember { mutableStateOf(VideoMemory.enabled(context)) }
+    val resume = remember(source.key) { memoryKey?.let { VideoMemory.load(context, it) } }
+    // A screen Android brings back for a player this process never opened (the process ended in
+    // between) opens paused, so no sound starts by itself.
+    val openedBefore = rememberSaveable(source.key) { mutableStateOf(false) }
+    val startPaused = remember(source.key) { opensPaused(openedBefore.value, LivePlayback.firstOpen(source.key)) }
+    SideEffect { openedBefore.value = true }
+    // The two locks (VideoLocks.kt). The privacy lock outlives a rotation, so the picture never
+    // shows in between.
+    var touchLocked by remember(source.key) { mutableStateOf(false) }
+    var unlockHint by remember(source.key) { mutableStateOf(false) }
+    var unlockHintAt by remember(source.key) { mutableLongStateOf(0L) }
+    var privacyLocked by rememberSaveable(source.key) { mutableStateOf(false) }
+    var privacyProblem by remember(source.key) { mutableStateOf<String?>(null) }
     // Survive rotation and process recreation: where the video was, its speed and whether it played.
-    var savedPosition by rememberSaveable(source.key) { mutableLongStateOf(0L) }
-    var savedSpeed by rememberSaveable(source.key) { mutableFloatStateOf(1f) }
+    // A video opened afresh starts where it was left, if memory kept it.
+    var savedPosition by rememberSaveable(source.key) { mutableLongStateOf(resume?.positionMs ?: 0L) }
+    var savedSpeed by rememberSaveable(source.key) { mutableFloatStateOf(resume?.speed ?: 1f) }
     var savedPlay by rememberSaveable(source.key) { mutableStateOf(true) }
+    // "Resumed at 1:23" with Restart, for a moment after a video opens where it was left.
+    var resumedAt by rememberSaveable(source.key) { mutableStateOf(resume?.positionMs?.takeIf { it > 0L }) }
     val currentOnChrome by rememberUpdatedState(onChromeVisibleChange)
     // The Skip time setting (More menu): seconds jumped by the skip buttons and a double tap.
     val skipSeconds by vm.skipSeconds.collectAsStateWithLifecycle()
@@ -335,12 +367,12 @@ internal fun VideoPlayer(
                 setMediaItem(MediaItem.fromUri(source.uri), savedPosition)
                 setPlaybackSpeed(savedSpeed)
                 prepare()
-                playWhenReady = savedPlay
+                playWhenReady = savedPlay && !startPaused && !privacyLocked
             }
     }
     var playing by remember(player) { mutableStateOf(false) }
     // What the user asked for, which stays true while a playing stream buffers.
-    var wantPlay by remember(player) { mutableStateOf(savedPlay) }
+    var wantPlay by remember(player) { mutableStateOf(savedPlay && !startPaused && !privacyLocked) }
     var ended by remember(player) { mutableStateOf(false) }
     var position by remember(player) { mutableLongStateOf(0L) }
     var duration by remember(player) { mutableLongStateOf(0L) }
@@ -396,7 +428,7 @@ internal fun VideoPlayer(
     var review by remember(player) { mutableStateOf<ReviewSnapshot?>(null) }
     val bookmarks = remember(source.key) {
         androidx.compose.runtime.mutableStateListOf<Long>().apply {
-            if (!source.restricted) addAll(VideoBookmarks.load(context, source.key))
+            memoryKey?.let { addAll(VideoBookmarks.load(context, it)) }
         }
     }
     var bookmarksOpen by remember(player) { mutableStateOf(false) }
@@ -451,7 +483,23 @@ internal fun VideoPlayer(
     var viewport by remember(player) { mutableStateOf(IntSize.Zero) }
     // The Turn control: quarter turns clockwise of the picture (0 to 3, i.e. 0 to 270 degrees).
     // Kept while this video is open, so a restored screen keeps the same turn.
-    var quarterTurns by rememberSaveable(source.key) { mutableIntStateOf(0) }
+    var quarterTurns by rememberSaveable(source.key) { mutableIntStateOf(resume?.quarterTurns ?: 0) }
+    // "Forget this video" or a cleared history: nothing more is kept for it while it stays open.
+    var forgetThis by remember(source.key) { mutableStateOf(false) }
+    // A checkpoint for playback memory: the place (Review's starting point while Review runs), the
+    // speed chosen and the turn. A finished video is forgotten, so it opens at the start.
+    fun rememberPlace() {
+        val key = memoryKey ?: return
+        if (!memoryOn || forgetThis) return
+        val r = review
+        val total = if (duration > 0L) duration else player.duration.coerceAtLeast(0L)
+        val at = when {
+            ended -> total
+            r != null -> r.positionMs
+            else -> pendingSeekTarget ?: player.currentPosition.coerceAtLeast(0L)
+        }
+        VideoMemory.save(context, key, at, total, r?.speed ?: savedSpeed, quarterTurns, System.currentTimeMillis())
+    }
     // The shape the picture has on screen: the video's own shape, flipped after a quarter turn.
     val shownAspect = turnedAspect(videoAspect, quarterTurns)
     // Zoom stays exactly where the user leaves it (through hiding controls, seeking, pausing and
@@ -478,10 +526,12 @@ internal fun VideoPlayer(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 savedPlay = playWhenReady
                 wantPlay = playWhenReady
+                if (!playWhenReady) rememberPlace()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 ended = playbackState == Player.STATE_ENDED
+                if (ended) rememberPlace()
             }
 
 
@@ -516,6 +566,7 @@ internal fun VideoPlayer(
         player.addListener(listener)
         player.setVideoFrameMetadataListener(frames)
         onDispose {
+            rememberPlace()
             player.clearVideoFrameMetadataListener(frames)
             player.removeListener(listener)
             player.release()
@@ -536,7 +587,13 @@ internal fun VideoPlayer(
     // Position for the scrubber: state feedback only, paused while user is seeking so the
     // slider never fights finger drags or snaps back right after a seek or +/-10s tap.
     LaunchedEffect(player) {
+        var lastCheckpoint = android.os.SystemClock.elapsedRealtime()
         while (true) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (player.isPlaying && now - lastCheckpoint >= Tokens.Motion.VIDEO_MEMORY_CHECKPOINT) {
+                lastCheckpoint = now
+                rememberPlace()
+            }
             if (!isSeeking) {
                 val reported = player.currentPosition.coerceAtLeast(0L)
                 val pending = pendingSeekTarget
@@ -589,6 +646,28 @@ internal fun VideoPlayer(
     // rotation also stops the activity briefly; that keeps playing where it was.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (activity?.isChangingConfigurations != true) player.pause()
+        rememberPlace()
+    }
+    // The resume note steps aside after a moment.
+    LaunchedEffect(resumedAt) {
+        if (resumedAt == null) return@LaunchedEffect
+        delay(Tokens.Motion.VIDEO_RESUME_NOTE.toLong())
+        resumedAt = null
+    }
+    // Touch lock's Unlock button is full strength for a moment after any touch, then faint again.
+    LaunchedEffect(unlockHintAt) {
+        if (unlockHintAt == 0L) return@LaunchedEffect
+        delay(Tokens.Motion.VIDEO_UNLOCK_HINT.toLong())
+        unlockHint = false
+    }
+    // While the privacy lock is on, the window is kept out of screenshots and the Recents preview.
+    // A window that was already protected (the vault) stays as it was.
+    DisposableEffect(activity, privacyLocked) {
+        val window = activity?.window
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        val added = privacyLocked && window != null && (window.attributes.flags and secure) == 0
+        if (added) window?.addFlags(secure)
+        onDispose { if (added) window?.clearFlags(secure) }
     }
     // Rotate asks for one orientation while the video is open. Leaving the player hands the
     // orientation back to the phone; the recreation that a rotation itself causes does not.
@@ -612,7 +691,8 @@ internal fun VideoPlayer(
             }
         }
     }
-    LaunchedEffect(controlsVisible) { currentOnChrome(controlsVisible) }
+    val locked = touchLocked || privacyLocked
+    LaunchedEffect(controlsVisible, locked) { currentOnChrome(controlsVisible && !locked) }
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
     // The corners button turns it off for this video, which also puts the picture in a frame.
@@ -686,7 +766,7 @@ internal fun VideoPlayer(
     }
 
     fun bookmarkHere() {
-        if (source.restricted) return
+        val key = memoryKey ?: return
         val at = nowMs()
         val next = VideoBookmarks.added(bookmarks.toList(), at)
         if (next.size == bookmarks.size) {
@@ -695,8 +775,46 @@ internal fun VideoPlayer(
         }
         bookmarks.clear()
         bookmarks.addAll(next)
-        VideoBookmarks.save(context, source.key, next)
+        VideoBookmarks.save(context, key, next)
         say("Bookmarked ${formatPlaybackTime(at)}")
+    }
+
+    fun lockTouch() {
+        touchLocked = true
+        controlsExpanded = false
+        menuOpen = false
+        unlockHint = true
+        unlockHintAt = android.os.SystemClock.elapsedRealtime()
+        say("Touch lock is on. The video keeps playing.")
+    }
+
+    // The privacy lock pauses at once and covers everything; it needs the phone's own check to
+    // come off, so a phone with none cannot turn it on.
+    fun lockPrivacy() {
+        if (!PlayerUnlock.ready(context)) {
+            say(PRIVACY_LOCK_NEEDS_SCREEN_LOCK)
+            return
+        }
+        player.pause()
+        controlsExpanded = false
+        menuOpen = false
+        bookmarksOpen = false
+        privacyProblem = null
+        privacyLocked = true
+        rememberPlace()
+    }
+
+    fun unlockPrivacy() {
+        val opened = PlayerUnlock.prompt(
+            context,
+            onUnlocked = {
+                privacyLocked = false
+                privacyProblem = null
+                touched()
+            },
+            onNotUnlocked = { privacyProblem = it },
+        )
+        if (!opened) privacyProblem = "The check could not open here. Close the video and open it again."
     }
 
     // Gesture readouts in the middle of the picture; they fade a moment after the last change.
@@ -1050,13 +1168,13 @@ internal fun VideoPlayer(
                 },
                 onRemove = { ms ->
                     bookmarks.remove(ms)
-                    VideoBookmarks.save(context, source.key, bookmarks.toList())
+                    memoryKey?.let { VideoBookmarks.save(context, it, bookmarks.toList()) }
                 },
                 onUndo = { ms ->
                     val next = VideoBookmarks.added(bookmarks.toList(), ms)
                     bookmarks.clear()
                     bookmarks.addAll(next)
-                    VideoBookmarks.save(context, source.key, next)
+                    memoryKey?.let { VideoBookmarks.save(context, it, next) }
                 },
                 onDismiss = {
                     bookmarksOpen = false
@@ -1068,11 +1186,34 @@ internal fun VideoPlayer(
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
         // Back closes Pro first, then the viewer as before.
-        androidx.activity.compose.BackHandler(enabled = controlsVisible && controlsExpanded) {
+        androidx.activity.compose.BackHandler(enabled = controlsVisible && controlsExpanded && !locked) {
             controlsExpanded = false
             touched()
         }
-        if (controlsVisible) {
+        // Touch lock holds Back too; the Unlock button comes up full strength instead.
+        androidx.activity.compose.BackHandler(enabled = touchLocked && !privacyLocked) {
+            unlockHint = true
+            unlockHintAt = android.os.SystemClock.elapsedRealtime()
+        }
+        resumedAt?.let { at ->
+            if (!locked) {
+                ResumeChip(
+                    positionMs = at,
+                    onRestart = {
+                        resumedAt = null
+                        noteUserSeek(0L)
+                        seekTo(0L)
+                        touched()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .zIndex(3f)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                        .padding(top = Tokens.Edge * 3),
+                )
+            }
+        }
+        if (controlsVisible && !locked) {
             VideoControls(
                 state = VideoUiState(
                     playing = wantPlay && !ended,
@@ -1226,7 +1367,7 @@ internal fun VideoPlayer(
                         null
                     },
                     // Vault videos keep no bookmarks (nothing about them outside the vault).
-                    if (!source.restricted) {
+                    if (memoryKey != null) {
                         ProAction(ProTab.PRECISION, "Bookmark this moment", "video-pro-bookmark", androidx.compose.material.icons.Icons.Outlined.BookmarkAdd) {
                             bookmarkHere()
                             touched()
@@ -1234,10 +1375,53 @@ internal fun VideoPlayer(
                     } else {
                         null
                     },
-                    if (!source.restricted) {
+                    if (memoryKey != null) {
                         ProAction(ProTab.PRECISION, "Bookmarks (${bookmarks.size})", "video-pro-bookmarks", androidx.compose.material.icons.Icons.Outlined.Bookmarks) {
                             bookmarksOpen = true
                             menuOpen = true
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    // Playback memory and a fresh start (stage 5).
+                    ProAction(ProTab.PLAYBACK, "Restart from the start", "video-pro-restart", androidx.compose.material.icons.Icons.Outlined.RestartAlt, enabled = duration > 0) {
+                        resumedAt = null
+                        noteUserSeek(0L)
+                        seekTo(0L)
+                        touched()
+                    },
+                    if (memoryKey != null) {
+                        ProAction(
+                            ProTab.PLAYBACK,
+                            if (memoryOn) "Playback memory: on" else "Playback memory: off",
+                            "video-pro-memory",
+                            androidx.compose.material.icons.Icons.Outlined.History,
+                            selected = memoryOn,
+                        ) {
+                            memoryOn = !memoryOn
+                            VideoMemory.setEnabled(context, memoryOn)
+                            say(if (memoryOn) "Videos will open where you left them." else "Playback memory is off. Kept places were cleared.")
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    if (memoryKey != null && memoryOn) {
+                        ProAction(ProTab.PLAYBACK, "Forget this video", "video-pro-forget") {
+                            forgetThis = true
+                            VideoMemory.forget(context, memoryKey)
+                            say("This video will open at the start next time.")
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    if (memoryKey != null && memoryOn) {
+                        ProAction(ProTab.PLAYBACK, "Clear playback history", "video-pro-clear-history") {
+                            forgetThis = true
+                            VideoMemory.clear(context)
+                            say("Playback history cleared. Every video opens at the start.")
                             touched()
                         }
                     } else {
@@ -1268,6 +1452,13 @@ internal fun VideoPlayer(
                         vm.setVideoSwipeSeek(!swipeSeek)
                         touched()
                     },
+                    // The two locks (stage 5).
+                    ProAction(ProTab.UTILITIES, "Touch lock", "video-pro-touch-lock", androidx.compose.material.icons.Icons.Outlined.TouchApp) {
+                        lockTouch()
+                    },
+                    ProAction(ProTab.UTILITIES, "Privacy lock", "video-pro-privacy-lock", androidx.compose.material.icons.Icons.Outlined.Lock) {
+                        lockPrivacy()
+                    },
                 ),
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
                 modifier = Modifier
@@ -1276,6 +1467,23 @@ internal fun VideoPlayer(
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(Tokens.Edge),
             )
+        }
+        if (touchLocked && !privacyLocked) {
+            TouchLockLayer(
+                hintShown = unlockHint,
+                onTouched = {
+                    unlockHint = true
+                    unlockHintAt = android.os.SystemClock.elapsedRealtime()
+                },
+                onUnlock = {
+                    touchLocked = false
+                    touched()
+                },
+                modifier = Modifier.zIndex(4f),
+            )
+        }
+        if (privacyLocked) {
+            PrivacyLockCover(problem = privacyProblem, onUnlock = { unlockPrivacy() }, modifier = Modifier.zIndex(5f))
         }
     }
 }
