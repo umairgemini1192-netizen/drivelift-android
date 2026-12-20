@@ -124,6 +124,7 @@ object EditorLooks {
 
     fun removeTransition(project: EditorProject, cutUs: Long): EditOutcome {
         val track = project.mainTrack
+        if (track.locked) return EditOutcome.Refused(lockedReason(track))
         val left = track.clips.firstOrNull { it.endUs == cutUs } ?: return EditOutcome.NoChange
         val kept = project.transitions.filterNot { it.leftClipId == left.id }
         if (kept.size == project.transitions.size) return EditOutcome.NoChange
