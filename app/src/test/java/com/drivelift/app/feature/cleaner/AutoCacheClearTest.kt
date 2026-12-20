@@ -119,10 +119,49 @@ class AutoCacheClearTest {
     @Test
     fun theNextTapFollowsWhatIsOnScreen() {
         assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(false, true, true), false))
-        assertEquals(ClearStep.TAP_CLEAR, decideClearStep(SettingsScreenRead(true, true, true), false))
-        assertEquals(ClearStep.ALREADY_EMPTY, decideClearStep(SettingsScreenRead(true, false, false), true))
+        // The app before's storage page, still showing: never acted on for this app.
+        assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(true, true, true), false))
+        assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(true, false, false), false))
         assertEquals(ClearStep.TAP_STORAGE, decideClearStep(SettingsScreenRead(true, null, true), false))
+        assertEquals(ClearStep.TAP_CLEAR, decideClearStep(SettingsScreenRead(true, true, true), true))
+        assertEquals(ClearStep.ALREADY_EMPTY, decideClearStep(SettingsScreenRead(true, false, false), true))
         assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(true, null, true), true))
+    }
+
+    @Test
+    fun theStoragePageOfTheAppBeforeIsNotTakenForTheNextApp() = runBlocking {
+        // b.maps's App info is slow to appear: the first reads still show a.chrome's storage page.
+        val fake = object : SettingsScreen, CacheMeter {
+            var current = ""
+            var stale = 0
+            var onStorage = false
+            val cache = mutableMapOf("a.chrome" to 10L, "b.maps" to 20L)
+            val taps = mutableListOf<String>()
+            override fun openAppInfo(packageName: String): Boolean {
+                if (current.isNotEmpty()) stale = 5
+                current = packageName
+                onStorage = false
+                return true
+            }
+            override fun read(): SettingsScreenRead = when {
+                stale > 0 -> { stale--; SettingsScreenRead(true, false, false) }
+                onStorage -> SettingsScreenRead(true, true, false)
+                else -> SettingsScreenRead(true, null, true)
+            }
+            override fun tap(labels: List<String>): Boolean {
+                taps += "$current:${labels.first()}"
+                if (labels == CacheClearLabels.STORAGE) onStorage = true else cache[current] = 0L
+                return true
+            }
+            override fun returnToDriveLift() = Unit
+            override fun cacheBytes(packageName: String): Long? = cache[packageName]
+        }
+        val result = AutoCacheClearRunner(fake, fake, stepTimeoutMs = 500L, pollMs = 1L, settleMs = 1L)
+            .run(listOf(target("a.chrome"), target("b.maps")), { false }) {}
+        assertEquals(2, result.cleared)
+        assertEquals(0, result.alreadyEmpty)
+        assertEquals(30L, result.freedBytes)
+        assertTrue(fake.taps.contains("b.maps:Clear cache"))
     }
 
     @Test

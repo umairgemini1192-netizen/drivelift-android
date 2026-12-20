@@ -53,14 +53,16 @@ internal data class SettingsScreenRead(
 internal enum class ClearStep { WAIT, TAP_STORAGE, TAP_CLEAR, ALREADY_EMPTY }
 
 /**
- * The next tap for one app. Clear cache wins as soon as it shows; a greyed-out Clear cache means
- * the cache is already empty; the Storage entry is tapped once; anything else waits for the screen.
+ * The next tap for one app. First the App info page must show (Storage & cache and no Clear cache
+ * button, which only the storage page has), so the storage page of the app before, still on screen
+ * for a moment, is never taken for this one. After Storage is tapped: Clear cache is tapped, a
+ * greyed-out Clear cache means the cache is already empty, and anything else waits.
  */
 internal fun decideClearStep(read: SettingsScreenRead, tappedStorage: Boolean): ClearStep = when {
     !read.inSettings -> ClearStep.WAIT
+    !tappedStorage -> if (read.storageEntry && read.clearCacheEnabled == null) ClearStep.TAP_STORAGE else ClearStep.WAIT
     read.clearCacheEnabled == true -> ClearStep.TAP_CLEAR
     read.clearCacheEnabled == false -> ClearStep.ALREADY_EMPTY
-    read.storageEntry && !tappedStorage -> ClearStep.TAP_STORAGE
     else -> ClearStep.WAIT
 }
 

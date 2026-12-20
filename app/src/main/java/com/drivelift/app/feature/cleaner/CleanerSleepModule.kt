@@ -404,6 +404,10 @@ class CleanerSleepModule(
 
             val refreshedStatus = adbSilentExecutor.inspectStatus()
             if (guidedTargets.isNotEmpty()) {
+                // What the automatic pass and file cleanup already did is kept for the end result.
+                carriedReclaimed = totalReclaimed
+                carriedCount = totalDeleted
+                carriedSummary = autoClearSummary
                 val pill = guidedCleanController.startGuidedClean(
                     targets = guidedTargets,
                     fallbackReason = fallbackReason,
@@ -449,6 +453,11 @@ class CleanerSleepModule(
         if (was != null && now != null) (was - now).coerceAtLeast(0L) else 0L
     }
 
+    // Results of the automatic pass while guided steps finish the apps it could not reach.
+    @Volatile private var carriedReclaimed = 0L
+    @Volatile private var carriedCount = 0
+    @Volatile private var carriedSummary: String? = null
+
     fun confirmGuidedCleanStep() {
         val nextPill = guidedCleanController.confirmCurrentStep()
         if (nextPill == null) {
@@ -456,10 +465,12 @@ class CleanerSleepModule(
             _cleanerState.update {
                 it.copy(
                     guidedPill = null,
-                    celebrationReclaimedBytes = (prev?.reclaimedBytes ?: 0L),
-                    celebrationDeletedCount = (prev?.completedCount ?: 0) + 1,
+                    celebrationReclaimedBytes = (prev?.reclaimedBytes ?: 0L) + carriedReclaimed,
+                    celebrationDeletedCount = (prev?.completedCount ?: 0) + 1 + carriedCount,
+                    autoClearSummary = carriedSummary,
                 )
             }
+            clearCarried()
         } else {
             _cleanerState.update { it.copy(guidedPill = nextPill) }
         }
@@ -472,7 +483,24 @@ class CleanerSleepModule(
 
     fun cancelGuidedCleanSession() {
         guidedCleanController.cancelActiveSession()
-        _cleanerState.update { it.copy(guidedPill = null) }
+        // Stopping the guided steps keeps what the automatic pass already freed on screen.
+        val reclaimed = carriedReclaimed
+        val count = carriedCount
+        val summary = carriedSummary
+        clearCarried()
+        _cleanerState.update {
+            if (count > 0 || reclaimed > 0L) {
+                it.copy(guidedPill = null, celebrationReclaimedBytes = reclaimed, celebrationDeletedCount = count, autoClearSummary = summary)
+            } else {
+                it.copy(guidedPill = null)
+            }
+        }
+    }
+
+    private fun clearCarried() {
+        carriedReclaimed = 0L
+        carriedCount = 0
+        carriedSummary = null
     }
 
     // -------------------------------------------------------------------------
