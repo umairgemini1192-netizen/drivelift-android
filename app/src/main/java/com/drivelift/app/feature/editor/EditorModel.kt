@@ -49,6 +49,10 @@ data class EditorClip(
     val speedHundredths: Int = 100,
     /** Clips with the same group move, select and delete together (stage 3); null when alone. */
     val groupId: String? = null,
+    /** How the picture sits in the frame when it has no keyframes (stage 4). */
+    val transform: ClipTransform = ClipTransform.NONE,
+    /** Changes over time, in source time so trims and slips keep them on the same content (stage 4). */
+    val keyframes: List<TransformKey> = emptyList(),
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
     val durationUs: Long get() = sourceLengthUs * 100 / speedHundredths
@@ -131,6 +135,31 @@ data class EditorProject(
     }
 }
 
+/**
+ * Where a clip's picture sits (stage 4, brief section 7C): [scale] 1.0 is the frame's own size,
+ * [x] and [y] move its centre by a fraction of the frame (0.5 is half the frame right or down),
+ * [rotationDeg] turns it clockwise about its centre, and [opacity] 1.0 is solid. These are edits
+ * kept with the project, applied to the exported pixels; zooming the viewer changes none of them.
+ */
+data class ClipTransform(
+    val scale: Float = 1f,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val rotationDeg: Float = 0f,
+    val opacity: Float = 1f,
+) {
+    val isNone: Boolean get() = this == NONE
+
+    companion object {
+        val NONE = ClipTransform()
+        const val MIN_SCALE = 0.1f
+        const val MAX_SCALE = 8f
+    }
+}
+
+/** A transform reached at [sourceUs] in the clip's own video. */
+data class TransformKey(val sourceUs: Long, val transform: ClipTransform)
+
 /** A named point on the timeline, for finding a moment again and for snapping. */
 data class EditorMarker(val id: String, val timeUs: Long, val label: String)
 
@@ -145,6 +174,9 @@ data class EditorClipboard(
         val sourceInUs: Long,
         val sourceOutUs: Long,
         val speedHundredths: Int,
+        /** The copied clip's picture settings, so a pasted copy looks the same (stage 4). */
+        val transform: ClipTransform = ClipTransform.NONE,
+        val keyframes: List<TransformKey> = emptyList(),
     )
 }
 

@@ -19,7 +19,8 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Roll, slip, slide, lift with gaps, groups, markers, snapping, track targeting and locking (model) | Built, unit tested (ED-05) | `feature/editor/EditorFineEdits.kt` (stage 3a) |
 | Stage 3 on screen: Trim, Roll, Slip and Slide modes, Lift, groups (long press adds to the selection), markers on the ruler with Previous and Next, Snap, Lock track, screen reader actions on the timeline | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 3b) |
 | Gaps left by Lift: preview plays a muted stand-in behind black; export renders black with silence | Built; preview unit tested, export pending a decoded check on a phone | `feature/editor/EditorPlayback.kt`, `ClipExporter.startPieces` (stage 3b) |
-| Overlay tracks (V2+), picture-in-picture, persistent scale, position and rotation with keyframes (§7C), V1-only sound check | Planned; needs a Media3 multi-sequence composition test first | stage 4 |
+| Overlay tracks (V2 and up), picture in picture, scale, position, rotation and opacity with keyframes kept in source time (model) | Built, unit tested (ED-15 and ED-16 at model level) | `feature/editor/EditorLayers.kt` (stage 4a) |
+| Stage 4 on screen and in the picture: layer controls, transform handles, keyframe buttons, overlay compositing in preview and export, V1-only sound check | Planned; needs a Media3 multi-sequence composition check first | stage 4b |
 | Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
 | Full export options (aspect, codec, bitrate, HDR), profiling, cross-device regression | On the list, not built now (owner decision) | stage 7 |
