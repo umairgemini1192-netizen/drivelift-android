@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import com.drivelift.app.feature.editor.EditorClip
+import com.drivelift.app.feature.editor.EditorDraftStore
 import com.drivelift.app.feature.editor.EditorHandle
 import com.drivelift.app.feature.editor.EditorSession
 import com.drivelift.app.feature.editor.EditorTime
@@ -135,6 +136,7 @@ internal fun VideoEditorWorkspace(
     session: EditorSession,
     title: String,
     saved: Boolean,
+    saveFailed: Boolean = false,
     playing: Boolean,
     landscape: Boolean,
     thumbs: EditorThumbs,
@@ -151,7 +153,7 @@ internal fun VideoEditorWorkspace(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("video-editor"),
     ) {
-        EditorHeader(title, saved, session.history.canUndo, session.history.canRedo, onAction)
+        EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, onAction)
         Box(
             Modifier.weight(if (landscape) 0.5f else 0.45f).fillMaxWidth().padding(horizontal = Tokens.Small),
             contentAlignment = Alignment.Center,
@@ -172,7 +174,7 @@ internal fun VideoEditorWorkspace(
 }
 
 @Composable
-private fun EditorHeader(title: String, saved: Boolean, canUndo: Boolean, canRedo: Boolean, onAction: (EditorAction) -> Unit) {
+private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, canUndo: Boolean, canRedo: Boolean, onAction: (EditorAction) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
         verticalAlignment = Alignment.CenterVertically,
@@ -182,9 +184,13 @@ private fun EditorHeader(title: String, saved: Boolean, canUndo: Boolean, canRed
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (saved) "Draft saved" else "Saving draft",
+                when {
+                    saveFailed -> "Draft not saved, trying again"
+                    saved -> "Draft saved"
+                    else -> "Saving draft"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (saveFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("video-editor-saved"),
             )
         }
@@ -672,6 +678,7 @@ internal fun VideoEditorHost(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var session by remember { mutableStateOf(initial) }
     var saved by remember { mutableStateOf(true) }
+    var saveFailed by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var aspect by remember { androidx.compose.runtime.mutableFloatStateOf(16f / 9f) }
     var thumbs by remember { mutableStateOf<EditorThumbs>(emptyMap()) }
@@ -736,10 +743,19 @@ internal fun VideoEditorHost(
     val editKey = committed.copy(playheadUs = 0L, selectedClipIds = emptySet(), mark = null)
     androidx.compose.runtime.LaunchedEffect(editKey) {
         saved = false
+        saveFailed = false
         kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_DELAY.toLong())
-        val latest = session.history.current
-        val stamp = EditorDraftStore.nextStamp()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest, stamp) }
+        // "Draft saved" shows only after a write that worked; a failed write (storage full) says so
+        // and keeps trying until it works or the next edit replaces it (Codex P2).
+        while (true) {
+            val latest = session.history.current
+            val stamp = EditorDraftStore.nextStamp()
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest, stamp) }
+            if (ok) break
+            saveFailed = true
+            kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_RETRY.toLong())
+        }
+        saveFailed = false
         saved = true
     }
     // Leaving the editor in any way (Done, a rotation, the app closing) saves where it stood.
@@ -787,7 +803,13 @@ internal fun VideoEditorHost(
     fun stepFrame(forward: Boolean) {
         player.pause()
         val p = session.history.current
-        val at = p.mainAt(p.playheadUs)
+        // At the very end no clip holds the playhead (clip ends are open), so Back a frame starts
+        // from the end of the last clip (Codex P2).
+        val at = p.mainAt(p.playheadUs) ?: if (!forward && p.playheadUs >= p.durationUs) {
+            p.mainTrack.clips.maxByOrNull { it.endUs }?.let { it to it.sourceOutUs }
+        } else {
+            null
+        }
         val target = if (at == null) {
             p.playheadUs
         } else {
@@ -882,6 +904,7 @@ internal fun VideoEditorHost(
         session = session,
         title = session.project.name,
         saved = saved,
+        saveFailed = saveFailed,
         playing = playing,
         landscape = landscape,
         thumbs = thumbs,

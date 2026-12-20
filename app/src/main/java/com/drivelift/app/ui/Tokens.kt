@@ -196,6 +196,7 @@ object Tokens {
         /** Video editor: how often the playhead follows playback, the pause before a draft save and before an edge frame is read. */
         const val EDITOR_POSITION_REFRESH = 40
         const val EDITOR_SAVE_DELAY = 300
+        const val EDITOR_SAVE_RETRY = 2_000
         const val EDITOR_PREVIEW_DELAY = 60
 
         const val SELECTION = 160
