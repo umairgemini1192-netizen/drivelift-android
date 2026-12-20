@@ -39,6 +39,8 @@ object EditorPlayback {
             out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs)
             cursor = c.endUs
         }
+        // A layer that runs past the main strip plays over black to the end, as the export does (Codex P2).
+        if (project.durationUs > cursor) out += gap(filler, cursor, project.durationUs - cursor)
         return out
     }
 

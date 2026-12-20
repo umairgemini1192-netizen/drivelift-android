@@ -345,4 +345,20 @@ class EditorSessionTest {
         assertEquals(ExportLayerPlan.HIDDEN, plan.pictureAt(0, 28 * s))
         assertEquals(ClipTransform.NONE, plan.pictureAt(1, 21 * s))
     }
+
+    @Test
+    fun aPictureStaysOnTheFrameAndALongLayerPlaysToTheEnd() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 0L).setMarkEdge(EditorHandle.OUT, 30 * s).copyNow()
+        e = e.seek(10 * s).pastePicture().chooseTool(EditorTool.PICTURE)
+        // The centre stops at the frame's edge however far it is nudged (Media3 takes no more).
+        e = e.nudge(PictureNudge.MOVE_X, 40).nudge(PictureNudge.MOVE_Y, -40)
+        assertEquals("Scale 50% · Move 50%, -50% · Turn 0° · Opacity 100%", e.rangeSummary())
+        // The pasted 30 s layer ends at 40 s; the preview plays black under it after the main strip.
+        assertEquals(40 * s, e.project.durationUs)
+        val slots = EditorPlayback.slots(e.project)
+        assertEquals(40 * s, slots.last().endUs)
+        assertEquals(true, slots.last().isGap)
+        assertEquals(30 * s, slots.last().startUs)
+    }
 }

@@ -1215,8 +1215,10 @@ internal fun VideoEditorHost(
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = mainPicture.scale
                         scaleY = mainPicture.scale
-                        translationX = mainPicture.x * size.width
-                        translationY = mainPicture.y * size.height
+                        // Move by the fitted video frame, not the whole monitor box (Codex P2).
+                        val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
+                        translationX = mainPicture.x * fitWidth
+                        translationY = mainPicture.y * (fitWidth / aspect)
                         rotationZ = mainPicture.rotationDeg
                         alpha = mainPicture.opacity
                     },
