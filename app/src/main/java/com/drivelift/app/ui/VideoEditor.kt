@@ -890,7 +890,14 @@ internal fun EditorMonitor(aspect: Float, onTexture: (TextureView) -> Unit, modi
  * exported video renders every frame.
  */
 @Composable
-internal fun EditorLayerPreview(project: com.drivelift.app.feature.editor.EditorProject, thumbs: EditorThumbs, aspect: Float, modifier: Modifier = Modifier) {
+internal fun EditorLayerPreview(
+    project: com.drivelift.app.feature.editor.EditorProject,
+    thumbs: EditorThumbs,
+    aspect: Float,
+    modifier: Modifier = Modifier,
+    /** While a layer is trimmed: its clip id and the edge frame drawn in its place (Codex P2). */
+    edge: Pair<String, androidx.compose.ui.graphics.ImageBitmap>? = null,
+) {
     val layers = com.drivelift.app.feature.editor.EditorLayers.layersAt(project, project.playheadUs)
     if (layers.isEmpty()) return
     BoxWithConstraints(modifier.testTag("video-editor-layers"), contentAlignment = Alignment.Center) {
@@ -900,7 +907,8 @@ internal fun EditorLayerPreview(project: com.drivelift.app.feature.editor.Editor
         val density = LocalDensity.current
         for ((clip, t) in layers) {
             val source = clip.sourceAt(project.playheadUs)
-            val frame = thumbs[clip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - source) }?.second
+            val frame = edge?.takeIf { it.first == clip.id }?.second
+                ?: thumbs[clip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - source) }?.second
             val place = Modifier
                 .width(frameW)
                 .height(frameH)
@@ -1277,8 +1285,13 @@ internal fun VideoEditorHost(
                 val edgeUs = edgeClip?.let { if (session.handle == EditorHandle.IN) it.startUs else it.endUs - 1L } ?: 0L
                 val edgeOnLayer = edgeClip?.let { committed.trackOf(it.id)?.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY } == true
                 if (!edgeOnLayer) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = false) }
-                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
-                if (edgeOnLayer) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = true) }
+                // A trimmed layer shown at the playhead takes its edge frame in its own slot, once;
+                // a layer away from the playhead is drawn over the rest while it is trimmed.
+                val layerEdge = if (edgeOnLayer && edgeClip != null) previewFrame?.let { edgeClip.id to it } else null
+                val layerShown = layerEdge != null &&
+                    com.drivelift.app.feature.editor.EditorLayers.layersAt(session.project, session.project.playheadUs).any { it.first.id == layerEdge.first }
+                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize(), edge = layerEdge.takeIf { layerShown })
+                if (edgeOnLayer && !layerShown) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = true) }
             } }
         },
         onAction = ::act,
