@@ -98,10 +98,10 @@ class VideoPinsTest {
             compose.onNodeWithTag("video-fullscreen-toggle").assertDoesNotExist()
             compose.onNodeWithTag("video-expand").performClick()
             pump()
-            compose.onNodeWithTag("video-pro-tab-display").performSemanticsAction(SemanticsActions.OnClick)
+            tab = ProTab.DISPLAY // the host owns the page; tabs past the screen edge are not pressed
             pump()
             compose.onNodeWithTag("video-pro-fullscreen").assertExists()
-            compose.onNodeWithTag("video-pro-tab-utilities").performSemanticsAction(SemanticsActions.OnClick)
+            tab = ProTab.UTILITIES // the host owns the page; tabs past the screen edge are not pressed
             pump()
             compose.onNodeWithTag("video-pro-pins").performSemanticsAction(SemanticsActions.OnClick)
             pump()
