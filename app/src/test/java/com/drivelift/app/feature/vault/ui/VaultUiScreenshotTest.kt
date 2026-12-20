@@ -496,6 +496,7 @@ class VaultUiScreenshotTest {
                             total = 84_000_000,
                             bytesPerSec = 4_000_000,
                             left = 2,
+                            batch = 3,
                         ),
                     ),
                     VaultActions(),
@@ -505,6 +506,8 @@ class VaultUiScreenshotTest {
             verify = {
                 compose.onNodeWithTag("vault-moving").assertIsDisplayed()
                 compose.onNodeWithText("Moving to Drive: Family trip.mp4").assertIsDisplayed()
+                // The shared Transfers gauge, not a bar of its own.
+                compose.onNodeWithTag("vault-moving-gauge").assertExists()
                 compose.onNodeWithTag("vault-moving-item0000a2", useUnmergedTree = true).assertExists()
             },
         )

@@ -84,7 +84,18 @@ data class VaultMoveProgress(
     val bytesPerSec: Long,
     /** Vault files still in the queue, this one included. */
     val left: Int,
-)
+    /** Vault files in this run of moves, done ones included, for the whole-run arc. */
+    val batch: Int = left,
+) {
+    /** How far this file is, 0 to 1, or null while its size is unknown. */
+    val fileFraction: Float? get() = if (total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null
+
+    /** How far the whole run is: files done plus this file's part, over the run's files. */
+    val fraction: Float get() {
+        val runFiles = maxOf(batch, left, 1)
+        return ((runFiles - left) + (fileFraction ?: 0f)).div(runFiles).coerceIn(0f, 1f)
+    }
+}
 
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val graph get() = Graph.get(getApplication())
@@ -135,10 +146,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         // then removed from the vault) drops out of the grid.
         viewModelScope.launch {
             var lastMoving: Set<String>? = null
+            // The run's size grows as files are added and starts again once none are left.
+            var runFiles = 0
             combine(graph.db.transfers().observeTrackedUris(), LiveProgress.state) { uris, live -> uris to live }
                 .collect { (uris, live) ->
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
-                    val progress = progressFor(live, moving.size)
+                    runFiles = if (moving.isEmpty()) 0 else maxOf(runFiles, moving.size)
+                    val progress = progressFor(live, moving.size)?.copy(batch = runFiles)
                     _state.update { it.copy(moving = moving, moveProgress = progress) }
                     if (lastMoving != null && lastMoving != moving) refresh()
                     lastMoving = moving
