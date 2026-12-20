@@ -345,7 +345,7 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
             modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
         )
         if (session.tool == EditorTool.PICTURE) {
-            EditorPictureControls(onAction)
+            EditorPictureControls(session, onAction)
             return@Column
         }
         if (session.tool == EditorTool.TRIM) {
@@ -378,7 +378,7 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
 
 /** Stage 4: the selected clip's picture, a press at a time, plus its keyframes. */
 @Composable
-private fun EditorPictureControls(onAction: (EditorAction) -> Unit) {
+private fun EditorPictureControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val n = com.drivelift.app.feature.editor.PictureNudge.values()
     fun nudge(kind: com.drivelift.app.feature.editor.PictureNudge, steps: Int) = onAction(EditorAction.Nudge(kind, steps))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-picture"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -396,6 +396,13 @@ private fun EditorPictureControls(onAction: (EditorAction) -> Unit) {
         EditorButton("Add keyframe", "video-editor-keyframe-add") { onAction(EditorAction.AddKeyframe) }
         EditorButton("Remove keyframe", "video-editor-keyframe-remove") { onAction(EditorAction.RemoveKeyframe) }
         EditorButton("Reset picture", "video-editor-picture-reset") { onAction(EditorAction.ResetPicture) }
+        // Full-size buttons pick the clip at the playhead on each track, top layer first, so a thin
+        // layer row never has to be hit exactly (Codex P1).
+        for (track in session.project.tracks.reversed()) {
+            EditorButton("Pick ${track.id}", "video-editor-pick-${track.id}") {
+                onAction(EditorAction.SelectAt(session.project.playheadUs, trackId = track.id))
+            }
+        }
     }
 }
 
@@ -504,7 +511,12 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 CustomAccessibilityAction("Add a marker") { currentOnAction(EditorAction.AddMarker); true },
                 CustomAccessibilityAction("Next marker") { currentOnAction(EditorAction.JumpMarker(true)); true },
                 CustomAccessibilityAction("Previous marker") { currentOnAction(EditorAction.JumpMarker(false)); true },
-            )
+            ) + layerIds.map { id ->
+                // Each picture layer can be picked without touching its thin row (Codex P1).
+                CustomAccessibilityAction("Select the clip at the playhead on layer $id") {
+                    currentOnAction(EditorAction.SelectAt(currentPlayhead, trackId = id)); true
+                }
+            }
         },
     ) {
         val width = with(density) { maxWidth.toPx() }

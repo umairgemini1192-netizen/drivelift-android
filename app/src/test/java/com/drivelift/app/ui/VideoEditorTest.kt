@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -142,6 +143,13 @@ class VideoEditorTest {
             compose.onNodeWithText("Scale 60% · Move 22%, 22% · Turn 90° · Opacity 90%").assertExists()
             tap("video-editor-picture-reset")
             compose.onNodeWithText("Scale 100% · Move 0%, 0% · Turn 0° · Opacity 100%").assertExists()
+            // Full-size buttons pick a track's clip at the playhead, a picture layer included.
+            val layerClip = session.selectedClip!!.id
+            compose.onNodeWithTag("video-editor-pick-V2").assertHeightIsAtLeast(com.drivelift.app.ui.Tokens.TouchTarget)
+            tap("video-editor-pick-V1")
+            assertEquals("V1", session.project.trackOf(session.selectedClip!!.id)!!.id)
+            tap("video-editor-pick-V2")
+            assertEquals(layerClip, session.selectedClip!!.id)
         }
     }
 
