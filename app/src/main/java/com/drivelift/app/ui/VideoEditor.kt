@@ -1053,7 +1053,9 @@ internal fun VideoEditorHost(
                 when {
                     moves -> seekPlayer(session.project.playheadUs)
                     // Dragging a mark edge shows the frame there.
-                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK -> seekPlayer(action.us)
+                    // Codex P2: at the edge as it was set, after any snap, so the picture matches the range.
+                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK ->
+                        session.project.mark?.let { seekPlayer(if (action.handle == EditorHandle.IN) it.startUs else it.endUs) }
                     action is EditorAction.MarkHere -> Unit
                 }
             }

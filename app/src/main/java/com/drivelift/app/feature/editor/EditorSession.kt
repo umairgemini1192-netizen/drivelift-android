@@ -163,7 +163,8 @@ data class EditorSession(
                 if (trimMode != TrimMode.TRIM) {
                     val delta = if (frames != 0) {
                         if (trimMode == TrimMode.SLIP) {
-                            EditorTime.stepFrames(clip.sourceInUs, frames, media.frameUs, 0L, media.durationUs, frameTimes) - clip.sourceInUs
+                            // From the active edge (In or Out), so that edge lands on a real frame (Codex P2).
+                            EditorTime.stepFrames(at, frames, media.frameUs, 0L, media.durationUs, frameTimes) - at
                         } else {
                             frames * media.frameUs
                         }
