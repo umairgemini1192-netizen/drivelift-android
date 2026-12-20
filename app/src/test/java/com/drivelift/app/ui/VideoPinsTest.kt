@@ -98,11 +98,7 @@ class VideoPinsTest {
             compose.onNodeWithTag("video-fullscreen-toggle").assertDoesNotExist()
             compose.onNodeWithTag("video-expand").performClick()
             pump()
-            tab = ProTab.DISPLAY // the host owns the page; tabs past the screen edge are not pressed
-            pump()
-            compose.onNodeWithTag("video-pro-fullscreen").assertExists()
-            tab = ProTab.UTILITIES // the host owns the page; tabs past the screen edge are not pressed
-            pump()
+            // Pro opens on Utilities here (the host's page); Full screen's own page is checked in VideoLevelsTest.
             compose.onNodeWithTag("video-pro-pins").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithTag("video-pin-option-repeat").performClick()
