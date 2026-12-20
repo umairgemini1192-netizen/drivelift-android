@@ -1,6 +1,6 @@
 # DriveLift hand-over for Antigravity (written 20 December 2026, ~19:30 UTC)
 
-**Claude Stance:** The editor is in a good state to hand over. Stages 1 to 4b are on main (stage 4b, picture in picture and layers, merged as `93e992e` after 18 Codex findings were fixed and Codex gave a clean receipt). Stage 5a's model is written on a branch with no PR. None of stages 3 to 5 has been tested on a phone, and the layer export rests on Media3 behaviour that only a phone run can confirm (see "Known risks"). I would phone-test preview.98 and the stage 4b build before adding anything.
+**Claude Stance for Umair:** The editor is in a good state to hand over. Stages 1 to 4b are on main (stage 4b, picture in picture and layers, merged as `93e992e` after 18 Codex findings were fixed and Codex gave a clean receipt). Stage 5a's model is written on a branch with no PR. None of stages 3 to 5 has been tested on a phone, and the layer export rests on Media3 behaviour that only a phone run can confirm (see "Known risks"). I would phone-test preview.98 and the stage 4b build before adding anything.
 
 ## 1. Where main stands
 - main latest: `fb56276` (merge of PR #233, vault gauge). Before it `93e992e` (PR #232, editor stage 4b), all four main checks green there, launch smoke included. Version in `app/build.gradle.kts`: versionCode 90, versionName `1.0.0-preview.98`. The last APK released is preview.98 (main `c3ad645` at release time; later merges are code only, no version bump).
@@ -78,8 +78,8 @@ Other spinners (`CircularProgressIndicator` while a list or page loads, in Phone
 - Never run `./gradlew` locally (owner rule). All builds and tests run on CircleCI. Do not cancel `main` builds; batch pushes because each push starts a ~25 minute build.
 - PR checks: `android-build`, `ui-evidence-sheets`, `android-ui-contract`. Main also runs `android-launch-smoke`.
 - A PR that changes UI carries one fenced `ui-review` JSON block (see `docs/UI_WORKFLOW.md` and the PR template) with the full head SHA and links to three evidence sheets (`standard`, `large_font`, `compact`) on the `evidence` branch at `<sha>/_sheet-<variant>.png`. Get the sheets from the `ui-evidence-sheets` job's artifacts (`evidence/_sheet-*.png`), commit them under `<sha>/` on the `evidence` branch, and point the block at that SHA. `android-ui-contract` checks the block against the PR's current head, so an older run fails once a new commit is pushed; that is expected.
-- Codex: comment `@codex review`, fix valid findings, reply on each thread, wait for a clean receipt (Codex reacts 👍, or its summary says no findings on the current head). Do not resolve Codex threads yourself.
-- Merge with a merge commit once all checks are green and Codex is clean. Commits end with a `Co-Authored-By` line naming the agent.
+- Codex: comment `@codex review`, fix valid findings, reply on each thread, wait for a clean receipt (Codex adds a thumbs-up reaction, or its summary says no findings on the current head). Do not resolve Codex threads yourself.
+- Merge with a merge commit only after all required checks are green and the exact-head `VERDICT: PASS <sha>` requirement in `docs/AI_CONTEXT.md` (Engineering rules) and `AI_HANDOFF.md` is satisfied (a Codex reaction or clean receipt alone does not replace an explicit full-SHA verdict, except when Umair explicitly waives reviewer review). Commits end with a `Co-Authored-By` line naming the agent.
 - No force push, no history rewrite on pushed branches, no empty commits, never skip or disable a test.
 
 ## 9. How a release kit is built (only when Umair asks for an APK)
