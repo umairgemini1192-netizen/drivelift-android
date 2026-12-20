@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.SideEffect
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -730,7 +731,8 @@ internal fun VideoPlayer(
             }
         }
     }
-    val locked = touchLocked || privacyLocked || inPip
+    val comparing = compareUri != null
+    val locked = touchLocked || privacyLocked || inPip || comparing
     LaunchedEffect(controlsVisible, locked) { currentOnChrome(controlsVisible && !locked) }
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
@@ -887,6 +889,83 @@ internal fun VideoPlayer(
                 ClipResult.Cancelled -> Unit
             }
         }
+    }
+
+    // Compare (stage 8): this video (A) beside one picked from the phone (B); see VideoCompare.kt.
+    var compareUri by remember(player) { mutableStateOf<android.net.Uri?>(null) }
+    var compareSwapped by remember(player) { mutableStateOf(false) }
+    var compareOffset by remember(player) { mutableLongStateOf(0L) }
+    var compareSoundB by remember(player) { mutableStateOf(false) }
+    var compareStill by remember(player) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var compareStillMode by remember(player) { mutableStateOf(false) }
+    var compareAspect by remember(player) { mutableFloatStateOf(DEFAULT_ASPECT) }
+    val companion = remember(compareUri) { compareUri?.let { companionPlayer(context, it) } }
+    fun refreshStill(target: Long?) {
+        val uri = compareUri ?: return
+        if (!compareStillMode) return
+        scope.launch { compareStill = target?.let { decodeSourceFrame(context, uri, it) } }
+    }
+    // B follows A: at A's time plus the offset, or paused where that is outside B.
+    fun syncCompanion(aMs: Long) {
+        val target = companionTarget(aMs, compareOffset, companion?.duration?.takeIf { it > 0L } ?: 0L)
+        companion?.let { c ->
+            if (target != null) c.seekTo(target) else c.pause()
+        }
+        refreshStill(target)
+    }
+    DisposableEffect(companion) {
+        val c = companion ?: return@DisposableEffect onDispose {}
+        c.volume = 0f
+        val listener = object : Player.Listener {
+            // The phone could not run a second player: B shows the still frame at A's time instead.
+            override fun onPlayerError(error: PlaybackException) {
+                compareStillMode = true
+                refreshStill(companionTarget(player.currentPosition, compareOffset, 0L))
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) compareAspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
+        }
+        c.addListener(listener)
+        onDispose {
+            c.removeListener(listener)
+            c.release()
+        }
+    }
+    // While both play, B is pulled back in line when it drifts.
+    LaunchedEffect(companion) {
+        val c = companion ?: return@LaunchedEffect
+        while (true) {
+            delay(Tokens.Motion.VIDEO_COMPARE_SYNC.toLong())
+            if (player.isPlaying) {
+                val target = companionTarget(player.currentPosition, compareOffset, c.duration.takeIf { it > 0L } ?: 0L)
+                if (target == null) c.pause() else if (drifted(c.currentPosition, target)) c.seekTo(target)
+            }
+        }
+    }
+    val pickCompare = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            player.pause()
+            controlsExpanded = false
+            menuOpen = false
+            compareOffset = 0L
+            compareSoundB = false
+            compareStill = null
+            compareStillMode = false
+            compareUri = uri
+        }
+    }
+
+    fun exitCompare() {
+        compareUri = null
+        compareStill = null
+        compareStillMode = false
+        player.volume = 1f
+        textureView?.let { player.setVideoTextureView(it) }
+        touched()
     }
 
     fun enterPictureInPicture() {
@@ -1609,6 +1688,13 @@ internal fun VideoPlayer(
                     } else {
                         null
                     },
+                    if (!source.restricted) {
+                        ProAction(ProTab.EDITING, "Compare with another video", "video-pro-compare", androidx.compose.material.icons.Icons.Outlined.Compare, enabled = duration > 0) {
+                            runCatching { pickCompare.launch("video/*") }.onFailure { say("No video picker is available on this phone.") }
+                        }
+                    } else {
+                        null
+                    },
                     if (!source.restricted && pictureInPictureSupported(context)) {
                         ProAction(ProTab.DISPLAY, "Picture-in-picture", "video-pro-pip", androidx.compose.material.icons.Icons.Outlined.PictureInPictureAlt) {
                             enterPictureInPicture()
@@ -1681,6 +1767,65 @@ internal fun VideoPlayer(
                     say("Shortcuts and the panel are back as they first were.")
                     touched()
                 },
+            )
+        }
+        if (comparing) {
+            androidx.activity.compose.BackHandler { exitCompare() }
+            VideoCompareView(
+                landscape = landscape,
+                swapped = compareSwapped,
+                aAspect = shownAspect,
+                bAspect = compareAspect,
+                onATexture = { view -> player.setVideoTextureView(view) },
+                onBTexture = { view -> companion?.setVideoTextureView(view) },
+                bStill = compareStill,
+                bNote = if (compareStillMode) "This phone could not play both at once, so B shows the still frame at the same time." else null,
+                playing = wantPlay && !ended,
+                offsetMs = compareOffset,
+                soundOnB = compareSoundB,
+                seekBar = {
+                    VideoSeekBar(
+                        position = position,
+                        duration = duration,
+                        bufferedShare = null,
+                        onScrubbingChange = { active -> isSeeking = active },
+                        onPreview = {},
+                        onSeek = { t ->
+                            noteUserSeek(t)
+                            seekTo(t)
+                            syncCompanion(t)
+                        },
+                    )
+                },
+                onPlayPause = {
+                    if (player.playWhenReady) {
+                        player.pause()
+                        companion?.pause()
+                        refreshStill(companionTarget(player.currentPosition, compareOffset, 0L))
+                    } else {
+                        if (player.playbackState == Player.STATE_ENDED) seekTo(0L)
+                        syncCompanion(nowMs())
+                        player.play()
+                        companion?.play()
+                    }
+                },
+                onStep = { forward ->
+                    stepFrame(forward)
+                    companion?.pause()
+                    syncCompanion(nowMs())
+                },
+                onNudge = { delta ->
+                    compareOffset = nudgedOffset(compareOffset, delta)
+                    syncCompanion(nowMs())
+                },
+                onSound = {
+                    compareSoundB = !compareSoundB
+                    player.volume = if (compareSoundB) 0f else 1f
+                    companion?.volume = if (compareSoundB) 1f else 0f
+                },
+                onSwap = { compareSwapped = !compareSwapped },
+                onExit = { exitCompare() },
+                modifier = Modifier.zIndex(4.5f),
             )
         }
         if (touchLocked && !privacyLocked) {
@@ -1790,6 +1935,22 @@ internal suspend fun decodeSourceFrame(context: android.content.Context, uri: an
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f
+
+/**
+ * The second player for compare (stage 8), for a video picked from this phone. Muted until Sound
+ * moves to it; released when compare ends. The one other place a player is made, beside
+ * [VideoPlayer]'s own, so compare never brings in another kind of player.
+ */
+@OptIn(UnstableApi::class)
+internal fun companionPlayer(context: android.content.Context, uri: android.net.Uri): ExoPlayer =
+    ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(context)))
+        .build()
+        .apply {
+            setMediaItem(MediaItem.fromUri(uri))
+            prepare()
+            playWhenReady = false
+        }
 private const val ZOOMED_THRESHOLD = 1.05f
 private const val SEEK_SETTLE_TOLERANCE_MS = 1_500L
 private const val SEEK_SETTLE_TIMEOUT_MS = 1_000L

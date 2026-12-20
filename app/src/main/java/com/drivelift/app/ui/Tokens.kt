@@ -222,6 +222,9 @@ object Tokens {
 
         /** Touch lock's Unlock button is full strength this long after a touch. */
         const val VIDEO_UNLOCK_HINT = 3_000
+
+        /** How often compare checks that B still matches A's time while both play. */
+        const val VIDEO_COMPARE_SYNC = 500
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */
