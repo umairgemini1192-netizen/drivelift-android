@@ -105,9 +105,6 @@ data class VaultMoveProgress(
     }
 }
 
-/** The most waiting rows read at once to count the vault's files still to upload. */
-private const val ROW_LIMIT = 5_000
-
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val graph get() = Graph.get(getApplication())
     private val store get() = VaultModule.store(getApplication())
@@ -164,11 +161,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
                     runFiles = if (moving.isEmpty()) 0 else maxOf(runFiles, moving.size)
                     val toUpload = if (moving.isEmpty()) 0 else withContext(Dispatchers.IO) {
-                        runCatching {
-                            val dao = graph.db.transfers()
-                            (dao.byStatus(com.drivelift.app.data.TransferStatus.QUEUED.name, ROW_LIMIT) + dao.byStatus(com.drivelift.app.data.TransferStatus.UPLOADING.name, ROW_LIMIT))
-                                .count { VaultMoves.idOf(it.mediaUri) != null }
-                        }.getOrDefault(moving.size)
+                        // Counted in the database, so a long queue of phone files ahead cannot hide them (Codex P2).
+                        runCatching { graph.db.transfers().countToUploadWithPrefix(VaultMoves.PREFIX) }.getOrDefault(moving.size)
                     }
                     val progress = progressFor(live, moving.size)?.copy(batch = runFiles, toUpload = toUpload)
                     _state.update { it.copy(moving = moving, moveProgress = progress) }
