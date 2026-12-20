@@ -240,6 +240,19 @@ class EditorEditsTest {
     }
 
     @Test
+    fun rippleDeletingALiftedGapClosesIt() {
+        // Codex P2 on 6b8451e: after Lift, ripple delete of the same empty range closes the gap.
+        val range = TimeRange(5 * s, 12 * s)
+        val lifted = EditorEdits.deleteRange(start, v1, range, ripple = false).project()
+        val closed = EditorEdits.deleteRange(lifted, v1, range, ripple = true).project()
+        assertEquals(23 * s, closed.durationUs)
+        assertEquals(12 * s, closed.sourceAt(5.0))
+        // A gap at the very end with nothing after it is nothing to close.
+        val tail = EditorEdits.deleteRange(start, v1, TimeRange(25 * s, 30 * s), ripple = false).project()
+        assertEquals(EditOutcome.NoChange, EditorEdits.deleteRange(tail, v1, TimeRange(26 * s, 28 * s), ripple = true))
+    }
+
+    @Test
     fun cutThenPasteMovesARange() {
         val range = TimeRange(5 * s, 12 * s)
         val clipboard = EditorEdits.copyRange(start, v1, range).getOrThrow()
@@ -301,6 +314,10 @@ class EditorEditsTest {
         assertNull(EditorTime.parse("0:75"))
         assertNull(EditorTime.parse("abc"))
         assertNull(EditorTime.parse("1.2345678"))
+        // Codex P2 on 6b8451e: a huge number is refused, not thrown.
+        assertNull(EditorTime.parse("99999999999999999999"))
+        assertNull(EditorTime.parse("99999999999999999999:00"))
+        assertNull(EditorTime.parse("400000"))
         assertEquals("00:05", EditorTime.format(5 * s))
         assertEquals("00:12.5", EditorTime.format(12_500_000L))
         assertEquals("1:02:03.25", EditorTime.format(3_723_250_000L))

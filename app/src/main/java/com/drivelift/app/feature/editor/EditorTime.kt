@@ -7,6 +7,9 @@ package com.drivelift.app.feature.editor
 object EditorTime {
     const val SECOND_US = 1_000_000L
 
+    /** Longest typed time: 100 hours, far past any video and far from overflowing microseconds. */
+    const val MAX_TYPED_SECONDS = 360_000L
+
     /** Moves [timeUs] by whole seconds, keeping its fraction, within [minUs]..[maxUs]. */
     fun stepSeconds(timeUs: Long, seconds: Int, minUs: Long, maxUs: Long): Long =
         (timeUs + seconds * SECOND_US).coerceIn(minUs, maxUs)
@@ -80,14 +83,16 @@ object EditorTime {
         val frac = if ('.' in secondsPart) secondsPart.substringAfter('.') else ""
         if (whole.isEmpty() || !whole.all { it.isDigit() } || !frac.all { it.isDigit() } || frac.length > 6) return null
         if (parts.dropLast(1).any { p -> !p.all { it.isDigit() } }) return null
-        var seconds = whole.toLong()
-        val units = parts.dropLast(1).map { it.toLong() }
+        // Too many digits for a time is not a time, not an error.
+        var seconds = whole.toLongOrNull() ?: return null
+        val units = parts.dropLast(1).map { it.toLongOrNull() ?: return null }
         if (units.isNotEmpty() && seconds >= 60) return null
         if (units.size == 2 && units[1] >= 60) return null
         when (units.size) {
             1 -> seconds += units[0] * 60
             2 -> seconds += units[0] * 3600 + units[1] * 60
         }
+        if (seconds > MAX_TYPED_SECONDS) return null
         return seconds * SECOND_US + (frac.padEnd(6, '0').ifEmpty { "0" }).toLong()
     }
 }
