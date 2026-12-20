@@ -232,6 +232,8 @@ fun CleanerDashboardScreen(
         onCancelGuidedSession = { module.cancelGuidedCleanSession() },
         onAutoModeAction = onOpenAutoMode,
         onCancelAutoClean = { module.cancelAutoCleanBatch() },
+        // The one-tap clean stops after the app it is on, so what it cleared is still counted.
+        onStopAutoClear = { module.stopAutoClear() },
         modifier = modifier,
     )
 }
@@ -260,6 +262,7 @@ fun CleanerDashboardContent(
     onAutoModeAction: () -> Unit = {},
     onNextGuidedApp: () -> Unit = onConfirmGuidedStep,
     onCancelAutoClean: () -> Unit = {},
+    onStopAutoClear: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -314,7 +317,7 @@ fun CleanerDashboardContent(
                 ) {
                     AutoModeProgressPill(
                         message = autoClearMessage(autoClear),
-                        onCancel = onCancelAutoClean,
+                        onCancel = onStopAutoClear,
                     )
                 }
             }
