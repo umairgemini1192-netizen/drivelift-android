@@ -173,7 +173,10 @@ object EditorEdits {
     fun deleteRange(project: EditorProject, trackId: String, range: TimeRange, ripple: Boolean): EditOutcome {
         if (range.isEmpty) return EditOutcome.Refused("Mark a range first: its Out must come after its In.")
         val track = project.track(trackId) ?: return EditOutcome.Refused("That track is gone.")
-        if (track.clips.none { it.startUs < range.endUs && it.endUs > range.startUs }) return EditOutcome.NoChange
+        val covers = track.clips.any { it.startUs < range.endUs && it.endUs > range.startUs }
+        // An empty stretch (a gap left by Lift) still closes up with ripple when something follows it.
+        val closesGap = ripple && track.clips.any { it.startUs >= range.endUs }
+        if (!covers && !closesGap) return EditOutcome.NoChange
         if (track.locked) return EditOutcome.Refused(lockedReason(track))
         val ids = Ids(project.nextSerial)
         var clips = removeSpan(track.clips, range.startUs, range.endUs, ids)
