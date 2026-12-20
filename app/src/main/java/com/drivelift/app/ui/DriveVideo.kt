@@ -96,6 +96,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.drivelift.app.drive.AccountChangedException
@@ -422,6 +423,7 @@ internal fun VideoPlayer(
     // frame on screen is the one at or after it; after playback it is the one at or before.
     // Restoring after rotation or recreation is itself a seek to the saved position.
     var lastSeekTarget by remember(player) { mutableStateOf<Long?>(savedPosition) }
+    val liveSeek = remember(player) { LiveSeekController(now = { android.os.SystemClock.elapsedRealtime() }) }
     // Fit (contain) vs Fill (edge-to-edge center crop), remembered across videos and restarts.
     val fillMode by vm.videoFill.collectAsStateWithLifecycle()
     // Step seeks run one at a time; see StepController. [stepGeneration] starts the give-up
@@ -493,6 +495,30 @@ internal fun VideoPlayer(
             abActive = false
             say("A-B loop paused. Its ends are kept.")
         }
+    }
+    fun beginLiveSeek(startMs: Long) {
+        liveSeek.begin(startMs)
+    }
+    fun previewSeek(target: Long) {
+        if (!liveSeek.shouldPreview(target)) return
+        steps.clear()
+        stepRunning.set(false)
+        pendingSeekTarget = null
+        position = target
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        player.seekTo(target)
+        lastSeekTarget = target
+    }
+    fun commitLiveSeek(target: Long) {
+        val finalTarget = liveSeek.finish(target)
+        player.setSeekParameters(SeekParameters.EXACT)
+        noteUserSeek(finalTarget)
+        seekTo(finalTarget)
+    }
+    fun cancelLiveSeek() {
+        val restore = liveSeek.cancel()
+        player.setSeekParameters(SeekParameters.EXACT)
+        if (restore != null) seekTo(restore)
     }
     fun skipBy(deltaMs: Long) {
         val effectiveDuration = duration.takeIf { it > 0L } ?: player.duration.coerceAtLeast(0L)
@@ -1348,6 +1374,7 @@ internal fun VideoPlayer(
                         val slop = viewConfiguration.touchSlop
                         // What a one-finger drag on an unzoomed picture became, once past the slop.
                         var mode: SwipeMode? = null
+                        var seekingGesture = false
                         val startX = down.position.x
                         val guarded = inEdgeGuard(startX, size.width.toFloat(), guardPx)
                         val startPosition = pendingSeekTarget ?: position
@@ -1363,6 +1390,11 @@ internal fun VideoPlayer(
                                 val zoomedNow = zoom.scale > ZOOMED_THRESHOLD
                                 if (fingers >= 2 && mode != null) {
                                     // A second finger cancels a swipe that has not been lifted yet.
+                                    if (seekingGesture) {
+                                        cancelLiveSeek()
+                                        isSeeking = false
+                                        seekingGesture = false
+                                    }
                                     mode = SwipeMode.CANCELLED
                                     gestureBadge = null
                                 }
@@ -1391,10 +1423,16 @@ internal fun VideoPlayer(
                                             startX < size.width / 2f -> SwipeMode.BRIGHTNESS
                                             else -> SwipeMode.VOLUME
                                         }
+                                        if (mode == SwipeMode.SEEK) {
+                                            seekingGesture = true
+                                            isSeeking = true
+                                            beginLiveSeek(startPosition)
+                                        }
                                     }
                                     when (mode) {
                                         SwipeMode.SEEK -> {
                                             swipeTarget = swipeSeekTarget(startPosition, moved.x, size.width.toFloat(), duration)
+                                            previewSeek(swipeTarget)
                                             gestureBadge = swipeSeekLabel(swipeTarget, startPosition)
                                             change.consume()
                                         }
@@ -1416,11 +1454,17 @@ internal fun VideoPlayer(
                             } while (event.changes.any { it.pressed })
                             val released = lastChange?.let { !it.pressed && !it.isConsumed } == true
                             if (mode == SwipeMode.SEEK && released) {
-                                noteUserSeek(swipeTarget)
-                                seekTo(swipeTarget)
+                                commitLiveSeek(swipeTarget)
+                                isSeeking = false
+                                seekingGesture = false
                                 touched()
                             }
                         } finally {
+                            if (seekingGesture) {
+                                cancelLiveSeek()
+                                isSeeking = false
+                                seekingGesture = false
+                            }
                             if (mode != null && mode != SwipeMode.PAGER) gestureBadgeAt = android.os.SystemClock.elapsedRealtime()
                         }
                     }
@@ -1576,8 +1620,7 @@ internal fun VideoPlayer(
                     touched()
                 },
                 onSeek = { target ->
-                    noteUserSeek(target)
-                    seekTo(target)
+                    commitLiveSeek(target)
                     touched()
                 },
                 onSkip = { deltaMs ->
@@ -1607,9 +1650,13 @@ internal fun VideoPlayer(
                 skipSeconds = skipSeconds,
                 onSkipSecondsChange = { vm.setSkipSeconds(it) },
                 onScrubbingChange = { active ->
+                    if (active) beginLiveSeek(pendingSeekTarget ?: position)
+                    else if (liveSeek.active) cancelLiveSeek()
                     isSeeking = active
                     touched()
                 },
+                onPreview = { target -> previewSeek(target) },
+                onSeekCancel = { cancelLiveSeek() },
                 fullScreen = fullScreen,
                 onToggleFullScreen = {
                     fullScreen = !fullScreen
@@ -1913,11 +1960,15 @@ internal fun VideoPlayer(
                         position = position,
                         duration = duration,
                         bufferedShare = null,
-                        onScrubbingChange = { active -> isSeeking = active },
-                        onPreview = {},
+                        onScrubbingChange = { active ->
+                            if (active) beginLiveSeek(pendingSeekTarget ?: position)
+                            else if (liveSeek.active) cancelLiveSeek()
+                            isSeeking = active
+                        },
+                        onPreview = { t -> previewSeek(t) },
+                        onSeekCancel = { cancelLiveSeek() },
                         onSeek = { t ->
-                            noteUserSeek(t)
-                            seekTo(t)
+                            commitLiveSeek(t)
                             syncCompanion(t)
                         },
                     )

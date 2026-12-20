@@ -139,13 +139,82 @@ internal fun formatPreciseTime(ms: Long): String =
 /** "+0:04" or "-1:10": how far a drag has moved from where it started. */
 internal fun signedDelta(deltaMs: Long): String = (if (deltaMs < 0) "-" else "+") + formatPlaybackTime(abs(deltaMs))
 
+/** How often a live drag (seek bar scrub or picture swipe) asks the decoder for a nearby keyframe. */
+internal const val LIVE_SEEK_THROTTLE_MS = 120L
+
+/**
+ * Throttles live preview seeks while a finger drags across the seek bar or the picture so both
+ * paths seek every 100 to 150 ms with nearest keyframes, then finish with one exact seek on
+ * finger-up (or restore the starting position if the drag is cancelled).
+ */
+internal class LiveSeekController(
+    private val throttleMs: Long = LIVE_SEEK_THROTTLE_MS,
+    private val now: () -> Long,
+) {
+    var active: Boolean = false
+        private set
+    var originMs: Long? = null
+        private set
+    private var lastSeekAtMs: Long? = null
+    private var lastTargetMs: Long? = null
+    private var previewed: Boolean = false
+
+    fun begin(startMs: Long) {
+        active = true
+        originMs = startMs
+        lastSeekAtMs = null
+        lastTargetMs = null
+        previewed = false
+    }
+
+    /** Returns true when a throttled CLOSEST_SYNC preview seek should run for [targetMs]. */
+    fun shouldPreview(targetMs: Long): Boolean {
+        if (!active) return false
+        val origin = originMs
+        if (!previewed && origin != null && targetMs == origin) return false
+        if (lastTargetMs == targetMs) return false
+        val current = now()
+        val last = lastSeekAtMs
+        if (last != null && current - last < throttleMs) return false
+        lastSeekAtMs = current
+        lastTargetMs = targetMs
+        previewed = true
+        return true
+    }
+
+    /** Ends a drag on finger-up and returns the target for the single exact seek. */
+    fun finish(targetMs: Long): Long {
+        active = false
+        originMs = null
+        lastSeekAtMs = null
+        lastTargetMs = null
+        previewed = false
+        return targetMs
+    }
+
+    /**
+     * Ends a cancelled drag. Returns the starting position to restore exactly only if a live
+     * preview seek already moved the player during the drag; otherwise null.
+     */
+    fun cancel(): Long? {
+        val restore = if (previewed) originMs else null
+        active = false
+        originMs = null
+        lastSeekAtMs = null
+        lastTargetMs = null
+        previewed = false
+        return restore
+    }
+}
+
 /**
  * DriveLift's video seek bar (owner, 20 December 2026): a continuous track with played, loaded and
  * unplayed parts, marks every five seconds (taller every 30), and an upright I playhead in a wide
  * touch area instead of a round thumb.
  *
  * - A press near the playhead grabs it without moving it; a press elsewhere on the track jumps
- *   there. Dragging shows the target time and how far it moved; lifting seeks once.
+ *   there. Dragging previews nearby keyframes while showing the target time and how far it moved;
+ *   lifting performs one exact seek.
  * - Lifting the finger above the bar while dragging slows the drag to a quarter, then a tenth,
  *   with the rate shown, and the target never jumps when the rate changes.
  * - On a video too long for five-second marks on the full track, the track shows a coarser step
@@ -161,6 +230,8 @@ internal fun VideoSeekBar(
     onPreview: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** Called when a drag ends without lifting (cancelled or disposed), so a live preview can roll back. */
+    onSeekCancel: () -> Unit = {},
     /** Bookmarked moments, drawn as small squares above the track. */
     marks: List<Long> = emptyList(),
     /** The running loop (A-B or Review), drawn as a band with its two ends. */
@@ -181,6 +252,7 @@ internal fun VideoSeekBar(
     val currentPosition by rememberUpdatedState(position)
     val currentDuration by rememberUpdatedState(duration)
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
     val currentOnScrub by rememberUpdatedState(onScrubbingChange)
     val currentOnPreview by rememberUpdatedState(onPreview)
     val played = MaterialTheme.colorScheme.primary
@@ -309,10 +381,10 @@ internal fun VideoSeekBar(
                         }
                         } finally {
                             dragging = false
-                            currentOnScrub(false)
                             // A cancelled drag (the bar left the screen, another touch took over) leaves
-                            // the video where it was; a lift seeks once.
-                            if (!cancelled) currentOnSeek(dragTarget)
+                            // the video where it was; a lift performs one exact seek before unlocking ticks.
+                            if (!cancelled) currentOnSeek(dragTarget) else currentOnSeekCancel()
+                            currentOnScrub(false)
                         }
                     }
                 },
