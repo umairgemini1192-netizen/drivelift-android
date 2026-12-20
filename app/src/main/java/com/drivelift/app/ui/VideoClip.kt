@@ -253,7 +253,7 @@ internal class ClipExporter(private val context: Context) {
                             addGap(piece.durationUs)
                         } else {
                             val dissolve = if (!isLayer && overlapsDissolve(layers.project, pieceStart, timelineCursor)) {
-                                dissolveCache.overlayAt(pieceStart)
+                                dissolveCache.overlay()
                             } else {
                                 null
                             }
@@ -442,10 +442,10 @@ internal class ClipExporter(private val context: Context) {
             currentRight = null
         }
 
-        fun overlayAt(pieceStartUs: Long): androidx.media3.effect.TextureOverlay = object : BitmapOverlay() {
+        fun overlay(): androidx.media3.effect.TextureOverlay = object : BitmapOverlay() {
             private fun active(presentationTimeUs: Long): Pair<android.graphics.Bitmap, Float>? {
-                val timelineUs = pieceStartUs + presentationTimeUs
-                val hit = com.drivelift.app.feature.editor.EditorLooks.dissolveAt(project, timelineUs)
+                // Media3 1.8's VideoGraphInput already offsets presentationTimeUs to sequence time.
+                val hit = com.drivelift.app.feature.editor.EditorLooks.dissolveAt(project, presentationTimeUs)
                 if (hit == null) {
                     if (currentTransition != null) release()
                     return null
@@ -453,7 +453,7 @@ internal class ClipExporter(private val context: Context) {
                 val (leftFrame, rightFrame) = ensureFrames(hit.first) ?: return null
                 val cutUs = project.clip(hit.first.leftClipId)?.endUs ?: return null
                 val progress = hit.second.coerceIn(0f, 1f)
-                return if (timelineUs < cutUs) rightFrame to progress else leftFrame to (1f - progress)
+                return if (presentationTimeUs < cutUs) rightFrame to progress else leftFrame to (1f - progress)
             }
 
             override fun getBitmap(presentationTimeUs: Long): android.graphics.Bitmap =
