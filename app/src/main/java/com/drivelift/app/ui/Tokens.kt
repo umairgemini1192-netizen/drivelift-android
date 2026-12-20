@@ -75,6 +75,9 @@ object Tokens {
     /** How far a new folder or screen slides in from the side as it arrives. */
     val NavigateShift = 48.dp
 
+    /** Width of the cyan edge around a browsed file picked for the shared file actions. */
+    val SelectedEdge = 2.dp
+
     /** Height of the electric cyan glow around a selected thumbnail. */
     val SelectGlow = 10.dp
 

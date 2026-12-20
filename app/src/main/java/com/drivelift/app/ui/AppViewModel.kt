@@ -490,6 +490,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Queues browsed files (the phone's file browser) for Move to Drive through the same Transfers
+     * pipeline as Phone screen files, then shows Transfers. [unreachable] files Android gave no
+     * address for are counted in the message.
+     */
+    fun startFileTransfer(rows: List<com.drivelift.app.data.TransferEntity>, unreachable: Int) {
+        viewModelScope.launch {
+            val added = if (rows.isEmpty()) 0 else graph.transfers.enqueueRows(rows)
+            val skipped = rows.size - added + unreachable
+            messages.emit(
+                when {
+                    added == 0 -> "Nothing was queued. These files are already in a transfer or Android could not find them."
+                    skipped == 0 -> "$added ${if (added == 1) "file" else "files"} queued for Drive"
+                    else -> "$added queued. $skipped were already in a transfer or Android could not find them"
+                },
+            )
+            if (added > 0) tab.value = TAB_TRANSFERS
+        }
+    }
+
+    /**
+     * Which of [uris] a transfer still needs (waiting, uploading or not yet checked), by any of the
+     * file's media store addresses. Those are left alone by the browser's trash, move and rename,
+     * and not queued twice.
+     */
+    suspend fun filesHeldByTransfers(uris: List<android.net.Uri>): Set<android.net.Uri> {
+        val byAddress = uris.flatMap { uri -> com.drivelift.app.data.LocalFileActions.sameFileAddresses(uri).map { it to uri } }
+        if (byAddress.isEmpty()) return emptySet()
+        val rows = byAddress.map { it.first }.chunked(400).flatMap { graph.db.transfers().byMediaUris(it) }
+        val held = rows.filter { it.status in com.drivelift.app.data.TRANSFER_HOLDS_FILE }.map { it.mediaUri }.toSet()
+        return byAddress.filter { it.first in held }.map { it.second }.toSet()
+    }
+
     fun pin(preset: PresetEntity) {
         viewModelScope.launch { graph.db.presets().upsert(preset) }
     }
