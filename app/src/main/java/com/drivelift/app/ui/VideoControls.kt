@@ -457,6 +457,9 @@ internal fun VideoControls(
      * Expand: a host that has not wired the levels keeps the compact panel only.
      */
     proActions: List<ProAction> = emptyList(),
+    /** Bookmarks and the running loop, shown on the seek bar. */
+    marks: List<Long> = emptyList(),
+    loop: LoopRange? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     // Which frame-step button is held right now: true forward, false back, null none.
@@ -546,6 +549,8 @@ internal fun VideoControls(
                     onPreview = { target -> seekPositionMs = target },
                     onSeek = { target -> onSeek(target) },
                     modifier = Modifier.weight(1f),
+                    marks = marks,
+                    loop = loop,
                 )
                 Text(
                     "-" + formatPlaybackTime((duration - shown).coerceAtLeast(0L)),

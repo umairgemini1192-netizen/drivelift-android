@@ -177,6 +177,8 @@ private fun VaultVideo(
             uri = vaultUri(entry).toString(),
             dataSourceFactory = VaultDataSource.Factory({ store.openSeekable(entry) }, entry.size),
             local = true,
+            // Fails closed: no bookmarks or outside frame reads for vault files.
+            restricted = true,
         )
     }
     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack), contentAlignment = Alignment.Center) {

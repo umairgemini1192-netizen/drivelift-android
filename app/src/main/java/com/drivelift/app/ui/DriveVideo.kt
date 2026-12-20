@@ -47,6 +47,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.outlined.SwipeLeft
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.runtime.Composable
@@ -107,6 +110,11 @@ internal class VideoSource(
     val uri: String,
     val dataSourceFactory: androidx.media3.datasource.DataSource.Factory,
     val local: Boolean,
+    /**
+     * A private source (the vault): nothing about it is kept outside it, so the player keeps no
+     * bookmarks for it and reads no frame outside the player's own decoder. Fails closed.
+     */
+    val restricted: Boolean = false,
 )
 
 /** Turns a player error into what the viewer shows. */
@@ -381,6 +389,23 @@ internal fun VideoPlayer(
             log = { android.util.Log.d("DriveLiftStep", it) },
         )
     }
+    // Precision (player brief stage 4): the A-B loop, Review and bookmarks; see VideoPrecision.kt.
+    var aMs by remember(player) { mutableStateOf<Long?>(null) }
+    var bMs by remember(player) { mutableStateOf<Long?>(null) }
+    var abActive by remember(player) { mutableStateOf(false) }
+    var review by remember(player) { mutableStateOf<ReviewSnapshot?>(null) }
+    val bookmarks = remember(source.key) {
+        androidx.compose.runtime.mutableStateListOf<Long>().apply {
+            if (!source.restricted) addAll(VideoBookmarks.load(context, source.key))
+        }
+    }
+    var bookmarksOpen by remember(player) { mutableStateOf(false) }
+    val activeLoop: LoopRange? = review?.range ?: (if (abActive) abLoop(aMs, bMs) else null)
+    val currentLoop by rememberUpdatedState(activeLoop)
+    fun say(text: String) {
+        scope.launch { vm.messages.emit(text) }
+    }
+
     fun seekTo(target: Long) {
         steps.clear()
         stepRunning.set(false)
@@ -391,10 +416,27 @@ internal fun VideoPlayer(
         player.seekTo(target)
         lastSeekTarget = target
     }
+    // An explicit seek outside the running loop: Review ends there (its speed goes back), and the
+    // A-B loop pauses with its ends kept.
+    fun noteUserSeek(target: Long) {
+        review?.let { r ->
+            if (leavesLoop(target, r.range)) {
+                review = null
+                savedSpeed = r.speed
+                player.setPlaybackSpeed(r.speed)
+                say("Review ended at ${formatPlaybackTime(target)}")
+            }
+        }
+        if (review == null && abActive && leavesLoop(target, abLoop(aMs, bMs))) {
+            abActive = false
+            say("A-B loop paused. Its ends are kept.")
+        }
+    }
     fun skipBy(deltaMs: Long) {
         val effectiveDuration = duration.takeIf { it > 0L } ?: player.duration.coerceAtLeast(0L)
         val base = pendingSeekTarget ?: position.takeIf { it > 0L } ?: player.currentPosition.coerceAtLeast(0L)
         val target = skipTarget(base, effectiveDuration, deltaMs)
+        noteUserSeek(target)
         seekTo(target)
     }
     // True while a frame-step button is held; the controls stay up for the whole press.
@@ -479,6 +521,18 @@ internal fun VideoPlayer(
             player.release()
         }
     }
+    // The running loop: a player message at its end jumps back to its start on every pass.
+    DisposableEffect(player, activeLoop) {
+        val loop = activeLoop
+        val message = loop?.let {
+            player.createMessage { _, _ -> if (currentLoop == it) seekTo(it.startMs) }
+                .setLooper(android.os.Looper.getMainLooper())
+                .setPosition(it.endMs)
+                .setDeleteAfterDelivery(false)
+                .send()
+        }
+        onDispose { message?.cancel() }
+    }
     // Position for the scrubber: state feedback only, paused while user is seeking so the
     // slider never fights finger drags or snaps back right after a seek or +/-10s tap.
     LaunchedEffect(player) {
@@ -491,6 +545,9 @@ internal fun VideoPlayer(
                     pendingSeekTarget = null
                     position = reported
                     savedPosition = reported
+                    // Backstop for the loop's player message (a seek past its end, for example).
+                    val loop = currentLoop
+                    if (loop != null && reported >= loop.endMs + LOOP_BACKSTOP_MS) seekTo(loop.startMs)
                 }
             }
             if (player.duration > 0) duration = player.duration
@@ -573,6 +630,73 @@ internal fun VideoPlayer(
     fun touched() {
         controlsVisible = true
         interaction++
+    }
+
+    fun nowMs(): Long = pendingSeekTarget ?: player.currentPosition.coerceAtLeast(0L)
+
+    fun startReview() {
+        val at = nowMs()
+        val range = reviewRange(at, skipSeconds)
+        if (range == null) {
+            say("Review looks back from where the video is. Play a little first.")
+            return
+        }
+        review = ReviewSnapshot(at, savedSpeed, player.playWhenReady, range)
+        player.setPlaybackSpeed(0.5f)
+        seekTo(range.startMs)
+        player.play()
+    }
+
+    // Exit review: back exactly where, how fast and whether it was playing.
+    fun exitReview() {
+        val r = review ?: return
+        review = null
+        savedSpeed = r.speed
+        player.setPlaybackSpeed(r.speed)
+        seekTo(r.positionMs)
+        if (r.playing) player.play() else player.pause()
+    }
+
+    // Stay here: end Review where it is now, at the speed from before.
+    fun stayHere() {
+        val r = review ?: return
+        review = null
+        savedSpeed = r.speed
+        player.setPlaybackSpeed(r.speed)
+    }
+
+    fun setA() {
+        val at = nowMs()
+        aMs = at
+        if ((bMs ?: Long.MIN_VALUE) <= at) bMs = null
+        abActive = false
+        say("A set at ${formatPlaybackTime(at)}. Move on and set B.")
+    }
+
+    fun setB() {
+        val at = nowMs()
+        val a = aMs
+        if (a == null || at <= a) {
+            say("B has to be after A.")
+            return
+        }
+        bMs = at
+        abActive = true
+        abLoop(a, at)?.let { say(abLabel(it)) }
+    }
+
+    fun bookmarkHere() {
+        if (source.restricted) return
+        val at = nowMs()
+        val next = VideoBookmarks.added(bookmarks.toList(), at)
+        if (next.size == bookmarks.size) {
+            say("This moment is already bookmarked.")
+            return
+        }
+        bookmarks.clear()
+        bookmarks.addAll(next)
+        VideoBookmarks.save(context, source.key, next)
+        say("Bookmarked ${formatPlaybackTime(at)}")
     }
 
     // Gesture readouts in the middle of the picture; they fade a moment after the last change.
@@ -730,9 +854,14 @@ internal fun VideoPlayer(
         }
         capturing = true
         val at = player.currentPosition
-        // The decoded frame at the video's own resolution; zoom and screen size do not affect it.
-        val bitmap = view.getBitmap(size.width, size.height)
+        // The frame on screen, at the video's size; zoom and screen size do not affect it.
+        val shown = view.getBitmap(size.width, size.height)
+        val fileUri = android.net.Uri.parse(source.uri)
+        val canDecode = source.local && !source.restricted && (fileUri.scheme == "content" || fileUri.scheme == "file")
         scope.launch {
+            // For a file on this phone, the source frame itself from the decoder, at the file's
+            // own resolution (the screen copy is the fallback); never for the vault.
+            val bitmap = (if (canDecode) decodeSourceFrame(context, fileUri, at) else null) ?: shown
             if (bitmap != null) {
                 (saveFrame ?: vm::saveVideoFrame)(bitmap, source.name, at)
             } else {
@@ -874,6 +1003,7 @@ internal fun VideoPlayer(
                                 }
                             } while (event.changes.any { it.pressed })
                             if (mode == SwipeMode.SEEK) {
+                                noteUserSeek(swipeTarget)
                                 seekTo(swipeTarget)
                                 touched()
                             }
@@ -907,6 +1037,33 @@ internal fun VideoPlayer(
         )
         gestureBadge?.let { text ->
             VideoGestureBadge(text, Modifier.align(Alignment.Center).zIndex(3f))
+        }
+        if (bookmarksOpen) {
+            BookmarksDialog(
+                marks = bookmarks.toList(),
+                onGo = { ms ->
+                    bookmarksOpen = false
+                    menuOpen = false
+                    noteUserSeek(ms)
+                    seekTo(ms)
+                    touched()
+                },
+                onRemove = { ms ->
+                    bookmarks.remove(ms)
+                    VideoBookmarks.save(context, source.key, bookmarks.toList())
+                },
+                onUndo = { ms ->
+                    val next = VideoBookmarks.added(bookmarks.toList(), ms)
+                    bookmarks.clear()
+                    bookmarks.addAll(next)
+                    VideoBookmarks.save(context, source.key, next)
+                },
+                onDismiss = {
+                    bookmarksOpen = false
+                    menuOpen = false
+                    touched()
+                },
+            )
         }
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -947,6 +1104,7 @@ internal fun VideoPlayer(
                     touched()
                 },
                 onSeek = { target ->
+                    noteUserSeek(target)
                     seekTo(target)
                     touched()
                 },
@@ -1017,7 +1175,74 @@ internal fun VideoPlayer(
                     proTab = t
                     touched()
                 },
+                marks = bookmarks.toList(),
+                loop = activeLoop,
                 proActions = listOfNotNull(
+                    // Precision: Review, the A-B loop and bookmarks (stage 4).
+                    if (review == null) {
+                        ProAction(ProTab.PRECISION, "Review last ${clampSkipSeconds(skipSeconds)} s", "video-pro-review", androidx.compose.material.icons.Icons.Outlined.Replay, enabled = duration > 0) {
+                            startReview()
+                            touched()
+                        }
+                    } else {
+                        ProAction(ProTab.PRECISION, "Exit review", "video-pro-review-exit", androidx.compose.material.icons.Icons.Outlined.Replay, selected = true) {
+                            exitReview()
+                            touched()
+                        }
+                    },
+                    if (review != null) {
+                        ProAction(ProTab.PRECISION, "Stay here", "video-pro-review-stay") {
+                            stayHere()
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    ProAction(ProTab.PRECISION, aMs?.let { "A at ${formatPlaybackTime(it)}" } ?: "Set A", "video-pro-set-a", enabled = duration > 0) {
+                        setA()
+                        touched()
+                    },
+                    ProAction(ProTab.PRECISION, bMs?.let { "B at ${formatPlaybackTime(it)}" } ?: "Set B", "video-pro-set-b", enabled = aMs != null) {
+                        setB()
+                        touched()
+                    },
+                    if (abLoop(aMs, bMs) != null) {
+                        ProAction(ProTab.PRECISION, if (abActive) "Loop A-B is on" else "Loop A-B", "video-pro-ab-loop", androidx.compose.material.icons.Icons.Outlined.Repeat, selected = abActive) {
+                            abActive = !abActive
+                            if (abActive) aMs?.let { seekTo(it) }
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    if (aMs != null || bMs != null) {
+                        ProAction(ProTab.PRECISION, "Clear A-B", "video-pro-ab-clear") {
+                            aMs = null
+                            bMs = null
+                            abActive = false
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    // Vault videos keep no bookmarks (nothing about them outside the vault).
+                    if (!source.restricted) {
+                        ProAction(ProTab.PRECISION, "Bookmark this moment", "video-pro-bookmark", androidx.compose.material.icons.Icons.Outlined.BookmarkAdd) {
+                            bookmarkHere()
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    if (!source.restricted) {
+                        ProAction(ProTab.PRECISION, "Bookmarks (${bookmarks.size})", "video-pro-bookmarks", androidx.compose.material.icons.Icons.Outlined.Bookmarks) {
+                            bookmarksOpen = true
+                            menuOpen = true
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
                     // Whole-video repeat (the brief's Repeat, apart from Rotate and Turn).
                     ProAction(ProTab.PLAYBACK, "Repeat video", "video-pro-repeat", androidx.compose.material.icons.Icons.Outlined.Repeat, selected = repeatOn) {
                         repeatOn = !repeatOn
@@ -1122,6 +1347,23 @@ internal fun ImageTransformState.applyVideoGesture(
 
 /** What a one-finger drag on the unzoomed picture became, once it moved past the touch slop. */
 private enum class SwipeMode { SEEK, BRIGHTNESS, VOLUME, PAGER, CANCELLED }
+
+/** How far past a loop's end the position poll may find playback before it jumps back itself. */
+private const val LOOP_BACKSTOP_MS = 300L
+
+/**
+ * The frame at [atMs] of the file at [uri], decoded from the file itself at its own resolution
+ * (the closest frame, with the file's rotation), off the main thread. Null when Android cannot.
+ */
+internal suspend fun decodeSourceFrame(context: android.content.Context, uri: android.net.Uri, atMs: Long): android.graphics.Bitmap? =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            android.media.MediaMetadataRetriever().use { r ->
+                r.setDataSource(context, uri)
+                r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+            }
+        }.getOrNull()
+    }
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f

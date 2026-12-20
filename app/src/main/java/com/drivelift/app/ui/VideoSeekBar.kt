@@ -161,8 +161,13 @@ internal fun VideoSeekBar(
     onPreview: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    /** Bookmarked moments, drawn as small squares above the track. */
+    marks: List<Long> = emptyList(),
+    /** The running loop (A-B or Review), drawn as a band with its two ends. */
+    loop: LoopRange? = null,
 ) {
     val density = LocalDensity.current
+    val loopColor = MaterialTheme.colorScheme.tertiary
     val hitWidthPx = with(density) { Tokens.TouchTarget.toPx() }
     val minGapPx = with(density) { Tokens.SeekTickMinGap.toPx() }
     val bandPx = with(density) { Tokens.SeekFineBand.toPx() }
@@ -276,6 +281,21 @@ internal fun VideoSeekBar(
             val total = duration.coerceAtLeast(0L)
             val playedShare = if (known) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f
             drawTrack(trackStart, width, playedShare, bufferedShare, empty, played, loaded)
+            if (known && loop != null) {
+                val l = xAt(loop.startMs.coerceIn(0L, total), trackStart, width, 0L, total)
+                val r = xAt(loop.endMs.coerceIn(0L, total), trackStart, width, 0L, total)
+                val h = Tokens.SeekTrack.toPx()
+                drawRect(loopColor.copy(alpha = 0.45f), Offset(l, this.size.height / 2f - h), Size((r - l).coerceAtLeast(0f), h * 2f))
+                drawTick(l, major = true, color = loopColor)
+                drawTick(r, major = true, color = loopColor)
+            }
+            if (known) {
+                val markSize = Tokens.Tiny.toPx() * 1.5f
+                marks.filter { it in 0L..total }.forEach { m ->
+                    val x = xAt(m, trackStart, width, 0L, total)
+                    drawRect(loopColor, Offset(x - markSize / 2f, this.size.height / 2f - Tokens.SeekTickMajor.toPx() / 2f - markSize), Size(markSize, markSize))
+                }
+            }
             if (known) {
                 val step = overviewTickStepMs(total, width, minGapPx)
                 fiveSecondTicks(0L, total, step).forEach { t ->
