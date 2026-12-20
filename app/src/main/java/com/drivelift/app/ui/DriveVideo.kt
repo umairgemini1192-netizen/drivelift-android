@@ -466,6 +466,7 @@ internal fun VideoPlayer(
     var bookmarksOpen by remember(player) { mutableStateOf(false) }
     val activeLoop: LoopRange? = review?.range ?: (if (abActive) abLoop(aMs, bMs) else null)
     val currentLoop by rememberUpdatedState(activeLoop)
+    val currentIsSeeking by rememberUpdatedState(isSeeking)
     fun say(text: String) {
         scope.launch { vm.messages.emit(text) }
     }
@@ -499,8 +500,8 @@ internal fun VideoPlayer(
     fun beginLiveSeek(startMs: Long) {
         liveSeek.begin(startMs)
     }
-    fun previewSeek(target: Long) {
-        if (!liveSeek.shouldPreview(target)) return
+    fun previewSeek(target: Long): Boolean {
+        if (!liveSeek.shouldPreview(target)) return false
         steps.clear()
         stepRunning.set(false)
         pendingSeekTarget = null
@@ -508,6 +509,7 @@ internal fun VideoPlayer(
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.seekTo(target)
         lastSeekTarget = target
+        return true
     }
     fun commitLiveSeek(target: Long) {
         val finalTarget = liveSeek.finish(target)
@@ -515,10 +517,11 @@ internal fun VideoPlayer(
         noteUserSeek(finalTarget)
         seekTo(finalTarget)
     }
-    fun cancelLiveSeek() {
+    fun cancelLiveSeek(): Long? {
         val restore = liveSeek.cancel()
         player.setSeekParameters(SeekParameters.EXACT)
         if (restore != null) seekTo(restore)
+        return restore
     }
     fun skipBy(deltaMs: Long) {
         val effectiveDuration = duration.takeIf { it > 0L } ?: player.duration.coerceAtLeast(0L)
@@ -634,7 +637,7 @@ internal fun VideoPlayer(
     DisposableEffect(player, activeLoop) {
         val loop = activeLoop
         val message = loop?.let {
-            player.createMessage { _, _ -> if (currentLoop == it) seekTo(it.startMs) }
+            player.createMessage { _, _ -> if (!currentIsSeeking && currentLoop == it) seekTo(it.startMs) }
                 .setLooper(android.os.Looper.getMainLooper())
                 .setPosition(it.endMs)
                 .setDeleteAfterDelivery(false)
@@ -1032,9 +1035,10 @@ internal fun VideoPlayer(
         scope.launch { compareStill = target?.let { decodeSourceFrame(context, uri, it) } }
     }
     // B follows A: at A's time plus the offset, or paused where that is outside B.
-    fun syncCompanion(aMs: Long) {
+    fun syncCompanion(aMs: Long, exact: Boolean = true) {
         val target = companionTarget(aMs, compareOffset, companion?.duration?.takeIf { it > 0L } ?: 0L)
         companion?.let { c ->
+            c.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
             if (target != null) c.seekTo(target) else c.pause()
         }
         refreshStill(target)
@@ -1066,7 +1070,7 @@ internal fun VideoPlayer(
         val c = companion ?: return@LaunchedEffect
         while (true) {
             delay(Tokens.Motion.VIDEO_COMPARE_SYNC.toLong())
-            if (player.isPlaying) {
+            if (player.isPlaying && !isSeeking) {
                 val target = companionTarget(player.currentPosition, compareOffset, c.duration.takeIf { it > 0L } ?: 0L)
                 if (target == null) c.pause() else if (drifted(c.currentPosition, target)) c.seekTo(target)
             }
@@ -1962,14 +1966,24 @@ internal fun VideoPlayer(
                         bufferedShare = null,
                         onScrubbingChange = { active ->
                             if (active) beginLiveSeek(pendingSeekTarget ?: position)
-                            else if (liveSeek.active) cancelLiveSeek()
+                            else if (liveSeek.active) {
+                                val restored = cancelLiveSeek()
+                                if (restored != null) syncCompanion(restored, exact = true)
+                                else companion?.setSeekParameters(SeekParameters.EXACT)
+                            }
                             isSeeking = active
                         },
-                        onPreview = { t -> previewSeek(t) },
-                        onSeekCancel = { cancelLiveSeek() },
+                        onPreview = { t ->
+                            if (previewSeek(t)) syncCompanion(t, exact = false)
+                        },
+                        onSeekCancel = {
+                            val restored = cancelLiveSeek()
+                            if (restored != null) syncCompanion(restored, exact = true)
+                            else companion?.setSeekParameters(SeekParameters.EXACT)
+                        },
                         onSeek = { t ->
                             commitLiveSeek(t)
-                            syncCompanion(t)
+                            syncCompanion(t, exact = true)
                         },
                     )
                 },
