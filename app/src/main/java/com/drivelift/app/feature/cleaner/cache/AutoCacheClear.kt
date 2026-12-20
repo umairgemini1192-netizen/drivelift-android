@@ -88,6 +88,7 @@ data class AutoClearResult(
     val skipped: List<GuidedCleanTarget>,
     val freedBytes: Long,
     val stopped: Boolean,
+    val clearedPackages: Set<String> = emptySet(),
 )
 
 /**
@@ -139,12 +140,14 @@ internal interface SettingsScreen {
 
 /** Result of checking `pm trim-caches` against before/after `cacheBytes` readings per app. */
 internal data class TrimCacheEvaluation(
-    val clearedCount: Int,
+    val clearedPackages: Set<String>,
     val freedBytes: Long,
     val totalBeforeBytes: Long,
     val remainingTargets: List<GuidedCleanTarget>,
     val needsAccessibilityFallback: Boolean,
-)
+) {
+    val clearedCount: Int get() = clearedPackages.size
+}
 
 /**
  * Counts only apps whose `cacheBytes` actually dropped after `pm trim-caches`, logs before and
@@ -158,7 +161,7 @@ internal fun evaluateTrimResult(
     log: (String) -> Unit = {},
 ): TrimCacheEvaluation {
     val distinct = targets.distinctBy { it.packageName }
-    var clearedCount = 0
+    val clearedPackages = linkedSetOf<String>()
     var freedBytes = 0L
     var totalBeforeBytes = 0L
     var totalAfterBytes = 0L
@@ -170,7 +173,7 @@ internal fun evaluateTrimResult(
         if (b != null) totalBeforeBytes += b.coerceAtLeast(0L)
         if (a != null) totalAfterBytes += a.coerceAtLeast(0L)
         if (b != null && a != null && a < b) {
-            clearedCount++
+            clearedPackages += target.packageName
             freedBytes += drop
         }
         val stillHasCache = when {
@@ -184,11 +187,11 @@ internal fun evaluateTrimResult(
     val pct = if (totalBeforeBytes > 0L) (freedBytes * 100L) / totalBeforeBytes else 0L
     val fallback = totalBeforeBytes > 0L && freedBytes * 10L < totalBeforeBytes
     log(
-        "trim summary: apps=${distinct.size} cleared=$clearedCount before=$totalBeforeBytes " +
+        "trim summary: apps=${distinct.size} cleared=${clearedPackages.size} before=$totalBeforeBytes " +
             "after=$totalAfterBytes freed=$freedBytes ($pct%) fallback=$fallback remaining=${remaining.size}",
     )
     return TrimCacheEvaluation(
-        clearedCount = clearedCount,
+        clearedPackages = clearedPackages,
         freedBytes = freedBytes,
         totalBeforeBytes = totalBeforeBytes,
         remainingTargets = if (fallback) remaining else emptyList(),
@@ -226,6 +229,7 @@ internal class AutoCacheClearRunner(
         onProgress: (AutoClearProgress) -> Unit,
     ): AutoClearResult {
         var cleared = 0
+        val clearedPackages = linkedSetOf<String>()
         var empty = 0
         var freed = 0L
         val skipped = mutableListOf<GuidedCleanTarget>()
@@ -252,11 +256,17 @@ internal class AutoCacheClearRunner(
                 )
                 when (outcome) {
                     ClearOutcome.CLEARED -> when {
-                        cacheDropped -> cleared++
+                        cacheDropped -> {
+                            cleared++
+                            clearedPackages += target.packageName
+                        }
                         before == 0L && (after == null || after == 0L) -> empty++
                         else -> if (!stopNow) skipped += target
                     }
-                    ClearOutcome.ALREADY_EMPTY -> if (cacheDropped) cleared++ else empty++
+                    ClearOutcome.ALREADY_EMPTY -> if (cacheDropped) {
+                        cleared++
+                        clearedPackages += target.packageName
+                    } else empty++
                     ClearOutcome.SKIPPED -> if (!stopNow) skipped += target
                 }
                 if (stopNow) {
@@ -268,7 +278,7 @@ internal class AutoCacheClearRunner(
         } finally {
             screen.returnToDriveLift()
         }
-        return AutoClearResult(cleared, empty, skipped, freed, stopped)
+        return AutoClearResult(cleared, empty, skipped, freed, stopped, clearedPackages)
     }
 
     private suspend fun clearOne(packageName: String, stopRequested: () -> Boolean): ClearOutcome {

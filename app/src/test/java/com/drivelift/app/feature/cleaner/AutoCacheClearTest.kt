@@ -254,6 +254,7 @@ class AutoCacheClearTest {
         val result = AutoCacheClearRunner(fake, fake, stepTimeoutMs = 300L, pollMs = 1L, settleMs = 1L, log = { logs += it })
             .run(targets, { false }) {}
         assertEquals(1, result.cleared)
+        assertEquals(setOf("a.dropped"), result.clearedPackages)
         assertEquals(1, result.alreadyEmpty)
         assertEquals(listOf("b.unchanged", "d.unknown"), result.skipped.map { it.packageName })
         assertEquals(300L, result.freedBytes)
@@ -276,7 +277,10 @@ class AutoCacheClearTest {
             log = { logs += it },
         )
         assertEquals(1, under.clearedCount)
+        assertEquals(setOf("a.one"), under.clearedPackages)
         assertEquals(20L, under.freedBytes)
+        // A package partially trimmed and then cleared by accessibility counts once in the union.
+        assertEquals(1, (under.clearedPackages + setOf("a.one")).size)
         assertEquals(500L, under.totalBeforeBytes)
         assertTrue(under.needsAccessibilityFallback)
         assertEquals(listOf("a.one", "b.two"), under.remainingTargets.map { it.packageName })

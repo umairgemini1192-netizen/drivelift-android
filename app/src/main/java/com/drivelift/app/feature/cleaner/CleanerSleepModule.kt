@@ -320,6 +320,7 @@ class CleanerSleepModule(
 
             var totalReclaimed = fileResult?.reclaimedBytes ?: 0L
             var totalDeleted = fileResult?.deletedPaths?.size ?: 0
+            val clearedPackages = linkedSetOf<String>()
             var wirelessDebuggingTurnedOff = false
             var autoClearSummary: String? = null
 
@@ -364,7 +365,7 @@ class CleanerSleepModule(
                                         log = { msg -> Log.d(CLEANER_LOG_TAG, msg) },
                                     )
                                     totalReclaimed += trimEval.freedBytes
-                                    totalDeleted += trimEval.clearedCount
+                                    clearedPackages += trimEval.clearedPackages
                                     trimNote = trimSummaryText(trimEval)
                                     autoClearSummary = trimNote
                                     if (trimEval.needsAccessibilityFallback) {
@@ -414,7 +415,7 @@ class CleanerSleepModule(
                         }
                         AutoCacheClearNotice.clear(app)
                         totalReclaimed += result.freedBytes
-                        totalDeleted += result.cleared
+                        clearedPackages += result.clearedPackages
                         autoClearSummary = listOfNotNull(autoModeSkipNote, trimNote, autoClearSummary(result)).joinToString(" ")
                         if (!result.stopped) {
                             guidedTargets.addAll(result.skipped)
@@ -440,11 +441,12 @@ class CleanerSleepModule(
                 throw ce
             }
 
+            val cleanedCount = totalDeleted + clearedPackages.size
             val refreshedStatus = adbSilentExecutor.inspectStatus()
             if (guidedTargets.isNotEmpty()) {
                 // What the automatic pass and file cleanup already did is kept for the end result.
                 carriedReclaimed = totalReclaimed
-                carriedCount = totalDeleted
+                carriedCount = cleanedCount
                 carriedSummary = autoClearSummary
                 val pill = guidedCleanController.startGuidedClean(
                     targets = guidedTargets,
@@ -461,7 +463,7 @@ class CleanerSleepModule(
                 _cleanerState.update {
                     it.copy(
                         celebrationReclaimedBytes = totalReclaimed,
-                        celebrationDeletedCount = totalDeleted,
+                        celebrationDeletedCount = cleanedCount,
                         celebrationWirelessDebuggingTurnedOff = wirelessDebuggingTurnedOff,
                         autoClearSummary = autoClearSummary,
                         selectedItemIds = emptySet(),
