@@ -203,4 +203,103 @@ class EditorSessionTest {
         e = e.step(frames = 1)
         assertEquals(100_000L + media.frameUs, e.project.mark!!.startUs)
     }
+
+    /** Three clips cut from the 30 s source: 0-10, 10-20, 20-30 s, the middle one selected. */
+    private fun threeClips(): EditorSession {
+        var e = EditorSession.open(project).seek(10 * s).split().seek(20 * s).split()
+        e = e.selectAt(15 * s)
+        assertEquals(3, e.project.mainTrack.clips.size)
+        return e.chooseTool(EditorTool.TRIM)
+    }
+
+    @Test
+    fun rollSlipAndSlideKeepTheTimelineLength() {
+        var e = threeClips().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT)
+        assertEquals(20 * s, e.handleTime())
+        e = e.step(seconds = 1)
+        assertEquals(30 * s, e.project.durationUs)
+        assertEquals(21 * s, e.selectedClip!!.endUs)
+        assertTrue(e.rangeSummary()!!.startsWith("Roll · cut at 00:21"))
+        e = e.undo().chooseTrimMode(TrimMode.SLIDE).step(seconds = -2)
+        assertEquals(8 * s, e.selectedClip!!.startUs)
+        assertEquals(10 * s, e.selectedClip!!.sourceInUs)
+        assertEquals(30 * s, e.project.durationUs)
+        // Slip needs room in the source: this clip already shows its own 10-20 s, so it moves.
+        e = e.undo().chooseTrimMode(TrimMode.SLIP).step(seconds = 2)
+        assertEquals(12 * s, e.selectedClip!!.sourceInUs)
+        assertEquals(10 * s, e.selectedClip!!.startUs)
+        // A typed time works the same way: Slide to start at 11 s.
+        e = e.undo().chooseTrimMode(TrimMode.SLIDE).setHandleTime(11 * s)
+        assertEquals(11 * s, e.selectedClip!!.startUs)
+    }
+
+    @Test
+    fun liftLeavesAGapThatExportsAsBlack() {
+        var e = threeClips().chooseTool(EditorTool.NONE).lift()
+        assertEquals(30 * s, e.project.durationUs)
+        assertEquals(null, e.project.mainAt(15 * s))
+        val pieces = e.exportPieces(selectionOnly = false)!!
+        assertEquals(3, pieces.size)
+        assertTrue(pieces[1].isGap)
+        assertEquals(10 * s, pieces[1].durationUs)
+        assertEquals(20 * s, pieces[2].startUs)
+    }
+
+    @Test
+    fun groupsMarkersLockAndSnapping() {
+        var e = threeClips().chooseTool(EditorTool.NONE).selectAt(5 * s).selectAt(25 * s, add = true)
+        assertEquals(2, e.project.selectedClipIds.size)
+        e = e.group().selectAt(5 * s)
+        assertEquals(2, e.project.selectedClipIds.size)
+        e = e.ungroup().selectAt(5 * s)
+        assertEquals(1, e.project.selectedClipIds.size)
+        e = e.seek(12 * s).addMarker().seek(3 * s).addMarker()
+        assertEquals("There is a marker here already.", e.addMarker().message)
+        e = e.seek(0L).jumpMarker(forward = true)
+        assertEquals(3 * s, e.project.playheadUs)
+        e = e.jumpMarker(forward = true)
+        assertEquals(12 * s, e.project.playheadUs)
+        e = e.removeMarkerHere()
+        assertEquals(listOf(3 * s), e.project.markers.map { it.timeUs })
+        // A dragged mark edge snaps to the cut at 10 s, unless snapping is off.
+        e = e.chooseTool(EditorTool.MARK).dragMarkEdge(EditorHandle.OUT, 10 * s + 150_000L, s / 2)
+        assertEquals(10 * s, e.project.mark!!.endUs)
+        // A slow drag away from every target follows the finger: the edge doesn't snap to itself.
+        val slow = e.dragMarkEdge(EditorHandle.OUT, 13 * s, s / 2).dragMarkEdge(EditorHandle.OUT, 13 * s + 200_000L, s / 2)
+        assertEquals(13 * s + 200_000L, slow.project.mark!!.endUs)
+        e = e.toggleSnapping().dragMarkEdge(EditorHandle.OUT, 10 * s + 150_000L, s / 2)
+        assertEquals(10 * s + 150_000L, e.project.mark!!.endUs)
+        e = e.toggleLock().chooseTool(EditorTool.NONE).seek(5 * s).split()
+        assertEquals("Track V1 is locked. Unlock it to change it.", e.message)
+    }
+
+    @Test
+    fun thePreviewPlaysAGapAsAMutedStandInOfTheRightLength() {
+        val e = threeClips().chooseTool(EditorTool.NONE).lift()
+        val slots = EditorPlayback.slots(e.project)
+        assertEquals(listOf(false, true, false), slots.map { it.isGap })
+        assertEquals(10 * s, slots[1].durationUs)
+        assertEquals(1 to 2_000L, EditorPlayback.locate(slots, 12 * s))
+        assertEquals(12 * s, EditorPlayback.sequenceTime(slots, slots[1].itemId, 2_000L))
+        assertEquals(25 * s, EditorPlayback.sequenceTime(slots, slots[2].itemId, 5_000L))
+        // A gap longer than the filler video is split into stand-ins no longer than it.
+        val short = e.project.copy(media = e.project.media.map { it.copy(durationUs = 4 * s) })
+        val clipped = short.withTrack(short.mainTrack.copy(clips = short.mainTrack.clips.map { it.copy(sourceInUs = 0L, sourceOutUs = minOf(it.sourceOutUs - it.sourceInUs, 4 * s)) }))
+        assertTrue(EditorPlayback.slots(clipped).filter { it.isGap }.all { it.durationUs <= 4 * s })
+    }
+
+    @Test
+    fun rollAndSlideFrameStepsUseRealFrameTimes() {
+        // Frames 40 ms apart around the 20 s cut, where the nominal frame is 33 ms.
+        val times = LongArray(1500) { it * 40_000L }
+        val index = mapOf("m1" to times)
+        var e = threeClips().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT)
+        e = e.step(frames = 1, frameIndex = index)
+        assertEquals(20 * s + 40_000L, e.selectedClip!!.endUs)
+        e = e.undo().chooseTrimMode(TrimMode.SLIDE).step(frames = -1, frameIndex = index)
+        assertEquals(10 * s - 40_000L, e.selectedClip!!.startUs)
+        // Without frame times the nominal frame is used.
+        e = e.undo().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT).step(frames = 1)
+        assertEquals(20 * s + media.frameUs, e.selectedClip!!.endUs)
+    }
 }

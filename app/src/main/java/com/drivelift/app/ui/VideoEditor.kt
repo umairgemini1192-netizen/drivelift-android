@@ -53,7 +53,9 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -89,12 +91,14 @@ internal sealed interface EditorAction {
     /** A scrub by a distance, applied to the playhead as it is when it arrives. */
     data class SeekBy(val deltaUs: Long) : EditorAction
     data class SelectAt(val us: Long) : EditorAction
+    /** A long press: adds the clip (and its group) to the selection, or takes it out. */
+    data class SelectAdd(val us: Long) : EditorAction
     data class Tool(val tool: EditorTool) : EditorAction
     data class Handle(val handle: EditorHandle) : EditorAction
     data class Step(val seconds: Int = 0, val frames: Int = 0) : EditorAction
     data class MarkHere(val handle: EditorHandle) : EditorAction
-    /** A handle dragged: sequence time for the mark, source time for a trim. */
-    data class DragHandle(val handle: EditorHandle, val us: Long) : EditorAction
+    /** A handle dragged: sequence time for the mark, source time for a trim; [snapUs] is the snap reach. */
+    data class DragHandle(val handle: EditorHandle, val us: Long, val snapUs: Long = 0L) : EditorAction
     data object ReleaseHandle : EditorAction
     data object TypeTime : EditorAction
     data object Copy : EditorAction
@@ -104,6 +108,15 @@ internal sealed interface EditorAction {
     data object Split : EditorAction
     data object Duplicate : EditorAction
     data object Delete : EditorAction
+    data class Mode(val mode: com.drivelift.app.feature.editor.TrimMode) : EditorAction
+    data object Lift : EditorAction
+    data object Group : EditorAction
+    data object Ungroup : EditorAction
+    data object AddMarker : EditorAction
+    data object RemoveMarker : EditorAction
+    data class JumpMarker(val forward: Boolean) : EditorAction
+    data object ToggleLock : EditorAction
+    data object ToggleSnap : EditorAction
 }
 
 /** Applies a session action that needs no player; the host handles the rest. */
@@ -115,11 +128,12 @@ internal fun EditorSession.on(
     is EditorAction.Seek -> seek(action.us)
     is EditorAction.SeekBy -> seek(project.playheadUs + action.deltaUs)
     is EditorAction.SelectAt -> seek(action.us).selectAt(action.us)
+    is EditorAction.SelectAdd -> selectAt(action.us, add = true)
     is EditorAction.Tool -> chooseTool(if (tool == action.tool) EditorTool.NONE else action.tool)
     is EditorAction.Handle -> chooseHandle(action.handle)
     is EditorAction.Step -> step(action.seconds, action.frames, frameTimes, frameIndex)
     is EditorAction.MarkHere -> markAtPlayhead(action.handle)
-    is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else setMarkEdge(action.handle, action.us)
+    is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else dragMarkEdge(action.handle, action.us, action.snapUs)
     EditorAction.ReleaseHandle -> releaseTrim()
     EditorAction.Copy -> copyNow()
     EditorAction.PasteInsert -> pasteInsert()
@@ -128,6 +142,15 @@ internal fun EditorSession.on(
     EditorAction.Split -> split()
     EditorAction.Duplicate -> duplicate()
     EditorAction.Delete -> delete()
+    is EditorAction.Mode -> chooseTrimMode(action.mode)
+    EditorAction.Lift -> lift()
+    EditorAction.Group -> group()
+    EditorAction.Ungroup -> ungroup()
+    EditorAction.AddMarker -> addMarker()
+    EditorAction.RemoveMarker -> removeMarkerHere()
+    is EditorAction.JumpMarker -> jumpMarker(action.forward)
+    EditorAction.ToggleLock -> toggleLock()
+    EditorAction.ToggleSnap -> toggleSnapping()
     EditorAction.Undo -> undo()
     EditorAction.Redo -> redo()
     else -> this
@@ -304,6 +327,19 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
         )
+        if (session.tool == EditorTool.TRIM) {
+            // What the handles and steps change: the clip's own edges, the cut, its content or its place.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-modes"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                for ((mode, label) in listOf(
+                    com.drivelift.app.feature.editor.TrimMode.TRIM to "Trim",
+                    com.drivelift.app.feature.editor.TrimMode.ROLL to "Roll",
+                    com.drivelift.app.feature.editor.TrimMode.SLIP to "Slip",
+                    com.drivelift.app.feature.editor.TrimMode.SLIDE to "Slide",
+                )) {
+                    EditorChip(label, "video-editor-mode-${mode.name.lowercase()}", selected = session.trimMode == mode) { onAction(EditorAction.Mode(mode)) }
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
             EditorChip("In", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
             EditorChip("Out", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
@@ -335,6 +371,15 @@ private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> 
         EditorButton("Cut", "video-editor-cut") { onAction(EditorAction.Cut) }
         EditorButton("Duplicate", "video-editor-duplicate") { onAction(EditorAction.Duplicate) }
         EditorButton("Delete", "video-editor-delete") { onAction(EditorAction.Delete) }
+        EditorButton("Lift", "video-editor-lift") { onAction(EditorAction.Lift) }
+        EditorButton("Group", "video-editor-group", enabled = session.project.selectedClipIds.size >= 2) { onAction(EditorAction.Group) }
+        EditorButton("Ungroup", "video-editor-ungroup") { onAction(EditorAction.Ungroup) }
+        EditorButton("Add marker", "video-editor-marker-add") { onAction(EditorAction.AddMarker) }
+        EditorButton("Previous marker", "video-editor-marker-previous") { onAction(EditorAction.JumpMarker(false)) }
+        EditorButton("Next marker", "video-editor-marker-next") { onAction(EditorAction.JumpMarker(true)) }
+        EditorButton("Remove marker", "video-editor-marker-remove") { onAction(EditorAction.RemoveMarker) }
+        EditorChip("Snap", "video-editor-snap", selected = session.snapping) { onAction(EditorAction.ToggleSnap) }
+        EditorChip("Lock track", "video-editor-lock", selected = session.project.mainTrack.locked) { onAction(EditorAction.ToggleLock) }
     }
 }
 
@@ -382,13 +427,29 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
     val density = LocalDensity.current
     val minGap = with(density) { Tokens.SeekTickMinGap.toPx() * 2 }
     val handleWidth = with(density) { Tokens.TouchTarget.toPx() }
+    val snapPx = with(density) { Tokens.EditorSnapReach.toPx() }
     val cyan = GlassPalette.PrimaryCyan
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // The gesture handlers outlive recompositions, so they read the latest playhead and callback.
     val currentPlayhead by rememberUpdatedState(project.playheadUs)
     val currentOnAction by rememberUpdatedState(onAction)
-    BoxWithConstraints(modifier.testTag("video-editor-timeline").semantics { contentDescription = "Timeline" }) {
+    // For screen readers: what the timeline holds, and its main moves as actions.
+    val describe = "Timeline, ${project.mainTrack.clips.size} clips, ${project.markers.size} markers, " +
+        "playhead at ${EditorTime.format(project.playheadUs)} of ${EditorTime.format(project.durationUs)}" +
+        (if (project.mainTrack.locked) ", locked" else "")
+    BoxWithConstraints(
+        modifier.testTag("video-editor-timeline").semantics {
+            contentDescription = describe
+            customActions = listOf(
+                CustomAccessibilityAction("Split at the playhead") { currentOnAction(EditorAction.Split); true },
+                CustomAccessibilityAction("Select the clip at the playhead") { currentOnAction(EditorAction.SelectAt(currentPlayhead)); true },
+                CustomAccessibilityAction("Add a marker") { currentOnAction(EditorAction.AddMarker); true },
+                CustomAccessibilityAction("Next marker") { currentOnAction(EditorAction.JumpMarker(true)); true },
+                CustomAccessibilityAction("Previous marker") { currentOnAction(EditorAction.JumpMarker(false)); true },
+            )
+        },
+    ) {
         val width = with(density) { maxWidth.toPx() }
         val center = width / 2f
         val playhead = project.playheadUs
@@ -402,7 +463,9 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     }
                 }
                 .pointerInput(project.durationUs) {
-                    detectTapGestures { at -> currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) }
+                    detectTapGestures(
+                        onLongPress = { at -> currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) },
+                    ) { at -> currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) }
                 },
         ) {
             val rulerBottom = Tokens.EditorRulerBottom.toPx()
@@ -434,6 +497,23 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                 }
             }
+            // Grouped clips carry a line along their top; a locked strip is dimmed.
+            for (clip in shown.filter { it.groupId != null }) {
+                val left = timelineX(clip.startUs, playhead, center, pxPerSecond)
+                val right = timelineX(clip.endUs, playhead, center, pxPerSecond)
+                if (right < 0f || left > size.width) continue
+                drawLine(cyan, Offset(left, trackTop + Tokens.EditorMarkLine.toPx()), Offset(right, trackTop + Tokens.EditorMarkLine.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
+            }
+            if (project.mainTrack.locked) {
+                drawRect(GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA), Offset(0f, trackTop), Size(size.width, trackBottom - trackTop))
+            }
+            // Markers: a short line down from the ruler with a dot.
+            for (marker in project.markers) {
+                val x = timelineX(marker.timeUs, playhead, center, pxPerSecond)
+                if (x < 0f || x > size.width) continue
+                drawLine(cyan, Offset(x, 0f), Offset(x, trackTop), strokeWidth = Tokens.EditorMarkLine.toPx())
+                drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(x, Tokens.EditorMarkerDot.toPx()))
+            }
             // The marked range.
             project.mark?.let { m ->
                 val l = timelineX(m.startUs, playhead, center, pxPerSecond)
@@ -451,7 +531,9 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
         // Drag handles: the mark's ends, or the selected clip's ends while trimming.
         val handles: List<Pair<EditorHandle, Long>> = when (session.tool) {
             EditorTool.MARK -> project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
-            EditorTool.TRIM -> session.selectedClip?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
+            // Roll, Slip and Slide use the step buttons and typed times; only Trim has drag handles.
+            EditorTool.TRIM -> session.selectedClip?.takeIf { session.trimMode == com.drivelift.app.feature.editor.TrimMode.TRIM }
+                ?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
             EditorTool.NONE -> emptyList()
         }
         for ((handle, atUs) in handles) {
@@ -466,7 +548,9 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     .fillMaxHeight(),
                 onDrag = { dxPx, startUs ->
                     val deltaUs = (dxPx / pxPerSecond * 1_000_000f).toLong()
-                    onAction(EditorAction.DragHandle(handle, startUs + deltaUs))
+                    // Snapping reaches a fixed distance on screen, whatever the zoom.
+                    val snapUs = (snapPx / pxPerSecond * 1_000_000f).toLong()
+                    onAction(EditorAction.DragHandle(handle, startUs + deltaUs, snapUs))
                 },
                 startValue = {
                     when (session.tool) {
@@ -681,15 +765,9 @@ internal fun editorExportName(sourceName: String, selection: Boolean, nowMs: Lon
 
 // --- The working editor over the shared player ------------------------------------------------------
 
-/** The main-strip clip and the millisecond inside it where the player should be for [us]. */
-internal fun editorLocate(project: com.drivelift.app.feature.editor.EditorProject, us: Long): Pair<Int, Long> {
-    val clips = project.mainTrack.clips
-    if (clips.isEmpty()) return 0 to 0L
-    val index = clips.indexOfFirst { us < it.endUs }.let { if (it < 0) clips.size - 1 else it }
-    val clip = clips[index]
-    val inside = (us - clip.startUs).coerceIn(0L, (clip.durationUs - 1L).coerceAtLeast(0L))
-    return index to inside / 1000L
-}
+/** The main-strip slot (clip or gap stand-in) and the millisecond inside it for [us]. */
+internal fun editorLocate(project: com.drivelift.app.feature.editor.EditorProject, us: Long): Pair<Int, Long> =
+    com.drivelift.app.feature.editor.EditorPlayback.locate(com.drivelift.app.feature.editor.EditorPlayback.slots(project), us)
 
 /**
  * The real frame start times of a video's picture track, read from the file's index (no
@@ -748,6 +826,7 @@ internal fun VideoEditorHost(
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var inGap by remember { mutableStateOf(false) }
     val committed = session.history.current
 
     fun seekPlayer(us: Long) {
@@ -755,35 +834,46 @@ internal fun VideoEditorHost(
         if (index < player.mediaItemCount) player.seekTo(index, ms)
     }
 
-    // The player plays the main strip: one clipped item per clip, rebuilt after each edit.
-    val playlistKey = committed.mainTrack.clips.map { listOf(it.id, it.mediaId, it.sourceInUs, it.sourceOutUs) }
-    androidx.compose.runtime.LaunchedEffect(playlistKey) {
-        val p = session.history.current
-        val items = p.mainTrack.clips.mapNotNull { c ->
-            val media = p.mediaById(c.mediaId) ?: return@mapNotNull null
+    // The player plays the main strip: one clipped item per clip, and for a gap left by Lift a
+    // muted stand-in shown behind black (stage 3), rebuilt after each edit.
+    val slots = remember(committed.mainTrack, committed.media) { com.drivelift.app.feature.editor.EditorPlayback.slots(committed) }
+    androidx.compose.runtime.LaunchedEffect(slots) {
+        val items = slots.map { slot ->
             androidx.media3.common.MediaItem.Builder()
-                .setUri(media.uri)
-                .setMediaId(c.id)
+                .setUri(slot.uri)
+                .setMediaId(slot.itemId)
                 .setClippingConfiguration(
                     androidx.media3.common.MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(c.sourceInUs / 1000L)
-                        .setEndPositionMs((c.sourceOutUs + 999L) / 1000L)
+                        .setStartPositionMs(slot.sourceInUs / 1000L)
+                        .setEndPositionMs((slot.sourceOutUs + 999L) / 1000L)
                         .build(),
                 )
                 .build()
         }
         if (items.isEmpty()) return@LaunchedEffect
-        val (index, ms) = editorLocate(p, p.playheadUs)
+        val (index, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(slots, session.history.current.playheadUs)
         player.setMediaItems(items, index, ms)
         player.prepare()
     }
-    // While it plays, the playhead follows the player.
-    androidx.compose.runtime.LaunchedEffect(player) {
+    // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
+    val volumeOnOpen = remember(player) { player.volume }
+    fun applyGap(itemId: String?) {
+        val gap = itemId?.startsWith(com.drivelift.app.feature.editor.EditorSlot.GAP_PREFIX) == true
+        if (gap != inGap) inGap = gap
+        val wanted = if (gap) 0f else volumeOnOpen
+        if (player.volume != wanted) player.volume = wanted
+    }
+    androidx.compose.runtime.DisposableEffect(player) { onDispose { player.volume = volumeOnOpen } }
+    androidx.compose.runtime.LaunchedEffect(player, slots) {
         while (true) {
             playing = player.isPlaying
+            val itemId = player.currentMediaItem?.mediaId
+            // The transition callback does this at once; this keeps it right if one was missed.
+            applyGap(itemId)
             if (player.isPlaying) {
-                val clip = player.currentMediaItem?.mediaId?.let { session.history.current.clip(it) }
-                if (clip != null) session = session.seek(clip.startUs + player.currentPosition.coerceAtLeast(0L) * 1000L)
+                com.drivelift.app.feature.editor.EditorPlayback.sequenceTime(slots, itemId, player.currentPosition)?.let {
+                    session = session.seek(it)
+                }
             }
             kotlinx.coroutines.delay(Tokens.Motion.EDITOR_POSITION_REFRESH.toLong())
         }
@@ -792,6 +882,12 @@ internal fun VideoEditorHost(
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
+
+            // Codex P2: hide and mute a gap's stand-in the moment it starts, and undo that the
+            // moment a clip starts, on every transition (playing on, a seek, a new playlist).
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                applyGap(mediaItem?.mediaId)
             }
         }
         player.addListener(listener)
@@ -871,7 +967,10 @@ internal fun VideoEditorHost(
             null
         }
         val target = if (at == null) {
-            p.playheadUs
+            // A gap left by Lift has no frames of its own: step through it by the video's frame
+            // length, so the buttons never stick there (Codex P2).
+            val frameUs = p.media.firstOrNull()?.frameUs ?: com.drivelift.app.feature.editor.EditorMedia.DEFAULT_FRAME_US
+            (p.playheadUs + if (forward) frameUs else -frameUs).coerceIn(0L, p.durationUs)
         } else {
             val (clip, sourceUs) = at
             val media = p.mediaById(clip.mediaId)
@@ -950,13 +1049,16 @@ internal fun VideoEditorHost(
             is EditorAction.Frame -> stepFrame(action.forward)
             EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
             else -> {
-                if (action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt) player.pause()
+                // Codex P2: a marker jump moves the player too, like any other seek.
+                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker
+                if (moves) player.pause()
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
-                    action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt ->
-                        seekPlayer(session.project.playheadUs)
+                    moves -> seekPlayer(session.project.playheadUs)
                     // Dragging a mark edge shows the frame there.
-                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK -> seekPlayer(action.us)
+                    // Codex P2: at the edge as it was set, after any snap, so the picture matches the range.
+                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK ->
+                        session.project.mark?.let { seekPlayer(if (action.handle == EditorHandle.IN) it.startUs else it.endUs) }
                     action is EditorAction.MarkHere -> Unit
                 }
             }
@@ -975,6 +1077,9 @@ internal fun VideoEditorHost(
         monitor = { m ->
             Box(m, contentAlignment = Alignment.Center) {
                 EditorMonitor(aspect, onTexture = { player.setVideoTextureView(it) }, modifier = Modifier.fillMaxSize())
+                if (inGap) {
+                    Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
+                }
                 previewFrame?.let { frame ->
                     androidx.compose.foundation.Image(
                         frame,
@@ -991,11 +1096,19 @@ internal fun VideoEditorHost(
     if (typing) {
         val handleName = if (session.handle == EditorHandle.IN) "In" else "Out"
         EditorTimeDialog(
-            label = if (session.tool == EditorTool.TRIM) "Clip $handleName (time in the original video)" else "Range $handleName",
+            // Trim and Slip take a time in the original video; Roll, Slide and the mark a time on the timeline.
+            label = when {
+                session.tool != EditorTool.TRIM -> "Range $handleName"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.ROLL -> "Cut at (time on the timeline)"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.SLIDE -> "Clip start (time on the timeline)"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.SLIP -> "Clip $handleName after slipping (time in the original video)"
+                else -> "Clip $handleName (time in the original video)"
+            },
             initial = session.handleTime()?.let(EditorTime::format).orEmpty(),
             onApply = { us ->
                 typing = false
-                session = if (session.tool == EditorTool.TRIM) session.setTrim(session.handle, us) else session.setMarkEdge(session.handle, us)
+                // Codex P2: the typed time goes through the chosen mode, not always a ripple trim.
+                session = session.setHandleTime(us)
             },
             onCancel = { typing = false },
         )
