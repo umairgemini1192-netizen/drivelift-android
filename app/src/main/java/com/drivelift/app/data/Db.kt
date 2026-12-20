@@ -95,6 +95,10 @@ interface TransferDao {
     @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) = :prefix ORDER BY id LIMIT :limit")
     suspend fun byStatusWithPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>
 
+    /** How many rows whose address starts with [prefix] still wait to upload or are uploading, with no limit. */
+    @Query("SELECT COUNT(*) FROM transfers WHERE status IN ('QUEUED', 'UPLOADING') AND substr(mediaUri, 1, length(:prefix)) = :prefix")
+    suspend fun countToUploadWithPrefix(prefix: String): Int
+
     /** Rows in [status] whose address does not start with [prefix], filtered before the limit. */
     @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) != :prefix ORDER BY id LIMIT :limit")
     suspend fun byStatusWithoutPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>

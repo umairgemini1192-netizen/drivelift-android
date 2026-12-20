@@ -84,7 +84,32 @@ data class VaultMoveProgress(
     val bytesPerSec: Long,
     /** Vault files still in the queue, this one included. */
     val left: Int,
-)
+    /** Vault files in this run of moves, done ones included, for the whole-run arc. */
+    val batch: Int = left,
+    /** Vault files of this run not yet uploaded (waiting or uploading), this one included while it uploads. */
+    val toUpload: Int = left,
+    /**
+     * How far the vault file still uploading is, 0 to 1, or null when none is: kept from the last
+     * upload figure even while a check of another file is shown (Codex P2).
+     */
+    val uploadPart: Float? = if (!checking && total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null,
+) {
+    /** How far this file is, 0 to 1, or null while its size is unknown. */
+    val fileFraction: Float? get() = if (total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null
+
+    /**
+     * How far the whole run is, as on Transfers: files already uploaded plus the part of the one
+     * uploading now, over the run's files. Uploaded files stay counted while they are checked, so
+     * the outer arc never falls back; only the inner arc starts again for each file (Codex P2).
+     */
+    val fraction: Float get() {
+        val runFiles = maxOf(batch, left, 1)
+        val uploaded = (runFiles - toUpload).coerceIn(0, runFiles)
+        // Only a file still marked uploading adds its part; a file just marked uploaded is already counted.
+        val current = if (toUpload > 0) uploadPart ?: 0f else 0f
+        return ((uploaded + current) / runFiles).coerceIn(0f, 1f)
+    }
+}
 
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val graph get() = Graph.get(getApplication())
@@ -135,10 +160,35 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         // then removed from the vault) drops out of the grid.
         viewModelScope.launch {
             var lastMoving: Set<String>? = null
+            // Every vault file seen moving in this run, finished ones kept, until none are left (Codex P2).
+            val runIds = HashSet<String>()
+            var lastUpload: LiveProgress.State? = null
             combine(graph.db.transfers().observeTrackedUris(), LiveProgress.state) { uris, live -> uris to live }
                 .collect { (uris, live) ->
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
+                    if (moving.isEmpty()) runIds.clear() else runIds.addAll(moving)
+                    val runFiles = runIds.size
+                    val toUpload = if (moving.isEmpty()) 0 else withContext(Dispatchers.IO) {
+                        // Counted in the database, so a long queue of phone files ahead cannot hide them (Codex P2).
+                        runCatching { graph.db.transfers().countToUploadWithPrefix(VaultMoves.PREFIX) }.getOrDefault(moving.size)
+                    }
+                    // As on Transfers: keep the last upload figure, even while a check of another file is
+                    // shown, and count it only while its row is still uploading.
+                    if (live.phase == LiveProgress.Phase.UPLOADING) lastUpload = live
+                    val upload = lastUpload
+                    val uploadPart = if (upload != null && upload.total > 0 && withContext(Dispatchers.IO) {
+                            // Only a vault file of this run counts; a phone upload beside it does not (Codex P2).
+                            runCatching {
+                                graph.db.transfers().get(upload.itemId)?.let { row ->
+                                    row.status == com.drivelift.app.data.TransferStatus.UPLOADING.name &&
+                                        VaultMoves.idOf(row.mediaUri)?.let { it in runIds } == true
+                                } == true
+                            }.getOrDefault(false)
+                        }
+                    ) (upload.sent.toFloat() / upload.total).coerceIn(0f, 1f) else null
+                    if (moving.isEmpty()) lastUpload = null
                     val progress = progressFor(live, moving.size)
+                        ?.copy(batch = runFiles, toUpload = toUpload, uploadPart = uploadPart)
                     _state.update { it.copy(moving = moving, moveProgress = progress) }
                     if (lastMoving != null && lastMoving != moving) refresh()
                     lastMoving = moving
