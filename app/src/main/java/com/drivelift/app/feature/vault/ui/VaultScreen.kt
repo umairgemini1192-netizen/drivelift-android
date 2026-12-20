@@ -48,7 +48,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -696,14 +695,14 @@ private fun VaultBusyCard(busy: VaultBusy, note: String, tag: String = "vault-bu
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = Tokens.Tiny, bottom = Tokens.Small),
                 )
-                if (busy.total > 1) {
-                    LinearProgressIndicator(
-                        progress = { busy.done.toFloat() / busy.total },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
+                val fraction = if (busy.total > 1) (busy.done.toFloat() / busy.total).coerceIn(0f, 1f) else 0f
+                val percentLabel = if (busy.total > 1) "${(fraction * 100).toInt()}%" else "..."
+                com.drivelift.app.ui.DotArcGauge(
+                    fraction = fraction,
+                    label = percentLabel,
+                    active = true,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("$tag-gauge"),
+                )
             }
         }
     }

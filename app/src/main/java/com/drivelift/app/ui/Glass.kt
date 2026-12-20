@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -439,7 +440,7 @@ fun DotArcGauge(
     } else {
         null
     }
-    Box(
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .widthIn(max = Tokens.GaugeWidth)
@@ -451,6 +452,7 @@ fun DotArcGauge(
             .testTag(if (split) "progress-gauge-split" else "progress-gauge"),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val narrow = maxWidth < Tokens.GaugeWidth * 0.75f
         Canvas(Modifier.fillMaxSize()) {
             // Read here, in drawing only, so the moving light redraws the dots without recomposing.
             val phase = shimmer.value
@@ -491,9 +493,8 @@ fun DotArcGauge(
                 }
             }
         }
-        // With large text the smaller display style is used, so the figure stays inside the dome
-        // instead of covering the dots. It is still the largest text on the screen.
-        val large = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+        // With large text or in a narrow dialog the smaller display style keeps the figure inside the dome.
+        val large = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE || narrow
         Text(
             label,
             style = if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayLarge,

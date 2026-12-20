@@ -3,6 +3,7 @@ package com.drivelift.app.feature.whatsappsender.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,7 +30,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -463,15 +463,18 @@ fun WhatsAppSenderSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    LinearProgressIndicator(
-                        progress = { progress?.fraction ?: 0f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = Tokens.Small)
-                            .height(Tokens.ProgressHeight),
-                        color = MaterialTheme.colorScheme.tertiary,
-                        trackColor = GlassPalette.Dim,
-                    )
+                    val fraction = (progress?.fraction ?: 0f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        com.drivelift.app.ui.DotArcGauge(
+                            fraction = fraction,
+                            label = if (progress != null) "${(fraction * 100).toInt()}%" else "...",
+                            active = true,
+                            modifier = Modifier.testTag("wa-zip-gauge"),
+                        )
+                    }
                     OutlinedButton(
                         onClick = senderVm::cancelZip,
                         modifier = Modifier.defaultMinSize(minHeight = Tokens.TouchTarget),
