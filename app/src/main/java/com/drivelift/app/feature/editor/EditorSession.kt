@@ -94,12 +94,19 @@ data class EditorSession(
     }
 
     /** Moves the active handle by whole seconds (the fraction stays) or by frames. */
-    fun step(seconds: Int = 0, frames: Int = 0, frameTimes: LongArray? = null): EditorSession {
+    fun step(
+        seconds: Int = 0,
+        frames: Int = 0,
+        frameTimes: LongArray? = null,
+        frameIndex: Map<String, LongArray> = emptyMap(),
+    ): EditorSession {
         val at = handleTime() ?: return copy(message = "Choose Mark or Trim first.")
         return when (tool) {
             EditorTool.MARK -> {
                 val target = if (frames != 0) {
-                    EditorTime.stepFrames(at, frames, frameUsAt(at), 0L, project.durationUs)
+                    var t = at
+                    repeat(kotlin.math.abs(frames)) { t = stepMarkFrame(t, frames > 0, frameIndex) }
+                    t
                 } else {
                     EditorTime.stepSeconds(at, seconds, 0L, project.durationUs)
                 }
@@ -121,6 +128,33 @@ data class EditorSession(
 
     private fun frameUsAt(sequenceUs: Long): Long =
         project.mainAt(sequenceUs)?.first?.let { project.mediaById(it.mediaId)?.frameUs } ?: EditorMedia.DEFAULT_FRAME_US
+
+    /**
+     * One frame step of a mark edge in sequence time. The edge is resolved to the clip under it
+     * and stepped through that source's real frame times when they are known (Codex P2), then
+     * mapped back; at a clip's edge it moves on into the next or previous clip. Without frame
+     * times it steps by the source's nominal frame length.
+     */
+    private fun stepMarkFrame(at: Long, forward: Boolean, frameIndex: Map<String, LongArray>): Long {
+        val p = project
+        val clip = (if (forward) p.mainAt(at) else p.mainAt(at - 1))?.first
+            ?: return EditorTime.stepFrames(at, if (forward) 1 else -1, frameUsAt(at), 0L, p.durationUs)
+        val media = p.mediaById(clip.mediaId)
+        val times = frameIndex[clip.mediaId]
+        if (media == null || times == null || times.isEmpty()) {
+            return EditorTime.stepFrames(at, if (forward) 1 else -1, media?.frameUs ?: frameUsAt(at), 0L, p.durationUs)
+        }
+        val source = if (!forward && at >= clip.endUs) clip.sourceOutUs else clip.sourceAt(at)
+        val next = EditorTime.stepFrames(source, if (forward) 1 else -1, media.frameUs, 0L, media.durationUs, times)
+        return when {
+            forward && (next <= source || next >= clip.sourceOutUs) -> clip.endUs
+            !forward && (next >= source || next <= clip.sourceInUs) -> clip.startUs
+            else -> {
+                val offset = (next - clip.sourceInUs) * 100
+                clip.startUs + (offset + clip.speedHundredths - 1) / clip.speedHundredths
+            }
+        }.coerceIn(0L, p.durationUs)
+    }
 
     /** Sets the selected clip's In or Out (source time) as one edit; the main strip ripples. */
     fun setTrim(handle: EditorHandle, sourceUs: Long): EditorSession {

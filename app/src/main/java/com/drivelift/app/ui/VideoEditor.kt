@@ -107,13 +107,17 @@ internal sealed interface EditorAction {
 }
 
 /** Applies a session action that needs no player; the host handles the rest. */
-internal fun EditorSession.on(action: EditorAction, frameTimes: LongArray? = null): EditorSession = when (action) {
+internal fun EditorSession.on(
+    action: EditorAction,
+    frameTimes: LongArray? = null,
+    frameIndex: Map<String, LongArray> = emptyMap(),
+): EditorSession = when (action) {
     is EditorAction.Seek -> seek(action.us)
     is EditorAction.SeekBy -> seek(project.playheadUs + action.deltaUs)
     is EditorAction.SelectAt -> seek(action.us).selectAt(action.us)
     is EditorAction.Tool -> chooseTool(if (tool == action.tool) EditorTool.NONE else action.tool)
     is EditorAction.Handle -> chooseHandle(action.handle)
-    is EditorAction.Step -> step(action.seconds, action.frames, frameTimes)
+    is EditorAction.Step -> step(action.seconds, action.frames, frameTimes, frameIndex)
     is EditorAction.MarkHere -> markAtPlayhead(action.handle)
     is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else setMarkEdge(action.handle, action.us)
     EditorAction.ReleaseHandle -> releaseTrim()
@@ -947,7 +951,7 @@ internal fun VideoEditorHost(
             EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
             else -> {
                 if (action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt) player.pause()
-                session = session.on(action, clipFrameTimes())
+                session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
                     action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt ->
                         seekPlayer(session.project.playheadUs)

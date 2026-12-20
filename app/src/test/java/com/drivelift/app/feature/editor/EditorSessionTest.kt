@@ -186,4 +186,21 @@ class EditorSessionTest {
         assertEquals(10 * s, e.project.durationUs)
         assertTrue(e.project.playheadUs <= e.project.durationUs)
     }
+
+    @Test
+    fun markFrameStepsFollowTheSourcesRealFrameTimes() {
+        // An irregular source: frames at 0, 40 ms, 100 ms, 110 ms and every 33 ms from 200 ms.
+        val times = (longArrayOf(0L, 40_000L, 100_000L, 110_000L) + LongArray(800) { 200_000L + it * 33_333L })
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK).chooseHandle(EditorHandle.IN)
+        e = e.setMarkEdge(EditorHandle.IN, 40_000L)
+        e = e.step(frames = 1, frameIndex = mapOf("m1" to times))
+        assertEquals(100_000L, e.project.mark!!.startUs)
+        e = e.step(frames = 1, frameIndex = mapOf("m1" to times))
+        assertEquals(110_000L, e.project.mark!!.startUs)
+        e = e.step(frames = -1, frameIndex = mapOf("m1" to times))
+        assertEquals(100_000L, e.project.mark!!.startUs)
+        // Without frame times it falls back to the nominal frame length.
+        e = e.step(frames = 1)
+        assertEquals(100_000L + media.frameUs, e.project.mark!!.startUs)
+    }
 }
