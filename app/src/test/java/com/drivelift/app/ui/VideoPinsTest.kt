@@ -32,7 +32,10 @@ class VideoPinsTest {
     @get:Rule
     val compose = createEmptyComposeRule()
 
+    // State written by a semantic action is sent to Compose before the frames, so the next frame
+    // shows it under the held test clock.
     private fun pump() = repeat(6) {
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(64)
     }
