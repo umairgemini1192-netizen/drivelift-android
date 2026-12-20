@@ -8,6 +8,7 @@ import android.os.Environment
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.automode.AdbPairingNotifier
 import com.drivelift.app.feature.automode.AdbSilentExecutor
+import com.drivelift.app.feature.automode.AutoModeCrashGuard
 import com.drivelift.app.feature.automode.AdbTransport
 import com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway
 import com.drivelift.app.feature.automode.AndroidKeystoreAdbKeyStorage
@@ -123,15 +124,20 @@ class CleanerSleepModule(
     var autoModeSetupOpen: Boolean = false
     private val autoSleepCancelRequested = AtomicBoolean(false)
 
-    init {
+    // Set before the wizard state below is first worked out, so a launch after setup was cut
+    // short opens on the right step and says what happened.
+    private val interruptedSetupMessage: String? = run {
         adbSilentExecutor.recoverInterruptedSessionIfNeeded()
+        val interrupted = AutoModeCrashGuard.takeInterruptedSetup(app)
+        // The grant may have gone through before DriveLift closed: finish from here if so.
+        if (adbSilentExecutor.completeBootstrapIfGranted()) null else interrupted
     }
 
     private val _autoModeWizardState = MutableStateFlow(
         autoModeWizardMachine.onEnvironmentUpdated(
             AutoModeWizardState(),
             adbSilentExecutor.environmentSnapshot(),
-        ),
+        ).let { state -> interruptedSetupMessage?.let { autoModeWizardMachine.onBootstrapFailed(state, it) } ?: state },
     )
     val autoModeWizardState: StateFlow<AutoModeWizardState> = _autoModeWizardState.asStateFlow()
 
@@ -425,6 +431,7 @@ class CleanerSleepModule(
     // -------------------------------------------------------------------------
 
     fun refreshAutoModeStatus(): AutoModeStatusSnapshot {
+        adbSilentExecutor.completeBootstrapIfGranted()
         val status = adbSilentExecutor.inspectStatus()
         val env = adbSilentExecutor.environmentSnapshot()
         val previousStep = _autoModeWizardState.value.step
@@ -631,7 +638,7 @@ class CleanerSleepModule(
             AdbPairingNotifier.showProgress(app, "Paired. Finishing one-time permission setup...")
         }
 
-        val bootstrapResult = adbSilentExecutor.runOneTimeBootstrap()
+        val bootstrapResult = guardedBootstrap()
         if (bootstrapResult.isSuccess) {
             _autoModeWizardState.update { autoModeWizardMachine.onBootstrapSucceeded(it) }
             refreshAutoModeStatus()
@@ -650,10 +657,27 @@ class CleanerSleepModule(
         }
     }
 
+    /**
+     * Step 3 with the crash guard's mark around it, so a launch after DriveLift was closed mid-way
+     * can say so. Any exception becomes a reported failure instead of ending the app.
+     */
+    private suspend fun guardedBootstrap(): Result<Unit> {
+        AutoModeCrashGuard.beginSetup(app)
+        return try {
+            adbSilentExecutor.runOneTimeBootstrap()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            AutoModeCrashGuard.endSetup(app)
+        }
+    }
+
     fun retryOneTimeBootstrap() {
         scope.launch {
             _autoModeWizardState.update { autoModeWizardMachine.onBootstrapStarted(it) }
-            val result = adbSilentExecutor.runOneTimeBootstrap()
+            val result = guardedBootstrap()
             if (result.isSuccess) {
                 _autoModeWizardState.update { autoModeWizardMachine.onBootstrapSucceeded(it) }
                 AdbPairingNotifier.dismiss(app)

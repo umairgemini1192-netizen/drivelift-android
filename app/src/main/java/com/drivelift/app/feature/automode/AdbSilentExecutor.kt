@@ -246,6 +246,9 @@ class AdbSilentExecutor(
      * automatically turn Wireless debugging OFF once setup completes (unless keep-on is enabled).
      */
     suspend fun runOneTimeBootstrap(): Result<Unit> {
+        // Android already holds the grant (an earlier Finish got that far before DriveLift was
+        // closed): finish the rest from here, with no Wireless debugging connection at all.
+        if (completeBootstrapIfGranted()) return Result.success(Unit)
         if (!systemGateway.isOnWifi()) {
             return Result.failure(IllegalStateException("Connect to Wi-Fi to finish Auto Mode setup."))
         }
@@ -288,6 +291,12 @@ class AdbSilentExecutor(
             }
         }
     }
+
+    /**
+     * Finishes step 3 without Wireless debugging when Android already granted
+     * `WRITE_SECURE_SETTINGS`. See the companion [completeBootstrapIfGranted].
+     */
+    fun completeBootstrapIfGranted(): Boolean = completeBootstrapIfGranted(preferences, systemGateway)
 
     /**
      * Turns off Built-in Auto Mode, deletes DriveLift's Keystore-protected RSA key pair, and clears
@@ -572,6 +581,33 @@ class AdbSilentExecutor(
                 runCatching { systemGateway.setAdbWifiEnabled(false) }
             }
             preferences.isSessionOpen = false
+            return true
+        }
+
+        /**
+         * Step 3 is two commands: grant `WRITE_SECURE_SETTINGS`, then keep the pairing from
+         * expiring. If DriveLift is closed after the grant but before setup is saved (the owner's
+         * report on preview.94: Finish closed the app and the island), the next launch would show
+         * step 3 again and repeat the same connection. Once the grant is in place DriveLift can
+         * write the timeout setting itself, so this finishes setup with no connection and returns
+         * true. It returns false, changing nothing, when setup is already complete, the phone was
+         * never paired, the grant is missing or the setting cannot be written.
+         */
+        fun completeBootstrapIfGranted(
+            preferences: AutoModePreferences,
+            systemGateway: AutoModeSystemGateway,
+        ): Boolean {
+            if (preferences.isBootstrapComplete || !preferences.isPaired) return false
+            if (!runCatching { systemGateway.hasWriteSecureSettings() }.getOrDefault(false)) return false
+            val timeoutSet = runCatching { systemGateway.getAdbAllowedConnectionTime() }.getOrNull() == 0L ||
+                runCatching { systemGateway.setAdbAllowedConnectionTime(0L) }.getOrDefault(false)
+            if (!timeoutSet) return false
+            preferences.isBootstrapComplete = true
+            preferences.isEnabled = true
+            preferences.storedHibernationMode = HibernationMode.AUTO_SILENT
+            if (!preferences.keepWirelessDebuggingOn) {
+                runCatching { systemGateway.setAdbWifiEnabled(false) }
+            }
             return true
         }
 
