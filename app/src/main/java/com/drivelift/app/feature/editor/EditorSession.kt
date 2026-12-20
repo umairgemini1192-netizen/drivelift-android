@@ -403,8 +403,13 @@ data class EditorSession(
         return apply(outcome).copy(tool = EditorTool.NONE)
     }
 
+    /** Splits at the playhead on the selected clip's track (a picture layer too), else on the main strip. */
     fun split(): EditorSession = apply(
-        EditorEdits.split(history.current, EditorProject.MAIN_TRACK_ID, history.current.playheadUs),
+        EditorEdits.split(
+            history.current,
+            history.current.selectedClipIds.firstNotNullOfOrNull { history.current.trackOf(it)?.id } ?: EditorProject.MAIN_TRACK_ID,
+            history.current.playheadUs,
+        ),
     ).let { if (it.history === history) it.copy(message = it.message ?: "The playhead is on a cut already.") else it }
 
     fun duplicate(): EditorSession {

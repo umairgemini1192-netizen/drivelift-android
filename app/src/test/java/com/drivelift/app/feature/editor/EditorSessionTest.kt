@@ -379,6 +379,19 @@ class EditorSessionTest {
     }
 
     @Test
+    fun splitCutsTheSelectedPictureLayer() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture().chooseTool(EditorTool.NONE)
+        e = e.selectAt(22 * s, add = false, trackId = "V2").seek(23 * s).split()
+        assertEquals(2, e.project.track("V2")!!.clips.size)
+        assertEquals(1, e.project.mainTrack.clips.size)
+        // With nothing selected, Split cuts the main strip as before.
+        e = e.selectAt(1 * s, add = false, trackId = "V2").seek(10 * s).split()
+        assertEquals(2, e.project.mainTrack.clips.size)
+    }
+
+    @Test
     fun onlyPictureLayersLeftStillExportAndPlay() {
         var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
             .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
