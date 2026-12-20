@@ -55,3 +55,44 @@ fun saveFrameToPictures(context: Context, bitmap: Bitmap, displayName: String): 
         null
     }
 }
+
+/** Folder, under the phone's Movies, where clips saved from videos go. */
+const val CLIP_FOLDER = "DriveLift"
+
+/**
+ * Copies a finished clip into Movies/DriveLift through MediaStore. The item stays hidden (pending)
+ * until every byte is written, so a half-made clip never shows in the gallery. Returns the new
+ * item, or null (and nothing is left behind).
+ */
+fun saveClipToMovies(context: Context, clip: java.io.File, displayName: String): Uri? {
+    val resolver = context.contentResolver
+    var pending: Uri? = null
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/$CLIP_FOLDER")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: return null
+        pending = uri
+        resolver.openOutputStream(uri)?.use { out -> clip.inputStream().use { it.copyTo(out) } }
+            ?: throw java.io.IOException("The clip could not be written")
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+        pending = null
+        uri
+    } catch (_: Exception) {
+        pending?.let { runCatching { resolver.delete(it, null, null) } }
+        null
+    }
+}
+
+/** "Trip to the coast.mp4" from 0:08 to 0:12 becomes "Trip_to_the_coast_clip_00-08_00-12.mp4". */
+fun clipFileName(videoName: String, startMs: Long, endMs: Long): String {
+    val start = frameFileName(videoName, startMs).removeSuffix(".jpg")
+    val end = frameFileName("x", endMs).removePrefix("x_").removeSuffix(".jpg")
+    val base = start.substringBeforeLast('_')
+    val startStamp = start.substringAfterLast('_')
+    return "${base}_clip_${startStamp}_$end.mp4"
+}

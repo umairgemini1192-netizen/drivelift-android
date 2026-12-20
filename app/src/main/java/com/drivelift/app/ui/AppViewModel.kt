@@ -259,6 +259,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Fill (true) or Fit (false) for every video; see [com.drivelift.app.data.Prefs.videoFill]. */
     val videoFill: StateFlow<Boolean> = graph.prefs.videoFill
     fun setVideoFill(fill: Boolean) = graph.prefs.setVideoFill(fill)
+
+    /** Sideways swipe on a video: seek (true) or next file (false); see [com.drivelift.app.data.Prefs.videoSwipeSeek]. */
+    val videoSwipeSeek: StateFlow<Boolean> = graph.prefs.videoSwipeSeek
+    fun setVideoSwipeSeek(seek: Boolean) = graph.prefs.setVideoSwipeSeek(seek)
+
+    /** The video player's Quick shortcuts and floating strip; see [com.drivelift.app.data.Prefs.videoPins]. */
+    val videoPins: StateFlow<List<String>> = graph.prefs.videoPins
+    fun setVideoPins(pins: List<String>) = graph.prefs.setVideoPins(pins)
+    val videoFloating: StateFlow<Boolean> = graph.prefs.videoFloating
+    val videoBackgroundAudio: StateFlow<Boolean> = graph.prefs.videoBackgroundAudio
+    fun setVideoBackgroundAudio(on: Boolean) = graph.prefs.setVideoBackgroundAudio(on)
+    fun setVideoFloating(on: Boolean) = graph.prefs.setVideoFloating(on)
+    internal fun videoFloatSpot(landscape: Boolean): FloatSpot = graph.prefs.videoFloatSpot(landscape)
+    internal fun setVideoFloatSpot(landscape: Boolean, spot: FloatSpot) = graph.prefs.setVideoFloatSpot(landscape, spot)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
     /** Seconds the video player's skip buttons jump, kept across restarts. */

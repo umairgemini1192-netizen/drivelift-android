@@ -226,7 +226,7 @@ class VideoControlsTest {
                     "Back 10 seconds", "Pause", "Forward 10 seconds", "Save this frame as a photo",
                     "Rotate the screen", turnDescription(0), "Exit full screen",
                     "Step back about one frame", "Step forward about one frame",
-                ) + listOf("Speed 0.5x", steppedSpeedDescription(0.5f))) {
+                ) + listOf(slowSpeedDescription(0.5f), steppedSpeedDescription(0.5f))) {
                     val node = compose.onNodeWithContentDescription(label)
                     node.assertWidthIsAtLeast(Tokens.TouchTarget).assertHeightIsAtLeast(Tokens.TouchTarget)
                     val bounds = node.fetchSemanticsNode().boundsInRoot

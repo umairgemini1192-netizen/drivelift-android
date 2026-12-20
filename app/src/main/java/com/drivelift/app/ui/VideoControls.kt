@@ -4,6 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +41,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.MoreVert
@@ -58,7 +67,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,7 +90,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.zIndex
 import java.util.Locale
 
@@ -96,8 +103,24 @@ internal const val SLOW_SPEED = 0.5f
 /** The speeds the second Speed button steps through, in order. */
 internal val STEPPED_SPEEDS = listOf(1f, 1.5f, 2f)
 
-/** What the second Speed button shows: the current speed when it is one of its steps, else 1x. */
-internal fun steppedSpeedShown(current: Float): Float = if (current in STEPPED_SPEEDS) current else STEPPED_SPEEDS.first()
+/**
+ * The slow speeds behind the 0.5x button (owner, 20 December 2026: "0.5x should have more options
+ * from very least"). A tap on 0.5x still sets 0.5x at once; a tap while already slow lists these.
+ */
+internal val SLOW_SPEEDS = listOf(0.1f, 0.2f, 0.25f, 0.5f, 0.75f)
+
+/** Every speed the Playback speed list offers, slowest first (Media3 plays 0.1x to 8x). */
+internal val ALL_SPEEDS = SLOW_SPEEDS + listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+/** What the 0.5x button shows: the slow speed playing now, else 0.5x. */
+internal fun slowSpeedShown(current: Float): Float = if (current < 1f) current else SLOW_SPEED
+
+/** Spoken description of the 0.5x button: what a tap does now. */
+internal fun slowSpeedDescription(current: Float): String =
+    if (current < 1f) "Speed ${speedLabel(current)}, tap for slower speeds" else "Speed ${speedLabel(SLOW_SPEED)}"
+
+/** What the second Speed button shows: the speed playing now when it is 1x or faster, else 1x. */
+internal fun steppedSpeedShown(current: Float): Float = if (current >= 1f) current else STEPPED_SPEEDS.first()
 
 /**
  * Where a tap on the second Speed button goes: 1x to 1.5x to 2x. The owner did not say what comes
@@ -431,11 +454,39 @@ internal fun VideoControls(
     skipSeconds: Int = DEFAULT_SKIP_SECONDS,
     /** Changes the Skip time setting. Null leaves Skip time out of the More menu. */
     onSkipSecondsChange: ((Int) -> Unit)? = null,
+    /** Pro (all controls) instead of Quick; see [ProTab]. */
+    expanded: Boolean = false,
+    onExpandedChange: (Boolean) -> Unit = {},
+    proTab: ProTab = ProTab.PLAYBACK,
+    onProTab: (ProTab) -> Unit = {},
+    /**
+     * The host's own Pro tools (Repeat, Reset zoom, gesture settings...). With none, there is no
+     * Expand: a host that has not wired the levels keeps the compact panel only.
+     */
+    proActions: List<ProAction> = emptyList(),
+    /** Bookmarks and the running loop, shown on the seek bar. */
+    marks: List<Long> = emptyList(),
+    loop: LoopRange? = null,
+    /** Quick's shortcuts after the speed buttons, as Pro action tags; see VideoPins.kt. */
+    pins: List<String> = DEFAULT_PINS,
+    /** Saves a new choice of shortcuts. Null leaves Quick shortcuts out of Pro. */
+    onPinsChange: ((List<String>) -> Unit)? = null,
+    /** The compact floating strip instead of the full panel. */
+    floating: Boolean = false,
+    /** Switches between floating and docked. Null leaves Floating controls out of Pro. */
+    onFloatingChange: ((Boolean) -> Unit)? = null,
+    /** The floating strip's grip moved by this many pixels, and then was let go. */
+    onGripDrag: (Offset) -> Unit = {},
+    onGripRelease: () -> Unit = {},
+    /** Puts shortcuts and the panel's place back as they first were. Null leaves it out of Pro. */
+    onResetLayout: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     // Which frame-step button is held right now: true forward, false back, null none.
     var holding by remember { mutableStateOf<Boolean?>(null) }
     var skipDialogOpen by remember { mutableStateOf(false) }
+    // The speeds listed in the speed chooser while it is open, or null.
+    var speedList by remember { mutableStateOf<List<Float>?>(null) }
     val skipChanged = onSkipSecondsChange
     val skipBy = skipMs(skipSeconds)
     // Explicit isSeeking lock prevents incoming position ticks from fighting finger drag/tap.
@@ -443,13 +494,60 @@ internal fun VideoControls(
     var seekPositionMs by remember { mutableLongStateOf(0L) }
     val shown = if (isSeeking) seekPositionMs else state.position
     val duration = state.duration.coerceAtLeast(0)
-    val scrubberInteraction = remember { MutableInteractionSource() }
     // Never behind the finger or the playhead, so a seek past the loaded part still shows a bar.
     val bufferedShare = bufferedFraction(state.buffered, shown, duration)
 
+    val fitFill = onToggleFitFill
+    val openSkipTime: () -> Unit = {
+        skipDialogOpen = true
+        onMenuOpenChange(true)
+    }
+    val openAllSpeeds: () -> Unit = {
+        speedList = ALL_SPEEDS
+        onMenuOpenChange(true)
+    }
+    var goToTimeOpen by remember { mutableStateOf(false) }
+    var pinsOpen by remember { mutableStateOf(false) }
+    val fileInfo = listOf(infoLine, state.quality).filter { it.isNotBlank() }.joinToString("  ·  ")
+    // Every action's permanent home in Pro; the host's own (Repeat, Reset zoom...) come first.
+    val builtInPro = proActions + buildList {
+        ALL_SPEEDS.forEach { s ->
+            add(ProAction(ProTab.PLAYBACK, speedLabel(s), "video-pro-speed-${speedLabel(s)}", selected = s == state.speed) { onSpeed(s) })
+        }
+        if (skipChanged != null) add(ProAction(ProTab.PLAYBACK, "Skip time (${clampSkipSeconds(skipSeconds)} s)", "video-pro-skip-time", Icons.Outlined.Timer, onClick = openSkipTime))
+        add(ProAction(ProTab.PRECISION, "Step back a frame", "video-pro-step-back", Icons.AutoMirrored.Outlined.KeyboardArrowLeft) { onStepFrame(false) })
+        add(ProAction(ProTab.PRECISION, "Step forward a frame", "video-pro-step-forward", Icons.AutoMirrored.Outlined.KeyboardArrowRight) { onStepFrame(true) })
+        add(ProAction(ProTab.PRECISION, "Go to time", "video-pro-go-to-time", Icons.Outlined.Timer, enabled = duration > 0) {
+            goToTimeOpen = true
+            onMenuOpenChange(true)
+        })
+        add(ProAction(ProTab.EDITING, "Save this frame", "video-pro-capture", Icons.Outlined.PhotoCamera, enabled = !state.capturing, onClick = onCapture))
+        if (fitFill != null) add(ProAction(ProTab.DISPLAY, if (state.fillMode) "Fit the picture" else "Fill the screen", "video-pro-fit", Icons.Outlined.AspectRatio, onClick = fitFill))
+        add(ProAction(ProTab.DISPLAY, if (fullScreen) "Exit full screen" else "Full screen", "video-pro-fullscreen", if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, onClick = onToggleFullScreen))
+        add(ProAction(ProTab.DISPLAY, "Rotate the screen", "video-pro-rotate", Icons.Outlined.ScreenRotation, onClick = onRotate))
+        add(ProAction(ProTab.DISPLAY, "Turn the picture", "video-pro-turn", Icons.Outlined.RotateRight, onClick = onTurn))
+        menuItems.forEach { item -> add(ProAction(ProTab.FILE, item.label, "video-pro-${item.tag.removePrefix("video-menu-")}", item.icon, onClick = item.onClick)) }
+        // Layout (stage 5): Quick shortcuts, the floating strip and Reset layout.
+        if (onPinsChange != null) {
+            add(ProAction(ProTab.UTILITIES, "Quick shortcuts", "video-pro-pins", Icons.Outlined.PushPin) {
+                pinsOpen = true
+                onMenuOpenChange(true)
+            })
+        }
+        if (onFloatingChange != null) {
+            add(ProAction(ProTab.UTILITIES, "Floating controls", "video-pro-float", Icons.Outlined.OpenWith) {
+                onExpandedChange(false)
+                onFloatingChange(true)
+            })
+        }
+        if (onResetLayout != null) {
+            add(ProAction(ProTab.UTILITIES, "Reset layout", "video-pro-reset-layout", Icons.Outlined.RestartAlt, onClick = onResetLayout))
+        }
+    }
+
     GlassPanel(
         modifier
-            .fillMaxWidth()
+            .then(if (floating) Modifier.widthIn(max = Tokens.VideoFloatMax) else Modifier.fillMaxWidth())
             .zIndex(2f)
             .pointerInput(Unit) {
                 detectTapGestures { /* Isolate control bar surface from tap-to-hide overlay. */ }
@@ -457,43 +555,55 @@ internal fun VideoControls(
             .testTag("video-controls"),
     ) {
         Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small)) {
-            // Never cut short: it wraps instead (owner decision #32).
-            Text(
-                listOf(infoLine, state.quality).filter { it.isNotBlank() }.joinToString("  ·  "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(top = Tokens.Tiny).testTag("video-quality"),
-            )
-            // Consolidated icon-only utility transport bar (zero 'Speed', 'Step', or 'Picture'
-            // text labels) with Fit/Fill aspect-ratio toggle and full 48 dp touch targets.
-            FlowRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = Tokens.Small)
-                    .testTag("video-toolbar"),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            if (floating) {
+                FloatGripRow(onDrag = onGripDrag, onRelease = onGripRelease, onDock = { onFloatingChange?.invoke(false) })
+            }
+            if (!floating && (proActions.isNotEmpty() || expanded)) {
+                VideoPanelHandle(expanded = expanded, onExpandedChange = onExpandedChange)
+            }
+            if (!expanded && !floating) {
+                // Never cut short: it wraps instead (owner decision #32).
+                Text(
+                    fileInfo,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = Tokens.Tiny).testTag("video-quality"),
+                )
+            }
+            // Elapsed, the I playhead on a track marked every five seconds, and remaining, on one row.
+            if (!floating) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    formatPlaybackTime(shown),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.testTag("video-elapsed"),
+                )
+                VideoSeekBar(
+                    position = state.position,
+                    duration = duration,
+                    bufferedShare = bufferedShare,
+                    onScrubbingChange = { active ->
+                        if (active && !isSeeking) seekPositionMs = state.position
+                        isSeeking = active
+                        onScrubbingChange(active)
+                    },
+                    onPreview = { target -> seekPositionMs = target },
+                    onSeek = { target -> onSeek(target) },
+                    modifier = Modifier.weight(1f),
+                    marks = marks,
+                    loop = loop,
+                )
+                Text(
+                    "-" + formatPlaybackTime((duration - shown).coerceAtLeast(0L)),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // Transport: frame back, skip back, Play/Pause, skip forward, frame forward.
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = Tokens.Tiny).testTag("video-playback"),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                SpeedChoice(
-                    label = speedLabel(SLOW_SPEED),
-                    description = "Speed ${speedLabel(SLOW_SPEED)}",
-                    selected = state.speed == SLOW_SPEED,
-                    tag = "video-speed-slow",
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSpeed(SLOW_SPEED)
-                    },
-                )
-                SpeedChoice(
-                    label = speedLabel(steppedSpeedShown(state.speed)),
-                    description = steppedSpeedDescription(state.speed),
-                    selected = state.speed in STEPPED_SPEEDS,
-                    tag = "video-speed-step",
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSpeed(nextSteppedSpeed(state.speed))
-                    },
-                )
                 StepWell(
                     forward = false,
                     icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
@@ -505,154 +615,6 @@ internal fun VideoControls(
                         onStepHold(false, held)
                     },
                 )
-                StepWell(
-                    forward = true,
-                    icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    description = "Step forward about one frame",
-                    tag = "video-step-forward",
-                    onStep = { onStepFrame(true) },
-                    onHoldChange = { held ->
-                        holding = if (held) true else null
-                        onStepHold(true, held)
-                    },
-                )
-                // The corners button: full screen on or off. Its icon shows what a tap does.
-                PlayerWell(
-                    onClick = onToggleFullScreen,
-                    icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                    description = if (fullScreen) "Exit full screen" else "Enter full screen",
-                    tag = "video-fullscreen-toggle",
-                )
-                PlayerWell(
-                    onClick = onRotate,
-                    icon = Icons.Outlined.ScreenRotation,
-                    description = "Rotate the screen",
-                )
-                PlayerWell(
-                    onClick = onTurn,
-                    icon = Icons.Outlined.RotateRight,
-                    description = turnDescription(turns),
-                    iconRotation = quarterTurnDegrees(turns).toFloat(),
-                )
-                PlayerWell(
-                    onClick = onCapture,
-                    icon = Icons.Outlined.PhotoCamera,
-                    description = "Save this frame as a photo",
-                    enabled = !state.capturing,
-                )
-                val fitFill = onToggleFitFill
-                val skipItem = if (skipChanged != null) {
-                    listOf(
-                        VideoMenuItem("Skip time (${clampSkipSeconds(skipSeconds)} s)", "video-menu-skip", Icons.Outlined.Timer) {
-                            skipDialogOpen = true
-                            onMenuOpenChange(true)
-                        },
-                    )
-                } else {
-                    emptyList()
-                }
-                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", Icons.Outlined.AspectRatio, fitFill)) else emptyList()) + skipItem + menuItems
-                if (allMenuItems.isNotEmpty()) {
-                    VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
-                }
-            }
-            Slider(
-                value = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                onValueChange = { fraction ->
-                    val target = (fraction.coerceIn(0f, 1f) * duration).toLong()
-                    if (!isSeeking) {
-                        isSeeking = true
-                        onScrubbingChange(true)
-                    }
-                    seekPositionMs = target
-                },
-                onValueChangeFinished = {
-                    val target = seekPositionMs
-                    isSeeking = false
-                    onScrubbingChange(false)
-                    onSeek(target)
-                },
-                enabled = duration > 0,
-                interactionSource = scrubberInteraction,
-                // One continuous track with a round thumb on it: no gap either side of the thumb.
-                thumb = {
-                    SliderDefaults.Thumb(
-                        interactionSource = scrubberInteraction,
-                        enabled = duration > 0,
-                        thumbSize = DpSize(Tokens.ScrubberThumb, Tokens.ScrubberThumb),
-                    )
-                },
-                track = { sliderState ->
-                    if (bufferedShare == null) {
-                        SliderDefaults.Track(
-                            sliderState = sliderState,
-                            enabled = duration > 0,
-                            thumbTrackGapSize = Tokens.NoInset,
-                            modifier = Modifier.height(Tokens.ProgressHeight),
-                        )
-                    } else {
-                        // Back to front: the empty track, what is loaded, then the played part
-                        // (the slider's own track, with its empty half left clear).
-                        Box(Modifier.fillMaxWidth().height(Tokens.ProgressHeight)) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                            )
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(bufferedShare)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.outline)
-                                    .testTag("video-buffered")
-                                    .semantics { contentDescription = bufferedDescription(bufferedShare) },
-                            )
-                            SliderDefaults.Track(
-                                sliderState = sliderState,
-                                enabled = true,
-                                colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
-                                drawStopIndicator = {},
-                                thumbTrackGapSize = Tokens.NoInset,
-                                modifier = Modifier.matchParentSize(),
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Tokens.Small)
-                    .testTag("video-scrubber")
-                    .semantics {
-                        contentDescription = "Seek"
-                        stateDescription = "${formatPlaybackTime(shown)} of ${formatPlaybackTime(duration)}" +
-                            (bufferedShare?.let { ", ${bufferedDescription(it).replaceFirstChar { c -> c.lowercase() }}" } ?: "")
-                    },
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    formatPlaybackTime(shown),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.testTag("video-elapsed"),
-                )
-                // Shown only while a frame-step button is held; sits between the two times so
-                // nothing else moves.
-                holding?.let { forward -> Box(Modifier.padding(start = Tokens.Small)) { HoldBadge(forward) } }
-                Text(
-                    "-" + formatPlaybackTime((duration - shown).coerceAtLeast(0L)),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).padding(start = Tokens.Small),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                )
-            }
-            // Playback: skip back 10s, Play/Pause, skip forward 10s.
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = Tokens.Small).testTag("video-playback"),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Section, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
                 PlayerWell(
                     onClick = {
                         if (onSkip != null) onSkip(-skipBy)
@@ -697,8 +659,166 @@ internal fun VideoControls(
                     // The Replay arrow turned to point forward; the number stays upright.
                     iconMirrored = skipSeconds != DEFAULT_SKIP_SECONDS,
                 )
+                StepWell(
+                    forward = true,
+                    icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    description = "Step forward about one frame",
+                    tag = "video-step-forward",
+                    onStep = { onStepFrame(true) },
+                    onHoldChange = { held ->
+                        holding = if (held) true else null
+                        onStepHold(true, held)
+                    },
+                )
+            }
+            // Shown only while a frame-step button is held.
+            holding?.let { forward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { HoldBadge(forward) } }
+            if (floating) {
+                // The strip carries the transport only; Dock brings back everything else.
+            } else if (expanded) {
+                VideoProPages(
+                    tab = proTab,
+                    onTab = onProTab,
+                    actions = builtInPro,
+                    fileInfo = fileInfo,
+                    onCollapse = { onExpandedChange(false) },
+                )
+            } else {
+                // Quick's shortcuts: both speed buttons, then picture and screen tools, More and Expand.
+                FlowRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = Tokens.Tiny)
+                        .testTag("video-toolbar"),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    // One tap sets 0.5x; a tap while already slow lists 0.1x to 0.75x.
+                    SpeedChoice(
+                        label = speedLabel(slowSpeedShown(state.speed)),
+                        description = slowSpeedDescription(state.speed),
+                        selected = state.speed < 1f,
+                        tag = "video-speed-slow",
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (state.speed < 1f) {
+                                speedList = SLOW_SPEEDS
+                                onMenuOpenChange(true)
+                            } else {
+                                onSpeed(SLOW_SPEED)
+                            }
+                        },
+                    )
+                    SpeedChoice(
+                        label = speedLabel(steppedSpeedShown(state.speed)),
+                        description = steppedSpeedDescription(state.speed),
+                        selected = state.speed >= 1f,
+                        tag = "video-speed-step",
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSpeed(nextSteppedSpeed(state.speed))
+                        },
+                    )
+                    // The four shortcut places (Quick shortcuts in Pro changes them).
+                    pins.forEach { pin ->
+                        when (pin) {
+                            "video-pro-capture" -> PlayerWell(
+                                onClick = onCapture,
+                                icon = Icons.Outlined.PhotoCamera,
+                                description = "Save this frame as a photo",
+                                enabled = !state.capturing,
+                            )
+                            // The corners button: full screen on or off. Its icon shows what a tap does.
+                            "video-pro-fullscreen" -> PlayerWell(
+                                onClick = onToggleFullScreen,
+                                icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                description = if (fullScreen) "Exit full screen" else "Enter full screen",
+                                tag = "video-fullscreen-toggle",
+                            )
+                            "video-pro-rotate" -> PlayerWell(
+                                onClick = onRotate,
+                                icon = Icons.Outlined.ScreenRotation,
+                                description = "Rotate the screen",
+                            )
+                            "video-pro-turn" -> PlayerWell(
+                                onClick = onTurn,
+                                icon = Icons.Outlined.RotateRight,
+                                description = turnDescription(turns),
+                                iconRotation = quarterTurnDegrees(turns).toFloat(),
+                            )
+                            else -> builtInPro.firstOrNull { it.tag == pin }?.let { action ->
+                                action.icon?.let { icon ->
+                                    PlayerWell(
+                                        onClick = action.onClick,
+                                        icon = icon,
+                                        description = action.label,
+                                        enabled = action.enabled,
+                                        active = action.selected,
+                                        tag = "video-pin-${pin.removePrefix("video-pro-")}",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val skipItem = if (skipChanged != null) {
+                        listOf(VideoMenuItem("Skip time (${clampSkipSeconds(skipSeconds)} s)", "video-menu-skip", Icons.Outlined.Timer, openSkipTime))
+                    } else {
+                        emptyList()
+                    }
+                    val speedItem = VideoMenuItem("Playback speed (${speedLabel(state.speed)})", "video-menu-speed", Icons.Outlined.Speed, openAllSpeeds)
+                    val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", Icons.Outlined.AspectRatio, fitFill)) else emptyList()) + skipItem + speedItem + menuItems
+                    VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
+                    if (proActions.isNotEmpty()) {
+                        PlayerWell(
+                            onClick = { onExpandedChange(true) },
+                            icon = Icons.Outlined.ExpandLess,
+                            description = "All controls",
+                            tag = "video-expand",
+                        )
+                    }
+                }
             }
         }
+    }
+    if (pinsOpen && onPinsChange != null) {
+        PinsDialog(
+            choices = builtInPro.filter { it.icon != null },
+            pins = pins,
+            onChange = onPinsChange,
+            onDismiss = {
+                pinsOpen = false
+                onMenuOpenChange(false)
+            },
+        )
+    }
+    if (goToTimeOpen) {
+        GoToTimeDialog(
+            duration = duration,
+            onGo = { target ->
+                onSeek(target)
+                goToTimeOpen = false
+                onMenuOpenChange(false)
+            },
+            onDismiss = {
+                goToTimeOpen = false
+                onMenuOpenChange(false)
+            },
+        )
+    }
+    speedList?.let { speeds ->
+        SpeedListDialog(
+            current = state.speed,
+            speeds = speeds,
+            onPick = { picked ->
+                onSpeed(picked)
+                speedList = null
+                onMenuOpenChange(false)
+            },
+            onDismiss = {
+                speedList = null
+                onMenuOpenChange(false)
+            },
+        )
     }
     if (skipDialogOpen && skipChanged != null) {
         SkipTimeDialog(
@@ -710,6 +830,75 @@ internal fun VideoControls(
             },
         )
     }
+}
+
+/**
+ * The speed chooser: the slow speeds (from the 0.5x button) or every speed (from the More menu).
+ * A dialog stays solid (design system rule 3); each speed is a 48 dp chip, the playing one marked.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SpeedListDialog(current: Float, speeds: List<Float>, onPick: (Float) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (speeds.all { it < 1f }) "Slow speed" else "Playback speed") },
+        text = {
+            FlowRow(
+                Modifier.testTag("video-speed-list"),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                speeds.forEach { speed ->
+                    SpeedChoice(
+                        label = speedLabel(speed),
+                        description = "Speed ${speedLabel(speed)}",
+                        selected = speed == current,
+                        tag = "video-speed-option-${speedLabel(speed)}",
+                        onClick = { onPick(speed) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("video-speed-close")) { Text("Close") }
+        },
+    )
+}
+
+/** Go to time: type a time such as 1:15 or 75.5; it seeks there when it is inside the video. */
+@Composable
+private fun GoToTimeDialog(duration: Long, onGo: (Long) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val parsed = parsePlaybackTime(text)
+    val valid = parsed != null && (duration <= 0 || parsed <= duration)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Go to time") },
+        text = {
+            Column(Modifier.testTag("video-go-to-time")) {
+                Text(
+                    "Minutes and seconds, such as 1:15 or 1:15.5. The video is ${formatPlaybackTime(duration)} long.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    isError = text.isNotBlank() && !valid,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
+                    modifier = Modifier.fillMaxWidth().padding(top = Tokens.Small).testTag("video-go-to-time-field"),
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { parsed?.let(onGo) },
+                enabled = valid,
+                modifier = Modifier.testTag("video-go-to-time-go"),
+            ) { Text("Go") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** The small "0.2x" pill shown while a frame-step button is held. */
@@ -1021,5 +1210,37 @@ private fun PlayerWell(
                 )
             }
         }
+    }
+}
+
+/** The floating strip's top row: the grip that alone moves it, and Dock. */
+@Composable
+private fun FloatGripRow(onDrag: (Offset) -> Unit, onRelease: () -> Unit, onDock: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .weight(1f)
+                .sizeIn(minHeight = Tokens.TouchTarget)
+                .testTag("video-float-grip")
+                .semantics { contentDescription = "Move the controls. Drag to place them." }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = onRelease,
+                        onDragCancel = onRelease,
+                    ) { change, amount ->
+                        change.consume()
+                        onDrag(amount)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.DragHandle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        PlayerWell(
+            onClick = onDock,
+            icon = Icons.Outlined.VerticalAlignBottom,
+            description = "Dock the controls",
+            tag = "video-float-dock",
+        )
     }
 }

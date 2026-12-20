@@ -120,10 +120,12 @@ class VideoChromeTest {
                 }
             }
             pump()
-            assertTrue(
-                "No menu button without menu items",
-                compose.onAllNodesWithTag("video-more").fetchSemanticsNodes().isEmpty(),
-            )
+            // Playback speed (0.1x to 3x, owner 20 December 2026) is always in the More menu, so the
+            // button shows even when the host adds no items; it holds that one row.
+            compose.onNodeWithTag("video-more").performClick()
+            pump()
+            assertTrue(compose.onAllNodesWithTag("video-menu-speed").fetchSemanticsNodes().isNotEmpty())
+            assertTrue(compose.onAllNodesWithTag("video-menu-share").fetchSemanticsNodes().isEmpty())
         }
     }
 
