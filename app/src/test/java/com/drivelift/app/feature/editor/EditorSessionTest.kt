@@ -178,4 +178,12 @@ class EditorSessionTest {
         assertEquals(0L, e.sourceAt(10.0))
         assertEquals(10 * s, e.sourceAt(20.0))
     }
+
+    @Test
+    fun thePlayheadStaysInsideATimelineThatAnEditShortened() {
+        var e = EditorSession.open(project).seek(25 * s)
+        e = e.selectAt(5 * s).chooseTool(EditorTool.TRIM).setTrim(EditorHandle.OUT, 10 * s)
+        assertEquals(10 * s, e.project.durationUs)
+        assertTrue(e.project.playheadUs <= e.project.durationUs)
+    }
 }

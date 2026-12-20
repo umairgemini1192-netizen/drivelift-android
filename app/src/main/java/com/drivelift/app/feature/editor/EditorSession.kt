@@ -161,9 +161,12 @@ data class EditorSession(
 
     private fun apply(outcome: EditOutcome): EditorSession = when (outcome) {
         is EditOutcome.Applied -> {
-            // An edit that shortens the timeline keeps the mark inside it, or drops it when nothing is left.
+            // An edit that shortens the timeline keeps the mark and the playhead inside it, or drops
+            // the mark when nothing of it is left (Codex P2 for the playhead).
             val p = outcome.project
-            val fitted = outcome.copy(project = p.copy(mark = fitMark(p.mark, p.durationUs)))
+            val fitted = outcome.copy(
+                project = p.copy(mark = fitMark(p.mark, p.durationUs), playheadUs = p.playheadUs.coerceIn(0L, p.durationUs)),
+            )
             copy(history = history.commit(fitted), message = null, pending = null)
         }
         is EditOutcome.Refused -> copy(message = outcome.reason, pending = null)
