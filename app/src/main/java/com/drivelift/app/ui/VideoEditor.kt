@@ -1199,7 +1199,6 @@ internal fun VideoEditorHost(
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
     val committed = session.history.current
-    val hasMainColor = committed.mainTrack.clips.any { !it.color.isNone }
     val activeMainColor = committed.mainAt(committed.playheadUs)?.first?.color ?: ClipColor.NONE
     // Apply main-strip color via Media3 RgbMatrix on all API levels (30+) so preview runs in
     // the exact same linear RGB color space as ClipExporter instead of display-encoded sRGB.
@@ -1235,28 +1234,16 @@ internal fun VideoEditorHost(
                 .build()
         }
         if (items.isEmpty()) return@LaunchedEffect
-        if (hasMainColor && !colorEffectInstalled) {
+        if (!colorEffectInstalled) {
+            // Stop/reset the shared player before setting effects so Media3 1.8 initializes
+            // the effects sink during prepare(), even for initially neutral clips.
+            player.stop()
             player.setVideoEffects(listOf(colorEffect))
             colorEffectInstalled = true
         }
         val (index, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(slots, session.history.current.playheadUs)
         player.setMediaItems(items, index, ms)
         player.prepare()
-    }
-    androidx.compose.runtime.LaunchedEffect(player, hasMainColor) {
-        if (hasMainColor && !colorEffectInstalled) {
-            player.setVideoEffects(listOf(colorEffect))
-            colorEffectInstalled = true
-            if (!player.isPlaying && player.mediaItemCount > 0) {
-                player.seekTo(player.currentMediaItemIndex, player.currentPosition)
-            }
-        } else if (!hasMainColor && colorEffectInstalled) {
-            player.setVideoEffects(emptyList())
-            colorEffectInstalled = false
-            if (!player.isPlaying && player.mediaItemCount > 0) {
-                player.seekTo(player.currentMediaItemIndex, player.currentPosition)
-            }
-        }
     }
     androidx.compose.runtime.LaunchedEffect(player, activeMainColor) {
         if (colorEffectInstalled && !player.isPlaying && player.mediaItemCount > 0) {
@@ -1280,10 +1267,8 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(player) {
         onDispose {
             player.volume = volumeOnOpen
-            if (colorEffectInstalled) {
-                player.setVideoEffects(emptyList())
-                colorEffectInstalled = false
-            }
+            // DriveVideo.exitEditor() owns stopping the player and clearing video effects.
+            colorMatrixRef.set(EditorLookRender.openGlRgbMatrix(ClipColor.NONE))
         }
     }
     androidx.compose.runtime.LaunchedEffect(player, slots) {
