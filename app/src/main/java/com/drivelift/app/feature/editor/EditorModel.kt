@@ -53,6 +53,8 @@ data class EditorClip(
     val transform: ClipTransform = ClipTransform.NONE,
     /** Changes over time, in source time so trims and slips keep them on the same content (stage 4). */
     val keyframes: List<TransformKey> = emptyList(),
+    /** Brightness, contrast and saturation (stage 5). */
+    val color: ClipColor = ClipColor.NONE,
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
     val durationUs: Long get() = sourceLengthUs * 100 / speedHundredths
@@ -98,6 +100,10 @@ data class EditorProject(
     val markers: List<EditorMarker> = emptyList(),
     /** The track that Paste and Split go to when no clip is selected; null means the main strip. */
     val targetTrackId: String? = null,
+    /** Titles and captions, in time order (stage 5). */
+    val titles: List<EditorTitle> = emptyList(),
+    /** Dissolves at cuts on the main strip (stage 5). */
+    val transitions: List<EditorTransition> = emptyList(),
 ) {
     val durationUs: Long get() = tracks.maxOfOrNull { it.endUs } ?: 0L
     val mainTrack: EditorTrack get() = tracks.first { it.kind == TrackKind.MAIN }
@@ -161,6 +167,38 @@ data class ClipTransform(
     }
 }
 
+/** A clip's color (stage 5): each from -1 (least) through 0 (as filmed) to 1 (most). */
+data class ClipColor(val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f) {
+    val isNone: Boolean get() = this == NONE
+
+    companion object {
+        val NONE = ClipColor()
+    }
+}
+
+/**
+ * Words over the picture from [startUs] to [endUs] (stage 5): a main line and an optional second
+ * line, for a caption in two languages. Android's own text drawing joins Arabic and Urdu letters.
+ */
+data class EditorTitle(
+    val id: String,
+    val startUs: Long,
+    val endUs: Long,
+    val text: String,
+    val secondText: String = "",
+    /** Text height as a fraction of the frame height. */
+    val size: Float = 0.06f,
+    /** Centre of the text block, as in [ClipTransform]: 0 is the middle, 0.5 half the frame down. */
+    val x: Float = 0f,
+    val y: Float = 0.35f,
+) {
+    val durationUs: Long get() = endUs - startUs
+    fun contains(us: Long): Boolean = us >= startUs && us < endUs
+}
+
+/** A dissolve across the cut where [leftClipId] meets [rightClipId] on the main strip (stage 5). */
+data class EditorTransition(val leftClipId: String, val rightClipId: String, val durationUs: Long)
+
 /** A transform reached at [sourceUs] in the clip's own video. */
 data class TransformKey(val sourceUs: Long, val transform: ClipTransform)
 
@@ -181,6 +219,7 @@ data class EditorClipboard(
         /** The copied clip's picture settings, so a pasted copy looks the same (stage 4). */
         val transform: ClipTransform = ClipTransform.NONE,
         val keyframes: List<TransformKey> = emptyList(),
+        val color: ClipColor = ClipColor.NONE,
     )
 }
 

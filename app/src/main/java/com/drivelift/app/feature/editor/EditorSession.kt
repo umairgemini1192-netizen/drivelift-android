@@ -335,8 +335,17 @@ data class EditorSession(
             // An edit that shortens the timeline keeps the mark and the playhead inside it, or drops
             // the mark when nothing of it is left (Codex P2 for the playhead).
             val p = outcome.project
+            // Stage 5: dissolves whose clips no longer touch or fit are dropped, and titles stay inside.
             val fitted = outcome.copy(
-                project = p.copy(mark = fitMark(p.mark, p.durationUs), playheadUs = p.playheadUs.coerceIn(0L, p.durationUs)),
+                project = p.copy(
+                    mark = fitMark(p.mark, p.durationUs),
+                    playheadUs = p.playheadUs.coerceIn(0L, p.durationUs),
+                    transitions = EditorLooks.fitTransitions(p),
+                    titles = p.titles.mapNotNull { t ->
+                        val end = t.endUs.coerceAtMost(p.durationUs)
+                        if (end - t.startUs < EditorEdits.MIN_CLIP_US) null else t.copy(endUs = end)
+                    },
+                ),
             )
             copy(history = history.commit(fitted), message = null, pending = null)
         }
