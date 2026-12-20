@@ -432,7 +432,7 @@ internal fun VideoPlayer(
     var review by remember(player) { mutableStateOf<ReviewSnapshot?>(null) }
     val bookmarks = remember(source.key) {
         androidx.compose.runtime.mutableStateListOf<Long>().apply {
-            memoryKey?.let { addAll(VideoBookmarks.load(context, it)) }
+            memoryKey?.let { addAll(VideoBookmarks.loadMoving(context, it, legacyKey = source.key)) }
         }
     }
     var bookmarksOpen by remember(player) { mutableStateOf(false) }

@@ -76,6 +76,20 @@ internal object VideoBookmarks {
     fun load(context: Context, key: String): List<Long> =
         decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null))
 
+    /**
+     * Bookmarks under [key], moving any kept under the older [legacyKey] (the source's own key,
+     * used before the video memory key existed) across, so none are lost.
+     */
+    fun loadMoving(context: Context, key: String, legacyKey: String?): List<Long> {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val current = decode(sp.getString(key, null))
+        if (legacyKey == null || legacyKey == key) return current
+        val legacy = sp.getString(legacyKey, null) ?: return current
+        val merged = decode(legacy).fold(current) { acc, ms -> added(acc, ms) }
+        sp.edit().remove(legacyKey).putString(key, encode(merged)).apply()
+        return merged
+    }
+
     fun save(context: Context, key: String, marks: List<Long>) {
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (marks.isEmpty()) sp.edit().remove(key).apply() else sp.edit().putString(key, encode(marks)).apply()
