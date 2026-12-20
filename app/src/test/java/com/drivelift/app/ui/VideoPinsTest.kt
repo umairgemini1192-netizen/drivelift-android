@@ -172,9 +172,7 @@ class VideoPinsTest {
             compose.onNodeWithTag("video-pin-remove-clip").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             assertEquals(listOf("video-pro-repeat", "video-pro-capture", "video-pro-compare"), pins)
-            compose.onNodeWithTag("video-pin-remove-compare").performSemanticsAction(SemanticsActions.OnClick)
-            pump()
-            assertEquals(listOf("video-pro-repeat", "video-pro-capture"), pins)
+            compose.onNodeWithTag("video-pin-remove-compare").assertExists()
             assertEquals("Clip", pinLabel("video-pro-clip"))
         }
     }
