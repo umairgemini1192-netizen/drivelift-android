@@ -139,11 +139,17 @@ class CleanerSleepModule(
     // Set before the wizard state below is first worked out, so a launch after setup was cut
     // short opens on the right step and says what happened.
     private val interruptedSetupMessage: String? = run {
-        adbSilentExecutor.recoverInterruptedSessionIfNeeded()
+        if (adbSilentExecutor.recoverInterruptedSessionIfNeeded()) AutoModeCrashGuard.noteInterruptedSession(app)
         val interrupted = AutoModeCrashGuard.takeInterruptedSetup(app)
         // The grant may have gone through before DriveLift closed: finish from here if so.
         if (adbSilentExecutor.completeBootstrapIfGranted()) null else interrupted
     }
+
+    // DriveLift closed during the last Auto Mode session (owner report on preview.96: Clean now
+    // closed the app and the island). The next clean skips the Auto Mode connection once and
+    // uses the one-tap steps, so a fault there cannot close the app twice in a row, and says why.
+    @Volatile
+    private var skipAutoModeOnce: String? = AutoModeCrashGuard.takeInterruptedSession(app)
 
     private val _autoModeWizardState = MutableStateFlow(
         autoModeWizardMachine.onEnvironmentUpdated(
@@ -323,11 +329,15 @@ class CleanerSleepModule(
             val status = adbSilentExecutor.inspectStatus()
             val guidedTargets = mutableListOf<GuidedCleanTarget>()
             var fallbackReason: String? = null
+            var autoModeSkipNote: String? = null
 
             try {
                 if (cacheItems.isNotEmpty()) {
                     val cachePackages = cacheItems.mapNotNull { it.packageName }.distinct()
-                    if (status.effectiveMode == HibernationMode.AUTO_SILENT) {
+                    val skipNote = skipAutoModeOnce
+                    if (skipNote != null) skipAutoModeOnce = null
+                    autoModeSkipNote = skipNote
+                    if (status.effectiveMode == HibernationMode.AUTO_SILENT && skipNote == null) {
                         val before = cachePackages.associateWith { cacheMeter.cacheBytes(it) }
                         _cleanerState.update {
                             it.copy(
@@ -361,7 +371,9 @@ class CleanerSleepModule(
                         }
                         _cleanerState.update { it.copy(autoProgressMessage = null) }
                     } else {
-                        if (status.isConfigured && status.availability == AutoModeAvailability.NEEDS_WIFI) {
+                        if (skipNote != null) {
+                            fallbackReason = skipNote
+                        } else if (status.isConfigured && status.availability == AutoModeAvailability.NEEDS_WIFI) {
                             fallbackReason = AdbSilentExecutor.FALLBACK_REASON_NO_WIFI
                         }
                         for (cacheItem in cacheItems) {
@@ -389,7 +401,7 @@ class CleanerSleepModule(
                         AutoCacheClearNotice.clear(app)
                         totalReclaimed += result.freedBytes
                         totalDeleted += result.cleared
-                        autoClearSummary = autoClearSummary(result)
+                        autoClearSummary = listOfNotNull(autoModeSkipNote, autoClearSummary(result)).joinToString(" ")
                         if (!result.stopped) {
                             guidedTargets.addAll(result.skipped)
                             if (guidedTargets.isNotEmpty()) {

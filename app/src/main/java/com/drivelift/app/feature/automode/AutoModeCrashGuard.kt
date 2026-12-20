@@ -28,6 +28,8 @@ import java.io.File
 object AutoModeCrashGuard {
     private const val PROBLEM_FILE = "auto-mode-last-problem.txt"
     private const val SETUP_MARK = "auto-mode-setup-running"
+    private const val SESSION_MARK = "auto-mode-session-interrupted"
+    private const val PROBLEM_WINDOW_MS = 24L * 60 * 60 * 1000
     private const val MAX_FRAMES = 12
     private const val MAX_MESSAGE = 200
 
@@ -36,6 +38,8 @@ object AutoModeCrashGuard {
         "io.github.muntashirakon.adb.",
         "org.conscrypt.",
         "com.drivelift.app.feature.automode.",
+        // Android's own NSD thread, which delivers the Wireless debugging discovery answers.
+        "android.net.nsd.",
     )
 
     @Volatile private var dir: File? = null
@@ -128,4 +132,36 @@ object AutoModeCrashGuard {
         "DriveLift closed while finishing setup last time" +
             (if (problem.isNullOrBlank()) "." else " ($problem).") +
             " It is now guarded, so tap Finish setup to try again."
+
+    /**
+     * An Auto Mode clean or sleep was still running when DriveLift last closed (the launch found
+     * its session open). Marked so the next clean can avoid the same connection once.
+     */
+    fun noteInterruptedSession(context: Context) {
+        runCatching { File(context.applicationContext.filesDir, SESSION_MARK).writeText(System.currentTimeMillis().toString()) }
+    }
+
+    /**
+     * Whether DriveLift closed during an Auto Mode session since this was last asked. Returns the
+     * line to show, with the problem recorded shortly before when there is one, and clears the
+     * mark; null when nothing was cut short.
+     */
+    fun takeInterruptedSession(context: Context): String? {
+        val files = context.applicationContext.filesDir
+        val mark = File(files, SESSION_MARK)
+        if (!runCatching { mark.exists() }.getOrDefault(false)) return null
+        val markedAt = runCatching { mark.lastModified() }.getOrDefault(0L)
+        runCatching { mark.delete() }
+        val problem = runCatching {
+            File(files, PROBLEM_FILE)
+                .takeIf { it.exists() && it.lastModified() >= markedAt - PROBLEM_WINDOW_MS }
+                ?.readLines()?.firstOrNull()
+        }.getOrNull()
+        return interruptedSessionMessage(problem)
+    }
+
+    internal fun interruptedSessionMessage(problem: String?): String =
+        "DriveLift closed during the last Auto Mode clean" +
+            (if (problem.isNullOrBlank()) "." else " ($problem).") +
+            " This clean used one-tap steps instead of Auto Mode."
 }
