@@ -1440,7 +1440,7 @@ internal fun VideoEditorHost(
             EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
             else -> {
                 // Codex P2: a marker jump moves the player too, like any other seek.
-                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker
+                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker || (action is EditorAction.SelectTitle && action.id != null)
                 if (moves) player.pause()
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
@@ -1542,7 +1542,7 @@ internal fun VideoEditorHost(
                 // Stage 5: bilingual titles drawn with the exact same renderer used by export.
                 val activeTitles = EditorLooks.titlesAt(committed, committed.playheadUs)
                 if (activeTitles.isNotEmpty()) {
-                    val textArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+                    val textArgb = GlassPalette.HudGaugeTextPrimary.toArgb()
                     val bgArgb = GlassPalette.OledBlack.copy(alpha = 0.72f).toArgb()
                     BoxWithConstraints(Modifier.fillMaxSize().testTag("video-editor-title-preview")) {
                         val density = LocalDensity.current
