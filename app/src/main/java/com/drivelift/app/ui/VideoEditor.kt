@@ -196,23 +196,34 @@ private fun EditorHeader(title: String, saved: Boolean, canUndo: Boolean, canRed
 
 @Composable
 private fun EditorTransport(playheadUs: Long, durationUs: Long, playing: Boolean, onAction: (EditorAction) -> Unit) {
-    Row(
+    // The timecode has its own line and the buttons scroll sideways, so neither is squeezed out
+    // on a narrow phone or at a large font size (Codex P1).
+    Column(
         Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny, Alignment.CenterHorizontally),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
     ) {
-        EditorButton("Back a frame", "video-editor-frame-back") { onAction(EditorAction.Frame(false)) }
-        FilledTonalButton(
-            onClick = { onAction(EditorAction.PlayPause) },
-            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-play"),
-        ) { Text(if (playing) "Pause" else "Play") }
-        EditorButton("Forward a frame", "video-editor-frame-forward") { onAction(EditorAction.Frame(true)) }
         Text(
             "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
             modifier = Modifier.testTag("video-editor-time"),
         )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                EditorButton("Back a frame", "video-editor-frame-back") { onAction(EditorAction.Frame(false)) }
+                FilledTonalButton(
+                    onClick = { onAction(EditorAction.PlayPause) },
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-play"),
+                ) { Text(if (playing) "Pause" else "Play", maxLines = 1) }
+                EditorButton("Forward a frame", "video-editor-frame-forward") { onAction(EditorAction.Frame(true)) }
+            }
+        }
     }
 }
 
@@ -628,12 +639,16 @@ internal fun readFrameTimes(context: android.content.Context, uri: android.net.U
         } ?: return@runCatching null
         extractor.selectTrack(track)
         val times = ArrayList<Long>()
+        var complete = false
         while (times.size < limit) {
             val t = extractor.sampleTime
-            if (t < 0) break
+            if (t < 0) { complete = true; break }
             times.add(t)
-            if (!extractor.advance()) break
+            if (!extractor.advance()) { complete = true; break }
         }
+        // An index cut short by the limit would make frame steps past its end jump backwards, so
+        // a very long video steps by its nominal frame length instead (Codex P2).
+        if (!complete) return@runCatching null
         times.sorted().toLongArray().takeIf { it.isNotEmpty() }
     } finally {
         extractor.release()
@@ -723,7 +738,8 @@ internal fun VideoEditorHost(
         saved = false
         kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_DELAY.toLong())
         val latest = session.history.current
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest) }
+        val stamp = EditorDraftStore.nextStamp()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest, stamp) }
         saved = true
     }
     // Leaving the editor in any way (Done, a rotation, the app closing) saves where it stood.
@@ -731,7 +747,8 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(drafts) {
         onDispose {
             val last = latestProject
-            Thread { drafts.save(last) }.start()
+            val stamp = EditorDraftStore.nextStamp()
+            Thread { drafts.save(last, stamp) }.start()
         }
     }
     // Frames for the timeline and the real frame times, read once per source, off the main thread.
@@ -826,7 +843,9 @@ internal fun VideoEditorHost(
         when (action) {
             EditorAction.Back -> {
                 player.pause()
-                scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(session.history.current) }
+                val last = session.history.current
+                val stamp = EditorDraftStore.nextStamp()
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
                 onExit()
             }
             EditorAction.Export -> exportOpen = true

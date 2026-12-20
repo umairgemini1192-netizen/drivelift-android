@@ -51,6 +51,19 @@ class EditorDraftsTest {
     }
 
     @Test
+    fun anOlderSnapshotNeverWritesOverANewerOne() {
+        val store = EditorDraftStore(context)
+        val older = edited()
+        val olderStamp = EditorDraftStore.nextStamp()
+        val newer = older.copy(playheadUs = 9 * s)
+        val newerStamp = EditorDraftStore.nextStamp()
+        assertTrue(store.save(newer, newerStamp))
+        // A slow autosave of the older snapshot finishing late, even from another store.
+        assertTrue(EditorDraftStore(context).save(older, olderStamp))
+        assertEquals(newer, store.load(older.id))
+    }
+
+    @Test
     fun deletingADraftLeavesNothingOfIt() {
         val store = EditorDraftStore(context)
         val p = edited()

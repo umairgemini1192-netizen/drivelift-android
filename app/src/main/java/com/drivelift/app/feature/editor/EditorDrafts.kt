@@ -104,17 +104,28 @@ class EditorDraftStore(context: Context) {
     private fun file(projectId: String) = File(dir, "$projectId.json")
     private fun previous(projectId: String) = File(dir, "$projectId.prev.json")
 
-    fun save(project: EditorProject): Boolean = runCatching {
-        dir.mkdirs()
-        val target = file(project.id)
-        val temp = File(dir, "${project.id}.tmp")
-        temp.writeText(EditorDraftCodec.encode(project))
-        if (target.exists()) {
-            previous(project.id).delete()
-            target.renameTo(previous(project.id))
-        }
-        temp.renameTo(target)
-    }.getOrDefault(false)
+    /**
+     * Writes one draft. Writes for a project run one at a time, across every store in the app,
+     * and a snapshot older than the one already written is skipped, so a slow autosave can never
+     * publish over the save made when the editor closed (Codex P1). [stamp] is taken with
+     * [nextStamp] when the snapshot is taken, on the caller's thread.
+     */
+    fun save(project: EditorProject, stamp: Long = nextStamp()): Boolean = synchronized(lockFor(project.id)) {
+        if (stamp <= (written[project.id] ?: Long.MIN_VALUE)) return@synchronized true
+        val ok = runCatching {
+            dir.mkdirs()
+            val target = file(project.id)
+            val temp = File(dir, "${project.id}.tmp")
+            temp.writeText(EditorDraftCodec.encode(project))
+            if (target.exists()) {
+                previous(project.id).delete()
+                target.renameTo(previous(project.id))
+            }
+            temp.renameTo(target)
+        }.getOrDefault(false)
+        if (ok) written[project.id] = stamp
+        ok
+    }
 
     /** The latest draft, else the one before it, else null. */
     fun load(projectId: String): EditorProject? =
@@ -125,13 +136,22 @@ class EditorDraftStore(context: Context) {
     fun has(projectId: String): Boolean = load(projectId) != null
 
     /** Removes the draft only; the source video and any exported video stay. */
-    fun delete(projectId: String) {
+    fun delete(projectId: String): Unit = synchronized(lockFor(projectId)) {
         file(projectId).delete()
         previous(projectId).delete()
         File(dir, "$projectId.tmp").delete()
     }
 
     companion object {
+        private val stamps = java.util.concurrent.atomic.AtomicLong()
+        private val written = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private fun lockFor(projectId: String): Any = locks.getOrPut(projectId) { Any() }
+
+        /** Orders draft snapshots: a higher stamp is a newer snapshot. */
+        fun nextStamp(): Long = stamps.incrementAndGet()
+
         /** One draft per source: the id comes from the source's address. */
         fun projectIdFor(sourceUri: String): String =
             "p" + java.security.MessageDigest.getInstance("SHA-256")
