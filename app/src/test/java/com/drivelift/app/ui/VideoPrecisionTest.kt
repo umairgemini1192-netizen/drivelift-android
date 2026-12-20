@@ -56,4 +56,14 @@ class VideoPrecisionTest {
         VideoBookmarks.save(context, "drive:abc", emptyList())
         assertTrue(VideoBookmarks.load(context, "drive:abc").isEmpty())
     }
+
+    // Codex on PR #216: a running Review survives a rotation.
+    @Test
+    fun aRunningReviewIsSavedAndRestored() {
+        val r = ReviewSnapshot(16_000L, 1.5f, true, LoopRange(12_000L, 16_000L))
+        val saved = with(ReviewSnapshotSaver) { androidx.compose.runtime.saveable.SaverScope { true }.save(r) }!!
+        assertEquals(r, ReviewSnapshotSaver.restore(saved))
+        assertNull(decodeReviewSnapshot(""))
+        assertNull(decodeReviewSnapshot("1|0|true|5|4"))
+    }
 }

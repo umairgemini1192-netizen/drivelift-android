@@ -66,6 +66,23 @@ internal data class ReviewSnapshot(
     val range: LoopRange,
 )
 
+/** Saves a running Review as text, so it survives a rotation or a recreated screen. */
+internal val ReviewSnapshotSaver = androidx.compose.runtime.saveable.Saver<ReviewSnapshot?, String>(
+    save = { r -> r?.let { "${it.positionMs}|${it.speed}|${it.playing}|${it.range.startMs}|${it.range.endMs}" } ?: "" },
+    restore = { decodeReviewSnapshot(it) },
+)
+
+internal fun decodeReviewSnapshot(raw: String): ReviewSnapshot? {
+    val p = raw.split('|')
+    if (p.size != 5) return null
+    val position = p[0].toLongOrNull() ?: return null
+    val speed = p[1].toFloatOrNull()?.takeIf { it > 0f } ?: return null
+    val playing = p[2].toBooleanStrictOrNull() ?: return null
+    val start = p[3].toLongOrNull() ?: return null
+    val end = p[4].toLongOrNull()?.takeIf { it > start } ?: return null
+    return ReviewSnapshot(position, speed, playing, LoopRange(start, end))
+}
+
 /** Bookmarks of one video, kept in app preferences by the video's identity (never for the vault). */
 internal object VideoBookmarks {
     private const val PREFS = "video_bookmarks"
