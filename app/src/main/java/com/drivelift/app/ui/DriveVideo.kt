@@ -763,7 +763,9 @@ internal fun VideoPlayer(
             return
         }
         review = ReviewSnapshot(at, savedSpeed, player.playWhenReady, range)
-        player.setPlaybackSpeed(0.5f)
+        // The speed shown and kept is Review's own half speed; the snapshot holds the one to go back to.
+        savedSpeed = REVIEW_SPEED
+        player.setPlaybackSpeed(REVIEW_SPEED)
         seekTo(range.startMs)
         player.play()
     }
@@ -1099,6 +1101,8 @@ internal fun VideoPlayer(
             queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
             afterSeek = queued != null || lastSeekTarget == now,
         )
+        // A step out of a running loop is an explicit seek: Review ends and A-B pauses there.
+        noteUserSeek(target)
         steps.tap(target)
         pendingSeekTarget = target
         pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
@@ -1248,9 +1252,13 @@ internal fun VideoPlayer(
                         val guarded = inEdgeGuard(startX, size.width.toFloat(), guardPx)
                         val startPosition = pendingSeekTarget ?: position
                         val startLevel = if (startX < size.width / 2f) brightnessPercent() else volumePercent()
+                        // The first finger's last change: a real lift arrives unconsumed, a lift Android
+                        // made up to cancel the touch arrives consumed.
+                        var lastChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
                         try {
                             do {
                                 val event = awaitPointerEvent()
+                                event.changes.firstOrNull { it.id == down.id }?.let { lastChange = it }
                                 val fingers = event.changes.count { it.pressed }
                                 val zoomedNow = zoom.scale > ZOOMED_THRESHOLD
                                 if (fingers >= 2 && mode != null) {
@@ -1306,7 +1314,8 @@ internal fun VideoPlayer(
                                     }
                                 }
                             } while (event.changes.any { it.pressed })
-                            if (mode == SwipeMode.SEEK) {
+                            val released = lastChange?.let { !it.pressed && !it.isConsumed } == true
+                            if (mode == SwipeMode.SEEK && released) {
                                 noteUserSeek(swipeTarget)
                                 seekTo(swipeTarget)
                                 touched()
@@ -1935,6 +1944,9 @@ internal suspend fun decodeSourceFrame(context: android.content.Context, uri: an
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f
+
+/** Review plays at half speed (player brief stage 4). */
+private const val REVIEW_SPEED = 0.5f
 
 /**
  * The second player for compare (stage 8), for a video picked from this phone. Muted until Sound
