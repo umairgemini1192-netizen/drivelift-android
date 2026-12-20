@@ -67,6 +67,35 @@ object Tokens {
 
     /** Video scrubber thumb, round and joined to the track. */
     val ScrubberThumb = 20.dp
+
+    /**
+     * The video seek bar's upright I playhead (owner, 20 December 2026: "instead of ball type
+     * marker use I vertical easy to move"): a thin stem with short flat caps, a little taller
+     * while held, inside a touch area at least [TouchTarget] square.
+     */
+    val SeekStem = 3.dp
+    val SeekHandleHeight = 26.dp
+    val SeekHandleHeldHeight = 32.dp
+    val SeekCap = 14.dp
+    val SeekCapThickness = 3.dp
+    val SeekTrack = 4.dp
+
+    /** Five-second marks on the seek bar: ordinary, and every 30 seconds. */
+    val SeekTick = 8.dp
+    val SeekTickMajor = 14.dp
+    val SeekTickWidth = 1.dp
+
+    /** Closest two drawn marks may be; closer marks switch to a coarser step on the full track. */
+    val SeekTickMinGap = 4.dp
+
+    /**
+     * Fine scrubbing: lifting the finger this far above the seek bar while dragging slows it to a
+     * quarter, and twice this far to a tenth.
+     */
+    val SeekFineBand = 56.dp
+
+    /** Side strips where a swipe on the video does nothing (system back gesture, volume bubble). */
+    val VideoEdgeGuard = 32.dp
     val AutoScrollEdge = 72.dp
 
     /** How far a folder slides toward the swipe edge at the end of a predictive back gesture. */
@@ -169,6 +198,12 @@ object Tokens {
          */
         const val VIDEO_HOLD_STEP_MIN = 80
         const val VIDEO_HOLD_STEP_MAX = 400
+
+        /** How long a gesture's readout (seek target, brightness, volume, skip total) stays up. */
+        const val VIDEO_GESTURE_BADGE = 900
+
+        /** Double taps on one side within this long add up into one shown total. */
+        const val VIDEO_SKIP_STREAK = 1_500
     }
 
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */

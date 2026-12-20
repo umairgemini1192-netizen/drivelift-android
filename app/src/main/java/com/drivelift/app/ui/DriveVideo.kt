@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.outlined.SwipeLeft
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
@@ -220,7 +221,14 @@ internal fun VideoPreviewContent(
                 onChromeVisibleChange = onChromeVisibleChange,
                 onFullScreenChange = onFullScreenChange,
                 infoLine = infoLine,
-                menuItems = menuItems,
+                menuItems = menuItems + VideoMenuItem(
+                    if (swipeSeek) "Sideways swipe: seek" else "Sideways swipe: next file",
+                    "video-menu-swipe",
+                    androidx.compose.material.icons.Icons.Outlined.SwipeLeft,
+                ) {
+                    vm.setVideoSwipeSeek(!swipeSeek)
+                    touched()
+                },
             )
         } else {
             if (cachedThumb != null) {
@@ -568,6 +576,92 @@ internal fun VideoPlayer(
         interaction++
     }
 
+    // Gesture readouts in the middle of the picture; they fade a moment after the last change.
+    var gestureBadge by remember(player) { mutableStateOf<String?>(null) }
+    var gestureBadgeAt by remember(player) { mutableLongStateOf(0L) }
+    var swipeTarget by remember(player) { mutableLongStateOf(0L) }
+    LaunchedEffect(gestureBadgeAt) {
+        if (gestureBadgeAt == 0L) return@LaunchedEffect
+        delay(Tokens.Motion.VIDEO_GESTURE_BADGE.toLong())
+        gestureBadge = null
+    }
+    // Sideways swipes seek (owner's gesture table) unless More > Sideways swipe was changed.
+    val swipeSeek by vm.videoSwipeSeek.collectAsStateWithLifecycle()
+
+    // Double taps on one side add up: the total shows until the run ends.
+    var streakTotal by remember(player) { mutableLongStateOf(0L) }
+    var streakAt by remember(player) { mutableLongStateOf(0L) }
+    fun skipStreak(deltaMs: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val continuing = now - streakAt < Tokens.Motion.VIDEO_SKIP_STREAK && (streakTotal < 0) == (deltaMs < 0) && streakTotal != 0L
+        streakTotal = if (continuing) streakTotal + deltaMs else deltaMs
+        streakAt = now
+        skipBy(deltaMs)
+        gestureBadge = skipTotalLabel(streakTotal)
+        gestureBadgeAt = now
+    }
+
+    // The middle double tap: 2x on the tapped point, and again back to exactly the earlier view.
+    // A pinch, Fit / Fill or another video forgets what it would go back to.
+    var quickZoomRestore by remember(source.key) { mutableStateOf<Pair<Float, Offset>?>(null) }
+    fun toggleQuickZoom(tap: Offset) {
+        val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
+        val restore = quickZoomRestore
+        if (restore != null) {
+            zoom.scale = restore.first
+            zoom.offset = restore.second
+            quickZoomRestore = null
+        } else {
+            quickZoomRestore = zoom.scale to zoom.offset
+            if (zoom.scale > ZOOMED_THRESHOLD) {
+                // Already zoomed by hand: the first tap goes back to the whole picture.
+                zoom.scale = 1f
+                zoom.offset = Offset.Zero
+            } else {
+                zoom.scale = QUICK_ZOOM
+                zoom.offset = quickZoomOffset(tap, viewport, QUICK_ZOOM)
+            }
+        }
+        // Kept inside the picture's edges, as for a pinch.
+        zoom.applyVideoGesture(Offset.Zero, 1f, pic, viewport)
+        rememberZoom()
+    }
+
+    // Brightness for this screen only, given back when the player closes. Volume is the media
+    // stream, set through the volume panel's own control.
+    val audioVolumes = remember(context) {
+        com.drivelift.app.feature.volumebubble.AudioVolumes(context.getSystemService(android.media.AudioManager::class.java))
+    }
+    val windowBrightnessBefore = remember(activity) { activity?.window?.attributes?.screenBrightness ?: -1f }
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = windowBrightnessBefore } }
+        }
+    }
+    fun brightnessPercent(): Float {
+        val now = activity?.window?.attributes?.screenBrightness ?: -1f
+        if (now >= 0f) return now * 100f
+        val system = runCatching {
+            android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrDefault(128)
+        return system / 255f * 100f
+    }
+    fun setBrightnessPercent(percent: Float) {
+        activity?.window?.let { w ->
+            w.attributes = w.attributes.apply { screenBrightness = (percent / 100f).coerceIn(0.01f, 1f) }
+        }
+    }
+    fun volumePercent(): Float {
+        val max = audioVolumes.max(com.drivelift.app.feature.volumebubble.PanelStream.MEDIA).coerceAtLeast(1)
+        return audioVolumes.level(com.drivelift.app.feature.volumebubble.PanelStream.MEDIA) * 100f / max
+    }
+    fun setVolumePercent(percent: Float): Int {
+        val max = audioVolumes.max(com.drivelift.app.feature.volumebubble.PanelStream.MEDIA).coerceAtLeast(1)
+        val step = volumeStep(percent, max)
+        audioVolumes.set(com.drivelift.app.feature.volumebubble.PanelStream.MEDIA, step)
+        return step * 100 / max
+    }
+
     // One tap on a frame-step button: pause first, then move about one frame. Rapid taps count
     // from the newest step target.
     fun stepFrame(forward: Boolean) {
@@ -699,41 +793,90 @@ internal fun VideoPlayer(
                 )
             }
         }
-        // Tap shows or hides the controls; double tap on the left or right half skips 10 s; pinch
-        // zooms smoothly up to 4x and a drag moves around the zoomed picture.
+        // Taps, double taps, swipes and pinch on the picture; see VideoGestures.kt for the table.
+        val guardPx = with(LocalDensity.current) { Tokens.VideoEdgeGuard.toPx() }
         Box(
             Modifier
                 .fillMaxSize()
                 .testTag("video-touch")
-                .pointerInput(player, fillMode) {
-                    // Pinch zooms; a one-finger drag moves the picture only while it is zoomed. On an
-                    // unzoomed video a one-finger drag is left unconsumed, so the viewer's pager can
-                    // swipe to the next or previous item.
+                .pointerInput(player, fillMode, swipeSeek) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         var pastSlop = false
                         var totalPan = Offset.Zero
                         var totalZoom = 1f
                         val slop = viewConfiguration.touchSlop
-                        do {
-                            val event = awaitPointerEvent()
-                            val fingers = event.changes.count { it.pressed }
-                            val allowed = fingers >= 2 || zoom.scale > ZOOMED_THRESHOLD
-                            if (allowed && !event.changes.any { it.isConsumed }) {
-                                val gestureZoom = event.calculateZoom()
-                                val pan = event.calculatePan()
-                                if (!pastSlop) {
-                                    totalZoom *= gestureZoom
-                                    totalPan += pan
-                                    pastSlop = abs(totalZoom - 1f) > 0.02f || totalPan.getDistance() > slop
-                                } else if (gestureZoom != 1f || pan != Offset.Zero) {
-                                    val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
-                                    zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
-                                    rememberZoom()
-                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        // What a one-finger drag on an unzoomed picture became, once past the slop.
+                        var mode: SwipeMode? = null
+                        val startX = down.position.x
+                        val guarded = inEdgeGuard(startX, size.width.toFloat(), guardPx)
+                        val startPosition = pendingSeekTarget ?: position
+                        val startLevel = if (startX < size.width / 2f) brightnessPercent() else volumePercent()
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val fingers = event.changes.count { it.pressed }
+                                val zoomedNow = zoom.scale > ZOOMED_THRESHOLD
+                                if (fingers >= 2 && mode != null) {
+                                    // A second finger cancels a swipe that has not been lifted yet.
+                                    mode = SwipeMode.CANCELLED
+                                    gestureBadge = null
                                 }
+                                val pinchOrPan = fingers >= 2 || (zoomedNow && mode == null)
+                                if (pinchOrPan && !event.changes.any { it.isConsumed }) {
+                                    val gestureZoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    if (!pastSlop) {
+                                        totalZoom *= gestureZoom
+                                        totalPan += pan
+                                        pastSlop = abs(totalZoom - 1f) > 0.02f || totalPan.getDistance() > slop
+                                    } else if (gestureZoom != 1f || pan != Offset.Zero) {
+                                        val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
+                                        zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
+                                        rememberZoom()
+                                        // A hand-made zoom replaces what the middle double tap would restore.
+                                        quickZoomRestore = null
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } else if (fingers == 1 && !zoomedNow && !guarded && mode != SwipeMode.CANCELLED) {
+                                    val change = event.changes.first { it.id == down.id || it.pressed }
+                                    val moved = change.position - down.position
+                                    if (mode == null && moved.getDistance() > slop) {
+                                        mode = when {
+                                            abs(moved.x) > abs(moved.y) -> if (swipeSeek && duration > 0L) SwipeMode.SEEK else SwipeMode.PAGER
+                                            startX < size.width / 2f -> SwipeMode.BRIGHTNESS
+                                            else -> SwipeMode.VOLUME
+                                        }
+                                    }
+                                    when (mode) {
+                                        SwipeMode.SEEK -> {
+                                            swipeTarget = swipeSeekTarget(startPosition, moved.x, size.width.toFloat(), duration)
+                                            gestureBadge = swipeSeekLabel(swipeTarget, startPosition)
+                                            change.consume()
+                                        }
+                                        SwipeMode.BRIGHTNESS -> {
+                                            val pct = levelAfterSwipe(startLevel, moved.y, size.height.toFloat())
+                                            setBrightnessPercent(pct)
+                                            gestureBadge = levelLabel("Brightness", pct.toInt())
+                                            change.consume()
+                                        }
+                                        SwipeMode.VOLUME -> {
+                                            val pct = levelAfterSwipe(startLevel, moved.y, size.height.toFloat())
+                                            gestureBadge = levelLabel("Volume", setVolumePercent(pct))
+                                            change.consume()
+                                        }
+                                        // Left to the viewer, which turns the page to the next or previous file.
+                                        else -> Unit
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (mode == SwipeMode.SEEK) {
+                                seekTo(swipeTarget)
+                                touched()
                             }
-                        } while (event.changes.any { it.pressed })
+                        } finally {
+                            if (mode != null && mode != SwipeMode.PAGER) gestureBadgeAt = android.os.SystemClock.elapsedRealtime()
+                        }
                     }
                 }
                 .pointerInput(player, skipSeconds) {
@@ -742,13 +885,18 @@ internal fun VideoPlayer(
                             if (controlsVisible) controlsVisible = false else touched()
                         },
                         onDoubleTap = { offset ->
-                            val delta = if (offset.x < size.width / 2f) -skipMs(skipSeconds) else skipMs(skipSeconds)
-                            skipBy(delta)
-                            touched()
+                            when (tapZone(offset.x, size.width.toFloat())) {
+                                TapZone.CENTER -> toggleQuickZoom(offset)
+                                TapZone.LEFT -> skipStreak(-skipMs(skipSeconds))
+                                TapZone.RIGHT -> skipStreak(skipMs(skipSeconds))
+                            }
                         },
                     )
                 },
         )
+        gestureBadge?.let { text ->
+            VideoGestureBadge(text, Modifier.align(Alignment.Center).zIndex(3f))
+        }
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
         if (controlsVisible) {
@@ -822,12 +970,20 @@ internal fun VideoPlayer(
                     touched()
                 },
                 infoLine = infoLine,
-                menuItems = menuItems,
+                menuItems = menuItems + VideoMenuItem(
+                    if (swipeSeek) "Sideways swipe: seek" else "Sideways swipe: next file",
+                    "video-menu-swipe",
+                    androidx.compose.material.icons.Icons.Outlined.SwipeLeft,
+                ) {
+                    vm.setVideoSwipeSeek(!swipeSeek)
+                    touched()
+                },
                 // Fit / Fill is the first item of the More menu (owner request, PR A). It also
                 // resets a zoomed picture.
                 onToggleFitFill = {
                     vm.setVideoFill(!fillMode)
                     zoom.reset()
+                    quickZoomRestore = null
                     rememberZoom()
                     touched()
                 },
@@ -910,6 +1066,9 @@ internal fun ImageTransformState.applyVideoGesture(
         Offset((offset.x + pan.x).coerceIn(-maxX, maxX), (offset.y + pan.y).coerceIn(-maxY, maxY))
     }
 }
+
+/** What a one-finger drag on the unzoomed picture became, once it moved past the touch slop. */
+private enum class SwipeMode { SEEK, BRIGHTNESS, VOLUME, PAGER, CANCELLED }
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f

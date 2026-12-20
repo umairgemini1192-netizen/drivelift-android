@@ -51,6 +51,16 @@ class Prefs(context: Context) : AccountPinStore {
         _videoFill.value = value
     }
 
+    // What a sideways swipe on a video does: seek (true, the owner's gesture table, 20 December
+    // 2026) or turn to the next or previous file in the viewer (false).
+    private val _videoSwipeSeek = MutableStateFlow(sp.getBoolean(KEY_VIDEO_SWIPE_SEEK, true))
+    val videoSwipeSeek: StateFlow<Boolean> = _videoSwipeSeek
+
+    fun setVideoSwipeSeek(value: Boolean) {
+        sp.edit().putBoolean(KEY_VIDEO_SWIPE_SEEK, value).apply()
+        _videoSwipeSeek.value = value
+    }
+
     // How many seconds the video player's skip back and forward buttons jump (1 to 60).
     private val _skipSeconds = MutableStateFlow(clampSkipSeconds(sp.getInt(KEY_SKIP_SECONDS, DEFAULT_SKIP_SECONDS)))
     val skipSeconds: StateFlow<Int> = _skipSeconds
@@ -107,6 +117,7 @@ class Prefs(context: Context) : AccountPinStore {
     companion object {
         /** Fill is the owner's default (preview.56): the video fills the screen. */
         const val DEFAULT_VIDEO_FILL = true
+        private const val KEY_VIDEO_SWIPE_SEEK = "video_swipe_seek"
         private const val KEY_VIDEO_FILL = "video_fill"
         private const val KEY_WIFI = "wifi_only"
         private const val KEY_AUTO_REMOVE = "auto_remove"

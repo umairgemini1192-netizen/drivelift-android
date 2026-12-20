@@ -259,6 +259,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Fill (true) or Fit (false) for every video; see [com.drivelift.app.data.Prefs.videoFill]. */
     val videoFill: StateFlow<Boolean> = graph.prefs.videoFill
     fun setVideoFill(fill: Boolean) = graph.prefs.setVideoFill(fill)
+
+    /** Sideways swipe on a video: seek (true) or next file (false); see [com.drivelift.app.data.Prefs.videoSwipeSeek]. */
+    val videoSwipeSeek: StateFlow<Boolean> = graph.prefs.videoSwipeSeek
+    fun setVideoSwipeSeek(seek: Boolean) = graph.prefs.setVideoSwipeSeek(seek)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
     /** Seconds the video player's skip buttons jump, kept across restarts. */

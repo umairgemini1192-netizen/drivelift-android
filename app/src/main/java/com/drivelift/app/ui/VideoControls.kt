@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.MoreVert
@@ -58,7 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -82,7 +82,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.zIndex
 import java.util.Locale
 
@@ -96,8 +95,24 @@ internal const val SLOW_SPEED = 0.5f
 /** The speeds the second Speed button steps through, in order. */
 internal val STEPPED_SPEEDS = listOf(1f, 1.5f, 2f)
 
-/** What the second Speed button shows: the current speed when it is one of its steps, else 1x. */
-internal fun steppedSpeedShown(current: Float): Float = if (current in STEPPED_SPEEDS) current else STEPPED_SPEEDS.first()
+/**
+ * The slow speeds behind the 0.5x button (owner, 20 December 2026: "0.5x should have more options
+ * from very least"). A tap on 0.5x still sets 0.5x at once; a tap while already slow lists these.
+ */
+internal val SLOW_SPEEDS = listOf(0.1f, 0.2f, 0.25f, 0.5f, 0.75f)
+
+/** Every speed the Playback speed list offers, slowest first (Media3 plays 0.1x to 8x). */
+internal val ALL_SPEEDS = SLOW_SPEEDS + listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+/** What the 0.5x button shows: the slow speed playing now, else 0.5x. */
+internal fun slowSpeedShown(current: Float): Float = if (current < 1f) current else SLOW_SPEED
+
+/** Spoken description of the 0.5x button: what a tap does now. */
+internal fun slowSpeedDescription(current: Float): String =
+    if (current < 1f) "Speed ${speedLabel(current)}, tap for slower speeds" else "Speed ${speedLabel(SLOW_SPEED)}"
+
+/** What the second Speed button shows: the speed playing now when it is 1x or faster, else 1x. */
+internal fun steppedSpeedShown(current: Float): Float = if (current >= 1f) current else STEPPED_SPEEDS.first()
 
 /**
  * Where a tap on the second Speed button goes: 1x to 1.5x to 2x. The owner did not say what comes
@@ -436,6 +451,8 @@ internal fun VideoControls(
     // Which frame-step button is held right now: true forward, false back, null none.
     var holding by remember { mutableStateOf<Boolean?>(null) }
     var skipDialogOpen by remember { mutableStateOf(false) }
+    // The speeds listed in the speed chooser while it is open, or null.
+    var speedList by remember { mutableStateOf<List<Float>?>(null) }
     val skipChanged = onSkipSecondsChange
     val skipBy = skipMs(skipSeconds)
     // Explicit isSeeking lock prevents incoming position ticks from fighting finger drag/tap.
@@ -443,7 +460,6 @@ internal fun VideoControls(
     var seekPositionMs by remember { mutableLongStateOf(0L) }
     val shown = if (isSeeking) seekPositionMs else state.position
     val duration = state.duration.coerceAtLeast(0)
-    val scrubberInteraction = remember { MutableInteractionSource() }
     // Never behind the finger or the playhead, so a seek past the loaded part still shows a bar.
     val bufferedShare = bufferedFraction(state.buffered, shown, duration)
 
@@ -474,20 +490,26 @@ internal fun VideoControls(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Small),
             ) {
+                // One tap sets 0.5x; a tap while already slow lists 0.1x to 0.75x.
                 SpeedChoice(
-                    label = speedLabel(SLOW_SPEED),
-                    description = "Speed ${speedLabel(SLOW_SPEED)}",
-                    selected = state.speed == SLOW_SPEED,
+                    label = speedLabel(slowSpeedShown(state.speed)),
+                    description = slowSpeedDescription(state.speed),
+                    selected = state.speed < 1f,
                     tag = "video-speed-slow",
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSpeed(SLOW_SPEED)
+                        if (state.speed < 1f) {
+                            speedList = SLOW_SPEEDS
+                            onMenuOpenChange(true)
+                        } else {
+                            onSpeed(SLOW_SPEED)
+                        }
                     },
                 )
                 SpeedChoice(
                     label = speedLabel(steppedSpeedShown(state.speed)),
                     description = steppedSpeedDescription(state.speed),
-                    selected = state.speed in STEPPED_SPEEDS,
+                    selected = state.speed >= 1f,
                     tag = "video-speed-step",
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -551,84 +573,28 @@ internal fun VideoControls(
                 } else {
                     emptyList()
                 }
-                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", Icons.Outlined.AspectRatio, fitFill)) else emptyList()) + skipItem + menuItems
+                val speedItem = VideoMenuItem("Playback speed (${speedLabel(state.speed)})", "video-menu-speed", Icons.Outlined.Speed) {
+                    speedList = ALL_SPEEDS
+                    onMenuOpenChange(true)
+                }
+                val allMenuItems = (if (fitFill != null) listOf(VideoMenuItem("Fit / Fill", "video-menu-fit", Icons.Outlined.AspectRatio, fitFill)) else emptyList()) + skipItem + speedItem + menuItems
                 if (allMenuItems.isNotEmpty()) {
                     VideoMoreMenu(items = allMenuItems, onOpenChange = onMenuOpenChange)
                 }
             }
-            Slider(
-                value = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                onValueChange = { fraction ->
-                    val target = (fraction.coerceIn(0f, 1f) * duration).toLong()
-                    if (!isSeeking) {
-                        isSeeking = true
-                        onScrubbingChange(true)
-                    }
-                    seekPositionMs = target
+            // The I playhead on a track marked every five seconds (owner, 20 December 2026).
+            VideoSeekBar(
+                position = state.position,
+                duration = duration,
+                bufferedShare = bufferedShare,
+                onScrubbingChange = { active ->
+                    if (active && !isSeeking) seekPositionMs = state.position
+                    isSeeking = active
+                    onScrubbingChange(active)
                 },
-                onValueChangeFinished = {
-                    val target = seekPositionMs
-                    isSeeking = false
-                    onScrubbingChange(false)
-                    onSeek(target)
-                },
-                enabled = duration > 0,
-                interactionSource = scrubberInteraction,
-                // One continuous track with a round thumb on it: no gap either side of the thumb.
-                thumb = {
-                    SliderDefaults.Thumb(
-                        interactionSource = scrubberInteraction,
-                        enabled = duration > 0,
-                        thumbSize = DpSize(Tokens.ScrubberThumb, Tokens.ScrubberThumb),
-                    )
-                },
-                track = { sliderState ->
-                    if (bufferedShare == null) {
-                        SliderDefaults.Track(
-                            sliderState = sliderState,
-                            enabled = duration > 0,
-                            thumbTrackGapSize = Tokens.NoInset,
-                            modifier = Modifier.height(Tokens.ProgressHeight),
-                        )
-                    } else {
-                        // Back to front: the empty track, what is loaded, then the played part
-                        // (the slider's own track, with its empty half left clear).
-                        Box(Modifier.fillMaxWidth().height(Tokens.ProgressHeight)) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                            )
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(bufferedShare)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.outline)
-                                    .testTag("video-buffered")
-                                    .semantics { contentDescription = bufferedDescription(bufferedShare) },
-                            )
-                            SliderDefaults.Track(
-                                sliderState = sliderState,
-                                enabled = true,
-                                colors = SliderDefaults.colors(inactiveTrackColor = Color.Transparent),
-                                drawStopIndicator = {},
-                                thumbTrackGapSize = Tokens.NoInset,
-                                modifier = Modifier.matchParentSize(),
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Tokens.Small)
-                    .testTag("video-scrubber")
-                    .semantics {
-                        contentDescription = "Seek"
-                        stateDescription = "${formatPlaybackTime(shown)} of ${formatPlaybackTime(duration)}" +
-                            (bufferedShare?.let { ", ${bufferedDescription(it).replaceFirstChar { c -> c.lowercase() }}" } ?: "")
-                    },
+                onPreview = { target -> seekPositionMs = target },
+                onSeek = { target -> onSeek(target) },
+                modifier = Modifier.padding(top = Tokens.Tiny),
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -700,6 +666,21 @@ internal fun VideoControls(
             }
         }
     }
+    speedList?.let { speeds ->
+        SpeedListDialog(
+            current = state.speed,
+            speeds = speeds,
+            onPick = { picked ->
+                onSpeed(picked)
+                speedList = null
+                onMenuOpenChange(false)
+            },
+            onDismiss = {
+                speedList = null
+                onMenuOpenChange(false)
+            },
+        )
+    }
     if (skipDialogOpen && skipChanged != null) {
         SkipTimeDialog(
             seconds = skipSeconds,
@@ -710,6 +691,39 @@ internal fun VideoControls(
             },
         )
     }
+}
+
+/**
+ * The speed chooser: the slow speeds (from the 0.5x button) or every speed (from the More menu).
+ * A dialog stays solid (design system rule 3); each speed is a 48 dp chip, the playing one marked.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SpeedListDialog(current: Float, speeds: List<Float>, onPick: (Float) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (speeds.all { it < 1f }) "Slow speed" else "Playback speed") },
+        text = {
+            FlowRow(
+                Modifier.testTag("video-speed-list"),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                speeds.forEach { speed ->
+                    SpeedChoice(
+                        label = speedLabel(speed),
+                        description = "Speed ${speedLabel(speed)}",
+                        selected = speed == current,
+                        tag = "video-speed-option-${speedLabel(speed)}",
+                        onClick = { onPick(speed) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("video-speed-close")) { Text("Close") }
+        },
+    )
 }
 
 /** The small "0.2x" pill shown while a frame-step button is held. */
