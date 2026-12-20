@@ -1195,6 +1195,8 @@ internal fun VideoEditorHost(
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
+    var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
     val committed = session.history.current
     val hasMainColor = committed.mainTrack.clips.any { !it.color.isNone }
@@ -1369,6 +1371,36 @@ internal fun VideoEditorHost(
         val uri = session.project.mediaById(pendingClip.mediaId)?.uri?.let(android.net.Uri::parse) ?: return@LaunchedEffect
         previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L)?.let { it.asImageBitmap() }
     }
+    // Decode and cache the actual outgoing/incoming boundary frames for an active dissolve,
+    // matching ClipExporter.scaledFrameWithColor instead of picking from the 24 timeline thumbnails.
+    val activeDissolve = EditorLooks.dissolveAt(committed, committed.playheadUs)
+    val dissolveLeftClip = activeDissolve?.let { committed.clip(it.first.leftClipId) }
+    val dissolveRightClip = activeDissolve?.let { committed.clip(it.first.rightClipId) }
+    val dissolveLeftUri = dissolveLeftClip?.let { committed.mediaById(it.mediaId)?.uri }
+    val dissolveRightUri = dissolveRightClip?.let { committed.mediaById(it.mediaId)?.uri }
+    val dissolveLeftSourceUs = dissolveLeftClip?.let { (it.sourceOutUs - 1L).coerceAtLeast(it.sourceInUs) }
+    val dissolveRightSourceUs = dissolveRightClip?.sourceInUs
+    val dissolveKey = if (
+        activeDissolve != null &&
+        dissolveLeftUri != null && dissolveRightUri != null &&
+        dissolveLeftSourceUs != null && dissolveRightSourceUs != null
+    ) {
+        "$dissolveLeftUri@$dissolveLeftSourceUs|$dissolveRightUri@$dissolveRightSourceUs"
+    } else {
+        null
+    }
+    androidx.compose.runtime.LaunchedEffect(dissolveKey) {
+        if (dissolveKey == null || dissolveLeftUri == null || dissolveRightUri == null ||
+            dissolveLeftSourceUs == null || dissolveRightSourceUs == null
+        ) {
+            dissolveFrames = null
+            return@LaunchedEffect
+        }
+        if (dissolveFrames?.first == dissolveKey) return@LaunchedEffect
+        val left = decodeSourceFrame(context, android.net.Uri.parse(dissolveLeftUri), dissolveLeftSourceUs / 1000L)?.asImageBitmap()
+        val right = decodeSourceFrame(context, android.net.Uri.parse(dissolveRightUri), dissolveRightSourceUs / 1000L)?.asImageBitmap()
+        dissolveFrames = dissolveKey to (left to right)
+    }
     androidx.compose.runtime.LaunchedEffect(exporting) {
         while (exporting) {
             progress = exporter.progress()
@@ -1532,17 +1564,17 @@ internal fun VideoEditorHost(
                 if (inGap) {
                     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
                 }
-                // Stage 5: dissolve preview across cuts using the exact same alpha math as export.
-                EditorLooks.dissolveAt(committed, committed.playheadUs)?.let { (tr, progress) ->
-                    val leftClip = committed.clip(tr.leftClipId)
-                    val rightClip = committed.clip(tr.rightClipId)
+                // Stage 5: dissolve preview across cuts using exact boundary frames and export alpha math.
+                activeDissolve?.let { (_, progress) ->
+                    val leftClip = dissolveLeftClip
+                    val rightClip = dissolveRightClip
                     if (leftClip != null && rightClip != null) {
                         val beforeCut = committed.playheadUs < leftClip.endUs
                         val blendClip = if (beforeCut) rightClip else leftClip
                         val targetTimeline = if (beforeCut) rightClip.startUs else (leftClip.endUs - 1L).coerceAtLeast(leftClip.startUs)
-                        val targetSource = if (beforeCut) rightClip.sourceInUs else (leftClip.sourceOutUs - 1L).coerceAtLeast(leftClip.sourceInUs)
                         val blendLook = com.drivelift.app.feature.editor.EditorLayers.transformAt(blendClip, targetTimeline)
-                        val blendFrame = thumbs[blendClip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - targetSource) }?.second
+                        val cachedPair = dissolveFrames?.takeIf { it.first == dissolveKey }?.second
+                        val blendFrame = if (beforeCut) cachedPair?.second else cachedPair?.first
                         val blendAlpha = if (beforeCut) progress else 1f - progress
                         if (blendFrame != null) {
                             val shownBlend = rememberLinearColoredFrame(blendFrame, blendClip.color)
