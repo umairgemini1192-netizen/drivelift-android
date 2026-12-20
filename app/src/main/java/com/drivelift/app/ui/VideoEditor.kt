@@ -1245,9 +1245,18 @@ internal fun VideoEditorHost(
         player.setMediaItems(items, index, ms)
         player.prepare()
     }
+    var lastRefreshedColor by remember(player) { mutableStateOf(activeMainColor) }
     androidx.compose.runtime.LaunchedEffect(player, activeMainColor) {
+        if (activeMainColor == lastRefreshedColor) return@LaunchedEffect
+        lastRefreshedColor = activeMainColor
         if (colorEffectInstalled && !player.isPlaying && player.mediaItemCount > 0) {
-            player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+            // Media3 1.8 ignores a same-position seek in STATE_READY; stop/seek/prepare forces
+            // the current paused frame through RgbMatrix with the updated linear-RGB matrix.
+            val idx = player.currentMediaItemIndex
+            val pos = player.currentPosition
+            player.stop()
+            player.seekTo(idx, pos)
+            player.prepare()
         }
     }
     // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
