@@ -47,7 +47,7 @@ data class EditorSession(
     }
 
     fun chooseTool(next: EditorTool): EditorSession {
-        val p = history.current
+        val p = history.current.let { it.copy(mark = fitMark(it.mark, it.durationUs)) }
         return when (next) {
             EditorTool.MARK -> {
                 // The mark starts as before, else the selected clip, else the whole video.
@@ -71,10 +71,12 @@ data class EditorSession(
 
     fun setMarkEdge(handle: EditorHandle, us: Long): EditorSession {
         val p = history.current
-        val mark = p.mark ?: TimeRange(0L, p.durationUs)
         val min = EditorEdits.MIN_CLIP_US
+        if (p.durationUs < min) return copy(message = "The timeline is too short to mark.")
+        // A mark kept from before an edit that shortened the timeline is brought back inside it first.
+        val mark = fitMark(p.mark, p.durationUs) ?: TimeRange(0L, p.durationUs)
         val next = when (handle) {
-            EditorHandle.IN -> mark.copy(startUs = us.coerceIn(0L, (mark.endUs - min).coerceAtLeast(0L)))
+            EditorHandle.IN -> mark.copy(startUs = us.coerceIn(0L, mark.endUs - min))
             EditorHandle.OUT -> mark.copy(endUs = us.coerceIn(mark.startUs + min, p.durationUs))
         }
         return copy(tool = EditorTool.MARK, history = history.move { it.copy(mark = next) }, message = null)
@@ -158,7 +160,12 @@ data class EditorSession(
     // --- Edits -------------------------------------------------------------------------------
 
     private fun apply(outcome: EditOutcome): EditorSession = when (outcome) {
-        is EditOutcome.Applied -> copy(history = history.commit(outcome), message = null, pending = null)
+        is EditOutcome.Applied -> {
+            // An edit that shortens the timeline keeps the mark inside it, or drops it when nothing is left.
+            val p = outcome.project
+            val fitted = outcome.copy(project = p.copy(mark = fitMark(p.mark, p.durationUs)))
+            copy(history = history.commit(fitted), message = null, pending = null)
+        }
         is EditOutcome.Refused -> copy(message = outcome.reason, pending = null)
         EditOutcome.NoChange -> copy(pending = null)
     }
@@ -275,6 +282,15 @@ data class EditorSession(
             )
         }
     }
+}
+
+/** [mark] limited to a timeline [durationUs] long, or null when no usable part of it is left. */
+internal fun fitMark(mark: TimeRange?, durationUs: Long): TimeRange? {
+    mark ?: return null
+    if (mark.startUs >= durationUs) return null
+    val end = mark.endUs.coerceAtMost(durationUs)
+    val start = mark.startUs.coerceAtMost(end - EditorEdits.MIN_CLIP_US)
+    return if (start < 0L) null else TimeRange(start, end)
 }
 
 /** One stretch of a source to render, in source time. */

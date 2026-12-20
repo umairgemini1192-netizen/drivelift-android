@@ -121,6 +121,25 @@ class EditorSessionTest {
     }
 
     @Test
+    fun aMarkKeptFromBeforeAShorterTimelineStaysInsideIt() {
+        // Codex P1 on 62b4b87: mark 25-30, trim the clip to 20 s, then move Out: no crash.
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 25 * s)
+        e = e.chooseTool(EditorTool.TRIM).chooseHandle(EditorHandle.OUT).setTrim(EditorHandle.OUT, 20 * s)
+        assertEquals(20 * s, e.project.durationUs)
+        // The mark lay wholly past the new end, so it is gone; marking starts afresh.
+        assertNull(e.project.mark)
+        e = e.chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.OUT, 15 * s)
+        assertEquals(TimeRange(0L, 15 * s), e.project.mark)
+        // A mark that runs past a new end is cut back to it.
+        var f = EditorSession.open(project).chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.IN, 10 * s)
+        f = f.chooseTool(EditorTool.TRIM).setTrim(EditorHandle.OUT, 20 * s)
+        assertEquals(TimeRange(10 * s, 20 * s), f.project.mark)
+        assertEquals(TimeRange(10 * s, 20 * s), fitMark(TimeRange(10 * s, 30 * s), 20 * s))
+        assertNull(fitMark(TimeRange(25 * s, 30 * s), 20 * s))
+    }
+
+    @Test
     fun theTimelineNeverEndsEmpty() {
         val e = EditorSession.open(project).selectAt(s).delete()
         assertEquals("The timeline needs at least one clip.", e.message)

@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,7 +57,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.drivelift.app.feature.editor.EditorClip
 import com.drivelift.app.feature.editor.EditorHandle
@@ -159,7 +157,7 @@ internal fun VideoEditorWorkspace(
             contentAlignment = Alignment.Center,
         ) { monitor(Modifier.fillMaxSize()) }
         EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
-        EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(EDITOR_TIMELINE_HEIGHT))
+        EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
         EditorRangeBar(session, onAction)
         session.message?.let {
             Text(
@@ -283,11 +281,6 @@ private fun EditorChip(label: String, tag: String, selected: Boolean, onClick: (
 
 // --- Timeline -------------------------------------------------------------------------------------
 
-/** Pixels per second at the editing zoom; pinch changes it within these limits. */
-internal const val EDITOR_PX_PER_SECOND = 48f
-private const val EDITOR_MIN_PX_PER_SECOND = 4f
-private const val EDITOR_MAX_PX_PER_SECOND = 600f
-private val EDITOR_TIMELINE_HEIGHT = 132.dp
 
 /** Where on the timeline [timeUs] is drawn, with the playhead fixed at [centerX]. */
 internal fun timelineX(timeUs: Long, playheadUs: Long, centerX: Float, pxPerSecond: Float): Float =
@@ -308,7 +301,7 @@ internal fun rulerStepSeconds(pxPerSecond: Float, minGapPx: Float): Int = when {
 @Composable
 internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onAction: (EditorAction) -> Unit, modifier: Modifier = Modifier) {
     val project = session.project
-    var pxPerSecond by remember { mutableStateOf(EDITOR_PX_PER_SECOND) }
+    var pxPerSecond by remember { mutableStateOf(Tokens.EDITOR_PX_PER_SECOND) }
     val density = LocalDensity.current
     val minGap = with(density) { Tokens.SeekTickMinGap.toPx() * 2 }
     val handleWidth = with(density) { Tokens.TouchTarget.toPx() }
@@ -327,7 +320,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 .fillMaxSize()
                 .pointerInput(project.durationUs) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f) pxPerSecond = (pxPerSecond * zoom).coerceIn(EDITOR_MIN_PX_PER_SECOND, EDITOR_MAX_PX_PER_SECOND)
+                        if (zoom != 1f) pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
                         if (pan.x != 0f) currentOnAction(EditorAction.SeekBy((-pan.x / pxPerSecond * 1_000_000f).toLong()))
                     }
                 }
@@ -335,9 +328,9 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     detectTapGestures { at -> currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) }
                 },
         ) {
-            val rulerBottom = 22.dp.toPx()
-            val trackTop = 30.dp.toPx()
-            val trackBottom = size.height - 14.dp.toPx()
+            val rulerBottom = Tokens.EditorRulerBottom.toPx()
+            val trackTop = Tokens.EditorTrackTop.toPx()
+            val trackBottom = size.height - Tokens.EditorTrackBottomInset.toPx()
             // Ruler: a mark every step, a taller one every five seconds anchored at zero.
             val step = rulerStepSeconds(pxPerSecond, minGap)
             val firstSecond = ((timelineTime(0f, playhead, center, pxPerSecond) / 1_000_000L) - 1).coerceAtLeast(0L)
@@ -346,7 +339,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             while (sec <= lastSecond) {
                 val x = timelineX(sec * 1_000_000L, playhead, center, pxPerSecond)
                 val major = sec % 5L == 0L
-                drawLine(if (major) ink else muted, Offset(x, rulerBottom - (if (major) 12.dp else 6.dp).toPx()), Offset(x, rulerBottom), strokeWidth = Tokens.SeekTickWidth.toPx())
+                drawLine(if (major) ink else muted, Offset(x, rulerBottom - (if (major) Tokens.EditorTickMajor else Tokens.EditorTick).toPx()), Offset(x, rulerBottom), strokeWidth = Tokens.SeekTickWidth.toPx())
                 sec += step
             }
             // Clips on the main strip, with their frames.
@@ -356,20 +349,20 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 val right = timelineX(clip.endUs, playhead, center, pxPerSecond)
                 if (right < 0f || left > size.width) continue
                 val selected = clip.id in project.selectedClipIds
-                drawRoundRect(GlassPalette.Well, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(6.dp.toPx()))
+                drawRoundRect(GlassPalette.Well, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()))
                 drawClipFrames(clip, thumbs[clip.mediaId].orEmpty(), left, right, trackTop, trackBottom, playhead, center, pxPerSecond)
                 // The cut line between clips.
-                drawLine(ink, Offset(left, trackTop), Offset(left, trackBottom), strokeWidth = 2.dp.toPx())
+                drawLine(ink, Offset(left, trackTop), Offset(left, trackBottom), strokeWidth = Tokens.EditorCutLine.toPx())
                 if (selected) {
-                    drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(6.dp.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
+                    drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                 }
             }
             // The marked range.
             project.mark?.let { m ->
                 val l = timelineX(m.startUs, playhead, center, pxPerSecond)
                 val r = timelineX(m.endUs, playhead, center, pxPerSecond)
-                drawRect(cyan.copy(alpha = 0.22f), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
-                drawLine(cyan, Offset(l, trackBottom + 4.dp.toPx()), Offset(r, trackBottom + 4.dp.toPx()), strokeWidth = 3.dp.toPx())
+                drawRect(cyan.copy(alpha = Tokens.EDITOR_MARK_ALPHA), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
+                drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
             }
             // The fixed I playhead: a stem with short caps.
             val cap = Tokens.SeekCap.toPx() / 2f
@@ -463,6 +456,7 @@ private fun EditorHandleGrip(
     val currentChoose by rememberUpdatedState(onChoose)
     var start by remember { mutableStateOf(0L) }
     var moved by remember { mutableStateOf(0f) }
+    val inactive = MaterialTheme.colorScheme.onSurface
     Box(
         modifier
             .testTag(tag)
@@ -487,10 +481,10 @@ private fun EditorHandleGrip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.width(10.dp).fillMaxHeight().padding(vertical = 26.dp)) {
-            val color = if (active) GlassPalette.PrimaryCyan else Color.White
+        Canvas(Modifier.width(Tokens.EditorGripWidth).fillMaxHeight().padding(vertical = Tokens.EditorGripInset)) {
+            val color = if (active) GlassPalette.PrimaryCyan else inactive
             val w = size.width
-            val bracket = 3.dp.toPx()
+            val bracket = Tokens.EditorGripStroke.toPx()
             drawRect(color, Offset(w / 2f - bracket / 2f, 0f), Size(bracket, size.height))
             val inward = if (handle == EditorHandle.IN) 1f else -1f
             drawLine(color, Offset(w / 2f, 0f), Offset(w / 2f + inward * w, 0f), strokeWidth = bracket)
@@ -709,7 +703,7 @@ internal fun VideoEditorHost(
                 val clip = player.currentMediaItem?.mediaId?.let { session.history.current.clip(it) }
                 if (clip != null) session = session.seek(clip.startUs + player.currentPosition.coerceAtLeast(0L) * 1000L)
             }
-            kotlinx.coroutines.delay(EDITOR_POSITION_REFRESH_MS)
+            kotlinx.coroutines.delay(Tokens.Motion.EDITOR_POSITION_REFRESH.toLong())
         }
     }
     androidx.compose.runtime.DisposableEffect(player) {
@@ -722,12 +716,23 @@ internal fun VideoEditorHost(
         player.videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { aspect = it.width * it.pixelWidthHeightRatio / it.height }
         onDispose { player.removeListener(listener) }
     }
-    // Draft: saved after every committed edit; the last good one is kept beside it.
-    androidx.compose.runtime.LaunchedEffect(committed) {
+    // Draft: saved after every committed edit; the last good one is kept beside it. Keyed on the
+    // edit itself, not the playhead, so playing a preview never holds a save back (Codex P1).
+    val editKey = committed.copy(playheadUs = 0L, selectedClipIds = emptySet(), mark = null)
+    androidx.compose.runtime.LaunchedEffect(editKey) {
         saved = false
-        kotlinx.coroutines.delay(EDITOR_SAVE_DELAY_MS)
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(committed) }
+        kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_DELAY.toLong())
+        val latest = session.history.current
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.save(latest) }
         saved = true
+    }
+    // Leaving the editor in any way (Done, a rotation, the app closing) saves where it stood.
+    val latestProject by rememberUpdatedState(committed)
+    androidx.compose.runtime.DisposableEffect(drafts) {
+        onDispose {
+            val last = latestProject
+            Thread { drafts.save(last) }.start()
+        }
     }
     // Frames for the timeline and the real frame times, read once per source, off the main thread.
     val mediaKey = committed.media.map { it.id to it.uri }
@@ -749,7 +754,7 @@ internal fun VideoEditorHost(
             previewFrame = null
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(EDITOR_PREVIEW_DELAY_MS)
+        kotlinx.coroutines.delay(Tokens.Motion.EDITOR_PREVIEW_DELAY.toLong())
         val uri = session.project.mediaById(pendingClip.mediaId)?.uri?.let(android.net.Uri::parse) ?: return@LaunchedEffect
         previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L)?.let { it.asImageBitmap() }
     }
@@ -829,7 +834,8 @@ internal fun VideoEditorHost(
                 if (player.isPlaying) {
                     player.pause()
                 } else {
-                    if (session.project.playheadUs >= session.project.durationUs) {
+                    // Codex P2: a preview that played to its end starts again from the beginning.
+                    if (player.playbackState == androidx.media3.common.Player.STATE_ENDED || session.project.playheadUs >= session.project.durationUs) {
                         session = session.seek(0L)
                         seekPlayer(0L)
                     }
@@ -912,20 +918,15 @@ internal fun VideoEditorHost(
 internal fun editorFrame(bitmap: android.graphics.Bitmap): ImageBitmap = bitmap.asImageBitmap()
 
 /** A few small frames spread across a source, for the timeline. */
-internal fun readEditorThumbs(context: android.content.Context, uri: android.net.Uri, durationUs: Long, count: Int = EDITOR_THUMB_COUNT): List<Pair<Long, ImageBitmap>> =
+internal fun readEditorThumbs(context: android.content.Context, uri: android.net.Uri, durationUs: Long, count: Int = Tokens.EDITOR_THUMB_COUNT): List<Pair<Long, ImageBitmap>> =
     runCatching {
         android.media.MediaMetadataRetriever().use { r ->
             r.setDataSource(context, uri)
             (0 until count).mapNotNull { i ->
                 val at = durationUs * i / count
-                r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, EDITOR_THUMB_PX, EDITOR_THUMB_PX)
+                r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
                     ?.let { at to it.asImageBitmap() }
             }
         }
     }.getOrDefault(emptyList())
 
-private const val EDITOR_POSITION_REFRESH_MS = 40L
-private const val EDITOR_SAVE_DELAY_MS = 300L
-private const val EDITOR_PREVIEW_DELAY_MS = 60L
-private const val EDITOR_THUMB_COUNT = 24
-private const val EDITOR_THUMB_PX = 120

@@ -169,7 +169,35 @@ object Tokens {
     const val DROP_GRID_THREE_COL_WIDTH_DP = 420
 
     /** Durations in milliseconds. */
+    // Video editor (owner request, 20 December 2026): the timeline and its handles.
+    val EditorTimelineHeight = 132.dp
+    val EditorRulerBottom = 22.dp
+    val EditorTrackTop = 30.dp
+    val EditorTrackBottomInset = 14.dp
+    val EditorTick = 6.dp
+    val EditorTickMajor = 12.dp
+    val EditorClipCorner = 6.dp
+    val EditorCutLine = 2.dp
+    val EditorMarkLine = 3.dp
+    val EditorMarkLineGap = 4.dp
+    val EditorGripWidth = 10.dp
+    val EditorGripInset = 26.dp
+    val EditorGripStroke = 3.dp
+    /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
+    const val EDITOR_PX_PER_SECOND = 48f
+    const val EDITOR_MIN_PX_PER_SECOND = 4f
+    const val EDITOR_MAX_PX_PER_SECOND = 600f
+    const val EDITOR_MARK_ALPHA = 0.22f
+    /** Frames read per source for the timeline, and their longest side in pixels. */
+    const val EDITOR_THUMB_COUNT = 24
+    const val EDITOR_THUMB_PX = 120
+
     object Motion {
+        /** Video editor: how often the playhead follows playback, the pause before a draft save and before an edge frame is read. */
+        const val EDITOR_POSITION_REFRESH = 40
+        const val EDITOR_SAVE_DELAY = 300
+        const val EDITOR_PREVIEW_DELAY = 60
+
         const val SELECTION = 160
         const val PROGRESS = 300
 
