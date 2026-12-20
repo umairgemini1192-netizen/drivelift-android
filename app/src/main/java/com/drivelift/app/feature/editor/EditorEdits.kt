@@ -84,6 +84,8 @@ object EditorEdits {
                 sourceInUs = c.sourceAt(partStart),
                 sourceOutUs = if (partEnd == c.endUs) c.sourceOutUs else c.sourceAt(partEnd),
                 speedHundredths = c.speedHundredths,
+                transform = c.transform,
+                keyframes = c.keyframes,
             )
         }.filter { it.sourceOutUs > it.sourceInUs }
         if (entries.isEmpty()) return Result.failure(EditRefusal("There is no video in that range to copy."))
@@ -103,7 +105,7 @@ object EditorEdits {
             EditorClipboard(
                 durationUs = end - start,
                 entries = clips.map {
-                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths)
+                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes)
                 },
             ),
         )
@@ -113,7 +115,10 @@ object EditorEdits {
 
     private fun newClips(clipboard: EditorClipboard, atUs: Long, ids: Ids): List<EditorClip> =
         clipboard.entries.map {
-            EditorClip(ids.fresh(), it.mediaId, it.sourceInUs, it.sourceOutUs, atUs + it.offsetUs, it.speedHundredths)
+            EditorClip(
+                ids.fresh(), it.mediaId, it.sourceInUs, it.sourceOutUs, atUs + it.offsetUs, it.speedHundredths,
+                transform = it.transform, keyframes = it.keyframes,
+            )
         }
 
     private fun checkPaste(project: EditorProject, clipboard: EditorClipboard?, track: EditorTrack?): String? = when {

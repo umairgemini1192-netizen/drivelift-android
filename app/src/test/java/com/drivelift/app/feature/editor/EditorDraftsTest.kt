@@ -85,6 +85,17 @@ class EditorDraftsTest {
     }
 
     @Test
+    fun layersTransformsAndKeyframesSurviveADraft() {
+        var p = (EditorLayers.addOverlayTrack(edited()) as EditOutcome.Applied).project
+        val clip = p.mainTrack.clips.first()
+        p = (EditorLayers.addKeyframe(p, clip.id, clip.startUs) as EditOutcome.Applied).project
+        p = (EditorLayers.setTransform(p, clip.id, ClipTransform(scale = 1.8f, x = -0.25f, rotationDeg = 0.1f, opacity = 0.5f), clip.startUs + s) as EditOutcome.Applied).project
+        val second = p.mainTrack.clips.last()
+        p = (EditorLayers.setTransform(p, second.id, EditorLayers.PIP, second.startUs) as EditOutcome.Applied).project
+        assertEquals(p, EditorDraftCodec.decode(EditorDraftCodec.encode(p)))
+    }
+
+    @Test
     fun aDraftThatPointsOutsideItsVideoIsRefused() {
         val p = edited()
         val broken = p.withTrack(p.mainTrack.copy(clips = p.mainTrack.clips.map { it.copy(sourceOutUs = 40 * s) }))

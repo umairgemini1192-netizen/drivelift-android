@@ -42,6 +42,12 @@ object EditorDraftCodec {
                         .put("in", c.sourceInUs).put("out", c.sourceOutUs)
                         .put("start", c.startUs).put("speed", c.speedHundredths)
                         .apply { c.groupId?.let { put("group", it) } }
+                        .apply { if (!c.transform.isNone) put("transform", transformJson(c.transform)) }
+                        .apply {
+                            if (c.keyframes.isNotEmpty()) {
+                                put("keys", JSONArray(c.keyframes.map { k -> transformJson(k.transform).put("at", k.sourceUs) }))
+                            }
+                        }
                 }))
         }))
     }.toString()
@@ -68,6 +74,9 @@ object EditorDraftCodec {
                         sourceInUs = c.getLong("in"), sourceOutUs = c.getLong("out"),
                         startUs = c.getLong("start"), speedHundredths = c.optInt("speed", 100),
                         groupId = if (c.has("group")) c.getString("group") else null,
+                        transform = c.optJSONObject("transform")?.let(::readTransform) ?: ClipTransform.NONE,
+                        keyframes = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
+                            ?.sortedBy { it.sourceUs } ?: emptyList(),
                     )
                 }.sortedBy { it.startUs },
             )
@@ -105,6 +114,18 @@ object EditorDraftCodec {
             }
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+
+    private fun transformJson(t: ClipTransform): JSONObject = JSONObject()
+        .put("scale", t.scale.toDouble()).put("x", t.x.toDouble()).put("y", t.y.toDouble())
+        .put("rotation", t.rotationDeg.toDouble()).put("opacity", t.opacity.toDouble())
+
+    private fun readTransform(o: JSONObject): ClipTransform = ClipTransform(
+        scale = o.optDouble("scale", 1.0).toFloat(),
+        x = o.optDouble("x", 0.0).toFloat(),
+        y = o.optDouble("y", 0.0).toFloat(),
+        rotationDeg = o.optDouble("rotation", 0.0).toFloat(),
+        opacity = o.optDouble("opacity", 1.0).toFloat(),
+    )
 }
 
 /** Where drafts live: the app's own files, one per source video. */
