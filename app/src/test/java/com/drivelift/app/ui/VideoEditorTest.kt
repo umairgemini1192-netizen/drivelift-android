@@ -42,7 +42,10 @@ class VideoEditorTest {
     private val s = EditorTime.SECOND_US
     private val media = EditorMedia("m1", "content://media/1", "drive.mp4", 30 * s, 1_000L, 5L)
 
+    // A state write from the test's own thread (a click's callback, a seek) reaches the screen
+    // only once its snapshot is applied, so each pump applies it before running frames.
     private fun pump() = repeat(6) {
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(64)
     }
