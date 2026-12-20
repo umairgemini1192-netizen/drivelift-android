@@ -536,7 +536,9 @@ data class EditorSession(
      */
     fun pastePicture(): EditorSession {
         var p = history.current
-        val target = p.targetTrackId?.let { p.track(it) }?.takeIf { it.kind == TrackKind.OVERLAY }
+        // The layer of the selected clip comes first, then the chosen target, as for other edits (Codex P2).
+        val target = (p.selectedClipIds.firstNotNullOfOrNull { p.trackOf(it) } ?: p.targetTrackId?.let { p.track(it) })
+            ?.takeIf { it.kind == TrackKind.OVERLAY }
             ?: p.tracks.lastOrNull { it.kind == TrackKind.OVERLAY }
         val trackId = if (target != null) {
             target.id

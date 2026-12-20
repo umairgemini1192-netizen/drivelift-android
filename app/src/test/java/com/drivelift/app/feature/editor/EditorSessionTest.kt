@@ -361,4 +361,20 @@ class EditorSessionTest {
         assertEquals(true, slots.last().isGap)
         assertEquals(30 * s, slots.last().startUs)
     }
+
+    @Test
+    fun pictureInPicturePastesOntoTheSelectedClipsLayer() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 8 * s).copyNow()
+        e = e.seek(2 * s).pastePicture()
+        val onV2 = e.project.track("V2")!!.clips.single()
+        e = e.addLayer()
+        assertEquals("V3", e.project.targetTrackId)
+        // Selecting the V2 clip sends the next paste to V2, not to the newer V3.
+        e = e.selectAt(3 * s, add = false, trackId = "V2")
+        assertEquals(setOf(onV2.id), e.project.selectedClipIds)
+        e = e.seek(20 * s).pastePicture()
+        assertEquals(2, e.project.track("V2")!!.clips.size)
+        assertEquals(0, e.project.track("V3")!!.clips.size)
+    }
 }
