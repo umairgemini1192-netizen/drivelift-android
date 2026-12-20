@@ -1227,8 +1227,8 @@ internal fun VideoEditorHost(
         player.prepare()
     }
     // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
+    // The host (DriveVideo.kt openEditor/exitEditor) owns saving and restoring playback speed.
     val volumeOnOpen = remember(player) { player.volume }
-    val speedOnOpen = remember(player) { player.playbackParameters.speed }
     fun applyGap(itemId: String?) {
         val gap = itemId?.startsWith(com.drivelift.app.feature.editor.EditorSlot.GAP_PREFIX) == true
         if (gap != inGap) inGap = gap
@@ -1243,7 +1243,6 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(player) {
         onDispose {
             player.volume = volumeOnOpen
-            player.setPlaybackSpeed(speedOnOpen)
         }
     }
     androidx.compose.runtime.LaunchedEffect(player, slots) {
