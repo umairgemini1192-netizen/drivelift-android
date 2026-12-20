@@ -857,15 +857,19 @@ internal fun VideoEditorHost(
     }
     // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
     val volumeOnOpen = remember(player) { player.volume }
+    fun applyGap(itemId: String?) {
+        val gap = itemId?.startsWith(com.drivelift.app.feature.editor.EditorSlot.GAP_PREFIX) == true
+        if (gap != inGap) inGap = gap
+        val wanted = if (gap) 0f else volumeOnOpen
+        if (player.volume != wanted) player.volume = wanted
+    }
     androidx.compose.runtime.DisposableEffect(player) { onDispose { player.volume = volumeOnOpen } }
     androidx.compose.runtime.LaunchedEffect(player, slots) {
         while (true) {
             playing = player.isPlaying
             val itemId = player.currentMediaItem?.mediaId
-            val gap = itemId?.startsWith(com.drivelift.app.feature.editor.EditorSlot.GAP_PREFIX) == true
-            if (gap != inGap) inGap = gap
-            val wanted = if (gap) 0f else volumeOnOpen
-            if (player.volume != wanted) player.volume = wanted
+            // The transition callback does this at once; this keeps it right if one was missed.
+            applyGap(itemId)
             if (player.isPlaying) {
                 com.drivelift.app.feature.editor.EditorPlayback.sequenceTime(slots, itemId, player.currentPosition)?.let {
                     session = session.seek(it)
@@ -878,6 +882,12 @@ internal fun VideoEditorHost(
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
+
+            // Codex P2: hide and mute a gap's stand-in the moment it starts, and undo that the
+            // moment a clip starts, on every transition (playing on, a seek, a new playlist).
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                applyGap(mediaItem?.mediaId)
             }
         }
         player.addListener(listener)
@@ -1036,11 +1046,12 @@ internal fun VideoEditorHost(
             is EditorAction.Frame -> stepFrame(action.forward)
             EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
             else -> {
-                if (action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt) player.pause()
+                // Codex P2: a marker jump moves the player too, like any other seek.
+                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker
+                if (moves) player.pause()
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
-                    action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt ->
-                        seekPlayer(session.project.playheadUs)
+                    moves -> seekPlayer(session.project.playheadUs)
                     // Dragging a mark edge shows the frame there.
                     action is EditorAction.DragHandle && session.tool == EditorTool.MARK -> seekPlayer(action.us)
                     action is EditorAction.MarkHere -> Unit
@@ -1080,11 +1091,19 @@ internal fun VideoEditorHost(
     if (typing) {
         val handleName = if (session.handle == EditorHandle.IN) "In" else "Out"
         EditorTimeDialog(
-            label = if (session.tool == EditorTool.TRIM) "Clip $handleName (time in the original video)" else "Range $handleName",
+            // Trim and Slip take a time in the original video; Roll, Slide and the mark a time on the timeline.
+            label = when {
+                session.tool != EditorTool.TRIM -> "Range $handleName"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.ROLL -> "Cut at (time on the timeline)"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.SLIDE -> "Clip start (time on the timeline)"
+                session.trimMode == com.drivelift.app.feature.editor.TrimMode.SLIP -> "Clip $handleName after slipping (time in the original video)"
+                else -> "Clip $handleName (time in the original video)"
+            },
             initial = session.handleTime()?.let(EditorTime::format).orEmpty(),
             onApply = { us ->
                 typing = false
-                session = if (session.tool == EditorTool.TRIM) session.setTrim(session.handle, us) else session.setMarkEdge(session.handle, us)
+                // Codex P2: the typed time goes through the chosen mode, not always a ripple trim.
+                session = session.setHandleTime(us)
             },
             onCancel = { typing = false },
         )
