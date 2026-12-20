@@ -162,12 +162,14 @@ class VaultMovesTest {
             VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { copy() }, VaultMoves.readCopy(store, entry)),
         )
         assertTrue(store.list().any { it.id == entry.id })
+        assertTrue(VaultMoves.hasLegacyBadCopies(store))
         // A trash that fails keeps the record.
         assertEquals(1, VaultMoves.cleanLegacyBadCopies(store) { _, _ -> throw IOException("offline") })
         assertEquals("bad-copy", store.list().single().driveBadFileId)
         val trashed = mutableListOf<Pair<String, String>>()
         assertEquals(0, VaultMoves.cleanLegacyBadCopies(store) { file, account -> trashed += file to account })
         assertEquals(listOf("bad-copy" to "owner@example.com"), trashed)
+        assertFalse(VaultMoves.hasLegacyBadCopies(store))
         assertNull(store.list().single().driveBadFileId)
         assertEquals(
             VaultMoves.Finish.REMOVED,
@@ -216,6 +218,23 @@ class VaultMovesTest {
         val done = VaultMoves.finish(db.transfers().get(id)!!, store, db.transfers(), fence, { copy() })
         assertEquals(VaultMoves.Finish.REMOVED, done)
         assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun verifiedPhoneFilesNeverHideAVaultRowFromTheFinishingPass() = runBlocking {
+        val phone = (1..2_100).map { i ->
+            com.drivelift.app.data.TransferEntity(
+                mediaUri = "content://media/external/images/media/$i", name = "p$i.jpg", mime = "image/jpeg", size = 1,
+                dateModifiedMs = 1, dateTakenMs = 1, bucketName = "Camera", destFolderId = null, destLabel = "Auto",
+                status = TransferStatus.VERIFIED.name, driveFileId = "d$i",
+            )
+        }
+        db.transfers().insertAll(phone)
+        val entry = addVideo()
+        db.transfers().insertAll(
+            listOf(VaultMoves.rowFor(entry, Destination(null, VaultViewModel.AUTO_LABEL)).copy(status = TransferStatus.VERIFIED.name, driveFileId = "drive-copy-1")),
+        )
+        assertEquals(listOf(VaultMoves.uriFor(entry.id)), VaultMoves.verifiedRows(db.transfers()).map { it.mediaUri })
     }
 
     @Test

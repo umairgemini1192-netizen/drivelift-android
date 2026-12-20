@@ -152,7 +152,8 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     private suspend fun finishEarlierVaultMoves() {
         // Mismatched Drive copies left by the former vault-only sender go to Drive's trash first,
         // each as the account that made it; their vault files wait until then.
-        VaultMoves.cleanLegacyBadCopies(vaultStore) { fileId, account -> drive.trashFile(fileId, account) }
+        val legacyLeft = VaultMoves.cleanLegacyBadCopies(vaultStore) { fileId, account -> drive.trashFile(fileId, account) }
+        if (legacyLeft > 0) vaultLater = true
         val rows = try {
             VaultMoves.verifiedRows(dao)
         } catch (e: CancellationException) {

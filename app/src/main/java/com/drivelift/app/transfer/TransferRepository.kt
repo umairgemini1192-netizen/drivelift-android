@@ -105,7 +105,10 @@ class TransferRepository(
         scope.launch {
             if (dao.count(PENDING) > 0) kickUpload()
             // A vault file checked before the app stopped still has to leave the vault (VaultMoves).
-            if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0 || VaultMoves.verifiedRows(dao).isNotEmpty()) {
+            if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0 ||
+                VaultMoves.verifiedRows(dao).isNotEmpty() ||
+                VaultMoves.hasLegacyBadCopies(com.drivelift.app.feature.vault.VaultModule.store(context))
+            ) {
                 kickVerify(ExistingWorkPolicy.KEEP)
             }
         }

@@ -178,7 +178,8 @@ object VaultMoves {
      * Moves to Drive's trash the mismatched Drive copies recorded by the former vault-only Send to
      * Drive (preview.94), each as the account that made it, and forgets them once trashed. A copy
      * that cannot be trashed now is kept on record and tried on the next pass. Returns how many
-     * are still waiting.
+     * are still waiting and can be tried again (a copy recorded without its account cannot be
+     * reached by any pass, so it is not counted; its vault file stays in the vault).
      */
     suspend fun cleanLegacyBadCopies(store: VaultStore, trash: suspend (fileId: String, account: String) -> Unit): Int {
         val waiting = try {
@@ -190,10 +191,7 @@ object VaultMoves {
         for (entry in waiting) {
             val bad = entry.driveBadFileId ?: continue
             val account = entry.driveAccount
-            if (account == null) {
-                left++
-                continue
-            }
+            if (account == null) continue
             val done = try {
                 trash(bad, account)
                 store.forgetDriveBadFile(entry.id)
@@ -207,9 +205,18 @@ object VaultMoves {
         return left
     }
 
+    /** True when a mismatched Drive copy from preview.94's sender still waits to be trashed. */
+    fun hasLegacyBadCopies(store: VaultStore): Boolean =
+        try {
+            store.list().any { it.driveBadFileId != null && it.driveAccount != null }
+        } catch (e: Exception) {
+            false
+        }
+
     /** Every VERIFIED vault row in the ledger, for the pass that finishes earlier moves. */
     suspend fun verifiedRows(dao: TransferDao): List<TransferEntity> =
-        dao.byStatus(TransferStatus.VERIFIED.name, SWEEP_LIMIT).filter { isVault(it.mediaUri) }
+        // Filtered in the query, so verified phone files can never push vault rows past the limit.
+        dao.byStatusWithPrefix(TransferStatus.VERIFIED.name, PREFIX, SWEEP_LIMIT)
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 

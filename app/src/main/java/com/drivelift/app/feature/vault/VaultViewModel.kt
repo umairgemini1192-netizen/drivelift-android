@@ -380,6 +380,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private fun endLegacySends() {
         viewModelScope.launch {
             val ended = withContext(Dispatchers.IO) { runCatching { store.clearLegacyDriveQueue() }.getOrDefault(0) }
+            // A mismatched Drive copy the old sender left still goes to Drive's trash: the
+            // verification pass does that, and retries until it has.
+            if (withContext(Dispatchers.IO) { VaultMoves.hasLegacyBadCopies(store) }) graph.transfers.kickVerify()
             if (ended > 0) {
                 val text = if (ended == 1) {
                     "1 file was still waiting for the old Send to Drive, which is now Move to Drive. Select it and choose Move to Drive to send it."
