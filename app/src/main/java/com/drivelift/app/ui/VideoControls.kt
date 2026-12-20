@@ -885,7 +885,7 @@ private fun GoToTimeDialog(duration: Long, onGo: (Long) -> Unit, onDismiss: () -
                     onValueChange = { text = it },
                     singleLine = true,
                     isError = text.isNotBlank() && !valid,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
                     modifier = Modifier.fillMaxWidth().padding(top = Tokens.Small).testTag("video-go-to-time-field"),
                 )
             }
