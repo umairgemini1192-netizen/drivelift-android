@@ -23,16 +23,37 @@ import java.util.UUID
  * Which saves go to the encrypted vault instead of the Gallery. Everything saved from X,
  * Instagram or Facebook does (owner's ask, 19 December 2026: "I want all files downloaded from
  * X.com, Instagram, and Facebook to be stored in a vault and kept out of my Gallery and Google
- * Photos"). That covers the post links and the media addresses a post adds as rows of their own
- * (X's twimg.com, Instagram's cdninstagram.com and Facebook's fbcdn.net). Other links and files
- * shared from other apps keep going to Pictures/DriveLift and Movies/DriveLift.
+ * Photos"), and every image or video shared to DriveLift from any app does too (owner decision,
+ * 21 December 2026). That covers post links, media addresses added by a post (X's twimg.com,
+ * Instagram's cdninstagram.com and Facebook's fbcdn.net), and shared-file rows prefixed with
+ * [SHARED_VAULT_SCHEME]. Other web links keep going to Pictures/DriveLift and Movies/DriveLift.
  */
 object SaveVaultRule {
+    /** Reserved source prefix marking a shared image or video queued for the encrypted vault. */
+    const val SHARED_VAULT_SCHEME = "vault-file:"
+
     private val siteDomains = listOf(
         "x.com", "twitter.com", "twimg.com",
         "instagram.com", "instagr.am", "cdninstagram.com",
         "facebook.com", "fb.com", "fb.watch", "fbcdn.net",
     )
+
+    /** Source string for a cached image or video shared from another app, routed to the vault. */
+    fun sharedVaultSource(file: File): String = SHARED_VAULT_SCHEME + file.toURI().toString()
+
+    /** True when [source] points at a cached file shared from another app (vault or legacy). */
+    fun isSharedFileSource(source: String): Boolean =
+        source.startsWith("file:") || source.startsWith(SHARED_VAULT_SCHEME)
+
+    /** Local path of a shared-file [source], or null if [source] is not a valid file URI. */
+    fun sharedFilePath(source: String): String? {
+        val fileUri = when {
+            source.startsWith(SHARED_VAULT_SCHEME) -> source.removePrefix(SHARED_VAULT_SCHEME)
+            source.startsWith("file:") -> source
+            else -> return null
+        }
+        return runCatching { URI(fileUri).path }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
 
     /** The link's host, lower case, or null when [source] is not an http(s) link. */
     private fun hostOf(source: String): String? {
@@ -42,6 +63,7 @@ object SaveVaultRule {
 
     /** True when a save of [source] belongs in the vault. */
     fun toVault(source: String): Boolean {
+        if (source.startsWith(SHARED_VAULT_SCHEME)) return true
         val host = hostOf(source) ?: return false
         // The savers' own host rules first, so any address a saver accepts is covered.
         if (IgModel.isInstagramHost(host) || FbModel.isFacebookHost(host) || XModel.postId(source) != null) return true

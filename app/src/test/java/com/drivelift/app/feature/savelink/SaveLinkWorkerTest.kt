@@ -304,6 +304,32 @@ class SaveLinkWorkerTest {
     }
 
     @Test
+    fun aSharedFileMarkedForTheVaultIsSavedThroughTheVaultSinkAndRemovedFromCache() {
+        val vault = MemorySink()
+        graph.vaultSaveSink = { vault }
+        val file = File(context.cacheDir, "save-link-vault-test.jpg").apply { writeBytes(ByteArray(3_000) { 7 }) }
+        val row = DownloadEntity(
+            source = SaveVaultRule.sharedVaultSource(file),
+            name = "shared-vault.jpg",
+            mime = "image/jpeg",
+            total = file.length(),
+        )
+        val id = runBlocking {
+            dao.insertAll(listOf(row))
+            dao.bySource(row.source)!!.id
+        }
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(id).status)
+        assertTrue(sink.created.isEmpty())
+        assertEquals("shared-vault.jpg", vault.created.single().name)
+        assertEquals(3_000, vault.created.single().bytes.size())
+        assertEquals(vault.created.single().uri, row(id).savedUri)
+        assertTrue(!file.exists())
+    }
+
+    @Test
     fun anXVideoPostSavesTheHighestBitrateMp4() {
         val high = ByteArray(6_000) { 4 }
         val json = """
