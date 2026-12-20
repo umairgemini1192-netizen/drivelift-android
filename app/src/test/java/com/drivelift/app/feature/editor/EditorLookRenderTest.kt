@@ -17,31 +17,47 @@ class EditorLookRenderTest {
     private val media = EditorMedia("m1", "content://media/1", "drive.mp4", 20 * s, 1_000L, 5L)
 
     @Test
-    fun colorMatricesMatchBetweenAndroidPreviewAndOpenGlExport() {
+    fun colorAdjustmentsRunInLinearRgbMatchingOpenGlRgbMatrix() {
         val neutral = ClipColor.NONE
-        val aNeutral = EditorLookRender.androidColorMatrix(neutral)
         val gNeutral = EditorLookRender.openGlRgbMatrix(neutral)
-        assertEquals(1f, aNeutral[0], 1e-5f)
-        assertEquals(0f, aNeutral[4], 1e-5f)
         assertEquals(1f, gNeutral[0], 1e-5f)
         assertEquals(0f, gNeutral[12], 1e-5f)
 
+        val neutralPixels = intArrayOf(Color.argb(180, 32, 128, 220))
+        EditorLookRender.applyLinearColorToArgb(neutralPixels, neutral)
+        assertEquals(Color.argb(180, 32, 128, 220), neutralPixels[0])
+
+        // Lifting black by +0.25 in linear RGB encodes to sRGB ~137, not display-encoded 64.
+        val lifted = intArrayOf(Color.argb(200, 0, 0, 0))
+        EditorLookRender.applyLinearColorToArgb(lifted, ClipColor(brightness = 0.25f))
+        assertEquals(200, Color.alpha(lifted[0]))
+        assertTrue("expected linear sRGB lift near 137, got ${Color.red(lifted[0])}", kotlin.math.abs(Color.red(lifted[0]) - 137) <= 1)
+        assertEquals(Color.red(lifted[0]), Color.green(lifted[0]))
+        assertEquals(Color.red(lifted[0]), Color.blue(lifted[0]))
+
         val edited = ClipColor(brightness = 0.2f, contrast = 0.5f, saturation = -0.5f)
-        val a = EditorLookRender.androidColorMatrix(edited)
         val g = EditorLookRender.openGlRgbMatrix(edited)
-        // Verify identical RGB output for sample color (0.4, 0.6, 0.2).
-        val r = 0.4f
-        val gr = 0.6f
-        val b = 0.2f
-        val aOutR = a[0] * r + a[1] * gr + a[2] * b + a[4] / 255f
-        val aOutG = a[5] * r + a[6] * gr + a[7] * b + a[9] / 255f
-        val aOutB = a[10] * r + a[11] * gr + a[12] * b + a[14] / 255f
-        val gOutR = g[0] * r + g[4] * gr + g[8] * b + g[12]
-        val gOutG = g[1] * r + g[5] * gr + g[9] * b + g[13]
-        val gOutB = g[2] * r + g[6] * gr + g[10] * b + g[14]
-        assertEquals(aOutR, gOutR, 1e-5f)
-        assertEquals(aOutG, gOutG, 1e-5f)
-        assertEquals(aOutB, gOutB, 1e-5f)
+        val sample = intArrayOf(Color.argb(255, 102, 153, 51))
+        EditorLookRender.applyLinearColorToArgb(sample, edited)
+
+        fun toLinear(v: Int): Float {
+            val c = v / 255f
+            return if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+        }
+        fun toSrgbByte(v: Float): Int {
+            val c = v.coerceIn(0f, 1f)
+            val s = if (c <= 0.0031308f) c * 12.92f else 1.055f * Math.pow(c.toDouble(), 1.0 / 2.4).toFloat() - 0.055f
+            return (s.coerceIn(0f, 1f) * 255f).toInt()
+        }
+        val r = toLinear(102)
+        val gr = toLinear(153)
+        val b = toLinear(51)
+        val expR = toSrgbByte(g[0] * r + g[4] * gr + g[8] * b + g[12])
+        val expG = toSrgbByte(g[1] * r + g[5] * gr + g[9] * b + g[13])
+        val expB = toSrgbByte(g[2] * r + g[6] * gr + g[10] * b + g[14])
+        assertTrue(kotlin.math.abs(Color.red(sample[0]) - expR) <= 1)
+        assertTrue(kotlin.math.abs(Color.green(sample[0]) - expG) <= 1)
+        assertTrue(kotlin.math.abs(Color.blue(sample[0]) - expB) <= 1)
     }
 
     @Test

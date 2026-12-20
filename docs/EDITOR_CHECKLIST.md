@@ -43,7 +43,7 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 
 ## Known limits of stage 5b
 
-- On Android 11 (API 30), where `RenderEffect` is unavailable, the editor previews main-strip color through Media3's `ExoPlayer.setVideoEffects` (`RgbMatrix`) using the same `EditorLookRender.openGlRgbMatrix` math as export whenever a main-strip clip has color adjustments (untested on an Android 11 device). Android 12+ applies `RenderEffect` directly on the monitor.
+- On all supported Android versions (Android 11+), main-strip color preview runs through Media3's `ExoPlayer.setVideoEffects` (`RgbMatrix`) and bitmap previews/dissolve boundary frames run through `EditorLookRender.applyLinearColor`, so monitor preview, edge frames, layers, dissolves, and `ClipExporter` all operate in linear RGB (untested on a phone).
 - Cut dissolves cross-fade across the cut using the incoming clip's start frame and outgoing clip's end frame (exact same formula in preview and export), keeping timeline length unchanged and audio cut cleanly at the cut without requiring extra handles outside clip bounds.
 - Effect order is speed, then color, then picture transform and opacity, then fixed frame size, then dissolves, then titles.
 

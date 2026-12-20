@@ -541,24 +541,21 @@ internal class ClipExporter(private val context: Context) {
                 r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height)
             }
         }.getOrNull() ?: return out
+        val coloredRaw = if (color.isNone) raw else com.drivelift.app.feature.editor.EditorLookRender.applyLinearColor(raw, color)
         val canvas = android.graphics.Canvas(out)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            if (!color.isNone) {
-                colorFilter = android.graphics.ColorMatrixColorFilter(
-                    com.drivelift.app.feature.editor.EditorLookRender.androidColorMatrix(color),
-                )
-            }
             alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).toInt()
         }
-        val scale = minOf(width.toFloat() / raw.width.coerceAtLeast(1), height.toFloat() / raw.height.coerceAtLeast(1))
-        val drawW = raw.width * scale
-        val drawH = raw.height * scale
+        val scale = minOf(width.toFloat() / coloredRaw.width.coerceAtLeast(1), height.toFloat() / coloredRaw.height.coerceAtLeast(1))
+        val drawW = coloredRaw.width * scale
+        val drawH = coloredRaw.height * scale
         canvas.save()
         canvas.translate(width / 2f + transform.x * width, height / 2f + transform.y * height)
         canvas.rotate(transform.rotationDeg)
         canvas.scale(transform.scale, transform.scale)
-        canvas.drawBitmap(raw, null, android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f), paint)
+        canvas.drawBitmap(coloredRaw, null, android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f), paint)
         canvas.restore()
+        if (coloredRaw !== raw) coloredRaw.recycle()
         raw.recycle()
         return out
     }

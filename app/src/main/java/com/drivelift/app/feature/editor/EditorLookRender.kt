@@ -9,6 +9,8 @@ import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * Shared stage 5 rendering helpers used by BOTH the editor preview and `ClipExporter` so colors,
@@ -39,18 +41,20 @@ object EditorLookRender {
         )
     }
 
-    /** 4x5 row-major matrix for Android/Compose `ColorMatrix` (offset scaled to `0..255`). */
-    fun androidColorMatrix(color: ClipColor): FloatArray {
-        val k = colorCoeffs(color)
-        return floatArrayOf(
-            k[0], k[1], k[2], 0f, k[9] * 255f,
-            k[3], k[4], k[5], 0f, k[10] * 255f,
-            k[6], k[7], k[8], 0f, k[11] * 255f,
-            0f, 0f, 0f, 1f, 0f,
-        )
+    private const val LINEAR_LUT_MAX = 4095
+
+    private val SRGB_TO_LINEAR: FloatArray = FloatArray(256) { i ->
+        val c = i / 255f
+        if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
     }
 
-    /** 4x4 column-major matrix for Media3 OpenGL `RgbMatrix` (offset in indices 12..14). */
+    private val LINEAR_TO_SRGB: IntArray = IntArray(LINEAR_LUT_MAX + 1) { i ->
+        val c = i.toFloat() / LINEAR_LUT_MAX
+        val s = if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f
+        (s.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+    }
+
+    /** 4x4 column-major matrix for Media3 OpenGL `RgbMatrix` (offset in indices 12..14, linear RGB). */
     fun openGlRgbMatrix(color: ClipColor): FloatArray {
         val k = colorCoeffs(color)
         return floatArrayOf(
@@ -59,6 +63,53 @@ object EditorLookRender {
             k[2], k[5], k[8], 0f,
             k[9], k[10], k[11], 1f,
         )
+    }
+
+    /**
+     * Applies [color] in linear RGB to straight (un-premultiplied) ARGB pixels using the exact
+     * same coefficients as [openGlRgbMatrix], matching Media3 1.8's `RgbMatrix` contract.
+     */
+    internal fun applyLinearColorToArgb(pixels: IntArray, color: ClipColor) {
+        if (color.isNone) return
+        val k = colorCoeffs(color)
+        val m00 = k[0]; val m01 = k[1]; val m02 = k[2]
+        val m10 = k[3]; val m11 = k[4]; val m12 = k[5]
+        val m20 = k[6]; val m21 = k[7]; val m22 = k[8]
+        val offR = k[9]; val offG = k[10]; val offB = k[11]
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val a = p and -0x1000000
+            val r = SRGB_TO_LINEAR[(p ushr 16) and 0xFF]
+            val g = SRGB_TO_LINEAR[(p ushr 8) and 0xFF]
+            val b = SRGB_TO_LINEAR[p and 0xFF]
+            val outR = (m00 * r + m01 * g + m02 * b + offR).coerceIn(0f, 1f)
+            val outG = (m10 * r + m11 * g + m12 * b + offG).coerceIn(0f, 1f)
+            val outB = (m20 * r + m21 * g + m22 * b + offB).coerceIn(0f, 1f)
+            val sr = LINEAR_TO_SRGB[(outR * LINEAR_LUT_MAX).roundToInt()]
+            val sg = LINEAR_TO_SRGB[(outG * LINEAR_LUT_MAX).roundToInt()]
+            val sb = LINEAR_TO_SRGB[(outB * LINEAR_LUT_MAX).roundToInt()]
+            pixels[i] = a or (sr shl 16) or (sg shl 8) or sb
+        }
+    }
+
+    /**
+     * Returns a bitmap with [color] applied in linear RGB (matching Media3 `RgbMatrix`), processing
+     * row by row so peak temporary memory stays small even for 4K dissolve frames.
+     */
+    fun applyLinearColor(source: Bitmap, color: ClipColor): Bitmap {
+        if (color.isNone) return source
+        val safeSource = if (source.config == Bitmap.Config.ARGB_8888) source else source.copy(Bitmap.Config.ARGB_8888, false)
+        val w = safeSource.width.coerceAtLeast(1)
+        val h = safeSource.height.coerceAtLeast(1)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            safeSource.getPixels(row, 0, w, 0, y, w, 1)
+            applyLinearColorToArgb(row, color)
+            out.setPixels(row, 0, w, 0, y, w, 1)
+        }
+        if (safeSource !== source) safeSource.recycle()
+        return out
     }
 
     /** Non-blank lines of a bilingual title, primary first, second language line below. */

@@ -1,7 +1,5 @@
 package com.drivelift.app.ui
 
-import android.graphics.ColorMatrixColorFilter
-import android.os.Build
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,10 +47,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -426,19 +422,22 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
  * (scale, move, turn, opacity). On the main strip it sits on black, as the monitor does.
  */
 @Composable
+private fun rememberLinearColoredFrame(frame: ImageBitmap, color: ClipColor): ImageBitmap =
+    remember(frame, color) {
+        if (color.isNone) frame else EditorLookRender.applyLinearColor(frame.asAndroidBitmap(), color).asImageBitmap()
+    }
+
+@Composable
 private fun EditorEdgeFrame(frame: androidx.compose.ui.graphics.ImageBitmap, clip: com.drivelift.app.feature.editor.EditorClip?, atUs: Long, onLayer: Boolean) {
     val look = clip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, atUs) }
         ?: com.drivelift.app.feature.editor.ClipTransform.NONE
     val color = clip?.color ?: ClipColor.NONE
-    val filter = remember(color) {
-        if (color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(color)))
-    }
+    val shown = rememberLinearColoredFrame(frame, color)
     Box(Modifier.fillMaxSize().then(if (onLayer) Modifier else Modifier.background(GlassPalette.OledBlack)).testTag("video-editor-edge-frame")) {
         androidx.compose.foundation.Image(
-            frame,
+            shown,
             contentDescription = "Frame at the edge",
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            colorFilter = filter,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = look.scale
                 scaleY = look.scale
@@ -1113,10 +1112,10 @@ internal fun EditorLayerPreview(
                     alpha = t.opacity
                 }
             if (frame != null) {
-                val filter = remember(clip.color) {
-                    if (clip.color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(clip.color)))
+                androidx.compose.runtime.key(clip.id) {
+                    val shown = rememberLinearColoredFrame(frame, clip.color)
+                    androidx.compose.foundation.Image(shown, contentDescription = "Picture layer", contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = place)
                 }
-                androidx.compose.foundation.Image(frame, contentDescription = "Picture layer", contentScale = androidx.compose.ui.layout.ContentScale.Fit, colorFilter = filter, modifier = place)
             } else {
                 Box(place.background(GlassPalette.Well))
             }
@@ -1200,16 +1199,16 @@ internal fun VideoEditorHost(
     val committed = session.history.current
     val hasMainColor = committed.mainTrack.clips.any { !it.color.isNone }
     val activeMainColor = committed.mainAt(committed.playheadUs)?.first?.color ?: ClipColor.NONE
-    val api30ColorMatrix = remember(player) {
+    // Apply main-strip color via Media3 RgbMatrix on all API levels (30+) so preview runs in
+    // the exact same linear RGB color space as ClipExporter instead of display-encoded sRGB.
+    val colorMatrixRef = remember(player) {
         java.util.concurrent.atomic.AtomicReference(EditorLookRender.openGlRgbMatrix(ClipColor.NONE))
     }
-    var api30EffectsInstalled by remember(player) { mutableStateOf(false) }
-    val api30ColorEffect = remember(player) {
-        androidx.media3.effect.RgbMatrix { _, _ -> api30ColorMatrix.get() }
+    var colorEffectInstalled by remember(player) { mutableStateOf(false) }
+    val colorEffect = remember(player) {
+        androidx.media3.effect.RgbMatrix { _, _ -> colorMatrixRef.get() }
     }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        api30ColorMatrix.set(EditorLookRender.openGlRgbMatrix(activeMainColor))
-    }
+    colorMatrixRef.set(EditorLookRender.openGlRgbMatrix(activeMainColor))
 
     fun seekPlayer(us: Long) {
         val (index, ms) = editorLocate(session.history.current, us)
@@ -1234,33 +1233,31 @@ internal fun VideoEditorHost(
                 .build()
         }
         if (items.isEmpty()) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && hasMainColor && !api30EffectsInstalled) {
-            player.setVideoEffects(listOf(api30ColorEffect))
-            api30EffectsInstalled = true
+        if (hasMainColor && !colorEffectInstalled) {
+            player.setVideoEffects(listOf(colorEffect))
+            colorEffectInstalled = true
         }
         val (index, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(slots, session.history.current.playheadUs)
         player.setMediaItems(items, index, ms)
         player.prepare()
     }
     androidx.compose.runtime.LaunchedEffect(player, hasMainColor) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            if (hasMainColor && !api30EffectsInstalled) {
-                player.setVideoEffects(listOf(api30ColorEffect))
-                api30EffectsInstalled = true
-                if (!player.isPlaying && player.mediaItemCount > 0) {
-                    player.seekTo(player.currentMediaItemIndex, player.currentPosition)
-                }
-            } else if (!hasMainColor && api30EffectsInstalled) {
-                player.setVideoEffects(emptyList())
-                api30EffectsInstalled = false
-                if (!player.isPlaying && player.mediaItemCount > 0) {
-                    player.seekTo(player.currentMediaItemIndex, player.currentPosition)
-                }
+        if (hasMainColor && !colorEffectInstalled) {
+            player.setVideoEffects(listOf(colorEffect))
+            colorEffectInstalled = true
+            if (!player.isPlaying && player.mediaItemCount > 0) {
+                player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+            }
+        } else if (!hasMainColor && colorEffectInstalled) {
+            player.setVideoEffects(emptyList())
+            colorEffectInstalled = false
+            if (!player.isPlaying && player.mediaItemCount > 0) {
+                player.seekTo(player.currentMediaItemIndex, player.currentPosition)
             }
         }
     }
     androidx.compose.runtime.LaunchedEffect(player, activeMainColor) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && api30EffectsInstalled && !player.isPlaying && player.mediaItemCount > 0) {
+        if (colorEffectInstalled && !player.isPlaying && player.mediaItemCount > 0) {
             player.seekTo(player.currentMediaItemIndex, player.currentPosition)
         }
     }
@@ -1281,9 +1278,9 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(player) {
         onDispose {
             player.volume = volumeOnOpen
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && api30EffectsInstalled) {
+            if (colorEffectInstalled) {
                 player.setVideoEffects(emptyList())
-                api30EffectsInstalled = false
+                colorEffectInstalled = false
             }
         }
     }
@@ -1512,12 +1509,11 @@ internal fun VideoEditorHost(
                 Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
                 contentAlignment = Alignment.Center,
             ) {
-                // The main strip's own picture settings and color at the playhead (stages 4 and 5).
+                // The main strip's own picture settings at the playhead (color runs via Media3 RgbMatrix).
                 val mainClipAt = committed.mainAt(committed.playheadUs)?.first
                 val mainPicture = mainClipAt
                     ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
                     ?: com.drivelift.app.feature.editor.ClipTransform.NONE
-                val mainColor = mainClipAt?.color ?: ClipColor.NONE
                 EditorMonitor(
                     aspect,
                     onTexture = { player.setVideoTextureView(it) },
@@ -1530,13 +1526,6 @@ internal fun VideoEditorHost(
                         translationY = mainPicture.y * (fitWidth / aspect)
                         rotationZ = mainPicture.rotationDeg
                         alpha = mainPicture.opacity
-                        renderEffect = if (!mainColor.isNone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            android.graphics.RenderEffect.createColorFilterEffect(
-                                ColorMatrixColorFilter(EditorLookRender.androidColorMatrix(mainColor)),
-                            ).asComposeRenderEffect()
-                        } else {
-                            null
-                        }
                     },
                 )
                 // A gap on the main strip is black under the layers, never over them (Codex P2).
@@ -1555,15 +1544,12 @@ internal fun VideoEditorHost(
                         val blendLook = com.drivelift.app.feature.editor.EditorLayers.transformAt(blendClip, targetTimeline)
                         val blendFrame = thumbs[blendClip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - targetSource) }?.second
                         val blendAlpha = if (beforeCut) progress else 1f - progress
-                        val blendFilter = remember(blendClip.color) {
-                            if (blendClip.color.isNone) null else ColorFilter.colorMatrix(ColorMatrix(EditorLookRender.androidColorMatrix(blendClip.color)))
-                        }
                         if (blendFrame != null) {
+                            val shownBlend = rememberLinearColoredFrame(blendFrame, blendClip.color)
                             androidx.compose.foundation.Image(
-                                blendFrame,
+                                shownBlend,
                                 contentDescription = "Dissolve preview",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                colorFilter = blendFilter,
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
                                     scaleX = blendLook.scale
                                     scaleY = blendLook.scale
