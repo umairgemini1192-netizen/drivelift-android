@@ -11,7 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ActivityScenario
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,12 +98,12 @@ class VideoPinsTest {
             compose.onNodeWithTag("video-fullscreen-toggle").assertDoesNotExist()
             compose.onNodeWithTag("video-expand").performClick()
             pump()
-            compose.onNodeWithTag("video-pro-tab-display").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-tab-display").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithTag("video-pro-fullscreen").assertExists()
-            compose.onNodeWithTag("video-pro-tab-utilities").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-tab-utilities").performSemanticsAction(SemanticsActions.OnClick)
             pump()
-            compose.onNodeWithTag("video-pro-pins").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-pins").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithTag("video-pin-option-repeat").performClick()
             pump()
@@ -168,10 +169,10 @@ class VideoPinsTest {
                 }
             }
             pump()
-            compose.onNodeWithTag("video-pin-remove-clip").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pin-remove-clip").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             assertEquals(listOf("video-pro-repeat", "video-pro-capture", "video-pro-compare"), pins)
-            compose.onNodeWithTag("video-pin-remove-compare").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pin-remove-compare").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             assertEquals(listOf("video-pro-repeat", "video-pro-capture"), pins)
             assertEquals("Clip", pinLabel("video-pro-clip"))
