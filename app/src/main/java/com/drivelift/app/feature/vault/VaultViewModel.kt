@@ -86,16 +86,27 @@ data class VaultMoveProgress(
     val left: Int,
     /** Vault files in this run of moves, done ones included, for the whole-run arc. */
     val batch: Int = left,
+    /** Vault files of this run not yet uploaded (waiting or uploading), this one included while it uploads. */
+    val toUpload: Int = left,
 ) {
     /** How far this file is, 0 to 1, or null while its size is unknown. */
     val fileFraction: Float? get() = if (total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null
 
-    /** How far the whole run is: files done plus this file's part, over the run's files. */
+    /**
+     * How far the whole run is, as on Transfers: files already uploaded plus the part of the one
+     * uploading now, over the run's files. Uploaded files stay counted while they are checked, so
+     * the outer arc never falls back; only the inner arc starts again for each file (Codex P2).
+     */
     val fraction: Float get() {
         val runFiles = maxOf(batch, left, 1)
-        return ((runFiles - left) + (fileFraction ?: 0f)).div(runFiles).coerceIn(0f, 1f)
+        val uploaded = (runFiles - toUpload).coerceIn(0, runFiles)
+        val current = if (!checking && toUpload > 0) fileFraction ?: 0f else 0f
+        return ((uploaded + current) / runFiles).coerceIn(0f, 1f)
     }
 }
+
+/** The most waiting rows read at once to count the vault's files still to upload. */
+private const val ROW_LIMIT = 5_000
 
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val graph get() = Graph.get(getApplication())
@@ -152,7 +163,14 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 .collect { (uris, live) ->
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
                     runFiles = if (moving.isEmpty()) 0 else maxOf(runFiles, moving.size)
-                    val progress = progressFor(live, moving.size)?.copy(batch = runFiles)
+                    val toUpload = if (moving.isEmpty()) 0 else withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dao = graph.db.transfers()
+                            (dao.byStatus(com.drivelift.app.data.TransferStatus.QUEUED.name, ROW_LIMIT) + dao.byStatus(com.drivelift.app.data.TransferStatus.UPLOADING.name, ROW_LIMIT))
+                                .count { VaultMoves.idOf(it.mediaUri) != null }
+                        }.getOrDefault(moving.size)
+                    }
+                    val progress = progressFor(live, moving.size)?.copy(batch = runFiles, toUpload = toUpload)
                     _state.update { it.copy(moving = moving, moveProgress = progress) }
                     if (lastMoving != null && lastMoving != moving) refresh()
                     lastMoving = moving

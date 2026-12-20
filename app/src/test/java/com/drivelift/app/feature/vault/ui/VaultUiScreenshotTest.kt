@@ -497,6 +497,7 @@ class VaultUiScreenshotTest {
                             bytesPerSec = 4_000_000,
                             left = 2,
                             batch = 3,
+                            toUpload = 2,
                         ),
                     ),
                     VaultActions(),
