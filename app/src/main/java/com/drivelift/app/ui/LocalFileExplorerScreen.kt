@@ -2,9 +2,6 @@ package com.drivelift.app.ui
 
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
 import java.io.File
@@ -156,13 +153,14 @@ fun LocalFileExplorerScreen(
     var renaming by remember { mutableStateOf<LocalFsEntry?>(null) }
     var whatsApp by remember { mutableStateOf<com.drivelift.app.feature.whatsappsender.model.WhatsAppSendPayload?>(null) }
     val scope = rememberCoroutineScope()
-    // Files reserved for the trash request now open; released when Android answers.
-    var pendingTrash by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
-    val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        vm.endBrowserTrash(pendingTrash)
-        pendingTrash = emptyList()
-        selected = emptyList()
-        reload++
+    // Android's trash dialog and its answer belong to PhoneTrashHost, outside the lock gate, so a
+    // rotation or the app locking never loses the reservation; the list reloads once it answers.
+    val trashAnswers by vm.trashAnswers.collectAsStateWithLifecycle()
+    LaunchedEffect(trashAnswers) {
+        if (trashAnswers > 0) {
+            selected = emptyList()
+            reload++
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -249,24 +247,9 @@ fun LocalFileExplorerScreen(
     }
 
     fun launchTrash(uris: List<android.net.Uri>) {
-        scope.launch {
-            // Checked against transfers and reserved in one step, held until Android answers.
-            val reserved = vm.beginBrowserTrash(uris)
-            if (reserved.isEmpty()) {
-                vm.messages.tryEmit("Nothing went to the trash: a transfer needs these files now.")
-                return@launch
-            }
-            try {
-                // Android's own trash request; the files stay in Android's trash for 30 days.
-                val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, reserved, true)
-                pendingTrash = reserved
-                trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
-            } catch (e: Exception) {
-                vm.endBrowserTrash(reserved)
-                pendingTrash = emptyList()
-                vm.messages.tryEmit("Android could not open its trash request. The files are still on this phone.")
-            }
-        }
+        // Checked against transfers and reserved in one step, held until Android answers; the
+        // files stay in Android's trash for 30 days.
+        scope.launch { vm.requestBrowserTrash(uris) }
     }
 
     fun trash(files: List<LocalFsEntry>) {
@@ -684,11 +667,11 @@ fun LocalFileExplorerScreen(
             onConfirm = {
                 moveAsk = null
                 scope.launch {
-                    val heldPaths = paths.filter { path ->
-                        LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isNotEmpty() } == true
+                    // Transfers are read again just before each file moves, so a file queued
+                    // while the earlier ones were moving stays where it is.
+                    val result = LocalFileActions.moveInto(context, paths, folder) { path ->
+                        LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
                     }
-                    if (heldPaths.isNotEmpty()) vm.messages.tryEmit("${heldPaths.size} kept: a transfer still needs ${if (heldPaths.size == 1) "it" else "them"}.")
-                    val result = LocalFileActions.moveInto(context, paths - heldPaths.toSet(), folder)
                     vm.messages.tryEmit(moveResultMessage(result))
                     heldForMove = emptyList()
                     reload++
@@ -1006,6 +989,9 @@ internal fun localFileIconTint(type: LocalFileType): Color = when (type) {
 internal fun moveResultMessage(result: LocalFileActions.MoveResult): String = buildString {
     val n = result.moved.size
     append(if (n == 1) "Moved 1 file." else "Moved $n files.")
+    if (result.held.isNotEmpty()) {
+        append(" ${result.held.size} kept: a transfer still needs ${if (result.held.size == 1) "it" else "them"}.")
+    }
     if (result.skipped.isNotEmpty()) {
         append(" ${result.skipped.size} stayed where ${if (result.skipped.size == 1) "it was" else "they were"}")
         append(" (same folder, a file with that name is already there, or Android refused).")

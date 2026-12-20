@@ -135,4 +135,25 @@ class LocalFileActionsTest {
         assertFalse(apk.exists())
         assertTrue(dir.exists())
     }
+
+    // Codex on PR #214: transfers are asked again just before each file moves.
+    @Test
+    fun aFileATransferNeedsAtItsTurnStaysWhereItIs() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val from = temp.newFolder("From")
+        val to = temp.newFolder("To")
+        val a = java.io.File(from, "a.jpg").apply { writeText("a") }
+        val b = java.io.File(from, "b.jpg").apply { writeText("b") }
+        val asked = mutableListOf<String>()
+        val result = LocalFileActions.moveInto(context, listOf(a.path, b.path), to.path) { path ->
+            asked += path
+            // b is queued for a transfer while a is moving.
+            path != b.path
+        }
+        assertEquals(listOf(a.path, b.path), asked)
+        assertEquals(listOf(java.io.File(to, "a.jpg").path), result.moved)
+        assertEquals(listOf("b.jpg"), result.held)
+        assertTrue(b.exists())
+        assertTrue(com.drivelift.app.ui.moveResultMessage(result).contains("1 kept: a transfer still needs it."))
+    }
 }

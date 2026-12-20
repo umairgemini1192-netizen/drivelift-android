@@ -655,9 +655,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val notSent: Int = 0,
         /** A duplicate cleanup's reservation (issue #42), released once Android has answered. */
         val cleanup: com.drivelift.app.transfer.PhoneFileFence.Reservation? = null,
+        /**
+         * The file browser's batch: addresses already checked against transfers and reserved
+         * ([requestBrowserTrash]), sent as they are rather than looked up by [ids].
+         */
+        val reservedUris: List<String>? = null,
     )
 
     val pendingTrash = MutableStateFlow<PendingTrash?>(null)
+
+    /** Counts trash requests Android has answered, so the file browser reloads after each. */
+    val trashAnswers = MutableStateFlow(0)
+
+    /**
+     * The file browser's trash (images, videos and audio): checked against transfers and reserved
+     * in one step, then shown by PhoneTrashHost like the Phone screen's, so the reservation is
+     * released on Android's answer even after a rotation or the app locking. Returns whether the
+     * request was taken.
+     */
+    suspend fun requestBrowserTrash(uris: List<android.net.Uri>): Boolean {
+        if (uris.isEmpty()) return false
+        if (pendingTrash.value != null) {
+            messages.tryEmit("Another trash request is still open. Nothing was sent; try again once it is answered.")
+            return false
+        }
+        val reserved = beginBrowserTrash(uris)
+        if (reserved.isEmpty()) {
+            messages.tryEmit("Nothing went to the trash: a transfer needs these files now.")
+            return false
+        }
+        if (pendingTrash.value != null) {
+            endBrowserTrash(reserved)
+            messages.tryEmit("Another trash request is still open. Nothing was sent; try again once it is answered.")
+            return false
+        }
+        pendingTrash.value = PendingTrash(ids = emptyList(), notSent = uris.size - reserved.size, reservedUris = reserved.map { it.toString() })
+        return true
+    }
 
     /**
      * Asks for exactly [ids] to be moved to the phone's trash; PhoneTrashHost shows Android's
@@ -684,6 +718,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startPendingTrash(): android.app.PendingIntent? {
         val pending = pendingTrash.value?.takeIf { !it.launched } ?: return null
+        pending.reservedUris?.let { reserved ->
+            // The browser's batch is already checked and reserved.
+            pendingTrash.value = pending.copy(launched = true, submitted = reserved)
+            return graph.trashRequest(getApplication<android.app.Application>().contentResolver, reserved.map(android.net.Uri::parse))
+        }
         val byId = media.value.associateBy { it.id }
         // Reserved until Android answers: no transfer can be queued for these meanwhile, and a
         // copy a duplicate cleanup keeps is never sent ([com.drivelift.app.transfer.PhoneFileFence]).
@@ -712,6 +751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pending = pendingTrash.value
         val submitted = pending?.submitted?.takeIf { it.isNotEmpty() } ?: savedSubmitted
         pendingTrash.value = null
+        trashAnswers.value += 1
         submitted?.let(graph.phoneFileFence::endTrash)
         pending?.cleanup?.let(graph.phoneFileFence::endCleanup)
         if (failure != null) {

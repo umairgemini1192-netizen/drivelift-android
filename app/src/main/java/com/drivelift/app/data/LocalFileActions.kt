@@ -169,19 +169,31 @@ object LocalFileActions {
     }
 
     /** Outcome of moving files into a folder. */
-    data class MoveResult(val moved: List<String>, val skipped: List<String>)
+    /** [held] are names a transfer needed at the moment of their move, so they stayed. */
+    data class MoveResult(val moved: List<String>, val skipped: List<String>, val held: List<String> = emptyList())
 
     /**
      * Moves each of [paths] into [folder], never over an existing file. A file that cannot be
      * renamed across (another storage) is copied, read back by size and only then deleted.
      */
-    suspend fun moveInto(context: Context, paths: List<String>, folder: String): MoveResult = withContext(Dispatchers.IO) {
+    suspend fun moveInto(
+        context: Context,
+        paths: List<String>,
+        folder: String,
+        /** Asked just before each file moves: false when a transfer needs it now, so it stays. */
+        freeToMove: suspend (String) -> Boolean = { true },
+    ): MoveResult = withContext(Dispatchers.IO) {
         val moved = mutableListOf<String>()
         val skipped = mutableListOf<String>()
+        val held = mutableListOf<String>()
         val target = File(folder)
         for (path in paths) {
             val from = File(path)
             val to = File(target, from.name)
+            if (!freeToMove(path)) {
+                held += from.name
+                continue
+            }
             if (!canMoveInto(path, folder) || to.exists() || !target.isDirectory) {
                 skipped += from.name
                 continue
@@ -200,6 +212,6 @@ object LocalFileActions {
                 skipped += from.name
             }
         }
-        MoveResult(moved, skipped)
+        MoveResult(moved, skipped, held)
     }
 }
