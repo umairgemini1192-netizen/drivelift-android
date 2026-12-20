@@ -186,6 +186,9 @@ object Tokens {
     /** Stage 3: how far a dragged edge reaches to snap, and the marker dot on the ruler. */
     val EditorSnapReach = 12.dp
     val EditorMarkerDot = 3.dp
+    /** Stage 4: a picture layer's row above the main strip, and the space inside it. */
+    val EditorLayerRow = 14.dp
+    val EditorLayerGap = 1.dp
     /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
     const val EDITOR_PX_PER_SECOND = 48f
     const val EDITOR_MIN_PX_PER_SECOND = 4f

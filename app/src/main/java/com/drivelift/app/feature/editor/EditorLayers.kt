@@ -63,8 +63,8 @@ object EditorLayers {
     /** Keeps a transform inside sensible bounds; the angle is kept as given (a full spin stays). */
     fun clamp(t: ClipTransform): ClipTransform = t.copy(
         scale = t.scale.coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
-        x = t.x.coerceIn(-2f, 2f),
-        y = t.y.coerceIn(-2f, 2f),
+        x = t.x.coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+        y = t.y.coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
         opacity = t.opacity.coerceIn(0f, 1f),
     )
 

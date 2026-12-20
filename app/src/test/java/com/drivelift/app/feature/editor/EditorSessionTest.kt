@@ -302,4 +302,111 @@ class EditorSessionTest {
         e = e.undo().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT).step(frames = 1)
         assertEquals(20 * s + media.frameUs, e.selectedClip!!.endUs)
     }
+
+    @Test
+    fun pictureInPictureAndAKeyframedZoomFromTheButtons() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        assertEquals(listOf("V1", "V2"), e.project.tracks.map { it.id })
+        assertEquals(30 * s, e.project.mainTrack.endUs)
+        val pip = e.project.track("V2")!!.clips.single()
+        assertEquals(setOf(pip.id), e.project.selectedClipIds)
+        // One undo takes the whole paste (layer and clip) back.
+        assertEquals(listOf("V1"), e.undo().project.tracks.map { it.id })
+        e = e.chooseTool(EditorTool.PICTURE)
+        assertEquals("Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%", e.rangeSummary())
+        e = e.nudge(PictureNudge.SCALE, 1).nudge(PictureNudge.TURN, -90).nudge(PictureNudge.OPACITY, -2)
+        assertEquals("Scale 60% · Move 22%, 22% · Turn -90° · Opacity 80%", e.rangeSummary())
+        // Animate: a keyframe at 20 s, then a bigger picture at 25 s.
+        e = e.seek(20 * s).addKeyframeHere().seek(25 * s).nudge(PictureNudge.SCALE, 4)
+        assertEquals(2, e.selectedClip!!.keyframes.size)
+        assertEquals("Scale 80% · Move 22%, 22% · Turn -90° · Opacity 80% · 2 keyframes", e.seek(22_500_000L).rangeSummary())
+        e = e.resetPicture()
+        assertEquals("Scale 100% · Move 0%, 0% · Turn 0° · Opacity 100%", e.rangeSummary())
+        assertEquals("There is no empty picture layer.", e.removeEmptyLayer().message)
+    }
+
+    @Test
+    fun aWholeExportWithLayersLinesThemUpInTime() {
+        var e = EditorSession.open(project)
+        assertEquals(null, ExportLayerPlan.of(e.project))
+        e = e.chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        val plan = ExportLayerPlan.of(e.project)!!
+        // The layer runs the whole timeline: a gap, the 7 s clip, then a gap to 30 s.
+        assertEquals(listOf(listOf(true, false, true)), plan.layers.map { l -> l.map { it.isGap } })
+        assertEquals(20 * s, plan.layers.single().first().durationUs)
+        assertEquals(3 * s, plan.layers.single().last().durationUs)
+        assertEquals(1, plan.main.size)
+        // Input 0 is the layer, input 1 the main strip; the layer is hidden where it has no clip.
+        assertEquals(EditorLayers.PIP, plan.pictureAt(0, 21 * s))
+        assertEquals(ExportLayerPlan.HIDDEN, plan.pictureAt(0, 5 * s))
+        assertEquals(ExportLayerPlan.HIDDEN, plan.pictureAt(0, 28 * s))
+        assertEquals(ClipTransform.NONE, plan.pictureAt(1, 21 * s))
+    }
+
+    @Test
+    fun aPictureStaysOnTheFrameAndALongLayerPlaysToTheEnd() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 0L).setMarkEdge(EditorHandle.OUT, 30 * s).copyNow()
+        e = e.seek(10 * s).pastePicture().chooseTool(EditorTool.PICTURE)
+        // The centre stops at the frame's edge however far it is nudged (Media3 takes no more).
+        e = e.nudge(PictureNudge.MOVE_X, 40).nudge(PictureNudge.MOVE_Y, -40)
+        assertEquals("Scale 50% · Move 50%, -50% · Turn 0° · Opacity 100%", e.rangeSummary())
+        // The pasted 30 s layer ends at 40 s; the preview plays black under it after the main strip.
+        assertEquals(40 * s, e.project.durationUs)
+        val slots = EditorPlayback.slots(e.project)
+        assertEquals(40 * s, slots.last().endUs)
+        assertEquals(true, slots.last().isGap)
+        assertEquals(30 * s, slots.last().startUs)
+    }
+
+    @Test
+    fun pictureInPicturePastesOntoTheSelectedClipsLayer() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 8 * s).copyNow()
+        e = e.seek(2 * s).pastePicture()
+        val onV2 = e.project.track("V2")!!.clips.single()
+        e = e.addLayer()
+        assertEquals("V3", e.project.targetTrackId)
+        // Selecting the V2 clip sends the next paste to V2, not to the newer V3.
+        e = e.selectAt(3 * s, add = false, trackId = "V2")
+        assertEquals(setOf(onV2.id), e.project.selectedClipIds)
+        e = e.seek(20 * s).pastePicture()
+        assertEquals(2, e.project.track("V2")!!.clips.size)
+        assertEquals(0, e.project.track("V3")!!.clips.size)
+    }
+
+    @Test
+    fun splitCutsTheSelectedPictureLayer() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture().chooseTool(EditorTool.NONE)
+        e = e.selectAt(22 * s, add = false, trackId = "V2").seek(23 * s).split()
+        assertEquals(2, e.project.track("V2")!!.clips.size)
+        assertEquals(1, e.project.mainTrack.clips.size)
+        // With nothing selected, Split cuts the main strip as before.
+        e = e.selectAt(1 * s, add = false, trackId = "V2").seek(10 * s).split()
+        assertEquals(2, e.project.mainTrack.clips.size)
+    }
+
+    @Test
+    fun onlyPictureLayersLeftStillExportAndPlay() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        // The screen keeps one clip on the main strip, so lifting the last one is refused ...
+        assertEquals("The timeline needs at least one clip.", e.chooseTool(EditorTool.NONE).selectAt(1 * s).lift().message)
+        // ... but a project with only picture layers left (an older draft, say) still exports and plays.
+        val layersOnly = e.project.withTrack(e.project.mainTrack.copy(clips = emptyList()))
+        e = EditorSession(EditorHistory(layersOnly))
+        assertEquals(listOf(ExportPiece(null, 0L, 27 * s)), e.exportPieces(selectionOnly = false))
+        val plan = ExportLayerPlan.of(e.project)!!
+        assertEquals(listOf(ExportPiece(null, 0L, 27 * s)), plan.main)
+        // The preview plays black, as long as the timeline.
+        val slots = EditorPlayback.slots(e.project)
+        assertEquals(true, slots.all { it.isGap })
+        assertEquals(27 * s, slots.last().endUs)
+    }
 }
