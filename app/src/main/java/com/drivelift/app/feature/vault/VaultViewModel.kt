@@ -177,8 +177,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     if (live.phase == LiveProgress.Phase.UPLOADING) lastUpload = live
                     val upload = lastUpload
                     val uploadPart = if (upload != null && upload.total > 0 && withContext(Dispatchers.IO) {
-                            runCatching { graph.db.transfers().get(upload.itemId)?.status == com.drivelift.app.data.TransferStatus.UPLOADING.name }
-                                .getOrDefault(false)
+                            // Only a vault file of this run counts; a phone upload beside it does not (Codex P2).
+                            runCatching {
+                                graph.db.transfers().get(upload.itemId)?.let { row ->
+                                    row.status == com.drivelift.app.data.TransferStatus.UPLOADING.name &&
+                                        VaultMoves.idOf(row.mediaUri)?.let { it in runIds } == true
+                                } == true
+                            }.getOrDefault(false)
                         }
                     ) (upload.sent.toFloat() / upload.total).coerceIn(0f, 1f) else null
                     if (moving.isEmpty()) lastUpload = null
