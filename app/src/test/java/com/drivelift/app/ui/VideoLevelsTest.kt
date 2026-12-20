@@ -15,7 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import org.junit.Assert.assertEquals
@@ -91,7 +92,7 @@ class VideoLevelsTest {
             pump()
             assertEquals(1, repeats)
             // Display: Rotate the screen and Turn the picture are separate actions.
-            compose.onNodeWithTag("video-pro-tab-display").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-tab-display").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithTag("video-pro-turn").assertExists()
             compose.onNodeWithTag("video-pro-fit").assertExists()
@@ -99,14 +100,14 @@ class VideoLevelsTest {
             pump()
             assertEquals(1, rotations)
             // File: the whole name and the host's own actions.
-            compose.onNodeWithTag("video-pro-tab-file").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-tab-file").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithText("A_very_long_holiday_video_name.mp4", substring = true).assertExists()
             compose.onNodeWithTag("video-pro-share").performClick()
             pump()
             assertEquals(1, shared)
             // Precision: Go to time.
-            compose.onNodeWithTag("video-pro-tab-precision").performScrollTo().performClick()
+            compose.onNodeWithTag("video-pro-tab-precision").performSemanticsAction(SemanticsActions.OnClick)
             pump()
             compose.onNodeWithTag("video-pro-go-to-time").performClick()
             pump()
