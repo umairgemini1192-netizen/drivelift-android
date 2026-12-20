@@ -21,8 +21,6 @@ object Notifications {
     const val ID_SAVE = 1004
     private const val ID_AUTO_REMOVED = 1005
     private const val ID_PHOTOS = 1006
-    /** Sending vault files to Drive; its own id so it never overwrites the upload or save notifications. */
-    const val ID_VAULT_DRIVE = 1007
     const val EXTRA_OPEN_TRANSFERS = "open_transfers"
     const val EXTRA_OPEN_SAVE_LINKS = "open_save_links"
 
@@ -65,28 +63,6 @@ object Notifications {
             .setProgress(100, percent.coerceIn(0, 100), percent < 0)
             .setContentIntent(openSaveLinks(context))
             .build()
-
-    /**
-     * Sending vault files to Drive. Names no file, since vault file names stay private, and opens
-     * the app rather than the vault (which asks for its unlock).
-     */
-    private fun vaultDrive(context: Context, text: String, percent: Int): Notification =
-        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Sending vault files to Drive")
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(100, percent.coerceIn(0, 100), percent < 0)
-            .setContentIntent(openApp(context))
-            .build()
-
-    fun vaultDriveForeground(context: Context, text: String, percent: Int): ForegroundInfo =
-        ForegroundInfo(ID_VAULT_DRIVE, vaultDrive(context, text, percent), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-
-    fun updateVaultDrive(context: Context, text: String, percent: Int) {
-        context.getSystemService(NotificationManager::class.java).notify(ID_VAULT_DRIVE, vaultDrive(context, text, percent))
-    }
 
     /** Tapping a save notification opens the Save to DriveLift screen. */
     private fun openSaveLinks(context: Context): PendingIntent = PendingIntent.getActivity(

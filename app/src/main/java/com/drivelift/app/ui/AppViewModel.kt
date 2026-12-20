@@ -319,13 +319,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             (if (driveTrashRun.value?.working == true) 1 else 0) +
             (if (driveMoveRun.value?.working == true) 1 else 0) +
             (if (driveRenameRun.value?.working == true) 1 else 0) +
-            vaultSendsWaiting()
+            legacyVaultCleanupWaiting()
 
-    /** Vault files waiting to go to Drive belong to the account that sent them, as transfers do. */
-    private suspend fun vaultSendsWaiting(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            com.drivelift.app.feature.vault.VaultModule.store(getApplication()).list().count { it.waitingForDrive }
-        }.getOrDefault(0)
+    /**
+     * A mismatched Drive copy left by preview.94's vault sender is trashed only as the account
+     * that made it, so it blocks a switch until it is gone, as a transfer does.
+     */
+    private suspend fun legacyVaultCleanupWaiting(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (com.drivelift.app.feature.vault.VaultMoves.hasLegacyBadCopies(
+                com.drivelift.app.feature.vault.VaultModule.store(getApplication()),
+            )
+        ) 1 else 0
     }
 
     /** Account this session has a working authorization for. Null until a connection succeeds. */

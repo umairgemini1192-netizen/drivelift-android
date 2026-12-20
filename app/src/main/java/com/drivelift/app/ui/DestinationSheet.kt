@@ -28,13 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drivelift.app.data.PresetEntity
 import com.drivelift.app.transfer.Destination
 
-/** Asks where the selected files should go: auto-organize, a preset, or any Drive folder. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Asks where the selected phone files should go: auto-organize, a preset, or any Drive folder. */
 @Composable
 fun DestinationSheet(
     vm: AppViewModel,
@@ -45,20 +45,50 @@ fun DestinationSheet(
     val context = LocalContext.current
     val selection by vm.selection.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
+    val bytes = remember(selection, media) { media.sumOf { if (it.id in selection) it.size else 0L } }
+    DestinationSheet(
+        vm = vm,
+        title = "Move ${selection.size} items to Drive",
+        body = "${formatBytes(context, bytes)}. Each file is checked against its Drive copy before " +
+            "anything is removed from this phone.",
+        autoLabel = "Auto-organize by phone folder",
+        autoNote = "Creates \"${Destination.AUTO_ROOT}\" in My Drive with one folder per phone folder, such as Camera or Screenshots.",
+        onDismiss = onDismiss,
+        onBrowseFolders = onBrowseFolders,
+        onChosen = onChosen,
+    )
+}
+
+/**
+ * The one Move to Drive destination sheet, for any files: auto-organize, a preset, or any Drive
+ * folder (through [onBrowseFolders], the app's Drive folder picker). The Phone screen and the
+ * vault both use it, with their own [title], [body] and Auto-organize wording.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DestinationSheet(
+    vm: AppViewModel,
+    title: String,
+    body: String,
+    autoLabel: String,
+    autoNote: String,
+    onDismiss: () -> Unit,
+    onBrowseFolders: () -> Unit,
+    onChosen: (Destination) -> Unit,
+) {
     val presets by vm.presets.collectAsStateWithLifecycle()
     val conn by vm.driveConn.collectAsStateWithLifecycle()
-    val bytes = remember(selection, media) { media.sumOf { if (it.id in selection) it.size else 0L } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = Tokens.Edge).padding(bottom = Tokens.Edge).navigationBarsPadding(),
+                .padding(horizontal = Tokens.Edge).padding(bottom = Tokens.Edge).navigationBarsPadding()
+                .testTag("destination-sheet"),
         ) {
-            Text("Move ${selection.size} items to Drive", style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MaterialTheme.typography.titleLarge)
             Text(
-                "${formatBytes(context, bytes)}. Each file is checked against its Drive copy before " +
-                    "anything is removed from this phone.",
+                body,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = Tokens.Tiny, bottom = Tokens.Edge),
@@ -69,11 +99,11 @@ fun DestinationSheet(
                 return@Column
             }
 
-            Button(onClick = { onChosen(Destination.Auto) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Auto-organize by phone folder")
+            Button(onClick = { onChosen(Destination.Auto) }, modifier = Modifier.fillMaxWidth().testTag("destination-auto")) {
+                Text(autoLabel)
             }
             Text(
-                "Creates \"${Destination.AUTO_ROOT}\" in My Drive with one folder per phone folder, such as Camera or Screenshots.",
+                autoNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = Tokens.Snug, bottom = Tokens.Edge),
@@ -92,7 +122,7 @@ fun DestinationSheet(
 
             OutlinedButton(
                 onClick = onBrowseFolders,
-                modifier = Modifier.fillMaxWidth().padding(top = Tokens.Medium),
+                modifier = Modifier.fillMaxWidth().padding(top = Tokens.Medium).testTag("destination-browse"),
             ) { Text("Choose a Drive folder") }
         }
     }
