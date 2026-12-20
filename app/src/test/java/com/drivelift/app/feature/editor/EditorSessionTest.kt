@@ -264,6 +264,9 @@ class EditorSessionTest {
         // A dragged mark edge snaps to the cut at 10 s, unless snapping is off.
         e = e.chooseTool(EditorTool.MARK).dragMarkEdge(EditorHandle.OUT, 10 * s + 150_000L, s / 2)
         assertEquals(10 * s, e.project.mark!!.endUs)
+        // A slow drag away from every target follows the finger: the edge doesn't snap to itself.
+        val slow = e.dragMarkEdge(EditorHandle.OUT, 13 * s, s / 2).dragMarkEdge(EditorHandle.OUT, 13 * s + 200_000L, s / 2)
+        assertEquals(13 * s + 200_000L, slow.project.mark!!.endUs)
         e = e.toggleSnapping().dragMarkEdge(EditorHandle.OUT, 10 * s + 150_000L, s / 2)
         assertEquals(10 * s + 150_000L, e.project.mark!!.endUs)
         e = e.toggleLock().chooseTool(EditorTool.NONE).seek(5 * s).split()

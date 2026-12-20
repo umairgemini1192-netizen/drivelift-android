@@ -189,8 +189,16 @@ object EditorFineEdits {
      * The time [timeUs] snaps to: the nearest clip edge, marker, mark edge, playhead or the start,
      * within [thresholdUs]. Edges of [excludeClipIds] (the clips being dragged) are left out.
      */
-    fun snap(project: EditorProject, timeUs: Long, thresholdUs: Long, excludeClipIds: Set<String> = emptySet(), usePlayhead: Boolean = true): Long {
+    fun snap(
+        project: EditorProject,
+        timeUs: Long,
+        thresholdUs: Long,
+        excludeClipIds: Set<String> = emptySet(),
+        usePlayhead: Boolean = true,
+        extraPoints: List<Long> = emptyList(),
+    ): Long {
         val points = buildList {
+            addAll(extraPoints)
             add(0L)
             if (usePlayhead) add(project.playheadUs)
             project.tracks.forEach { t -> t.clips.filterNot { it.id in excludeClipIds }.forEach { add(it.startUs); add(it.endUs) } }

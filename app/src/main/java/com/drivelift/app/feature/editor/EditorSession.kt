@@ -116,7 +116,14 @@ data class EditorSession(
 
     /** A mark edge dragged on the timeline; it snaps within [thresholdUs] when snapping is on. */
     fun dragMarkEdge(handle: EditorHandle, us: Long, thresholdUs: Long): EditorSession {
-        val target = if (snapping) EditorFineEdits.snap(history.current, us, thresholdUs, usePlayhead = true) else us
+        // The edge being dragged never pulls itself back; the other edge still counts (Codex P2).
+        val mark = history.current.mark
+        val other = mark?.let { if (handle == EditorHandle.IN) it.endUs else it.startUs }
+        val target = if (snapping) {
+            EditorFineEdits.snap(history.current.copy(mark = null), us, thresholdUs, usePlayhead = true, extraPoints = listOfNotNull(other))
+        } else {
+            us
+        }
         return setMarkEdge(handle, target)
     }
 
