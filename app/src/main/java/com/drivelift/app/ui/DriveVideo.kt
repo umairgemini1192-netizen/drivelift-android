@@ -16,6 +16,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.SideEffect
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
