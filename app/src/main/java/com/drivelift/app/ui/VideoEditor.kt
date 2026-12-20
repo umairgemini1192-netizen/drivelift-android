@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -154,23 +155,50 @@ internal fun VideoEditorWorkspace(
             .testTag("video-editor"),
     ) {
         EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, onAction)
-        Box(
-            Modifier.weight(if (landscape) 0.5f else 0.45f).fillMaxWidth().padding(horizontal = Tokens.Small),
-            contentAlignment = Alignment.Center,
-        ) { monitor(Modifier.fillMaxSize()) }
-        EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
-        EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
-        EditorRangeBar(session, onAction)
-        session.message?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny).testTag("video-editor-message"),
-            )
+        if (landscape) {
+            // A landscape phone has too little height for everything in one column, so the
+            // picture and its transport sit on the left and the timeline and its controls on the
+            // right, where the controls scroll (Codex P2).
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.weight(0.45f).fillMaxHeight()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
+                        contentAlignment = Alignment.Center,
+                    ) { monitor(Modifier.fillMaxSize()) }
+                    EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+                }
+                Column(Modifier.weight(0.55f).fillMaxHeight()) {
+                    EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        EditorControls(session, onAction)
+                    }
+                }
+            }
+        } else {
+            Box(
+                Modifier.weight(0.45f).fillMaxWidth().padding(horizontal = Tokens.Small),
+                contentAlignment = Alignment.Center,
+            ) { monitor(Modifier.fillMaxSize()) }
+            EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+            EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
+            EditorControls(session, onAction)
         }
-        EditorActionBar(session, onAction)
     }
+}
+
+/** The range line, any message and the edit buttons, under the timeline. */
+@Composable
+private fun EditorControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    EditorRangeBar(session, onAction)
+    session.message?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny).testTag("video-editor-message"),
+        )
+    }
+    EditorActionBar(session, onAction)
 }
 
 @Composable
@@ -820,6 +848,10 @@ internal fun VideoEditorHost(
                 0L, media?.durationUs ?: clip.sourceOutUs, frameTimes[clip.mediaId],
             )
             when {
+                // A frame index that has run out returns the same time; go on to the next clip
+                // rather than stay stuck in this one (Codex P2).
+                forward && next <= sourceUs -> clip.endUs
+                !forward && next >= sourceUs -> (clip.startUs - 1L).coerceAtLeast(0L)
                 next >= clip.sourceOutUs -> clip.endUs
                 next < clip.sourceInUs -> (clip.startUs - 1L).coerceAtLeast(0L)
                 else -> clip.startUs + (next - clip.sourceInUs) * 100 / clip.speedHundredths
