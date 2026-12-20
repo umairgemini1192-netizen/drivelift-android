@@ -429,7 +429,9 @@ internal fun VideoPlayer(
     var aMs by remember(player) { mutableStateOf<Long?>(null) }
     var bMs by remember(player) { mutableStateOf<Long?>(null) }
     var abActive by remember(player) { mutableStateOf(false) }
-    var review by remember(player) { mutableStateOf<ReviewSnapshot?>(null) }
+    // Kept through a rotation with the rest of the playback state, so Exit review still has the
+    // place, speed and play state to go back to.
+    var review by rememberSaveable(source.key, stateSaver = ReviewSnapshotSaver) { mutableStateOf<ReviewSnapshot?>(null) }
     val bookmarks = remember(source.key) {
         androidx.compose.runtime.mutableStateListOf<Long>().apply {
             memoryKey?.let { addAll(VideoBookmarks.loadMoving(context, it, legacyKey = source.key)) }
