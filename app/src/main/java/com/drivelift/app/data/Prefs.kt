@@ -89,10 +89,10 @@ class Prefs(context: Context) : AccountPinStore {
         _videoFloating.value = value
     }
 
-    fun videoFloatSpot(landscape: Boolean): com.drivelift.app.ui.FloatSpot =
+    internal fun videoFloatSpot(landscape: Boolean): com.drivelift.app.ui.FloatSpot =
         com.drivelift.app.ui.decodeFloat(sp.getString(if (landscape) KEY_VIDEO_FLOAT_LAND else KEY_VIDEO_FLOAT_PORT, null))
 
-    fun setVideoFloatSpot(landscape: Boolean, spot: com.drivelift.app.ui.FloatSpot) {
+    internal fun setVideoFloatSpot(landscape: Boolean, spot: com.drivelift.app.ui.FloatSpot) {
         sp.edit().putString(if (landscape) KEY_VIDEO_FLOAT_LAND else KEY_VIDEO_FLOAT_PORT, com.drivelift.app.ui.encodeFloat(spot)).apply()
     }
 

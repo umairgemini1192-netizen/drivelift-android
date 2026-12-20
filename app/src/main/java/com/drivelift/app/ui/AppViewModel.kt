@@ -271,8 +271,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val videoBackgroundAudio: StateFlow<Boolean> = graph.prefs.videoBackgroundAudio
     fun setVideoBackgroundAudio(on: Boolean) = graph.prefs.setVideoBackgroundAudio(on)
     fun setVideoFloating(on: Boolean) = graph.prefs.setVideoFloating(on)
-    fun videoFloatSpot(landscape: Boolean): FloatSpot = graph.prefs.videoFloatSpot(landscape)
-    fun setVideoFloatSpot(landscape: Boolean, spot: FloatSpot) = graph.prefs.setVideoFloatSpot(landscape, spot)
+    internal fun videoFloatSpot(landscape: Boolean): FloatSpot = graph.prefs.videoFloatSpot(landscape)
+    internal fun setVideoFloatSpot(landscape: Boolean, spot: FloatSpot) = graph.prefs.setVideoFloatSpot(landscape, spot)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
     /** Seconds the video player's skip buttons jump, kept across restarts. */
