@@ -611,17 +611,24 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
 
     fun pictureAt(input: Int, timeUs: Long): ClipTransform {
         val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipTransform.NONE
-        val clip = track.clips.firstOrNull { it.contains(timeUs) } ?: return ClipTransform.NONE
+        // A layer with no clip at this time is hidden: its padding must not cover what is below.
+        val clip = track.clips.firstOrNull { it.contains(timeUs) }
+            ?: return if (track.kind == TrackKind.OVERLAY) HIDDEN else ClipTransform.NONE
         return EditorLayers.transformAt(clip, timeUs)
     }
 
     companion object {
+        /** How a layer looks where it has no clip: not at all. */
+        val HIDDEN = ClipTransform(opacity = 0f)
+
         /** Null when nothing needs compositing: no layer clips and no picture settings on the main strip. */
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
             val mainChanged = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
             if (overlays.isEmpty() && !mainChanged) return null
-            // Every input starts at the timeline's start, gaps included, so the layers line up in time.
+            // Every input runs from the timeline's start to its end, gaps included, so the layers
+            // line up in time and the first input never ends before the others (Codex P1).
+            val total = project.durationUs
             fun piecesOf(t: EditorTrack): List<ExportPiece> {
                 val out = ArrayList<ExportPiece>()
                 var cursor = 0L
@@ -631,6 +638,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
                     out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs)
                     cursor = c.endUs
                 }
+                if (total > cursor && out.isNotEmpty()) out += ExportPiece(null, 0L, total - cursor)
                 return out
             }
             val layers = project.tracks.filter { it.kind == TrackKind.OVERLAY }.reversed().map(::piecesOf)

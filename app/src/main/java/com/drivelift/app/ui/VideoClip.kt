@@ -140,7 +140,11 @@ internal class ClipExporter(private val context: Context) {
         temp = out
         val expectedMs = pieces.sumOf { it.durationUs } / 1000L
         // A gap left by Lift has no video of its own: it is rendered as black with silence.
-        fun item(piece: com.drivelift.app.feature.editor.ExportPiece, removeAudio: Boolean = false) =
+        fun item(
+            piece: com.drivelift.app.feature.editor.ExportPiece,
+            removeAudio: Boolean = false,
+            effects: androidx.media3.transformer.Effects? = null,
+        ) =
             androidx.media3.transformer.EditedMediaItem.Builder(
                 MediaItem.Builder()
                     .setUri(Uri.parse(piece.uri!!))
@@ -151,7 +155,7 @@ internal class ClipExporter(private val context: Context) {
                             .build(),
                     )
                     .build(),
-            ).setRemoveAudio(removeAudio).build()
+            ).setRemoveAudio(removeAudio).apply { if (effects != null) setEffects(effects) }.build()
         val items = pieces.filterNot { it.isGap }.map { item(it) }
         val hasGaps = pieces.any { it.isGap }
         val t = Transformer.Builder(context)
@@ -188,25 +192,52 @@ internal class ClipExporter(private val context: Context) {
             // Stage 4: picture layers over the main strip. Layers carry no sound; only the main
             // strip is heard (brief section 6). Each input's scale, position, turn and opacity
             // come from the project at each frame's time.
+            // A sequence that starts with a gap must say which tracks it makes (Media3 1.8 refuses
+            // it otherwise): a layer makes picture only, the main strip picture and sound (Codex P1).
             @Suppress("DEPRECATION")
-            fun sequenceOf(list: List<com.drivelift.app.feature.editor.ExportPiece>, removeAudio: Boolean) =
+            fun sequenceOf(list: List<com.drivelift.app.feature.editor.ExportPiece>, isLayer: Boolean, mainEffects: Boolean) =
                 androidx.media3.transformer.EditedMediaItemSequence.Builder().apply {
-                    for (piece in list) if (piece.isGap) addGap(piece.durationUs) else addItem(item(piece, removeAudio))
+                    for (piece in list) {
+                        if (piece.isGap) {
+                            addGap(piece.durationUs)
+                        } else {
+                            addItem(item(piece, removeAudio = isLayer, effects = if (mainEffects) mainPictureEffects(layers) else null))
+                        }
+                    }
+                    if (list.firstOrNull()?.isGap == true) {
+                        experimentalSetForceVideoTrack(true)
+                        if (!isLayer) experimentalSetForceAudioTrack(true)
+                    }
                 }.build()
-            val sequences = layers.layers.filter { list -> list.any { !it.isGap } }.map { sequenceOf(it, removeAudio = true) } +
-                sequenceOf(layers.main, removeAudio = false)
-            val layerCount = sequences.size - 1
-            val inputTracks = layers.layers.withIndex().filter { (_, list) -> list.any { !it.isGap } }.map { it.index }
-            val compositor = object : androidx.media3.common.VideoCompositorSettings {
-                override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size =
-                    inputSizes.last()
+            val withClips = layers.layers.withIndex().filter { (_, list) -> list.any { !it.isGap } }
+            try {
+                if (withClips.isEmpty()) {
+                    // Only the main strip has picture settings: one input, so the settings go in as
+                    // effects on its frames; Media3 takes no compositor settings for one input (Codex P1).
+                    t.start(Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = true))).build(), out.absolutePath)
+                } else {
+                    // Layers top first, the main strip last. Every input runs the whole timeline
+                    // (ExportLayerPlan pads each one), so the first input, which sets the output's
+                    // timing, never ends early; a layer is hidden where it has no clip (Codex P1).
+                    val sequences = withClips.map { sequenceOf(it.value, isLayer = true, mainEffects = false) } +
+                        sequenceOf(layers.main, isLayer = false, mainEffects = false)
+                    val inputTracks = withClips.map { it.index } + layers.layers.size
+                    val compositor = object : androidx.media3.common.VideoCompositorSettings {
+                        override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size =
+                            inputSizes.last()
 
-                override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings {
-                    val input = if (inputId < layerCount) inputTracks[inputId] else layers.layers.size
-                    return overlayFor(layers.pictureAt(input, presentationTimeUs))
+                        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings =
+                            overlayFor(layers.pictureAt(inputTracks.getOrElse(inputId) { layers.layers.size }, presentationTimeUs))
+                    }
+                    t.start(Composition.Builder(sequences).setVideoCompositorSettings(compositor).build(), out.absolutePath)
                 }
+            } catch (e: RuntimeException) {
+                // Codex P1: a composition Media3 refuses ends the export with its reason, never a crash.
+                transformer = null
+                dir.deleteRecursively()
+                if (jobDir == dir) jobDir = null
+                onDone(ClipResult.Failed(e.message ?: "the edit could not be rendered"))
             }
-            t.start(Composition.Builder(sequences).setVideoCompositorSettings(compositor).build(), out.absolutePath)
         } else if (items.size == 1 && !hasGaps) {
             t.start(items.single(), out.absolutePath)
         } else if (!hasGaps) {
@@ -221,6 +252,41 @@ internal class ClipExporter(private val context: Context) {
             }.build()
             t.start(Composition.Builder(sequence).build(), out.absolutePath)
         }
+    }
+
+    /**
+     * The main strip's picture settings as effects on its own frames, for an export with no
+     * layers: a matrix for scale, turn and position (kept square on a wide frame) and a color
+     * matrix that fades toward black for opacity. Frame times are timeline times.
+     */
+    private fun mainPictureEffects(plan: com.drivelift.app.feature.editor.ExportLayerPlan): androidx.media3.transformer.Effects {
+        val main = plan.layers.size
+        val matrix = object : androidx.media3.effect.MatrixTransformation {
+            private var aspect = 1f
+
+            override fun configure(inputWidth: Int, inputHeight: Int): androidx.media3.common.util.Size {
+                aspect = if (inputHeight > 0) inputWidth.toFloat() / inputHeight else 1f
+                return androidx.media3.common.util.Size(inputWidth, inputHeight)
+            }
+
+            override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
+                val t = plan.pictureAt(main, presentationTimeUs)
+                return android.graphics.Matrix().apply {
+                    // In the frame's -1 to 1 space: widen to square, turn clockwise, narrow back,
+                    // scale about the centre, then move (up is positive there, down is in the project).
+                    postScale(aspect, 1f)
+                    postRotate(-t.rotationDeg)
+                    postScale(1f / aspect, 1f)
+                    postScale(t.scale, t.scale)
+                    postTranslate(2f * t.x, -2f * t.y)
+                }
+            }
+        }
+        val fade = androidx.media3.effect.RgbMatrix { presentationTimeUs, _ ->
+            val o = plan.pictureAt(main, presentationTimeUs).opacity
+            floatArrayOf(o, 0f, 0f, 0f, 0f, o, 0f, 0f, 0f, 0f, o, 0f, 0f, 0f, 0f, 1f)
+        }
+        return androidx.media3.transformer.Effects(emptyList(), listOf(matrix, fade))
     }
 
     /**

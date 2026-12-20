@@ -1221,10 +1221,11 @@ internal fun VideoEditorHost(
                         alpha = mainPicture.opacity
                     },
                 )
-                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
+                // A gap on the main strip is black under the layers, never over them (Codex P2).
                 if (inGap) {
                     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
                 }
+                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
                 previewFrame?.let { frame ->
                     androidx.compose.foundation.Image(
                         frame,

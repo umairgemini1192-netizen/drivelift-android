@@ -334,12 +334,15 @@ class EditorSessionTest {
         e = e.chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
         e = e.seek(20 * s).pastePicture()
         val plan = ExportLayerPlan.of(e.project)!!
-        assertEquals(listOf(listOf(true, false)), plan.layers.map { l -> l.map { it.isGap } })
+        // The layer runs the whole timeline: a gap, the 7 s clip, then a gap to 30 s.
+        assertEquals(listOf(listOf(true, false, true)), plan.layers.map { l -> l.map { it.isGap } })
         assertEquals(20 * s, plan.layers.single().first().durationUs)
+        assertEquals(3 * s, plan.layers.single().last().durationUs)
         assertEquals(1, plan.main.size)
-        // Input 0 is the layer, input 1 the main strip.
+        // Input 0 is the layer, input 1 the main strip; the layer is hidden where it has no clip.
         assertEquals(EditorLayers.PIP, plan.pictureAt(0, 21 * s))
-        assertEquals(ClipTransform.NONE, plan.pictureAt(0, 5 * s))
+        assertEquals(ExportLayerPlan.HIDDEN, plan.pictureAt(0, 5 * s))
+        assertEquals(ExportLayerPlan.HIDDEN, plan.pictureAt(0, 28 * s))
         assertEquals(ClipTransform.NONE, plan.pictureAt(1, 21 * s))
     }
 }
