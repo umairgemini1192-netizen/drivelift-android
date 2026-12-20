@@ -41,6 +41,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntSize
 import java.util.Locale
 import kotlin.math.abs
@@ -182,42 +185,7 @@ internal fun VideoSeekBar(
     val handleColor = MaterialTheme.colorScheme.onSurface
     val ruler = if (dragging) localRulerWindow(dragTarget, duration, size.width.toFloat() - hitWidthPx, minGapPx) else null
 
-    Column(modifier.fillMaxWidth()) {
-        // While dragging: the target time, how far it moved and the fine rate, above the bar.
-        Box(Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget)) {
-            if (dragging) {
-                val trackStart = hitWidthPx / 2f
-                val x = xAt(dragTarget, trackStart, size.width - hitWidthPx, 0L, duration.coerceAtLeast(1L))
-                val label = listOf(
-                    if (factor < 1f) formatPreciseTime(dragTarget) else formatPlaybackTime(dragTarget),
-                    signedDelta(dragTarget - dragStart),
-                    fineScrubLabel(factor),
-                ).filter { it.isNotEmpty() }.joinToString("  ")
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset { IntOffset((x - with(density) { Tokens.Header.toPx() } * 2f).roundToInt().coerceIn(0, (size.width - 1).coerceAtLeast(0)), 0) }
-                        .background(GlassPalette.Well, Tokens.PillShape)
-                        .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny)
-                        .testTag("video-seek-preview"),
-                )
-            }
-        }
-        if (ruler != null) {
-            // Magnified ruler: every five-second mark around the target, with the playhead on it.
-            Canvas(Modifier.fillMaxWidth().height(Tokens.TouchTarget).testTag("video-seek-ruler")) {
-                val trackStart = hitWidthPx / 2f
-                val width = this.size.width - hitWidthPx
-                drawTrack(trackStart, width, played = 0f, loaded = null, empty = empty, playedColor = played, loadedColor = loaded)
-                fiveSecondTicks(ruler.first - 1, ruler.last + 1).filter { it in ruler }.forEach { t ->
-                    drawTick(xAt(t, trackStart, width, ruler.first, ruler.last), major = t % SEEK_MAJOR_TICK_MS == 0L, color = tickColor)
-                }
-                drawHandle(xAt(dragTarget, trackStart, width, ruler.first, ruler.last), held = true, color = handleColor)
-            }
-        }
+    Box(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
         // The loaded amount, spoken on its own as before (the track draws it).
         if (bufferedShare != null) {
@@ -316,6 +284,54 @@ internal fun VideoSeekBar(
             }
             drawHandle(trackStart + playedShare * width, held = dragging, color = handleColor)
         }
+        }
+        // While dragging: the target time, how far it moved and the fine rate, and on a long video
+        // the magnified ruler, drawn above the bar without taking room in the panel.
+        if (dragging) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                        layout(placeable.width, 0) { placeable.place(0, -placeable.height) }
+                    }
+                    .zIndex(3f),
+            ) {
+                Box(Modifier.fillMaxWidth()) {
+                    run {
+                val trackStart = hitWidthPx / 2f
+                val x = xAt(dragTarget, trackStart, size.width - hitWidthPx, 0L, duration.coerceAtLeast(1L))
+                val label = listOf(
+                    if (factor < 1f) formatPreciseTime(dragTarget) else formatPlaybackTime(dragTarget),
+                    signedDelta(dragTarget - dragStart),
+                    fineScrubLabel(factor),
+                ).filter { it.isNotEmpty() }.joinToString("  ")
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset { IntOffset((x - with(density) { Tokens.Header.toPx() } * 2f).roundToInt().coerceIn(0, (size.width - 1).coerceAtLeast(0)), 0) }
+                        .background(GlassPalette.Well, Tokens.PillShape)
+                        .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny)
+                        .testTag("video-seek-preview"),
+                )
+                    }
+                }
+                if (ruler != null) {
+            // Magnified ruler: every five-second mark around the target, with the playhead on it.
+            Canvas(Modifier.fillMaxWidth().height(Tokens.TouchTarget).testTag("video-seek-ruler")) {
+                val trackStart = hitWidthPx / 2f
+                val width = this.size.width - hitWidthPx
+                drawTrack(trackStart, width, played = 0f, loaded = null, empty = empty, playedColor = played, loadedColor = loaded)
+                fiveSecondTicks(ruler.first - 1, ruler.last + 1).filter { it in ruler }.forEach { t ->
+                    drawTick(xAt(t, trackStart, width, ruler.first, ruler.last), major = t % SEEK_MAJOR_TICK_MS == 0L, color = tickColor)
+                }
+                drawHandle(xAt(dragTarget, trackStart, width, ruler.first, ruler.last), held = true, color = handleColor)
+            }
+        }
+            }
         }
     }
 }

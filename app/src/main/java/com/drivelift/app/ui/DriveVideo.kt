@@ -47,6 +47,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.outlined.SwipeLeft
+import androidx.compose.material.icons.outlined.ZoomOutMap
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
@@ -507,8 +509,12 @@ internal fun VideoPlayer(
     }
     // Controls step aside after a few seconds without a touch, paused or playing. A touch restarts
     // the wait (through [interaction]); an open More menu or a scrub keeps them up.
-    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen, stepHolding) {
-        if (controlsVisible && !isSeeking && !menuOpen && !stepHolding) {
+    // Quick (false) or Pro (true); Pro stays until collapsed. A new video opens in Quick.
+    var controlsExpanded by remember(player) { mutableStateOf(false) }
+    var proTab by rememberSaveable { mutableStateOf(ProTab.PLAYBACK) }
+    var repeatOn by remember(player) { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible, interaction, isSeeking, menuOpen, stepHolding, controlsExpanded) {
+        if (controlsVisible && !isSeeking && !menuOpen && !stepHolding && !controlsExpanded) {
             delay(Tokens.Motion.VIDEO_CONTROLS_HIDE.toLong())
             controlsVisible = false
         }
@@ -879,7 +885,15 @@ internal fun VideoPlayer(
                 .pointerInput(player, skipSeconds) {
                     detectTapGestures(
                         onTap = {
-                            if (controlsVisible) controlsVisible = false else touched()
+                            // Pro steps down to Quick; Quick hides (Cinema); Cinema shows Quick.
+                            when {
+                                controlsVisible && controlsExpanded -> {
+                                    controlsExpanded = false
+                                    touched()
+                                }
+                                controlsVisible -> controlsVisible = false
+                                else -> touched()
+                            }
                         },
                         onDoubleTap = { offset ->
                             when (tapZone(offset.x, size.width.toFloat())) {
@@ -896,6 +910,11 @@ internal fun VideoPlayer(
         }
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // Back closes Pro first, then the viewer as before.
+        androidx.activity.compose.BackHandler(enabled = controlsVisible && controlsExpanded) {
+            controlsExpanded = false
+            touched()
+        }
         if (controlsVisible) {
             VideoControls(
                 state = VideoUiState(
@@ -988,6 +1007,43 @@ internal fun VideoPlayer(
                     menuOpen = open
                     touched()
                 },
+                expanded = controlsExpanded,
+                onExpandedChange = { open ->
+                    controlsExpanded = open
+                    touched()
+                },
+                proTab = proTab,
+                onProTab = { t ->
+                    proTab = t
+                    touched()
+                },
+                proActions = listOfNotNull(
+                    // Whole-video repeat (the brief's Repeat, apart from Rotate and Turn).
+                    ProAction(ProTab.PLAYBACK, "Repeat video", "video-pro-repeat", androidx.compose.material.icons.Icons.Outlined.Repeat, selected = repeatOn) {
+                        repeatOn = !repeatOn
+                        player.repeatMode = if (repeatOn) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        touched()
+                    },
+                    if (zoom.scale > ZOOMED_THRESHOLD) {
+                        ProAction(ProTab.DISPLAY, "Reset zoom", "video-pro-reset-zoom", androidx.compose.material.icons.Icons.Outlined.ZoomOutMap) {
+                            zoom.reset()
+                            quickZoomRestore = null
+                            rememberZoom()
+                            touched()
+                        }
+                    } else {
+                        null
+                    },
+                    ProAction(
+                        ProTab.UTILITIES,
+                        if (swipeSeek) "Sideways swipe: seek" else "Sideways swipe: next file",
+                        "video-pro-swipe",
+                        androidx.compose.material.icons.Icons.Outlined.SwipeLeft,
+                    ) {
+                        vm.setVideoSwipeSeek(!swipeSeek)
+                        touched()
+                    },
+                ),
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

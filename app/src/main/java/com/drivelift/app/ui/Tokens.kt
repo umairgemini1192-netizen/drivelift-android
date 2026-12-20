@@ -94,6 +94,12 @@ object Tokens {
      */
     val SeekFineBand = 56.dp
 
+    /**
+     * Tallest a Pro tool page grows before it scrolls inside itself, so the transport and seek
+     * bar above it stay in reach (about 45 percent of a 800 dp tall screen with them).
+     */
+    val VideoProPageMax = 168.dp
+
     /** Side strips where a swipe on the video does nothing (system back gesture, volume bubble). */
     val VideoEdgeGuard = 32.dp
     val AutoScrollEdge = 72.dp
