@@ -1236,11 +1236,28 @@ internal fun VideoEditorHost(
                 }
                 EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
                 previewFrame?.let { frame ->
+                    // Trimming a picture layer shows its edge frame where the layer sits, at its size,
+                    // turn and opacity, over the rest; a main-strip clip's edge fills the monitor (Codex P2).
+                    val layerClip = session.selectedClip?.takeIf {
+                        committed.trackOf(it.id)?.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY
+                    }
+                    val edgeLook = layerClip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
                     androidx.compose.foundation.Image(
                         frame,
                         contentDescription = "Frame at the edge",
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-edge-frame"),
+                        modifier = if (edgeLook == null) {
+                            Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-edge-frame")
+                        } else {
+                            Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = edgeLook.scale
+                                scaleY = edgeLook.scale
+                                translationX = edgeLook.x * size.width
+                                translationY = edgeLook.y * size.height
+                                rotationZ = edgeLook.rotationDeg
+                                alpha = edgeLook.opacity
+                            }.testTag("video-editor-edge-frame")
+                        },
                     )
                 }
             } }
