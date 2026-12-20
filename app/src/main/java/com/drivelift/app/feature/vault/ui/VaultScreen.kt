@@ -701,6 +701,7 @@ private fun VaultBusyCard(busy: VaultBusy, note: String, tag: String = "vault-bu
                     fraction = fraction,
                     label = percentLabel,
                     active = true,
+                    indeterminate = busy.total <= 1,
                     modifier = Modifier.align(Alignment.CenterHorizontally).testTag("$tag-gauge"),
                 )
             }

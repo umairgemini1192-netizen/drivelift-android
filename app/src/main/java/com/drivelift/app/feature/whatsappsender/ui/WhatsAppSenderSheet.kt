@@ -472,6 +472,7 @@ fun WhatsAppSenderSheet(
                             fraction = fraction,
                             label = if (progress != null) "${(fraction * 100).toInt()}%" else "...",
                             active = true,
+                            indeterminate = progress == null,
                             modifier = Modifier.testTag("wa-zip-gauge"),
                         )
                     }

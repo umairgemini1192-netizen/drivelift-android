@@ -857,6 +857,7 @@ internal fun EditorExportDialog(
                         fraction = fraction,
                         label = if (progress != null) "$progress%" else "...",
                         active = true,
+                        indeterminate = progress == null,
                         modifier = Modifier.align(Alignment.CenterHorizontally).testTag("video-editor-export-progress"),
                     )
                 }
