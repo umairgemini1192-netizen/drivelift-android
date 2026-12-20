@@ -397,10 +397,10 @@ fun CleanerDashboardContent(
                             state.breakdown.totalReclaimableBytes
                         }
                         val heroHeadline = when {
-                            state.isCelebration -> "Space freed, measured"
+                            state.isCelebration -> "Space freed"
                             state.breakdown.totalReclaimableBytes == 0L -> "Storage is clean"
                             // Found, not promised: apps refill caches, so only the measured result counts.
-                            else -> "Caches and junk found"
+                            else -> "Junk found"
                         }
                         val heroSubtitle = when {
                             state.isCelebration ->
