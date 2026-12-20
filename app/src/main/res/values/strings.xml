@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">DriveLift</string>
     <string name="cockpit_widget_description">All-in-one glass clock, next alarm countdown, DriveLift telemetry, quick toggles, and pinned apps.</string>
-    <string name="cockpit_accessibility_description">Mounts the DriveLift Cockpit Dynamic Island pill above the top status bar cutout and observes foreground app package transitions for App Lock. If you turn on the volume keys setting, it also sees the volume keys to show the DriveLift volume slider; every other key passes straight through. Reads zero window content.</string>
+    <string name="cockpit_accessibility_description">Mounts the DriveLift Cockpit Dynamic Island pill above the top status bar cutout and observes foreground app package transitions for App Lock. If you turn on the volume keys setting, it also sees the volume keys to show the DriveLift volume slider; every other key passes straight through. When you tap Clean in Storage Cleaner, it reads Android Settings only, to tap Storage &amp; cache and then Clear cache for each app you picked; it reads no other window content.</string>
 </resources>

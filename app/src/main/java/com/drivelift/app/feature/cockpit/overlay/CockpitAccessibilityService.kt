@@ -53,7 +53,8 @@ enum class AccessibilityHealth {
 /**
  * Privacy-strict AccessibilityService whose sole purpose is mounting the Dynamic Island overlay
  * via `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` so touches clear Pixel SystemUI's
- * top status-bar touch dead zone. Subscribes to zero accessibility events and reads zero window content.
+ * top status-bar touch dead zone. Subscribes to zero accessibility events. It reads window content only while Storage Cleaner's
+ * one-tap clean runs, and only Android Settings' App info pages ([settingsScreen]).
  * When the owner turns on "Volume keys open DriveLift's sliders" it also asks for key events, and
  * acts only on the two volume keys; every other key passes straight through.
  */
@@ -127,7 +128,7 @@ class CockpitAccessibilityService :
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Observes foreground package transitions only (canRetrieveWindowContent is false).
+        // Observes foreground package transitions only; window content is read only by the cache clean.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             Graph.get(applicationContext).appLock.onForegroundWindowChanged(
                 packageName = event.packageName?.toString(),
@@ -329,6 +330,19 @@ class CockpitAccessibilityService :
                 entry.equals(expected, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
             }
         }
+
+        /**
+         * Screen access for one-tap cache clearing (Storage Cleaner): reads Android Settings and
+         * taps Storage & cache, then Clear cache. Null when the service is not running.
+         */
+        internal fun settingsScreen(context: Context): com.drivelift.app.feature.cleaner.cache.SettingsScreen? =
+            activeInstance?.let { service ->
+                com.drivelift.app.feature.cleaner.cache.AccessibilitySettingsScreen(
+                    context = context.applicationContext,
+                    root = { service.rootInActiveWindow },
+                    startActivity = { service.startActivity(it) },
+                )
+            }
 
         /** Shows or takes away the volume bubble in the running service, after a settings change. */
         fun syncVolumeBubble() {

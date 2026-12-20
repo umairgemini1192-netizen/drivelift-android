@@ -306,6 +306,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Stop button on the one-tap cache clean notification. -->
+        <receiver
+            android:name=".feature.cleaner.cache.AutoCacheClearStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.drivelift.app.action.STOP_CACHE_CLEAN" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".feature.automode.AdbPairingReplyReceiver"
             android:exported="false">

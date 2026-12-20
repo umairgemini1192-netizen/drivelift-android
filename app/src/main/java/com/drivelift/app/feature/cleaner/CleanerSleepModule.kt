@@ -21,7 +21,13 @@ import com.drivelift.app.feature.automode.LibAdbTransport
 import com.drivelift.app.feature.automode.NotificationAccessState
 import com.drivelift.app.feature.automode.SharedPrefsAutoModePreferences
 import com.drivelift.app.feature.cleaner.cache.AndroidAppStorageStatsSource
+import com.drivelift.app.feature.cleaner.cache.AndroidCacheMeter
+import com.drivelift.app.feature.cleaner.cache.AutoCacheClearNotice
+import com.drivelift.app.feature.cleaner.cache.AutoCacheClearRunner
+import com.drivelift.app.feature.cleaner.cache.CacheMeter
 import com.drivelift.app.feature.cleaner.cache.GuidedCleanTarget
+import com.drivelift.app.feature.cleaner.cache.autoClearSummary
+import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
 import com.drivelift.app.feature.cleaner.cache.GuidedSessionController
 import com.drivelift.app.feature.cleaner.engine.AppCacheAndUsageAggregator
 import com.drivelift.app.feature.cleaner.engine.CleanerCategory
@@ -300,6 +306,7 @@ class CleanerSleepModule(
             var totalReclaimed = fileResult?.reclaimedBytes ?: 0L
             var totalDeleted = fileResult?.deletedPaths?.size ?: 0
             var wirelessDebuggingTurnedOff = false
+            var autoClearSummary: String? = null
 
             val status = adbSilentExecutor.inspectStatus()
             val guidedTargets = mutableListOf<GuidedCleanTarget>()
@@ -307,7 +314,9 @@ class CleanerSleepModule(
 
             try {
                 if (cacheItems.isNotEmpty()) {
+                    val cachePackages = cacheItems.mapNotNull { it.packageName }.distinct()
                     if (status.effectiveMode == HibernationMode.AUTO_SILENT) {
+                        val before = cachePackages.associateWith { cacheMeter.cacheBytes(it) }
                         _cleanerState.update {
                             it.copy(
                                 autoProgressMessage = "Auto Mode: trimming caches for ${cacheItems.size} apps...",
@@ -318,7 +327,8 @@ class CleanerSleepModule(
                             is AutoSessionOutcome.Completed -> {
                                 wirelessDebuggingTurnedOff = adbSilentExecutor.lastSessionTurnedOffWirelessDebugging
                                 if (outcome.value.isSuccess) {
-                                    totalReclaimed += cacheItems.sumOf { it.sizeBytes }
+                                    // Measured: what Android reports gone, not the sizes found before.
+                                    totalReclaimed += measuredFreed(before)
                                     totalDeleted += cacheItems.size
                                 } else {
                                     fallbackReason = outcome.value.exceptionOrNull()?.message
@@ -347,14 +357,45 @@ class CleanerSleepModule(
                             guidedTargets.add(GuidedCleanTarget(pkg, cacheItem.name, cacheItem.sizeBytes))
                         }
                     }
+                    // No Auto Mode run, or it fell back: DriveLift's own accessibility service taps
+                    // Clear cache for each app. Only the apps it could not do go to the guided steps.
+                    val screen = CockpitAccessibilityService.settingsScreen(app)
+                    if (guidedTargets.isNotEmpty() && screen != null) {
+                        val targets = guidedTargets.distinctBy { it.packageName }
+                        guidedTargets.clear()
+                        AutoCacheClearNotice.stop.set(false)
+                        val result = withContext(Dispatchers.Main) {
+                            AutoCacheClearRunner(screen, cacheMeter).run(
+                                targets = targets,
+                                stopRequested = { AutoCacheClearNotice.stop.get() },
+                                onProgress = { progress ->
+                                    _cleanerState.update { it.copy(autoClear = progress) }
+                                    AutoCacheClearNotice.show(app, progress)
+                                },
+                            )
+                        }
+                        AutoCacheClearNotice.clear(app)
+                        totalReclaimed += result.freedBytes
+                        totalDeleted += result.cleared
+                        autoClearSummary = autoClearSummary(result)
+                        if (!result.stopped) {
+                            guidedTargets.addAll(result.skipped)
+                            if (guidedTargets.isNotEmpty()) {
+                                fallbackReason = "DriveLift could not reach Clear cache for these apps; tap through them here"
+                            }
+                        }
+                        _cleanerState.update { it.copy(autoClear = null) }
+                    }
                 }
             } catch (ce: CancellationException) {
+                AutoCacheClearNotice.clear(app)
                 withContext(NonCancellable) {
                     val refreshed = adbSilentExecutor.inspectStatus()
                     _cleanerState.update {
                         it.copy(
                             autoModeStatus = refreshed,
                             autoProgressMessage = null,
+                            autoClear = null,
                         )
                     }
                 }
@@ -380,6 +421,7 @@ class CleanerSleepModule(
                         celebrationReclaimedBytes = totalReclaimed,
                         celebrationDeletedCount = totalDeleted,
                         celebrationWirelessDebuggingTurnedOff = wirelessDebuggingTurnedOff,
+                        autoClearSummary = autoClearSummary,
                         selectedItemIds = emptySet(),
                         autoModeStatus = refreshedStatus,
                         autoProgressMessage = null,
@@ -392,6 +434,19 @@ class CleanerSleepModule(
     fun cancelAutoCleanBatch() {
         activeAutoCleanJob?.cancel()
         activeAutoCleanJob = null
+    }
+
+    /** Stops a one-tap clean after the app it is on; what was cleared stays cleared. */
+    fun stopAutoClear() {
+        AutoCacheClearNotice.stop.set(true)
+    }
+
+    private val cacheMeter: CacheMeter by lazy { AndroidCacheMeter(app) }
+
+    /** Bytes Android now reports gone from the caches measured in [before]. */
+    private fun measuredFreed(before: Map<String, Long?>): Long = before.entries.sumOf { (pkg, was) ->
+        val now = cacheMeter.cacheBytes(pkg)
+        if (was != null && now != null) (was - now).coerceAtLeast(0L) else 0L
     }
 
     fun confirmGuidedCleanStep() {

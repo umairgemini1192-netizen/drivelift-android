@@ -1,0 +1,135 @@
+package com.drivelift.app.feature.cleaner
+
+import com.drivelift.app.feature.cleaner.cache.AutoCacheClearRunner
+import com.drivelift.app.feature.cleaner.cache.AutoClearResult
+import com.drivelift.app.feature.cleaner.cache.CacheClearLabels
+import com.drivelift.app.feature.cleaner.cache.CacheMeter
+import com.drivelift.app.feature.cleaner.cache.ClearStep
+import com.drivelift.app.feature.cleaner.cache.GuidedCleanTarget
+import com.drivelift.app.feature.cleaner.cache.SettingsScreen
+import com.drivelift.app.feature.cleaner.cache.SettingsScreenRead
+import com.drivelift.app.feature.cleaner.cache.autoClearSummary
+import com.drivelift.app.feature.cleaner.cache.decideClearStep
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Owner, 20 December 2026: "Its not automated, for each app I've to tap a thing disaster". One tap
+ * on Clean clears every selected app's cache by itself, measures what went, and can be stopped.
+ */
+class AutoCacheClearTest {
+
+    /** A pretend Settings app: App info, then the storage page, per package. */
+    private class FakeSettings(
+        /** Packages whose screens never appear (the runner must give up on them). */
+        val unreachable: Set<String> = emptySet(),
+        /** Packages whose Clear cache is greyed out. */
+        val empty: Set<String> = emptySet(),
+        val cache: MutableMap<String, Long> = mutableMapOf(),
+    ) : SettingsScreen, CacheMeter {
+        var current: String? = null
+        var onStorage = false
+        val taps = mutableListOf<String>()
+        var returned = 0
+
+        override fun openAppInfo(packageName: String): Boolean {
+            current = packageName
+            onStorage = false
+            return true
+        }
+
+        override fun read(): SettingsScreenRead {
+            val pkg = current ?: return SettingsScreenRead(false, null, false)
+            if (pkg in unreachable) return SettingsScreenRead(false, null, false)
+            return if (onStorage) SettingsScreenRead(true, pkg !in empty, storageEntry = false)
+            else SettingsScreenRead(true, null, storageEntry = true)
+        }
+
+        override fun tap(labels: List<String>): Boolean {
+            val pkg = current ?: return false
+            taps += "$pkg:${labels.first()}"
+            when (labels) {
+                CacheClearLabels.STORAGE -> onStorage = true
+                CacheClearLabels.CLEAR -> cache[pkg] = 0L
+            }
+            return true
+        }
+
+        override fun returnToDriveLift() {
+            returned++
+        }
+
+        override fun cacheBytes(packageName: String): Long? = cache[packageName]
+    }
+
+    private fun target(pkg: String) = GuidedCleanTarget(pkg, pkg.substringAfterLast('.'), 0L)
+
+    private fun runner(fake: FakeSettings) =
+        AutoCacheClearRunner(fake, fake, stepTimeoutMs = 300L, pollMs = 1L, settleMs = 1L)
+
+    @Test
+    fun oneTapClearsEveryAppByItselfAndMeasuresWhatWent() = runBlocking {
+        val fake = FakeSettings(cache = mutableMapOf("a.chrome" to 300L, "b.maps" to 200L))
+        val progress = mutableListOf<Int>()
+        val result = runner(fake).run(listOf(target("a.chrome"), target("b.maps")), { false }) { progress += it.done }
+
+        assertEquals(
+            listOf("a.chrome:Storage & cache", "a.chrome:Clear cache", "b.maps:Storage & cache", "b.maps:Clear cache"),
+            fake.taps,
+        )
+        assertEquals(2, result.cleared)
+        assertEquals(500L, result.freedBytes)
+        assertTrue(result.skipped.isEmpty())
+        assertEquals(listOf(0, 1, 2), progress)
+        assertEquals(1, fake.returned)
+    }
+
+    @Test
+    fun aGreyedOutClearCacheMeansAlreadyEmptyAndIsNotTapped() = runBlocking {
+        val fake = FakeSettings(empty = setOf("a.chrome"), cache = mutableMapOf("a.chrome" to 0L))
+        val result = runner(fake).run(listOf(target("a.chrome")), { false }) {}
+        assertEquals(1, result.alreadyEmpty)
+        assertEquals(0, result.cleared)
+        assertEquals(listOf("a.chrome:Storage & cache"), fake.taps)
+    }
+
+    @Test
+    fun anAppWhoseScreenNeverShowsIsSkippedAndLeftForTheGuidedSteps() = runBlocking {
+        val fake = FakeSettings(unreachable = setOf("a.chrome"), cache = mutableMapOf("b.maps" to 50L))
+        val result = runner(fake).run(listOf(target("a.chrome"), target("b.maps")), { false }) {}
+        assertEquals(listOf("a.chrome"), result.skipped.map { it.packageName })
+        assertEquals(1, result.cleared)
+        assertEquals(50L, result.freedBytes)
+    }
+
+    @Test
+    fun stopEndsAfterTheCurrentAppAndStillReturnsToDriveLift() = runBlocking {
+        var stop = false
+        val second = FakeSettings(cache = mutableMapOf("a.chrome" to 10L, "b.maps" to 20L))
+        val stopped = runner(second).run(listOf(target("a.chrome"), target("b.maps")), { stop }) { p -> if (p.done == 1) stop = true }
+        assertTrue(stopped.stopped)
+        assertEquals(1, stopped.cleared)
+        assertFalse(second.taps.any { it.startsWith("b.maps") })
+        assertEquals(1, second.returned)
+    }
+
+    @Test
+    fun theNextTapFollowsWhatIsOnScreen() {
+        assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(false, true, true), false))
+        assertEquals(ClearStep.TAP_CLEAR, decideClearStep(SettingsScreenRead(true, true, true), false))
+        assertEquals(ClearStep.ALREADY_EMPTY, decideClearStep(SettingsScreenRead(true, false, false), true))
+        assertEquals(ClearStep.TAP_STORAGE, decideClearStep(SettingsScreenRead(true, null, true), false))
+        assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(true, null, true), true))
+    }
+
+    @Test
+    fun theEndLineGivesTheMeasuredSizeAndWhatIsLeft() {
+        val done = AutoClearResult(cleared = 47, alreadyEmpty = 2, skipped = listOf(target("x.y")), freedBytes = 1_288_490_189L, stopped = false)
+        assertEquals("Cleared 47 app caches by itself, 1.2 GB freed. 2 already empty. 1 left for you to tap.", autoClearSummary(done))
+        val stopped = AutoClearResult(cleared = 1, alreadyEmpty = 0, skipped = emptyList(), freedBytes = 0L, stopped = true)
+        assertEquals("Stopped. Cleared 1 app cache by itself.", autoClearSummary(stopped))
+    }
+}
