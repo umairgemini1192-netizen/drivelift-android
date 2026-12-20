@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -1205,7 +1206,12 @@ internal fun VideoEditorHost(
         landscape = landscape,
         thumbs = thumbs,
         monitor = { m ->
-            Box(m, contentAlignment = Alignment.Center) {
+            // The video's own frame, clipped: what lies outside it is cropped from the export, so the
+            // preview hides it too (Codex P2).
+            Box(m, contentAlignment = Alignment.Center) { Box(
+                Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
+                contentAlignment = Alignment.Center,
+            ) {
                 // The main strip's own picture settings at the playhead (stage 4) move the monitor.
                 val mainPicture = committed.mainAt(committed.playheadUs)?.first
                     ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
@@ -1237,7 +1243,7 @@ internal fun VideoEditorHost(
                         modifier = Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-edge-frame"),
                     )
                 }
-            }
+            } }
         },
         onAction = ::act,
         modifier = modifier,
