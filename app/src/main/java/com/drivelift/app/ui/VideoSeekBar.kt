@@ -276,7 +276,9 @@ internal fun VideoSeekBar(
                             val change = event.changes.firstOrNull { it.id == down.id }
                             if (change == null) break
                             if (!change.pressed) {
-                                cancelled = false
+                                // A lift someone else already handled (Android cancelling the touch) is
+                                // not a release: the drag ends without seeking.
+                                cancelled = change.isConsumed
                                 break
                             }
                             // Re-anchored whenever the rate changes, so the target never jumps.

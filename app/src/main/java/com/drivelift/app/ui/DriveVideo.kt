@@ -788,6 +788,10 @@ internal fun VideoPlayer(
         }
         // Taps, double taps, swipes and pinch on the picture; see VideoGestures.kt for the table.
         val guardPx = with(LocalDensity.current) { Tokens.VideoEdgeGuard.toPx() }
+        // The touch handlers outlive a composition: read the picture's shape and the zoom toggle
+        // as they are now, so a portrait video's real shape is used once the player reports it.
+        val currentShownAspect by rememberUpdatedState(shownAspect)
+        val currentToggleQuickZoom by rememberUpdatedState<(Offset) -> Unit>({ toggleQuickZoom(it) })
         Box(
             Modifier
                 .fillMaxSize()
@@ -824,7 +828,7 @@ internal fun VideoPlayer(
                                         totalPan += pan
                                         pastSlop = abs(totalZoom - 1f) > 0.02f || totalPan.getDistance() > slop
                                     } else if (gestureZoom != 1f || pan != Offset.Zero) {
-                                        val pic = if (fillMode) filledVideoSize(viewport, shownAspect) else fittedVideoSize(viewport, shownAspect)
+                                        val pic = if (fillMode) filledVideoSize(viewport, currentShownAspect) else fittedVideoSize(viewport, currentShownAspect)
                                         zoom.applyVideoGesture(pan, gestureZoom, pic, viewport)
                                         rememberZoom()
                                         // A hand-made zoom replaces what the middle double tap would restore.
@@ -879,7 +883,7 @@ internal fun VideoPlayer(
                         },
                         onDoubleTap = { offset ->
                             when (tapZone(offset.x, size.width.toFloat())) {
-                                TapZone.CENTER -> toggleQuickZoom(offset)
+                                TapZone.CENTER -> currentToggleQuickZoom(offset)
                                 TapZone.LEFT -> skipStreak(-skipMs(skipSeconds))
                                 TapZone.RIGHT -> skipStreak(skipMs(skipSeconds))
                             }
