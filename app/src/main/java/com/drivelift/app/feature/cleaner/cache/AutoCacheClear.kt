@@ -179,7 +179,7 @@ internal fun evaluateTrimResult(
         val stillHasCache = when {
             a != null -> a > 0L
             b != null -> b > 0L
-            else -> target.sizeBytes > 0L
+            else -> target.cacheBytes > 0L
         }
         if (stillHasCache) remaining += target
         log("trim ${target.packageName}: before=${b ?: "unknown"} after=${a ?: "unknown"} freed=$drop")
