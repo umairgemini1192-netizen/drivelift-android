@@ -181,11 +181,13 @@ fun IntelligenceHubScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HubTabs(active: HubTab, onSelect: (HubTab) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small).horizontalScroll(rememberScrollState()),
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         for (tab in HubTab.entries) {
             val label = if (tab == HubTab.SEARCH) "Offline search" else "Smart rules"
@@ -773,6 +775,7 @@ private fun RuleCard(
                 Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget)
                     .toggleable(value = rule.enabled, enabled = rule.isComplete, role = Role.Switch, onValueChange = onEnabled),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
             ) {
                 Text(rule.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 Switch(checked = rule.enabled, onCheckedChange = null, enabled = rule.isComplete)
