@@ -282,6 +282,11 @@ internal fun VideoPlayer(
     infoLine: String = "",
     /** Actions behind the More button in the controls. */
     menuItems: List<VideoMenuItem> = emptyList(),
+    /**
+     * Where the snapshot button saves a frame. By default a frame goes to Pictures; the vault
+     * passes its own, so a frame of a vault video is encrypted into the vault instead.
+     */
+    saveFrame: (suspend (android.graphics.Bitmap, String, Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -636,7 +641,7 @@ internal fun VideoPlayer(
         val bitmap = view.getBitmap(size.width, size.height)
         scope.launch {
             if (bitmap != null) {
-                vm.saveVideoFrame(bitmap, source.name, at)
+                (saveFrame ?: vm::saveVideoFrame)(bitmap, source.name, at)
             } else {
                 vm.messages.emit("Couldn't capture this frame.")
             }

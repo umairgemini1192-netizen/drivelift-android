@@ -91,6 +91,14 @@ interface TransferDao {
     @Query("SELECT * FROM transfers WHERE status = :status ORDER BY id LIMIT :limit")
     suspend fun byStatus(status: String, limit: Int): List<TransferEntity>
 
+    /** Rows in [status] whose address starts with [prefix] (vault files: `vault:`), filtered before the limit. */
+    @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) = :prefix ORDER BY id LIMIT :limit")
+    suspend fun byStatusWithPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>
+
+    /** Rows in [status] whose address does not start with [prefix], filtered before the limit. */
+    @Query("SELECT * FROM transfers WHERE status = :status AND substr(mediaUri, 1, length(:prefix)) != :prefix ORDER BY id LIMIT :limit")
+    suspend fun byStatusWithoutPrefix(status: String, prefix: String, limit: Int): List<TransferEntity>
+
     @Query("SELECT * FROM transfers WHERE id = :id")
     suspend fun get(id: Long): TransferEntity?
 
