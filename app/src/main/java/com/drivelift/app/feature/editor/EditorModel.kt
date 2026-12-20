@@ -154,6 +154,10 @@ data class ClipTransform(
         val NONE = ClipTransform()
         const val MIN_SCALE = 0.1f
         const val MAX_SCALE = 8f
+
+        /** How far the picture's centre may move, as a share of the frame: it stays on the frame,
+         *  which is also the range Media3's overlay anchors take (Codex P2). */
+        const val MAX_MOVE = 0.5f
     }
 }
 

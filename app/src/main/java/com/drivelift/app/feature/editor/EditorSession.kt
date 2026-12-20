@@ -18,7 +18,13 @@ enum class EditorTool {
 
     /** The selected clip's own In and Out, in source time; each change is an edit. */
     TRIM,
+
+    /** The selected clip's picture: scale, position, turn, opacity and keyframes (stage 4). */
+    PICTURE,
 }
+
+/** What a Picture step button changes. */
+enum class PictureNudge { SCALE, MOVE_X, MOVE_Y, TURN, OPACITY }
 
 enum class EditorHandle { IN, OUT }
 
@@ -59,9 +65,10 @@ data class EditorSession(
         copy(history = history.move { it.copy(playheadUs = us.coerceIn(0L, it.durationUs)) })
 
     /** Selects the main-strip clip at [us], or clears the selection in empty space. */
-    fun selectAt(us: Long, add: Boolean = false): EditorSession {
+    fun selectAt(us: Long, add: Boolean = false, trackId: String? = null): EditorSession {
         val p = history.current
-        val clip = p.mainTrack.clips.firstOrNull { it.contains(us) }
+        val track = trackId?.let { p.track(it) } ?: p.mainTrack
+        val clip = track.clips.firstOrNull { it.contains(us) }
         // A grouped clip brings its whole group; adding toggles it in or out of the selection.
         val picked = clip?.let { EditorFineEdits.withGroups(p, setOf(it.id)) } ?: emptySet()
         val next = when {
@@ -90,6 +97,11 @@ data class EditorSession(
                 val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
                     ?: return copy(message = "Select a clip to trim.")
                 copy(tool = EditorTool.TRIM, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
+            }
+            EditorTool.PICTURE -> {
+                val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
+                    ?: return copy(message = "Select a clip to change its picture.")
+                copy(tool = EditorTool.PICTURE, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
             }
             EditorTool.NONE -> copy(tool = EditorTool.NONE, message = null)
         }
@@ -142,7 +154,7 @@ data class EditorSession(
                 TrimMode.SLIDE -> it.startUs
             }
         }
-        EditorTool.NONE -> null
+        EditorTool.PICTURE, EditorTool.NONE -> null
     }
 
     /** Moves the active handle by whole seconds (the fraction stays) or by frames. */
@@ -187,7 +199,7 @@ data class EditorSession(
                 }
                 setTrim(handle, target)
             }
-            EditorTool.NONE -> this
+            EditorTool.PICTURE, EditorTool.NONE -> this
         }
     }
 
@@ -391,8 +403,13 @@ data class EditorSession(
         return apply(outcome).copy(tool = EditorTool.NONE)
     }
 
+    /** Splits at the playhead on the selected clip's track (a picture layer too), else on the main strip. */
     fun split(): EditorSession = apply(
-        EditorEdits.split(history.current, EditorProject.MAIN_TRACK_ID, history.current.playheadUs),
+        EditorEdits.split(
+            history.current,
+            history.current.selectedClipIds.firstNotNullOfOrNull { history.current.trackOf(it)?.id } ?: EditorProject.MAIN_TRACK_ID,
+            history.current.playheadUs,
+        ),
     ).let { if (it.history === history) it.copy(message = it.message ?: "The playhead is on a cut already.") else it }
 
     fun duplicate(): EditorSession {
@@ -461,7 +478,81 @@ data class EditorSession(
                 TrimMode.SLIDE -> "Slide · starts at ${EditorTime.format(it.startUs)} · $base"
             }
         }
+        EditorTool.PICTURE -> pictureSummary()
         EditorTool.NONE -> null
+    }
+
+    /** "Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%", with the keyframe count when animated. */
+    fun pictureSummary(): String? {
+        val clip = selectedClip ?: return null
+        val t = EditorLayers.transformAt(clip, project.playheadUs)
+        fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
+        val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
+        val keys = if (clip.keyframes.isEmpty()) "" else " · ${clip.keyframes.size} keyframes"
+        return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
+    }
+
+    // --- Picture (stage 4) ---------------------------------------------------------------------
+
+    /** One press of a Picture step button: scale and opacity by 10%, move by 5%, turn by [steps] degrees. */
+    fun nudge(kind: PictureNudge, steps: Int): EditorSession {
+        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        val at = project.playheadUs
+        val t = EditorLayers.transformAt(clip, at)
+        val next = when (kind) {
+            PictureNudge.SCALE -> t.copy(scale = ((t.scale * 10f).let { kotlin.math.round(it) } + steps) / 10f)
+            PictureNudge.MOVE_X -> t.copy(x = ((t.x * 20f).let { kotlin.math.round(it) } + steps) / 20f)
+            PictureNudge.MOVE_Y -> t.copy(y = ((t.y * 20f).let { kotlin.math.round(it) } + steps) / 20f)
+            PictureNudge.TURN -> t.copy(rotationDeg = t.rotationDeg + steps)
+            PictureNudge.OPACITY -> t.copy(opacity = ((t.opacity * 10f).let { kotlin.math.round(it) } + steps) / 10f)
+        }
+        return apply(EditorLayers.setTransform(history.current, clip.id, next, at))
+    }
+
+    fun addKeyframeHere(): EditorSession {
+        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        return apply(EditorLayers.addKeyframe(history.current, clip.id, history.current.playheadUs))
+            .let { if (it.history === history && it.message == null) it.copy(message = "There is a keyframe here already.") else it }
+    }
+
+    fun removeKeyframeHere(): EditorSession {
+        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        return apply(EditorLayers.removeKeyframe(history.current, clip.id, history.current.playheadUs))
+    }
+
+    fun resetPicture(): EditorSession {
+        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        return apply(EditorLayers.resetTransform(history.current, clip.id))
+    }
+
+    /** Adds a picture layer (V2 and up) on top. */
+    fun addLayer(): EditorSession = apply(EditorLayers.addOverlayTrack(history.current))
+
+    /** Removes the topmost empty picture layer. */
+    fun removeEmptyLayer(): EditorSession {
+        val empty = history.current.tracks.lastOrNull { it.kind == TrackKind.OVERLAY && it.clips.isEmpty() }
+            ?: return copy(message = "There is no empty picture layer.")
+        return apply(EditorLayers.removeOverlayTrack(history.current, empty.id))
+    }
+
+    /**
+     * Paste as picture in picture: the copy goes on the target layer at the playhead (a new layer
+     * when there is none), small in the lower right, as one undo step. The main strip stays put.
+     */
+    fun pastePicture(): EditorSession {
+        var p = history.current
+        // The layer of the selected clip comes first, then the chosen target, as for other edits (Codex P2).
+        val target = (p.selectedClipIds.firstNotNullOfOrNull { p.trackOf(it) } ?: p.targetTrackId?.let { p.track(it) })
+            ?.takeIf { it.kind == TrackKind.OVERLAY }
+            ?: p.tracks.lastOrNull { it.kind == TrackKind.OVERLAY }
+        val trackId = if (target != null) {
+            target.id
+        } else {
+            p = (EditorLayers.addOverlayTrack(p) as? EditOutcome.Applied)?.project ?: return copy(message = "No more picture layers can be added.")
+            p.tracks.last().id
+        }
+        val outcome = EditorLayers.pasteOverlay(p, clipboard, trackId, p.playheadUs)
+        return apply(outcome).copy(tool = EditorTool.NONE)
     }
 
     private fun summary(inUs: Long, outUs: Long, lengthUs: Long) =
@@ -490,6 +581,11 @@ data class EditorSession(
         }
         // A gap at the very start or end of the export is left out: it would only add black.
         while (pieces.firstOrNull()?.isGap == true) pieces.removeAt(0)
+        // Only picture layers left (the main strip lifted away): the whole video is black under
+        // them, as long as the timeline (Codex P2).
+        if (!selectionOnly && pieces.none { !it.isGap } && p.tracks.any { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }) {
+            return listOf(ExportPiece(null, 0L, p.durationUs))
+        }
         return pieces.takeIf { list -> list.any { !it.isGap } }
     }
 
@@ -513,6 +609,55 @@ internal fun fitMark(mark: TimeRange?, durationUs: Long): TimeRange? {
     val end = mark.endUs.coerceAtMost(durationUs)
     val start = mark.startUs.coerceAtMost(end - EditorEdits.MIN_CLIP_US)
     return if (start < 0L) null else TimeRange(start, end)
+}
+
+/**
+ * Stage 4: what a whole-video export with picture layers renders. [main] is the main strip (its
+ * sound is the only sound), [layers] the picture layers top first, each from the start with gaps
+ * where it is empty. [pictureAt] gives an input's picture settings at a time: inputs 0 until
+ * layers.size are the layers, the last input is the main strip.
+ */
+data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<ExportPiece>>, val project: EditorProject) {
+    private val trackIds: List<String> =
+        project.tracks.filter { it.kind == TrackKind.OVERLAY }.map { it.id }.reversed() + project.mainTrack.id
+
+    fun pictureAt(input: Int, timeUs: Long): ClipTransform {
+        val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipTransform.NONE
+        // A layer with no clip at this time is hidden: its padding must not cover what is below.
+        val clip = track.clips.firstOrNull { it.contains(timeUs) }
+            ?: return if (track.kind == TrackKind.OVERLAY) HIDDEN else ClipTransform.NONE
+        return EditorLayers.transformAt(clip, timeUs)
+    }
+
+    companion object {
+        /** How a layer looks where it has no clip: not at all. */
+        val HIDDEN = ClipTransform(opacity = 0f)
+
+        /** Null when nothing needs compositing: no layer clips and no picture settings on the main strip. */
+        fun of(project: EditorProject): ExportLayerPlan? {
+            val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
+            val mainChanged = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
+            if (overlays.isEmpty() && !mainChanged) return null
+            // Every input runs from the timeline's start to its end, gaps included, so the layers
+            // line up in time and the first input never ends before the others (Codex P1).
+            val total = project.durationUs
+            fun piecesOf(t: EditorTrack): List<ExportPiece> {
+                val out = ArrayList<ExportPiece>()
+                var cursor = 0L
+                for (c in t.clips.sortedBy { it.startUs }) {
+                    val media = project.mediaById(c.mediaId) ?: continue
+                    if (c.startUs > cursor) out += ExportPiece(null, 0L, c.startUs - cursor)
+                    out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs)
+                    cursor = c.endUs
+                }
+                // An empty layer stays empty; an empty main strip is black for the whole timeline.
+                if (total > cursor && (out.isNotEmpty() || t.kind == TrackKind.MAIN)) out += ExportPiece(null, 0L, total - cursor)
+                return out
+            }
+            val layers = project.tracks.filter { it.kind == TrackKind.OVERLAY }.reversed().map(::piecesOf)
+            return ExportLayerPlan(piecesOf(project.mainTrack), layers, project)
+        }
+    }
 }
 
 /** One stretch of a source to render, in source time. */
