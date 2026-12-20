@@ -168,13 +168,21 @@ internal class AutoCacheClearRunner(
                     break
                 }
                 val before = meter.cacheBytes(target.packageName)
-                when (clearOne(target.packageName, stopRequested)) {
+                val outcome = clearOne(target.packageName, stopRequested)
+                // A stop pressed while this app was open counts as a stop, also on the last app, so
+                // the app it cut short is not handed to the guided steps as if it had failed.
+                val stopNow = stopRequested()
+                when (outcome) {
                     ClearOutcome.CLEARED -> cleared++
                     ClearOutcome.ALREADY_EMPTY -> empty++
-                    ClearOutcome.SKIPPED -> skipped += target
+                    ClearOutcome.SKIPPED -> if (!stopNow) skipped += target
                 }
                 val after = meter.cacheBytes(target.packageName)
                 if (before != null && after != null) freed += (before - after).coerceAtLeast(0L)
+                if (stopNow) {
+                    stopped = true
+                    break
+                }
             }
             onProgress(AutoClearProgress(targets.size, targets.size, "", cleared, skipped.size, freed))
         } finally {

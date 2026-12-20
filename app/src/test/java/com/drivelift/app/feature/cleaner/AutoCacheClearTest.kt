@@ -116,6 +116,27 @@ class AutoCacheClearTest {
         assertEquals(1, second.returned)
     }
 
+    // Codex on PR #211: a stop pressed while the last (or only) app is open is a stop, and that app
+    // is not handed to the guided steps.
+    @Test
+    fun aStopDuringTheLastAppIsAStopAndLeavesNothingForTheGuidedSteps() = runBlocking {
+        var stop = false
+        val fake = object : SettingsScreen, CacheMeter {
+            override fun openAppInfo(packageName: String): Boolean {
+                stop = true
+                return true
+            }
+            override fun read(): SettingsScreenRead = SettingsScreenRead(false, null, false)
+            override fun tap(labels: List<String>): Boolean = false
+            override fun returnToDriveLift() = Unit
+            override fun cacheBytes(packageName: String): Long? = null
+        }
+        val result = AutoCacheClearRunner(fake, fake, stepTimeoutMs = 300L, pollMs = 1L, settleMs = 1L)
+            .run(listOf(target("a.chrome")), { stop }) {}
+        assertTrue(result.stopped)
+        assertTrue(result.skipped.isEmpty())
+    }
+
     @Test
     fun theNextTapFollowsWhatIsOnScreen() {
         assertEquals(ClearStep.WAIT, decideClearStep(SettingsScreenRead(false, true, true), false))
