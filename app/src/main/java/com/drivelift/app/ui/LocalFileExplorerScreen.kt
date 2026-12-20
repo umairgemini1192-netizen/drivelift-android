@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -147,11 +148,19 @@ fun LocalFileExplorerScreen(
     var showDestination by remember { mutableStateOf(false) }
     // DriveLift's own trash confirmation, when Android would not show one (see trash()).
     var trashAsk by remember { mutableStateOf<TrashAsk?>(null) }
+    // Files only deletion can remove (Android's trash does not take them), waiting for confirmation.
+    var deleteAsk by remember { mutableStateOf<List<LocalFsEntry>?>(null) }
+    // Move here, waiting for confirmation: the files and the folder they go to.
+    var moveAsk by remember { mutableStateOf<Pair<List<String>, String>?>(null) }
     var pickingDriveFolder by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<LocalFsEntry?>(null) }
     var whatsApp by remember { mutableStateOf<com.drivelift.app.feature.whatsappsender.model.WhatsAppSendPayload?>(null) }
     val scope = rememberCoroutineScope()
+    // Files reserved for the trash request now open; released when Android answers.
+    var pendingTrash by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        vm.endBrowserTrash(pendingTrash)
+        pendingTrash = emptyList()
         selected = emptyList()
         reload++
     }
@@ -240,9 +249,24 @@ fun LocalFileExplorerScreen(
     }
 
     fun launchTrash(uris: List<android.net.Uri>) {
-        // Android's own trash request; the files stay in Android's trash for 30 days.
-        val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, uris, true)
-        trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        scope.launch {
+            // Checked against transfers and reserved in one step, held until Android answers.
+            val reserved = vm.beginBrowserTrash(uris)
+            if (reserved.isEmpty()) {
+                vm.messages.tryEmit("Nothing went to the trash: a transfer needs these files now.")
+                return@launch
+            }
+            try {
+                // Android's own trash request; the files stay in Android's trash for 30 days.
+                val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, reserved, true)
+                pendingTrash = reserved
+                trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            } catch (e: Exception) {
+                vm.endBrowserTrash(reserved)
+                pendingTrash = emptyList()
+                vm.messages.tryEmit("Android could not open its trash request. The files are still on this phone.")
+            }
+        }
     }
 
     fun trash(files: List<LocalFsEntry>) {
@@ -250,8 +274,20 @@ fun LocalFileExplorerScreen(
             val found = files.mapNotNull { e -> LocalFileActions.mediaUriFor(context, e.path)?.let { e to it } }
             // A transfer still needs these, so they stay until it has checked them, as on the Phone screen.
             val held = vm.filesHeldByTransfers(found.map { it.second })
-            val going = found.filter { it.second !in held }
+            val notHeld = found.filter { it.second !in held }
             val kept = found.filter { it.second in held }
+            // Android's trash takes photos, videos and audio only; other files are deleted for good,
+            // after a confirmation that says so.
+            val others = notHeld.filter { !LocalFileActions.trashable(it.second) }
+            val going = notHeld.filter { LocalFileActions.trashable(it.second) }
+            if (others.isNotEmpty() && going.isNotEmpty()) {
+                vm.messages.tryEmit("Photos, videos and audio go to Android's trash; other files are deleted for good. Pick each kind on its own.")
+                return@launch
+            }
+            if (others.isNotEmpty()) {
+                deleteAsk = others.map { it.first }
+                return@launch
+            }
             if (going.isEmpty()) {
                 vm.messages.tryEmit(
                     if (kept.isEmpty()) "Android could not find these files to move them to the trash."
@@ -582,17 +618,9 @@ fun LocalFileExplorerScreen(
                 ) { Text("Cancel") }
                 Button(
                     onClick = {
-                        val paths = heldForMove
-                        heldForMove = emptyList()
-                        scope.launch {
-                            val heldPaths = paths.filter { path ->
-                                LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isNotEmpty() } == true
-                            }
-                            if (heldPaths.isNotEmpty()) vm.messages.tryEmit("${heldPaths.size} kept: a transfer still needs ${if (heldPaths.size == 1) "it" else "them"}.")
-                            val result = LocalFileActions.moveInto(context, paths - heldPaths.toSet(), currentPath)
-                            vm.messages.tryEmit(moveResultMessage(result))
-                            reload++
-                        }
+                        // Names, sizes, total and the folder are confirmed first (invariant 3), as on
+                        // the Phone screen.
+                        moveAsk = heldForMove to currentPath
                     },
                     enabled = canMove,
                     modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("explorer-move-here"),
@@ -628,6 +656,47 @@ fun LocalFileExplorerScreen(
         )
     }
 
+    deleteAsk?.let { files ->
+        TrashConfirmDialog(
+            files = files.map { it.name to it.sizeBytes },
+            totalBytes = files.sumOf { it.sizeBytes },
+            blocked = emptyList(),
+            permanent = true,
+            onConfirm = {
+                deleteAsk = null
+                scope.launch {
+                    val done = LocalFileActions.deleteForGood(context, files.map { it.path })
+                    vm.messages.tryEmit(
+                        if (done.size == files.size) "Deleted ${done.size} ${if (done.size == 1) "file" else "files"}."
+                        else "Deleted ${done.size} of ${files.size}. The rest could not be deleted.",
+                    )
+                    selected = emptyList()
+                    reload++
+                }
+            },
+            onCancel = { deleteAsk = null },
+        )
+    }
+    moveAsk?.let { (paths, folder) ->
+        MoveHereDialog(
+            paths = paths,
+            folder = folder,
+            onConfirm = {
+                moveAsk = null
+                scope.launch {
+                    val heldPaths = paths.filter { path ->
+                        LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isNotEmpty() } == true
+                    }
+                    if (heldPaths.isNotEmpty()) vm.messages.tryEmit("${heldPaths.size} kept: a transfer still needs ${if (heldPaths.size == 1) "it" else "them"}.")
+                    val result = LocalFileActions.moveInto(context, paths - heldPaths.toSet(), folder)
+                    vm.messages.tryEmit(moveResultMessage(result))
+                    heldForMove = emptyList()
+                    reload++
+                }
+            },
+            onDismiss = { moveAsk = null },
+        )
+    }
     trashAsk?.let { ask ->
         TrashConfirmDialog(
             files = ask.names,
@@ -1056,3 +1125,30 @@ private data class TrashAsk(
     val names: List<Pair<String, Long>>,
     val held: List<Pair<String, Long>>,
 )
+
+/** Move here, confirmed: the files by name and size, the total and the folder they go to. */
+@Composable
+private fun MoveHereDialog(paths: List<String>, folder: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val files = remember(paths) { paths.map { java.io.File(it).let { f -> f.name to f.length() } } }
+    val count = files.size
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("explorer-move-confirm"),
+        title = { Text(if (count == 1) "Move 1 file to ${java.io.File(folder).name}?" else "Move $count files to ${java.io.File(folder).name}?") },
+        text = {
+            androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text(
+                    "Moving to $folder on this phone. Each file keeps its name and content; nothing is copied or deleted, " +
+                        "and nothing in Google Drive is changed. ${formatBytes(context, files.sumOf { it.second })} in total.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                NamedSizes(files)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, modifier = Modifier.testTag("explorer-move-confirm-go")) { Text("Move") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

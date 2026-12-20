@@ -59,6 +59,23 @@ object LocalFileActions {
         id,
     )
 
+    /** True for an address Android's trash takes: an image, video or audio item. */
+    fun trashable(uri: Uri): Boolean {
+        val s = uri.toString()
+        return listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+            .any { s.startsWith(it.toString() + "/") }
+    }
+
+    /**
+     * Deletes files Android's trash does not take, after the user confirmed deleting them for good.
+     * Returns the names deleted; a file that is gone or refuses is left out.
+     */
+    suspend fun deleteForGood(context: Context, paths: List<String>): List<String> = withContext(Dispatchers.IO) {
+        val done = paths.filter { path -> runCatching { File(path).let { it.isFile && it.delete() } }.getOrDefault(false) }
+        rescan(context, done)
+        done.map { File(it).name }
+    }
+
     /** Photos and videos go through Move to Drive; the queue's removal step knows only those. */
     fun movesToDrive(mime: String): Boolean = mime.startsWith("image/") || mime.startsWith("video/")
 

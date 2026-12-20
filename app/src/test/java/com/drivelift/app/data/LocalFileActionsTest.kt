@@ -114,4 +114,25 @@ class LocalFileActionsTest {
         assertFalse(LocalFileActions.movesToDrive("application/vnd.android.package-archive"))
         assertFalse(LocalFileActions.movesToDrive("application/zip"))
     }
+
+    // Codex P1 on PR #214: Android's trash takes only image, video and audio addresses.
+    @Test
+    fun onlyMediaAddressesGoToAndroidsTrash() {
+        assertTrue(LocalFileActions.trashable(Uri.parse("content://media/external/images/media/7")))
+        assertTrue(LocalFileActions.trashable(Uri.parse("content://media/external/video/media/7")))
+        assertTrue(LocalFileActions.trashable(Uri.parse("content://media/external/audio/media/7")))
+        assertFalse(LocalFileActions.trashable(Uri.parse("content://media/external/file/7")))
+    }
+
+    @Test
+    fun deletingForGoodRemovesOnlyFilesThatExist() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val dir = temp.newFolder("Download")
+        val apk = java.io.File(dir, "tool.apk").apply { writeText("x") }
+        val gone = java.io.File(dir, "gone.zip")
+        val done = LocalFileActions.deleteForGood(context, listOf(apk.path, gone.path, dir.path))
+        assertEquals(listOf("tool.apk"), done)
+        assertFalse(apk.exists())
+        assertTrue(dir.exists())
+    }
 }

@@ -127,18 +127,37 @@ internal fun TrashConfirmDialog(
     blocked: List<Pair<String, Long>>,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
+    /**
+     * Files Android's trash does not take (an APK, a ZIP, a document): they are deleted for good,
+     * and the dialog says so plainly.
+     */
+    permanent: Boolean = false,
 ) {
     val context = LocalContext.current
     val count = files.size
     AlertDialog(
         onDismissRequest = onCancel,
-        modifier = Modifier.testTag("phone-delete"),
-        title = { Text(if (count == 1) "Move 1 file to this phone's trash?" else "Move $count files to this phone's trash?") },
+        modifier = Modifier.testTag(if (permanent) "phone-delete-permanent" else "phone-delete"),
+        title = {
+            Text(
+                when {
+                    permanent && count == 1 -> "Delete 1 file for good?"
+                    permanent -> "Delete $count files for good?"
+                    count == 1 -> "Move 1 file to this phone's trash?"
+                    else -> "Move $count files to this phone's trash?"
+                },
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "They leave this phone's folders. Android keeps trashed items for a limited time, usually 30 days, " +
-                        "then deletes them for good. Nothing on Google Drive is changed. ${formatBytes(context, totalBytes)} in total.",
+                    if (permanent) {
+                        "Android's trash only takes photos, videos and audio, so these are deleted at once and can't be " +
+                            "brought back. Nothing on Google Drive is changed. ${formatBytes(context, totalBytes)} in total."
+                    } else {
+                        "They leave this phone's folders. Android keeps trashed items for a limited time, usually 30 days, " +
+                            "then deletes them for good. Nothing on Google Drive is changed. ${formatBytes(context, totalBytes)} in total."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 NamedSizes(files)
@@ -159,7 +178,7 @@ internal fun TrashConfirmDialog(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
                 ),
-            ) { Text("Move to trash") }
+            ) { Text(if (permanent) "Delete for good" else "Move to trash") }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )

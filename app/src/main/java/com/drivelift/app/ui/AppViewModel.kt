@@ -515,6 +515,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * file's media store addresses. Those are left alone by the browser's trash, move and rename,
      * and not queued twice.
      */
+    /**
+     * Reserves files the browser is about to send to Android's trash, checked against transfers in
+     * the same step as queuing takes (as the vault does), so a transfer queued while Android's
+     * prompt is open cannot be undercut. Release the result with [endBrowserTrash].
+     */
+    suspend fun beginBrowserTrash(uris: List<android.net.Uri>): List<android.net.Uri> =
+        graph.phoneFileFence.beginCheckedTrash(uris.map { it.toString() }) { asked ->
+            filesHeldByTransfers(asked.map(android.net.Uri::parse)).map { it.toString() }.toSet()
+        }.map(android.net.Uri::parse)
+
+    fun endBrowserTrash(uris: List<android.net.Uri>) = graph.phoneFileFence.endTrash(uris.map { it.toString() })
+
     suspend fun filesHeldByTransfers(uris: List<android.net.Uri>): Set<android.net.Uri> {
         val byAddress = uris.flatMap { uri -> com.drivelift.app.data.LocalFileActions.sameFileAddresses(uri).map { it to uri } }
         if (byAddress.isEmpty()) return emptySet()
