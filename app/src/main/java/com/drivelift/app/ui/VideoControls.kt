@@ -4,6 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -460,6 +467,19 @@ internal fun VideoControls(
     /** Bookmarks and the running loop, shown on the seek bar. */
     marks: List<Long> = emptyList(),
     loop: LoopRange? = null,
+    /** Quick's shortcuts after the speed buttons, as Pro action tags; see VideoPins.kt. */
+    pins: List<String> = DEFAULT_PINS,
+    /** Saves a new choice of shortcuts. Null leaves Quick shortcuts out of Pro. */
+    onPinsChange: ((List<String>) -> Unit)? = null,
+    /** The compact floating strip instead of the full panel. */
+    floating: Boolean = false,
+    /** Switches between floating and docked. Null leaves Floating controls out of Pro. */
+    onFloatingChange: ((Boolean) -> Unit)? = null,
+    /** The floating strip's grip moved by this many pixels, and then was let go. */
+    onGripDrag: (Offset) -> Unit = {},
+    onGripRelease: () -> Unit = {},
+    /** Puts shortcuts and the panel's place back as they first were. Null leaves it out of Pro. */
+    onResetLayout: (() -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     // Which frame-step button is held right now: true forward, false back, null none.
@@ -487,6 +507,7 @@ internal fun VideoControls(
         onMenuOpenChange(true)
     }
     var goToTimeOpen by remember { mutableStateOf(false) }
+    var pinsOpen by remember { mutableStateOf(false) }
     val fileInfo = listOf(infoLine, state.quality).filter { it.isNotBlank() }.joinToString("  ·  ")
     // Every action's permanent home in Pro; the host's own (Repeat, Reset zoom...) come first.
     val builtInPro = proActions + buildList {
@@ -506,11 +527,27 @@ internal fun VideoControls(
         add(ProAction(ProTab.DISPLAY, "Rotate the screen", "video-pro-rotate", Icons.Outlined.ScreenRotation, onClick = onRotate))
         add(ProAction(ProTab.DISPLAY, "Turn the picture", "video-pro-turn", Icons.Outlined.RotateRight, onClick = onTurn))
         menuItems.forEach { item -> add(ProAction(ProTab.FILE, item.label, "video-pro-${item.tag.removePrefix("video-menu-")}", item.icon, onClick = item.onClick)) }
+        // Layout (stage 5): Quick shortcuts, the floating strip and Reset layout.
+        if (onPinsChange != null) {
+            add(ProAction(ProTab.UTILITIES, "Quick shortcuts", "video-pro-pins", Icons.Outlined.PushPin) {
+                pinsOpen = true
+                onMenuOpenChange(true)
+            })
+        }
+        if (onFloatingChange != null) {
+            add(ProAction(ProTab.UTILITIES, "Floating controls", "video-pro-float", Icons.Outlined.OpenWith) {
+                onExpandedChange(false)
+                onFloatingChange(true)
+            })
+        }
+        if (onResetLayout != null) {
+            add(ProAction(ProTab.UTILITIES, "Reset layout", "video-pro-reset-layout", Icons.Outlined.RestartAlt, onClick = onResetLayout))
+        }
     }
 
     GlassPanel(
         modifier
-            .fillMaxWidth()
+            .then(if (floating) Modifier.widthIn(max = Tokens.VideoFloatMax) else Modifier.fillMaxWidth())
             .zIndex(2f)
             .pointerInput(Unit) {
                 detectTapGestures { /* Isolate control bar surface from tap-to-hide overlay. */ }
@@ -518,10 +555,13 @@ internal fun VideoControls(
             .testTag("video-controls"),
     ) {
         Column(Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small)) {
-            if (proActions.isNotEmpty() || expanded) {
+            if (floating) {
+                FloatGripRow(onDrag = onGripDrag, onRelease = onGripRelease, onDock = { onFloatingChange?.invoke(false) })
+            }
+            if (!floating && (proActions.isNotEmpty() || expanded)) {
                 VideoPanelHandle(expanded = expanded, onExpandedChange = onExpandedChange)
             }
-            if (!expanded) {
+            if (!expanded && !floating) {
                 // Never cut short: it wraps instead (owner decision #32).
                 Text(
                     fileInfo,
@@ -531,7 +571,7 @@ internal fun VideoControls(
                 )
             }
             // Elapsed, the I playhead on a track marked every five seconds, and remaining, on one row.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!floating) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     formatPlaybackTime(shown),
                     style = MaterialTheme.typography.labelLarge,
@@ -633,7 +673,9 @@ internal fun VideoControls(
             }
             // Shown only while a frame-step button is held.
             holding?.let { forward -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { HoldBadge(forward) } }
-            if (expanded) {
+            if (floating) {
+                // The strip carries the transport only; Dock brings back everything else.
+            } else if (expanded) {
                 VideoProPages(
                     tab = proTab,
                     onTab = onProTab,
@@ -677,30 +719,47 @@ internal fun VideoControls(
                             onSpeed(nextSteppedSpeed(state.speed))
                         },
                     )
-                    PlayerWell(
-                        onClick = onCapture,
-                        icon = Icons.Outlined.PhotoCamera,
-                        description = "Save this frame as a photo",
-                        enabled = !state.capturing,
-                    )
-                    // The corners button: full screen on or off. Its icon shows what a tap does.
-                    PlayerWell(
-                        onClick = onToggleFullScreen,
-                        icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                        description = if (fullScreen) "Exit full screen" else "Enter full screen",
-                        tag = "video-fullscreen-toggle",
-                    )
-                    PlayerWell(
-                        onClick = onRotate,
-                        icon = Icons.Outlined.ScreenRotation,
-                        description = "Rotate the screen",
-                    )
-                    PlayerWell(
-                        onClick = onTurn,
-                        icon = Icons.Outlined.RotateRight,
-                        description = turnDescription(turns),
-                        iconRotation = quarterTurnDegrees(turns).toFloat(),
-                    )
+                    // The four shortcut places (Quick shortcuts in Pro changes them).
+                    pins.forEach { pin ->
+                        when (pin) {
+                            "video-pro-capture" -> PlayerWell(
+                                onClick = onCapture,
+                                icon = Icons.Outlined.PhotoCamera,
+                                description = "Save this frame as a photo",
+                                enabled = !state.capturing,
+                            )
+                            // The corners button: full screen on or off. Its icon shows what a tap does.
+                            "video-pro-fullscreen" -> PlayerWell(
+                                onClick = onToggleFullScreen,
+                                icon = if (fullScreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                                description = if (fullScreen) "Exit full screen" else "Enter full screen",
+                                tag = "video-fullscreen-toggle",
+                            )
+                            "video-pro-rotate" -> PlayerWell(
+                                onClick = onRotate,
+                                icon = Icons.Outlined.ScreenRotation,
+                                description = "Rotate the screen",
+                            )
+                            "video-pro-turn" -> PlayerWell(
+                                onClick = onTurn,
+                                icon = Icons.Outlined.RotateRight,
+                                description = turnDescription(turns),
+                                iconRotation = quarterTurnDegrees(turns).toFloat(),
+                            )
+                            else -> builtInPro.firstOrNull { it.tag == pin }?.let { action ->
+                                action.icon?.let { icon ->
+                                    PlayerWell(
+                                        onClick = action.onClick,
+                                        icon = icon,
+                                        description = action.label,
+                                        enabled = action.enabled,
+                                        active = action.selected,
+                                        tag = "video-pin-${pin.removePrefix("video-pro-")}",
+                                    )
+                                }
+                            }
+                        }
+                    }
                     val skipItem = if (skipChanged != null) {
                         listOf(VideoMenuItem("Skip time (${clampSkipSeconds(skipSeconds)} s)", "video-menu-skip", Icons.Outlined.Timer, openSkipTime))
                     } else {
@@ -720,6 +779,17 @@ internal fun VideoControls(
                 }
             }
         }
+    }
+    if (pinsOpen && onPinsChange != null) {
+        PinsDialog(
+            choices = builtInPro.filter { it.icon != null },
+            pins = pins,
+            onChange = onPinsChange,
+            onDismiss = {
+                pinsOpen = false
+                onMenuOpenChange(false)
+            },
+        )
     }
     if (goToTimeOpen) {
         GoToTimeDialog(
@@ -1140,5 +1210,37 @@ private fun PlayerWell(
                 )
             }
         }
+    }
+}
+
+/** The floating strip's top row: the grip that alone moves it, and Dock. */
+@Composable
+private fun FloatGripRow(onDrag: (Offset) -> Unit, onRelease: () -> Unit, onDock: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .weight(1f)
+                .sizeIn(minHeight = Tokens.TouchTarget)
+                .testTag("video-float-grip")
+                .semantics { contentDescription = "Move the controls. Drag to place them." }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = onRelease,
+                        onDragCancel = onRelease,
+                    ) { change, amount ->
+                        change.consume()
+                        onDrag(amount)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.DragHandle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        PlayerWell(
+            onClick = onDock,
+            icon = Icons.Outlined.VerticalAlignBottom,
+            description = "Dock the controls",
+            tag = "video-float-dock",
+        )
     }
 }

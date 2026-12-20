@@ -100,6 +100,9 @@ object Tokens {
      */
     val VideoProPageMax = 168.dp
 
+    /** The floating transport strip's widest (player brief stage 5). */
+    val VideoFloatMax = 320.dp
+
     /** Side strips where a swipe on the video does nothing (system back gesture, volume bubble). */
     val VideoEdgeGuard = 32.dp
     val AutoScrollEdge = 72.dp

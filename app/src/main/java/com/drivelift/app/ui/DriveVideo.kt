@@ -14,6 +14,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1213,7 +1217,23 @@ internal fun VideoPlayer(
                 )
             }
         }
-        if (controlsVisible && !locked) {
+        // The panel docks at the bottom, or floats where its grip left it (stage 5).
+        val pins by vm.videoPins.collectAsStateWithLifecycle()
+        val floating by vm.videoFloating.collectAsStateWithLifecycle()
+        var floatSpot by remember(landscape) { mutableStateOf(vm.videoFloatSpot(landscape)) }
+        var floatDrag by remember(landscape) { mutableStateOf<Offset?>(null) }
+        var stripSize by remember { mutableStateOf(IntSize.Zero) }
+        if (controlsVisible && !locked) BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .zIndex(2f)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(Tokens.Edge),
+        ) {
+            val freeW = (constraints.maxWidth - stripSize.width).coerceAtLeast(0).toFloat()
+            val freeH = (constraints.maxHeight - stripSize.height).coerceAtLeast(0).toFloat()
+            fun clampFloat(o: Offset) = Offset(o.x.coerceIn(0f, freeW), o.y.coerceIn(0f, freeH))
+            val floatAt = clampFloat(floatDrag ?: Offset(floatSpot.x * freeW, floatSpot.y * freeH))
             VideoControls(
                 state = VideoUiState(
                     playing = wantPlay && !ended,
@@ -1461,11 +1481,43 @@ internal fun VideoPlayer(
                     },
                 ),
                 // Isolated above the tap-to-hide layer; clear of the navigation bar while shown.
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(2f)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(Tokens.Edge),
+                modifier = (
+                    if (floating) {
+                        Modifier.align(Alignment.TopStart).offset { IntOffset(floatAt.x.roundToInt(), floatAt.y.roundToInt()) }
+                    } else {
+                        Modifier.align(Alignment.BottomCenter)
+                    }
+                    ).onSizeChanged { stripSize = it },
+                pins = pins,
+                onPinsChange = { vm.setVideoPins(it) },
+                floating = floating,
+                onFloatingChange = { on ->
+                    vm.setVideoFloating(on)
+                    controlsExpanded = false
+                    touched()
+                },
+                onGripDrag = { delta ->
+                    floatDrag = clampFloat((floatDrag ?: floatAt) + delta)
+                    touched()
+                },
+                onGripRelease = {
+                    floatDrag?.let { at ->
+                        val settled = settleFloat(floatSpotFrom(at.x, at.y, freeW, freeH))
+                        floatSpot = settled
+                        vm.setVideoFloatSpot(landscape, settled)
+                    }
+                    floatDrag = null
+                    touched()
+                },
+                onResetLayout = {
+                    vm.setVideoPins(DEFAULT_PINS)
+                    vm.setVideoFloating(false)
+                    vm.setVideoFloatSpot(false, DEFAULT_FLOAT_SPOT)
+                    vm.setVideoFloatSpot(true, DEFAULT_FLOAT_SPOT)
+                    floatSpot = DEFAULT_FLOAT_SPOT
+                    say("Shortcuts and the panel are back as they first were.")
+                    touched()
+                },
             )
         }
         if (touchLocked && !privacyLocked) {
