@@ -238,6 +238,26 @@ class VaultMovesTest {
     }
 
     @Test
+    fun verifiedVaultRowsNeverHoldBackPhoneFilesFromTheRemovalPrompt() = runBlocking {
+        val vault = (1..250).map { i ->
+            VaultMoves.rowFor(addVideo(), Destination(null, VaultViewModel.AUTO_LABEL))
+                .copy(status = TransferStatus.VERIFIED.name, driveFileId = "v$i")
+        }
+        db.transfers().insertAll(vault)
+        db.transfers().insertAll(
+            listOf(
+                com.drivelift.app.data.TransferEntity(
+                    mediaUri = "content://media/external/images/media/9", name = "p.jpg", mime = "image/jpeg", size = 1,
+                    dateModifiedMs = 1, dateTakenMs = 1, bucketName = "Camera", destFolderId = null, destLabel = "Auto",
+                    status = TransferStatus.VERIFIED.name, driveFileId = "d9",
+                ),
+            ),
+        )
+        val forPrompt = db.transfers().byStatusWithoutPrefix(TransferStatus.VERIFIED.name, VaultMoves.PREFIX, 200)
+        assertEquals(listOf("content://media/external/images/media/9"), forPrompt.map { it.mediaUri })
+    }
+
+    @Test
     fun aDriveCopyThatIsGoneTrashedOrDifferentKeepsTheVaultFile() = runBlocking {
         for (there in listOf<DriveFile?>(null, copy(trashed = true), copy(md5 = "f".repeat(32)), copy(size = 1))) {
             val entry = addVideo()

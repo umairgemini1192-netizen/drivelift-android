@@ -213,10 +213,10 @@ class TransferRepository(
         // Rows that could not be checked on an earlier pass go last, so one unreadable or unreachable
         // file cannot hold back every newer verified file from each bounded pass.
         val deferredNow = synchronized(deferredRows) { deferredRows.toSet() }
-        val rows = dao.byStatus(TransferStatus.VERIFIED.name, limit + deferredNow.size.coerceAtMost(2_000))
-            // Vault files leave the vault on their own path once checked (VaultMoves), never
-            // through Android's removal prompt, which only knows phone files.
-            .filterNot { VaultMoves.isVault(it.mediaUri) }
+        // Vault files leave the vault on their own path once checked (VaultMoves), never through
+        // Android's removal prompt, which only knows phone files. They are left out in the query,
+        // before the limit, so verified vault rows can never hold back newer phone files.
+        val rows = dao.byStatusWithoutPrefix(TransferStatus.VERIFIED.name, VaultMoves.PREFIX, limit + deferredNow.size.coerceAtMost(2_000))
             .sortedBy { it.id in deferredNow }
             .take(limit)
         val visibility = if (media.lastScanComplete) MediaAccess.visibility(context) else MediaVisibility.PARTIAL

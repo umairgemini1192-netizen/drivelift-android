@@ -27,7 +27,8 @@ import java.security.MessageDigest
  * from the vault when it opens the Drive session.
  */
 object VaultMoves {
-    private const val PREFIX = "vault:"
+    /** The start of every vault file's Transfers address. */
+    const val PREFIX = "vault:"
 
     /** The folder Auto-organize puts vault files in: My Drive, DriveLift Backup, Vault. */
     const val FOLDER = "Vault"
