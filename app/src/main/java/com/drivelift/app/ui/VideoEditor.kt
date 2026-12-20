@@ -1198,6 +1198,18 @@ internal fun VideoEditorHost(
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     var inGap by remember { mutableStateOf(false) }
     val committed = session.history.current
+    val hasMainColor = committed.mainTrack.clips.any { !it.color.isNone }
+    val activeMainColor = committed.mainAt(committed.playheadUs)?.first?.color ?: ClipColor.NONE
+    val api30ColorMatrix = remember(player) {
+        java.util.concurrent.atomic.AtomicReference(EditorLookRender.openGlRgbMatrix(ClipColor.NONE))
+    }
+    var api30EffectsInstalled by remember(player) { mutableStateOf(false) }
+    val api30ColorEffect = remember(player) {
+        androidx.media3.effect.RgbMatrix { _, _ -> api30ColorMatrix.get() }
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        api30ColorMatrix.set(EditorLookRender.openGlRgbMatrix(activeMainColor))
+    }
 
     fun seekPlayer(us: Long) {
         val (index, ms) = editorLocate(session.history.current, us)
@@ -1222,9 +1234,35 @@ internal fun VideoEditorHost(
                 .build()
         }
         if (items.isEmpty()) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && hasMainColor && !api30EffectsInstalled) {
+            player.setVideoEffects(listOf(api30ColorEffect))
+            api30EffectsInstalled = true
+        }
         val (index, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(slots, session.history.current.playheadUs)
         player.setMediaItems(items, index, ms)
         player.prepare()
+    }
+    androidx.compose.runtime.LaunchedEffect(player, hasMainColor) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            if (hasMainColor && !api30EffectsInstalled) {
+                player.setVideoEffects(listOf(api30ColorEffect))
+                api30EffectsInstalled = true
+                if (!player.isPlaying && player.mediaItemCount > 0) {
+                    player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                }
+            } else if (!hasMainColor && api30EffectsInstalled) {
+                player.setVideoEffects(emptyList())
+                api30EffectsInstalled = false
+                if (!player.isPlaying && player.mediaItemCount > 0) {
+                    player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(player, activeMainColor) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && api30EffectsInstalled && !player.isPlaying && player.mediaItemCount > 0) {
+            player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+        }
     }
     // While it plays, the playhead follows the player; a gap's stand-in is silent and hidden.
     // The host (DriveVideo.kt openEditor/exitEditor) owns saving and restoring playback speed.
@@ -1243,6 +1281,10 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(player) {
         onDispose {
             player.volume = volumeOnOpen
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && api30EffectsInstalled) {
+                player.setVideoEffects(emptyList())
+                api30EffectsInstalled = false
+            }
         }
     }
     androidx.compose.runtime.LaunchedEffect(player, slots) {
