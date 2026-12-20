@@ -1,0 +1,93 @@
+package com.drivelift.app.feature.editor
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** Editor drafts: saved after each edit, reopened exactly, the last good one kept beside it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EditorDraftsTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val s = EditorTime.SECOND_US
+    private val media = EditorMedia("m1", "content://media/external/video/media/7", "drive.mp4", 30 * s, 1_000L, 5L, 33_366L)
+
+    private fun edited(): EditorProject {
+        var p = EditorProject.startingWith(EditorDraftStore.projectIdFor(media.uri), "drive.mp4", media)
+        val clipboard = EditorEdits.copyRange(p, EditorProject.MAIN_TRACK_ID, TimeRange(5 * s, 12_500_000L)).getOrThrow()
+        p = (EditorEdits.pasteInsert(p, clipboard, EditorProject.MAIN_TRACK_ID, 20 * s) as EditOutcome.Applied).project
+        return p.copy(mark = TimeRange(1 * s, 3_250_000L))
+    }
+
+    @Test
+    fun aDraftReopensExactlyAsItWasSaved() {
+        val p = edited()
+        assertEquals(p, EditorDraftCodec.decode(EditorDraftCodec.encode(p)))
+        val store = EditorDraftStore(context)
+        assertTrue(store.save(p))
+        assertEquals(p, store.load(p.id))
+        assertTrue(store.has(p.id))
+    }
+
+    @Test
+    fun anUnreadableLatestDraftFallsBackToTheOneBefore() {
+        val store = EditorDraftStore(context)
+        val first = edited()
+        store.save(first)
+        val second = first.copy(playheadUs = 7 * s)
+        store.save(second)
+        assertEquals(second, store.load(first.id))
+        File(context.filesDir, "editor-drafts/${first.id}.json").writeText("{ not a draft")
+        assertEquals(first, store.load(first.id))
+    }
+
+    @Test
+    fun anOlderSnapshotNeverWritesOverANewerOne() {
+        val store = EditorDraftStore(context)
+        val older = edited()
+        val olderStamp = EditorDraftStore.nextStamp()
+        val newer = older.copy(playheadUs = 9 * s)
+        val newerStamp = EditorDraftStore.nextStamp()
+        assertTrue(store.save(newer, newerStamp))
+        // A slow autosave of the older snapshot finishing late, even from another store.
+        assertTrue(EditorDraftStore(context).save(older, olderStamp))
+        assertEquals(newer, store.load(older.id))
+    }
+
+    @Test
+    fun deletingADraftLeavesNothingOfIt() {
+        val store = EditorDraftStore(context)
+        val p = edited()
+        store.save(p)
+        store.save(p.copy(playheadUs = 2 * s))
+        store.delete(p.id)
+        assertNull(store.load(p.id))
+        assertFalse(store.has(p.id))
+    }
+
+    @Test
+    fun aDraftThatPointsOutsideItsVideoIsRefused() {
+        val p = edited()
+        val broken = p.withTrack(p.mainTrack.copy(clips = p.mainTrack.clips.map { it.copy(sourceOutUs = 40 * s) }))
+        assertNull(EditorDraftCodec.decode(EditorDraftCodec.encode(broken)))
+        assertNull(EditorDraftCodec.decode("""{"version":99}"""))
+    }
+
+    @Test
+    fun eachVideoHasItsOwnDraftAndAChangedFileIsNoticed() {
+        assertEquals(EditorDraftStore.projectIdFor("content://a"), EditorDraftStore.projectIdFor("content://a"))
+        assertNotEquals(EditorDraftStore.projectIdFor("content://a"), EditorDraftStore.projectIdFor("content://b"))
+        assertTrue(media.sameRevisionAs(media.copy(name = "renamed.mp4")))
+        assertFalse(media.sameRevisionAs(media.copy(sizeBytes = 2_000L)))
+        assertFalse(media.sameRevisionAs(media.copy(modifiedMs = 6L)))
+    }
+}

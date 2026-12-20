@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.view.WindowCompat
@@ -448,6 +449,9 @@ internal fun VideoPlayer(
     // Precision (player brief stage 4): the A-B loop, Review and bookmarks; see VideoPrecision.kt.
     var aMs by remember(player) { mutableStateOf<Long?>(null) }
     var bMs by remember(player) { mutableStateOf<Long?>(null) }
+    // The video editor (Pro > Editing > Edit timeline; see VideoEditor.kt), open while set. It plays
+    // through this same player, so nothing else of the player's runs while it is open.
+    var editing by remember(player) { mutableStateOf<com.drivelift.app.feature.editor.EditorSession?>(null) }
     var abActive by remember(player) { mutableStateOf(false) }
     // Kept through a rotation with the rest of the playback state, so Exit review still has the
     // place, speed and play state to go back to.
@@ -515,6 +519,8 @@ internal fun VideoPlayer(
     // A checkpoint for playback memory: the place (Review's starting point while Review runs), the
     // speed chosen and the turn. A finished video is forgotten, so it opens at the start.
     fun rememberPlace() {
+        // The editor plays its timeline here; its places are not this video's.
+        if (editing != null) return
         val key = memoryKey ?: return
         if (!memoryOn || forgetThis) return
         val r = review
@@ -620,7 +626,9 @@ internal fun VideoPlayer(
                 lastCheckpoint = now
                 rememberPlace()
             }
-            if (!isSeeking) {
+            // While the editor plays its own timeline, the source's place stays where the editor
+            // opened, so a rotation that closes the editor reopens the video there (Codex P2).
+            if (!isSeeking && editing == null) {
                 val reported = player.currentPosition.coerceAtLeast(0L)
                 val pending = pendingSeekTarget
                 val elapsed = android.os.SystemClock.elapsedRealtime() - pendingSeekAtMs
@@ -895,6 +903,93 @@ internal fun VideoPlayer(
                 ClipResult.Cancelled -> Unit
             }
         }
+    }
+
+    // The editor (owner request, 20 December 2026): drafts, and what to restore when it closes.
+    val drafts = remember(context) { com.drivelift.app.feature.editor.EditorDraftStore(context.applicationContext) }
+    val draftId = remember(source.uri) { com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(source.uri) }
+    var draftAvailable by remember(source.key) { mutableStateOf(false) }
+    LaunchedEffect(source.key, editing == null) {
+        if (canClip && editing == null) {
+            draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
+        }
+    }
+    var editorReturnMs by remember(player) { mutableLongStateOf(0L) }
+    var editorRepeat by remember(player) { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
+    var editorSpeed by remember(player) { mutableFloatStateOf(1f) }
+
+    fun sourceModifiedMs(): Long = runCatching {
+        if (clipUri.scheme == "file") {
+            java.io.File(clipUri.path.orEmpty()).lastModified()
+        } else {
+            context.contentResolver.query(clipUri, arrayOf(android.provider.MediaStore.MediaColumns.DATE_MODIFIED), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) * 1000L else 0L
+            } ?: 0L
+        }
+    }.getOrDefault(0L)
+
+    fun openEditor(resume: Boolean) {
+        if (!canClip) {
+            say("The editor works on videos on this phone. Download this one first.")
+            return
+        }
+        val total = duration.takeIf { it > 0L } ?: player.duration.takeIf { it > 0L }
+        if (total == null) {
+            say("The video's length is not known yet. Try again in a moment.")
+            return
+        }
+        val fps = player.videoFormat?.frameRate?.takeIf { it > 0f } ?: DEFAULT_FRAME_RATE
+        val media = com.drivelift.app.feature.editor.EditorMedia(
+            id = "m1",
+            uri = source.uri,
+            name = source.name,
+            durationUs = total * 1000L,
+            sizeBytes = sourceBytes(),
+            modifiedMs = sourceModifiedMs(),
+            frameUs = (1_000_000.0 / fps).toLong(),
+        )
+        val draft = if (resume) drafts.load(draftId) else null
+        val usable = draft?.takeIf { d -> d.mediaById("m1")?.sameRevisionAs(media) == true }
+        if (resume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
+        // A Review or A-B range becomes the marked range; the whole video stays on the timeline.
+        val range = (review?.range ?: abLoop(aMs, bMs))?.let { com.drivelift.app.feature.editor.TimeRange(it.startMs * 1000L, it.endMs * 1000L) }
+        val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(draftId, source.name, media)
+        // Review and the A-B loop stop, so their jumps never move the editor's playback.
+        review?.let { r ->
+            review = null
+            savedSpeed = r.speed
+        }
+        abActive = false
+        editorReturnMs = nowMs()
+        editorRepeat = player.repeatMode
+        editorSpeed = savedSpeed
+        player.pause()
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.setPlaybackSpeed(1f)
+        controlsExpanded = false
+        menuOpen = false
+        editing = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+    }
+
+    fun exitEditor() {
+        editing = null
+        player.setMediaItem(
+            MediaItem.Builder()
+                .setUri(source.uri)
+                .setMediaMetadata(
+                    androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(if (source.restricted) null else source.name)
+                        .build(),
+                )
+                .build(),
+            editorReturnMs,
+        )
+        player.prepare()
+        player.repeatMode = editorRepeat
+        player.setPlaybackSpeed(editorSpeed)
+        textureView?.let { player.setVideoTextureView(it) }
+        draftAvailable = true
+        touched()
     }
 
     // Compare (stage 8): this video (A) beside one picked from the phone (B); see VideoCompare.kt.
@@ -1702,6 +1797,21 @@ internal fun VideoPlayer(
                     } else {
                         null
                     },
+                    // The editor (owner request, 20 December 2026): trim, copy and paste on a timeline.
+                    if (!source.restricted) {
+                        ProAction(ProTab.EDITING, "Edit timeline", "video-pro-edit", androidx.compose.material.icons.Icons.Outlined.Movie, enabled = duration > 0) {
+                            openEditor(resume = false)
+                        }
+                    } else {
+                        null
+                    },
+                    if (!source.restricted && draftAvailable) {
+                        ProAction(ProTab.EDITING, "Resume draft", "video-pro-edit-resume", androidx.compose.material.icons.Icons.Outlined.History, enabled = duration > 0) {
+                            openEditor(resume = true)
+                        }
+                    } else {
+                        null
+                    },
                     if (!source.restricted) {
                         ProAction(ProTab.EDITING, "Compare with another video", "video-pro-compare", androidx.compose.material.icons.Icons.Outlined.Compare, enabled = duration > 0) {
                             runCatching { pickCompare.launch("video/*") }.onFailure { say("No video picker is available on this phone.") }
@@ -1841,6 +1951,19 @@ internal fun VideoPlayer(
                 onSwap = { compareSwapped = !compareSwapped },
                 onExit = { exitCompare() },
                 modifier = Modifier.zIndex(4.5f),
+            )
+        }
+        editing?.let { session ->
+            VideoEditorHost(
+                player = player,
+                initial = session,
+                sourceBytes = sourceBytes(),
+                landscape = landscape,
+                exporter = clipper,
+                drafts = drafts,
+                say = { say(it) },
+                onExit = { exitEditor() },
+                modifier = Modifier.zIndex(4.6f),
             )
         }
         if (touchLocked && !privacyLocked) {

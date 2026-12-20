@@ -1,0 +1,30 @@
+# Video editor checklist
+
+Owner request, 20 December 2026: a precise trimmer, copy and paste on the timeline like CapCut, and a clip exporter. The brief (DriveLift_Advanced_Video_Editor_Claude.md) was approved with four changes by the owner ("Go with all four"): no outside review gate (CI and Codex, or Claude when Codex has no credits); Media3 upgraded first in its own change; stages 1 to 5 built in order, stages 6 and 7 kept here and not built now; one APK after stages 1 and 2.
+
+Nothing below counts as device verified until it works on the owner's Pixel 8 Pro.
+
+## Capability matrix
+
+| Capability | State | Where |
+| --- | --- | --- |
+| Project time model in microseconds, start-inclusive ranges, clips as references | Built, unit tested | `feature/editor/EditorModel.kt` (stage 1) |
+| Split, copy range or clips, paste insert, paste overwrite, ripple delete, lift, trim, duplicate | Built, unit tested (ED-01 to ED-04) | `feature/editor/EditorEdits.kt` (stage 1) |
+| Undo and redo, no empty steps | Built, unit tested | `feature/editor/EditorHistory.kt` (stage 1) |
+| ±1 s keeping fractions, ±1 frame on real frame times, typed timecode | Built, unit tested | `feature/editor/EditorTime.kt` (stage 1) |
+| Editor screen: header, monitor, transport, timeline with fixed I playhead, ruler (1 s ticks, 5 s majors), thumbnails, mark and trim handles, step buttons, typed time, action bar | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 2) |
+| Preview of the main strip through the shared player (one clipped item per clip) | Built; device check pending | `VideoEditorHost` (stage 2) |
+| Drafts saved after each edit, last good draft kept, Resume draft | Built, Robolectric tested; device check pending | `feature/editor/EditorDrafts.kt` (stage 2) |
+| Export whole timeline and export selected part (clip exporter) as new videos in Movies/DriveLift | Built; decoded output check on a phone pending | `ClipExporter.startPieces` (stage 2) |
+| Ripple, roll, slip, slide, grouped edits, snapping, markers, track targeting, lift with visible gaps | Planned | stage 3 |
+| Overlay tracks (V2+), picture-in-picture, persistent scale, position and rotation with keyframes (§7C), V1-only sound check | Planned; needs a Media3 multi-sequence composition test first | stage 4 |
+| Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
+| Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
+| Full export options (aspect, codec, bitrate, HDR), profiling, cross-device regression | On the list, not built now (owner decision) | stage 7 |
+
+## Known limits of stage 2
+
+- The main strip stays gapless: Cut and Delete close the gap. Lift and gaps come with stage 3.
+- Times given to Media3 are rounded to whole milliseconds at that boundary (preview and export); the project keeps microseconds.
+- A rotation while the editor is open closes it; the draft is kept and Resume draft reopens it.
+- Sound: the main strip's own sound only, as the brief requires; there are no other tracks yet.
