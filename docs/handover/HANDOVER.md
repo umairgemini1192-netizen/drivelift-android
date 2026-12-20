@@ -1,0 +1,90 @@
+# DriveLift hand-over for Antigravity (written 20 December 2026, ~19:30 UTC)
+
+**Claude Stance:** The editor is in a good state to hand over. Stages 1 to 4b are on main (stage 4b, picture in picture and layers, merged as `93e992e` after 18 Codex findings were fixed and Codex gave a clean receipt). Stage 5a's model is written on a branch with no PR. None of stages 3 to 5 has been tested on a phone, and the layer export rests on Media3 behaviour that only a phone run can confirm (see "Known risks"). I would phone-test preview.98 and the stage 4b build before adding anything.
+
+## 1. Where main stands
+- main latest: `fb56276` (merge of PR #233, vault gauge). Before it `93e992e` (PR #232, editor stage 4b), all four main checks green there, launch smoke included. Version in `app/build.gradle.kts`: versionCode 90, versionName `1.0.0-preview.98`. The last APK released is preview.98 (main `c3ad645` at release time; later merges are code only, no version bump).
+- Repo: `umairgemini1192-netizen/drivelift-android`. CI: CircleCI project `circleci/7LCNmcF1N66T983atTpVfF/JRsbFK29pkeEHRjQMvZv8J`.
+- No PR of mine is open. Nothing is half done on main.
+
+## 2. Phone-test findings (from Umair, preview.98) — handle these first
+1. **Vault to Drive had no gauge arc.** The vault's moving card (`VaultMoveCard` in `feature/vault/ui/VaultScreen.kt`) drew a plain `LinearProgressIndicator`, while Transfers and the Downloader use the shared `DotArcGauge` (`ui/Glass.kt`). Fixed in **PR #233**, merged as `fb56276`: the card now uses `DotArcGauge`, the outer arcs for the run of vault files and the inner arcs for the current file. `VaultMoveProgress` gains `batch`, `fileFraction` and `fraction`. Needs a phone check.
+2. **Finger-drag seek moves only on finger-up.** Umair wants the picture to follow the finger live while dragging. Where it is handled, in the shared player `ui/DriveVideo.kt`:
+   - Swipe on the video: the pointer loop near line 1396 (`SwipeMode.SEEK`) only computes `swipeTarget` (`swipeSeekTarget` in `ui/VideoGestures.kt`) and the badge text while dragging; `seekTo(swipeTarget)` runs once after release (near line 1419).
+   - Seek bar scrub: `ui/VideoSeekBar.kt` behaves the same: during a drag it only moves `dragTarget`; `currentOnSeek(dragTarget)` runs once on lift (near line 315). A tap seeks at once (near line 262).
+   - Suggested fix: while dragging, seek throttled (for example every 100 to 150 ms) with `SeekParameters.CLOSEST_SYNC` for speed, then one exact `seekTo` on lift. Keep `noteUserSeek` and the `isSeeking` guard so the position poller does not fight the drag. Apply it to both paths so they feel the same.
+3. **Sharing from Google Photos should go to the vault.** Today the share-sheet target "Save to DriveLift" (`feature/savelink/SaveToDriveLiftActivity.kt`, manifest filters for SEND and SEND_MULTIPLE with `image/*` and `video/*`) copies each shared file into `cacheDir/save-link/` (`copyToCache`) and queues it with `SaveLinkRepository.enqueueFiles`, with `source` set to the cached file's `file:` address. `SaveLinkWorker.sinkFor` sends a row to the vault only when `SaveVaultRule.toVault(source)` is true (`feature/savelink/SaveVault.kt`), and that rule matches only X, Instagram and Facebook web addresses, so shared files go to the phone's media store (Gallery) instead.
+   - Reuse: the same vault path the X, Instagram and Facebook saves use, `VaultSaveSink` (writes to no-backup storage, then `VaultStore.import`, which reads the encrypted copy back and checks size and SHA-256 before listing it, then removes the plain file).
+   - Suggested fix: mark shared-file rows as vault saves (for example a `vault` flag on `DownloadEntity`, or a reserved source prefix that `SaveVaultRule.toVault` accepts) and let `sinkFor` route them to `vaultSink`. Decide with Umair whether every shared file goes to the vault or only shares from Google Photos (the sending app is not reliably known; `Intent.EXTRA_REFERRER` or `getReferrer()` can hint at it). Update the share target's toast to say "Saving to the vault".
+4. **Clean now: hidden caches not freed.** Good news first: Clean now with Auto Mode on no longer closes the app (the preview.97 fix, PR #224, is confirmed on his phone). Problem: Hidden app caches showed 517 MB in 122 items; after Clean now the result said "Cleaned 122 items" with 45 kB freed, and the Caches bar still showed 517 MB.
+   - Measured: `AppCacheAndUsageAggregator` builds the HIDDEN_CACHE group from `StorageStatsManager.queryStatsForPackage(...).cacheBytes` per app.
+   - Cleared: `CleanerSleepModule` (around line 345) runs `AdbSilentExecutor.trimCachesSilent()`, which sends `pm trim-caches 999999999999` over the wireless debugging session. The target is already about 1 TB, so the idea that a small target freed nothing because the phone has 28 GB free does not apply here. Check it on the phone anyway: run the same command over wireless debugging and compare `dumpsys diskstats` or the per-app cache sizes before and after.
+   - Freed figure: measured as the drop in each app's `cacheBytes` straight after the command (`measuredFreed`), which is honest, and it says almost nothing was cleared. Likely causes to check, none verified: Android 14 and later free only caches above each app's cache quota through `freeStorage`, so most app caches survive a trim; or the stats are read before Android updates them.
+   - The count is wrong: on a successful command it adds all 122 items as cleaned (`totalDeleted += cacheItems.size`) whether or not anything was freed. Count only apps whose cache actually dropped.
+   - No rescan: the result screen does not rescan the categories after a clean, so the bar keeps the old 517 MB. Rescan after every clean and show the real freed bytes.
+   - Fallback that does work per app: DriveLift's own accessibility runner (`AutoCacheClearRunner` in `feature/cleaner/cache/AutoCacheClear.kt`) taps Clear cache in each app's Settings page. Today it runs only when Auto Mode is off or fails. Suggested: if the trim frees little (for example under 10 percent of what was found), hand the remaining apps to that runner.
+   - More findings may follow from Umair; add them here.
+
+## 3. Every place that shows progress, and whether it uses the shared gauge
+Transfer-like progress (should look the same, per Umair's reuse rule):
+- Transfers screen header (`ui/TransfersScreen.kt` ~line 267): `DotArcGauge` (the reference).
+- Downloader panel (`feature/savelink/SaveBatchPanel.kt`): `DotArcGauge`.
+- Vault Move to Drive card (`feature/vault/ui/VaultScreen.kt`, `VaultMoveCard`): `DotArcGauge` once PR #233 merges.
+- Island pill (`feature/cockpit/ui/IslandEffects.kt`, `islandProgressRing`): its own small ring, by design (tiny pill).
+- Transfers list rows (`TransferRow`, `TransfersScreen.kt` ~line 428): per-row `LinearProgressIndicator` (row level, fine as a bar).
+- Downloader tiles (`feature/savelink/SaveLinkGrid.kt` ~line 625): `CircularProgressIndicator` ring per tile.
+- Vault import card (`VaultScreen.kt` ~line 700, `VaultBusyCard`): `LinearProgressIndicator`. **Not the shared gauge**; candidate to switch.
+- Desktop Drop transfers (`feature/desktopdrop/ui/DesktopDropScreen.kt` ~line 1376): `LinearProgressIndicator`. **Not the shared gauge**; candidate.
+- WhatsApp sender zipping (`feature/whatsappsender/ui/WhatsAppSenderSheet.kt` ~line 466): `LinearProgressIndicator`. Candidate.
+- Clip export (`ui/VideoClip.kt` ~line 280) and editor export (`ui/VideoEditor.kt` ~line 729): `LinearProgressIndicator`. Candidates.
+Other spinners (`CircularProgressIndicator` while a list or page loads, in PhoneScreens, DriveBrowser, viewers, sign-in pages) are loading signs, not transfers, and can stay.
+
+## 4. Open PRs and branches
+- **#232** merged as `93e992e` (head `0bbd7ae`, all checks green, Codex receipt: no major issues). 18 Codex findings were fixed along the way (forced tracks for leading gaps, one-input picture effects, full-length inputs, gap cover order, move range, long layers in preview, fitted-frame move, paste and Split on the selected layer, layers-only export, playlist refresh, fixed output size, HDR tone mapping, preview clipping, trim edge frames, accessible layer picking).
+- **#233** merged as `fb56276` (head `4f89056`, all checks green, Codex receipt: no major issues). 6 Codex findings fixed: outer arc keeps finished uploads, an SQL count of vault rows still to upload (`TransferDao.countToUploadWithPrefix`), the live figure counted only while its row uploads, the run total keeps every file seen, the last upload kept apart from a check shown beside it, and only vault files of the run count.
+- **`claude/editor-stage5-model-draft`** (no PR, commit `d6b7bc0`, stacked on #232's earlier head `b94e784`) — stage 5a model only: `ClipColor`, `EditorTitle`, `EditorTransition`, new `feature/editor/EditorLooks.kt` (speed 0.05x to 2.00x with ripple, color, titles in two languages, dissolves with `fitTransitions`), drafts fields `color`, `titles`, `transitions`, tests `EditorLooksTest` plus a drafts round trip. 56 model tests pass locally. Merge main (now with #232) into it (no rebase or force push on a pushed branch), open a PR, run CI and Codex.
+- Leave alone: #126, #140 (owner said so); #176, #178, #203 (JARVIS work, not mine).
+
+## 5. What the editor has, and where (all under `app/src/main/java/com/drivelift/app/`)
+- `feature/editor/EditorModel.kt` — project, tracks (`TrackKind.MAIN`, `OVERLAY`), clips (`groupId`, `transform`, `keyframes`, speed), markers, `targetTrackId`, `ClipTransform` (scale 0.1 to 8, move limited to half the frame each way `MAX_MOVE`, turn, opacity).
+- `EditorEdits.kt` — split, paste insert/overwrite, delete, ripple, duplicate, `targetTrackId`.
+- `EditorFineEdits.kt` (stage 3a) — roll, slip, slide, group/ungroup, markers, snapping, lock.
+- `EditorLayers.kt` (stage 4a) — overlay tracks V2 to V5, picture in picture paste (`PIP` half size lower right), keyframes, `transformAt`, `layersAt`.
+- `EditorSession.kt` — the screen's state machine: tools (MARK, TRIM, PICTURE), trim modes (TRIM, ROLL, SLIP, SLIDE), nudges, export pieces, `ExportLayerPlan` (every input padded to the full timeline; empty layers hidden).
+- `EditorPlayback.kt` — preview playlist slots; gaps are muted stand-ins behind black; padded to the full timeline.
+- `EditorHistory.kt`, `EditorTime.kt`, drafts store (`EditorDraftStore`, JSON VERSION 1 with optional fields).
+- `ui/VideoEditor.kt` — the screen (`VideoEditorWorkspace`, `EditorTimeline`, `EditorMonitor`, `EditorLayerPreview`, `EditorEdgeFrame`, `EditorPictureControls`), over the **shared player**.
+- `ui/VideoClip.kt` — `ClipExporter.startPieces`: plain sequences, gaps (`addGap` with forced tracks when a gap leads), one-input picture effects (`mainPictureEffects`: `MatrixTransformation` + `RgbMatrix` fade), multi-input compositor (`overlayFor` → `StaticOverlaySettings`), fixed output size (`frameSizeOf`), HDR tone-mapped to SDR when layers are composited.
+- `docs/EDITOR_CHECKLIST.md` — stage-by-stage rows, known limits, stage 6–7 checklist (not built).
+- Media3 is 1.8.0 (PR #225).
+
+## 6. Known risks (need a phone run)
+- Turn direction and input order of composited layers (checklist ED-06, ED-15).
+- Main-only picture effects assume effect frame times equal timeline times.
+- Gaps in export (`addGap`) have never run on a phone.
+- The editor's layer preview is approximate (nearest of 24 thumbnails); the export renders every frame.
+- Selection export ignores layers and picture settings (documented).
+- Stage 5c (speed curves, smooth slow motion) is not built: Media3 has no frame blending, so it needs Umair's decision.
+
+## 7. Shared parts new work must reuse (Umair's rule, top priority)
+- Video playback: the shared player `ui/DriveVideo.kt` (and `ui/SharedAudioPlayer.kt` for audio). `SharedPartsRuleTest` fails the build if `ExoPlayer.Builder` appears anywhere else.
+- Moving to Drive: `SelectionActionBar`, `DestinationSheet`, `DriveBrowser(pickMode = true)`, then `TransferRepository.enqueueRows` → Transfers (`TransferWorker`, `VerifyWorker`). Never a separate uploader.
+- Progress: `DotArcGauge` (`ui/Glass.kt`) for transfer-like progress.
+- Saving clips: `ClipExporter` (`ui/VideoClip.kt`) and `saveClipToMovies`.
+- Design: sizes and timings only in `ui/Tokens.kt`, raw colours only in `ui/Theme.kt`, panels and bars from `ui/Glass.kt`. Rules in `docs/AI_CONTEXT.md` (Native design system) and `AGENTS.md`.
+- Each release: check the Dynamic Island still behaves (no regressions).
+
+## 8. CI and merge steps (no local Gradle, ever)
+- Never run `./gradlew` locally (owner rule). All builds and tests run on CircleCI. Do not cancel `main` builds; batch pushes because each push starts a ~25 minute build.
+- PR checks: `android-build`, `ui-evidence-sheets`, `android-ui-contract`. Main also runs `android-launch-smoke`.
+- A PR that changes UI carries one fenced `ui-review` JSON block (see `docs/UI_WORKFLOW.md` and the PR template) with the full head SHA and links to three evidence sheets (`standard`, `large_font`, `compact`) on the `evidence` branch at `<sha>/_sheet-<variant>.png`. Get the sheets from the `ui-evidence-sheets` job's artifacts (`evidence/_sheet-*.png`), commit them under `<sha>/` on the `evidence` branch, and point the block at that SHA. `android-ui-contract` checks the block against the PR's current head, so an older run fails once a new commit is pushed; that is expected.
+- Codex: comment `@codex review`, fix valid findings, reply on each thread, wait for a clean receipt (Codex reacts 👍, or its summary says no findings on the current head). Do not resolve Codex threads yourself.
+- Merge with a merge commit once all checks are green and Codex is clean. Commits end with a `Co-Authored-By` line naming the agent.
+- No force push, no history rewrite on pushed branches, no empty commits, never skip or disable a test.
+
+## 9. How a release kit is built (only when Umair asks for an APK)
+1. Release PR: bump `versionCode` and `versionName` in `app/build.gradle.kts`, update the build labels in the tests that assert them (`ScreenshotTest`, `CockpitUiScreenshotTest`: "DriveLift 1.0.0-preview.N (build M"), add a release paragraph to `docs/AI_CONTEXT.md`. CI plus Codex, then merge.
+2. On main's run, wait for all four checks including `android-launch-smoke`.
+3. Download `drivelift-debug-apk/app-debug.apk` from main's `android-build` artifacts; check its sha256 equals `launch-smoke/launched-apk.sha256`.
+4. Put the kit in `/mnt/project-files/releases/v1.0.0-preview.N/`: `drivelift-1.0.0-preview.N.apk`, `SHA256SUMS.txt`, `release-notes.md` (opens with a Claude Stance block, plain English, no dashes, then a numbered phone test list).
+5. Nothing counts as fixed until Umair's phone confirms it.
