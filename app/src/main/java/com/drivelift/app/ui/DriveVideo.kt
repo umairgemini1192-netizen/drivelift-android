@@ -221,14 +221,7 @@ internal fun VideoPreviewContent(
                 onChromeVisibleChange = onChromeVisibleChange,
                 onFullScreenChange = onFullScreenChange,
                 infoLine = infoLine,
-                menuItems = menuItems + VideoMenuItem(
-                    if (swipeSeek) "Sideways swipe: seek" else "Sideways swipe: next file",
-                    "video-menu-swipe",
-                    androidx.compose.material.icons.Icons.Outlined.SwipeLeft,
-                ) {
-                    vm.setVideoSwipeSeek(!swipeSeek)
-                    touched()
-                },
+                menuItems = menuItems,
             )
         } else {
             if (cachedThumb != null) {
