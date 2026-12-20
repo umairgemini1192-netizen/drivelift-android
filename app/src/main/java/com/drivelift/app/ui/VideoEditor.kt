@@ -963,7 +963,8 @@ internal fun VideoEditorHost(
 
     // The player plays the main strip: one clipped item per clip, and for a gap left by Lift a
     // muted stand-in shown behind black (stage 3), rebuilt after each edit.
-    val slots = remember(committed.mainTrack, committed.media) { com.drivelift.app.feature.editor.EditorPlayback.slots(committed) }
+    // The timeline length is a key too: a layer that outlasts the main strip adds stand-ins (Codex P2).
+    val slots = remember(committed.mainTrack, committed.media, committed.durationUs) { com.drivelift.app.feature.editor.EditorPlayback.slots(committed) }
     androidx.compose.runtime.LaunchedEffect(slots) {
         val items = slots.map { slot ->
             androidx.media3.common.MediaItem.Builder()
