@@ -103,6 +103,12 @@ internal sealed interface ClipResult {
 /** Cuts one clip at a time; results come back on the main thread. */
 @OptIn(UnstableApi::class)
 internal class ClipExporter(private val context: Context) {
+    private companion object {
+        /** The frame size used when no video's size can be read (Full HD, wide). */
+        const val FALLBACK_WIDTH = 1920
+        const val FALLBACK_HEIGHT = 1080
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
     private var temp: File? = null
@@ -210,11 +216,23 @@ internal class ClipExporter(private val context: Context) {
                     }
                 }.build()
             val withClips = layers.layers.withIndex().filter { (_, list) -> list.any { !it.isGap } }
+            // One fixed frame size for the whole export: Media3 draws a gap as a 1x1 picture, so the
+            // output must not follow the current input's size (Codex P1). The main strip's first video
+            // sets it, else the first layer's.
+            val frame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let(::frameSizeOf)
+                ?: androidx.media3.common.util.Size(FALLBACK_WIDTH, FALLBACK_HEIGHT)
+            val fixedFrame = androidx.media3.transformer.Effects(
+                emptyList(),
+                listOf(androidx.media3.effect.Presentation.createForWidthAndHeight(frame.width, frame.height, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT)),
+            )
             try {
                 if (withClips.isEmpty()) {
                     // Only the main strip has picture settings: one input, so the settings go in as
                     // effects on its frames; Media3 takes no compositor settings for one input (Codex P1).
-                    t.start(Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = true))).build(), out.absolutePath)
+                    t.start(
+                        Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = true))).setEffects(fixedFrame).build(),
+                        out.absolutePath,
+                    )
                 } else {
                     // Layers top first, the main strip last. Every input runs the whole timeline
                     // (ExportLayerPlan pads each one), so the first input, which sets the output's
@@ -223,13 +241,21 @@ internal class ClipExporter(private val context: Context) {
                         sequenceOf(layers.main, isLayer = false, mainEffects = false)
                     val inputTracks = withClips.map { it.index } + layers.layers.size
                     val compositor = object : androidx.media3.common.VideoCompositorSettings {
-                        override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size =
-                            inputSizes.last()
+                        override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size = frame
 
                         override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings =
                             overlayFor(layers.pictureAt(inputTracks.getOrElse(inputId) { layers.layers.size }, presentationTimeUs))
                     }
-                    t.start(Composition.Builder(sequences).setVideoCompositorSettings(compositor).build(), out.absolutePath)
+                    // The compositor takes standard range pictures only, so an HDR video is tone mapped
+                    // first (Codex P2).
+                    t.start(
+                        Composition.Builder(sequences)
+                            .setVideoCompositorSettings(compositor)
+                            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                            .setEffects(fixedFrame)
+                            .build(),
+                        out.absolutePath,
+                    )
                 }
             } catch (e: RuntimeException) {
                 // Codex P1: a composition Media3 refuses ends the export with its reason, never a crash.
@@ -316,6 +342,18 @@ internal class ClipExporter(private val context: Context) {
         jobDir?.deleteRecursively()
         jobDir = null
     }
+
+    /** A video's picture size as shown (turned for a portrait recording), even numbers; null if unreadable. */
+    private fun frameSizeOf(uri: String): androidx.media3.common.util.Size? = runCatching {
+        android.media.MediaMetadataRetriever().use { r ->
+            r.setDataSource(context, Uri.parse(uri))
+            val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return@use null
+            val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return@use null
+            val turn = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val (shownW, shownH) = if (turn % 180 != 0) h to w else w to h
+            if (shownW < 2 || shownH < 2) null else androidx.media3.common.util.Size(shownW and 1.inv(), shownH and 1.inv())
+        }
+    }.getOrNull()
 
     private fun publish(out: File, name: String, expectedMs: Long): ClipResult {
         try {
