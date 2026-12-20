@@ -88,8 +88,11 @@ data class VaultMoveProgress(
     val batch: Int = left,
     /** Vault files of this run not yet uploaded (waiting or uploading), this one included while it uploads. */
     val toUpload: Int = left,
-    /** The file in [name] is still marked uploading in Transfers (not yet counted as uploaded). */
-    val uploadingNow: Boolean = !checking,
+    /**
+     * How far the vault file still uploading is, 0 to 1, or null when none is: kept from the last
+     * upload figure even while a check of another file is shown (Codex P2).
+     */
+    val uploadPart: Float? = if (!checking && total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null,
 ) {
     /** How far this file is, 0 to 1, or null while its size is unknown. */
     val fileFraction: Float? get() = if (total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else null
@@ -102,8 +105,8 @@ data class VaultMoveProgress(
     val fraction: Float get() {
         val runFiles = maxOf(batch, left, 1)
         val uploaded = (runFiles - toUpload).coerceIn(0, runFiles)
-        // A file just marked uploaded is already in `uploaded`; its last live figure must not count twice.
-        val current = if (!checking && uploadingNow && toUpload > 0) fileFraction ?: 0f else 0f
+        // Only a file still marked uploading adds its part; a file just marked uploaded is already counted.
+        val current = if (toUpload > 0) uploadPart ?: 0f else 0f
         return ((uploaded + current) / runFiles).coerceIn(0f, 1f)
     }
 }
@@ -159,6 +162,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             var lastMoving: Set<String>? = null
             // Every vault file seen moving in this run, finished ones kept, until none are left (Codex P2).
             val runIds = HashSet<String>()
+            var lastUpload: LiveProgress.State? = null
             combine(graph.db.transfers().observeTrackedUris(), LiveProgress.state) { uris, live -> uris to live }
                 .collect { (uris, live) ->
                     val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
@@ -168,13 +172,18 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                         // Counted in the database, so a long queue of phone files ahead cannot hide them (Codex P2).
                         runCatching { graph.db.transfers().countToUploadWithPrefix(VaultMoves.PREFIX) }.getOrDefault(moving.size)
                     }
-                    // The live figure counts only while its row is still uploading, as on Transfers.
-                    val stillUploading = live.phase == LiveProgress.Phase.UPLOADING && withContext(Dispatchers.IO) {
-                        runCatching { graph.db.transfers().get(live.itemId)?.status == com.drivelift.app.data.TransferStatus.UPLOADING.name }
-                            .getOrDefault(false)
-                    }
+                    // As on Transfers: keep the last upload figure, even while a check of another file is
+                    // shown, and count it only while its row is still uploading.
+                    if (live.phase == LiveProgress.Phase.UPLOADING) lastUpload = live
+                    val upload = lastUpload
+                    val uploadPart = if (upload != null && upload.total > 0 && withContext(Dispatchers.IO) {
+                            runCatching { graph.db.transfers().get(upload.itemId)?.status == com.drivelift.app.data.TransferStatus.UPLOADING.name }
+                                .getOrDefault(false)
+                        }
+                    ) (upload.sent.toFloat() / upload.total).coerceIn(0f, 1f) else null
+                    if (moving.isEmpty()) lastUpload = null
                     val progress = progressFor(live, moving.size)
-                        ?.copy(batch = runFiles, toUpload = toUpload, uploadingNow = stillUploading)
+                        ?.copy(batch = runFiles, toUpload = toUpload, uploadPart = uploadPart)
                     _state.update { it.copy(moving = moving, moveProgress = progress) }
                     if (lastMoving != null && lastMoving != moving) refresh()
                     lastMoving = moving
