@@ -96,6 +96,19 @@ class EditorLookRenderTest {
     }
 
     @Test
+    fun titleMetricsScaleProportionallyBetweenCompactPreviewAndFullExport() {
+        val small = EditorTitle("t1", 0L, 4 * s, "Small", size = 0.02f)
+        val preview = EditorLookRender.titleMetrics(small, 356, 200)
+        val export = EditorLookRender.titleMetrics(small, 1920, 1080)
+        assertEquals(preview.primaryTextPx / 200f, export.primaryTextPx / 1080f, 1e-5f)
+        assertEquals(preview.secondaryTextPx / 200f, export.secondaryTextPx / 1080f, 1e-5f)
+        assertEquals(preview.padXPx / 356f, export.padXPx / 1920f, 1e-5f)
+        assertEquals(preview.padYPx / 200f, export.padYPx / 1080f, 1e-5f)
+        assertEquals(preview.cornerRadiusPx / 200f, export.cornerRadiusPx / 1080f, 1e-5f)
+        assertEquals(preview.lineGapPx / 200f, export.lineGapPx / 1080f, 1e-5f)
+    }
+
+    @Test
     fun nearestCutFindsClosestTouchingBoundary() {
         var p = EditorProject.startingWith("p1", "drive.mp4", media)
         p = (EditorEdits.split(p, "V1", 5 * s) as EditOutcome.Applied).project

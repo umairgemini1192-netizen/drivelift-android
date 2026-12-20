@@ -135,6 +135,31 @@ object EditorLookRender {
         return best
     }
 
+    /** Proportional layout metrics for a title drawn at [width] x [height] (no absolute pixel floors). */
+    internal data class TitleLayoutMetrics(
+        val primaryTextPx: Float,
+        val secondaryTextPx: Float,
+        val padXPx: Float,
+        val padYPx: Float,
+        val cornerRadiusPx: Float,
+        val lineGapPx: Float,
+    )
+
+    internal fun titleMetrics(title: EditorTitle, width: Int, height: Int): TitleLayoutMetrics {
+        val safeW = width.coerceAtLeast(1)
+        val safeH = height.coerceAtLeast(1)
+        val primary = (title.size.coerceIn(0.02f, 0.3f) * safeH).coerceAtLeast(1f)
+        val padY = safeH * 0.014f
+        return TitleLayoutMetrics(
+            primaryTextPx = primary,
+            secondaryTextPx = (primary * 0.85f).coerceAtLeast(1f),
+            padXPx = safeW * 0.025f,
+            padYPx = padY,
+            cornerRadiusPx = padY * 1.1f,
+            lineGapPx = safeH * 0.01f,
+        )
+    }
+
     /**
      * Renders [titles] onto a transparent `ARGB_8888` bitmap sized [width] x [height].
      * Uses Android's `StaticLayout` with `FIRSTSTRONG_LTR` so Urdu and Arabic lines shape and
@@ -159,40 +184,36 @@ object EditorLookRender {
         for (title in titles) {
             val lines = titleLines(title)
             if (lines.isEmpty()) continue
-            textPaint.textSize = (title.size.coerceIn(0.02f, 0.3f) * safeH).coerceAtLeast(10f)
+            val m = titleMetrics(title, safeW, safeH)
             val layouts = lines.mapIndexed { idx, line ->
-                textPaint.textSize = ((title.size.coerceIn(0.02f, 0.3f) * safeH) * if (idx == 0) 1f else 0.85f).coerceAtLeast(10f)
+                textPaint.textSize = if (idx == 0) m.primaryTextPx else m.secondaryTextPx
                 StaticLayout.Builder.obtain(line, 0, line.length, TextPaint(textPaint), maxTextWidth)
                     .setAlignment(Layout.Alignment.ALIGN_CENTER)
                     .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
                     .setIncludePad(false)
                     .build()
             }
-            val blockHeight = layouts.sumOf { it.height } + (layouts.size - 1) * (safeH * 0.01f).toInt()
+            val blockHeight = layouts.sumOf { it.height }.toFloat() + (layouts.size - 1) * m.lineGapPx
             val contentWidth = layouts.maxOf { layout ->
                 (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 0f
             }.coerceAtLeast(1f)
-            val padX = (safeW * 0.025f).coerceAtLeast(8f)
-            val padY = (safeH * 0.014f).coerceAtLeast(6f)
             val centerX = (0.5f + title.x.coerceIn(-0.5f, 0.5f)) * safeW
             val centerY = (0.5f + title.y.coerceIn(-0.5f, 0.5f)) * safeH
             val rect = RectF(
-                (centerX - contentWidth / 2f - padX).coerceAtLeast(0f),
-                (centerY - blockHeight / 2f - padY).coerceAtLeast(0f),
-                (centerX + contentWidth / 2f + padX).coerceAtMost(safeW.toFloat()),
-                (centerY + blockHeight / 2f + padY).coerceAtMost(safeH.toFloat()),
+                (centerX - contentWidth / 2f - m.padXPx).coerceAtLeast(0f),
+                (centerY - blockHeight / 2f - m.padYPx).coerceAtLeast(0f),
+                (centerX + contentWidth / 2f + m.padXPx).coerceAtMost(safeW.toFloat()),
+                (centerY + blockHeight / 2f + m.padYPx).coerceAtMost(safeH.toFloat()),
             )
-            val radius = (padY * 1.1f).coerceAtLeast(6f)
-            canvas.drawRoundRect(rect, radius, radius, bgPaint)
+            canvas.drawRoundRect(rect, m.cornerRadiusPx, m.cornerRadiusPx, bgPaint)
 
             var y = centerY - blockHeight / 2f
-            val gap = safeH * 0.01f
             for (layout in layouts) {
                 canvas.save()
                 canvas.translate(centerX - layout.width / 2f, y)
                 layout.draw(canvas)
                 canvas.restore()
-                y += layout.height + gap
+                y += layout.height + m.lineGapPx
             }
         }
         return bitmap
