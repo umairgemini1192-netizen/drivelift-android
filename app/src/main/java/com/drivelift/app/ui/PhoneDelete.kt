@@ -107,9 +107,29 @@ fun PhoneTrashHost(vm: AppViewModel) {
 
 /** DriveLift's own confirmation: names, count and total size, and what the trash means. */
 @Composable
-internal fun PhoneDeleteDialog(plan: PhoneDeletePlan, onConfirm: () -> Unit, onCancel: () -> Unit) {
+internal fun PhoneDeleteDialog(plan: PhoneDeletePlan, onConfirm: () -> Unit, onCancel: () -> Unit) =
+    TrashConfirmDialog(
+        files = plan.eligible.map { it.name to it.size },
+        totalBytes = plan.totalBytes,
+        blocked = plan.blocked.map { it.name to it.size },
+        onConfirm = onConfirm,
+        onCancel = onCancel,
+    )
+
+/**
+ * DriveLift's own trash confirmation, shared by the Phone screen and the file browser: names, sizes,
+ * count and total, and what the trash means. Used whenever Android would not show its own.
+ */
+@Composable
+internal fun TrashConfirmDialog(
+    files: List<Pair<String, Long>>,
+    totalBytes: Long,
+    blocked: List<Pair<String, Long>>,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
     val context = LocalContext.current
-    val count = plan.eligible.size
+    val count = files.size
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag("phone-delete"),
@@ -118,17 +138,17 @@ internal fun PhoneDeleteDialog(plan: PhoneDeletePlan, onConfirm: () -> Unit, onC
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "They leave this phone's folders. Android keeps trashed items for a limited time, usually 30 days, " +
-                        "then deletes them for good. Nothing on Google Drive is changed. ${formatBytes(context, plan.totalBytes)} in total.",
+                        "then deletes them for good. Nothing on Google Drive is changed. ${formatBytes(context, totalBytes)} in total.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                FileNames(plan.eligible)
-                if (plan.blocked.isNotEmpty()) {
+                NamedSizes(files)
+                if (blocked.isNotEmpty()) {
                     Text(
                         "Left out because they are part of a transfer. Finish or cancel them in Transfers first:",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = Tokens.Medium),
                     )
-                    FileNames(plan.blocked)
+                    NamedSizes(blocked)
                 }
             }
         },
@@ -166,11 +186,14 @@ internal fun PhoneDeleteBlockedDialog(blocked: List<MediaItem>, onDismiss: () ->
 }
 
 @Composable
-internal fun FileNames(items: List<MediaItem>) {
+internal fun FileNames(items: List<MediaItem>) = NamedSizes(items.map { it.name to it.size })
+
+@Composable
+internal fun NamedSizes(items: List<Pair<String, Long>>) {
     val context = LocalContext.current
-    items.take(DELETE_NAMES_SHOWN).forEach { item ->
+    items.take(DELETE_NAMES_SHOWN).forEach { (name, size) ->
         Text(
-            "${item.name}  ·  ${formatBytes(context, item.size)}",
+            "$name  ·  ${formatBytes(context, size)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

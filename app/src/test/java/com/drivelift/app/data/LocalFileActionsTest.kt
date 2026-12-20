@@ -98,4 +98,20 @@ class LocalFileActionsTest {
         val item = LocalFileActions.sendItem(entry)
         assertEquals("/storage/emulated/0/Download/tool.apk", item.filePath)
     }
+
+    // Codex P1 on PR #214: a photo or video gets the same address as on the Phone screen and in
+    // Transfers, so the queue's duplicate and removal checks see one file.
+    @Test
+    fun photosAndVideosShareThePhoneScreensAddressAndOnlyTheyMoveToDrive() {
+        val image = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
+        val video = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+        val none = android.provider.MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
+        assertEquals("content://media/external/images/media/7", LocalFileActions.canonicalUri(7L, image).toString())
+        assertEquals("content://media/external/video/media/7", LocalFileActions.canonicalUri(7L, video).toString())
+        assertEquals("content://media/external/file/7", LocalFileActions.canonicalUri(7L, none).toString())
+        assertTrue(LocalFileActions.movesToDrive("image/jpeg"))
+        assertTrue(LocalFileActions.movesToDrive("video/mp4"))
+        assertFalse(LocalFileActions.movesToDrive("application/vnd.android.package-archive"))
+        assertFalse(LocalFileActions.movesToDrive("application/zip"))
+    }
 }

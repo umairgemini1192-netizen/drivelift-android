@@ -37,12 +37,30 @@ object LocalFileActions {
         val files = MediaStore.Files.getContentUri("external")
         context.contentResolver.query(
             files,
-            arrayOf(MediaStore.Files.FileColumns._ID),
+            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE),
             "${MediaStore.Files.FileColumns.DATA} = ?",
             arrayOf(path),
             null,
-        )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(files, c.getLong(0)) else null }
+        )?.use { c -> if (c.moveToFirst()) canonicalUri(c.getLong(0), c.getInt(1)) else null }
     }.getOrNull()
+
+    /**
+     * One address per file across the app: a photo or video gets the same images or video address
+     * the Phone screen and the Transfers queue use, so a file is never queued twice or trashed while
+     * a transfer from the other screen still needs it. Other files keep the files address.
+     */
+    fun canonicalUri(id: Long, mediaType: Int): Uri = ContentUris.withAppendedId(
+        when (mediaType) {
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Files.getContentUri("external")
+        },
+        id,
+    )
+
+    /** Photos and videos go through Move to Drive; the queue's removal step knows only those. */
+    fun movesToDrive(mime: String): Boolean = mime.startsWith("image/") || mime.startsWith("video/")
 
     private suspend fun scan(context: Context, path: String): Uri? = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->

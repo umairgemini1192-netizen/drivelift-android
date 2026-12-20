@@ -145,6 +145,8 @@ fun LocalFileExplorerScreen(
     // The files the action that is open acts on: the selection, or one file from its details sheet.
     var acting by remember { mutableStateOf<List<LocalFsEntry>>(emptyList()) }
     var showDestination by remember { mutableStateOf(false) }
+    // DriveLift's own trash confirmation, when Android would not show one (see trash()).
+    var trashAsk by remember { mutableStateOf<TrashAsk?>(null) }
     var pickingDriveFolder by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<LocalFsEntry?>(null) }
     var whatsApp by remember { mutableStateOf<com.drivelift.app.feature.whatsappsender.model.WhatsAppSendPayload?>(null) }
@@ -213,6 +215,12 @@ fun LocalFileExplorerScreen(
 
     // The shared actions, for the files in [acting].
     fun startMoveToDrive(files: List<LocalFsEntry>) {
+        // Move to Drive removes the phone copy once Drive's copy is checked, which the queue does
+        // for photos and videos. Other files stay out rather than wait in Transfers for ever.
+        if (!files.all { LocalFileActions.movesToDrive(it.mimeType) }) {
+            vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder, sent or put in the trash.")
+            return
+        }
         acting = files
         showDestination = true
     }
@@ -231,22 +239,38 @@ fun LocalFileExplorerScreen(
         }
     }
 
+    fun launchTrash(uris: List<android.net.Uri>) {
+        // Android's own trash request; the files stay in Android's trash for 30 days.
+        val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, uris, true)
+        trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+    }
+
     fun trash(files: List<LocalFsEntry>) {
         scope.launch {
-            val found = files.mapNotNull { LocalFileActions.mediaUriFor(context, it.path) }
+            val found = files.mapNotNull { e -> LocalFileActions.mediaUriFor(context, e.path)?.let { e to it } }
             // A transfer still needs these, so they stay until it has checked them, as on the Phone screen.
-            val held = vm.filesHeldByTransfers(found)
-            val uris = found.filter { it !in held }
-            if (held.isNotEmpty()) {
-                vm.messages.tryEmit("${held.size} kept: a transfer still needs ${if (held.size == 1) "it" else "them"}.")
-            }
-            if (uris.isEmpty()) {
-                if (held.isEmpty()) vm.messages.tryEmit("Android could not find these files to move them to the trash.")
+            val held = vm.filesHeldByTransfers(found.map { it.second })
+            val going = found.filter { it.second !in held }
+            val kept = found.filter { it.second in held }
+            if (going.isEmpty()) {
+                vm.messages.tryEmit(
+                    if (kept.isEmpty()) "Android could not find these files to move them to the trash."
+                    else "${kept.size} kept: a transfer still needs ${if (kept.size == 1) "it" else "them"}.",
+                )
                 return@launch
             }
-            // Android's own trash prompt; the files stay in Android's trash for 30 days.
-            val request = android.provider.MediaStore.createTrashRequest(context.contentResolver, uris, true)
-            trashLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            // With Media management, Android trashes without its own prompt, so DriveLift's own
+            // confirmation names the files first (invariant 3), as on the Phone screen. Otherwise
+            // Android's prompt is the confirmation.
+            if (vm.textOnlyRemoval() || kept.isNotEmpty()) {
+                trashAsk = TrashAsk(
+                    uris = going.map { it.second },
+                    names = going.map { (e, _) -> e.name to e.sizeBytes },
+                    held = kept.map { (e, _) -> e.name to e.sizeBytes },
+                )
+            } else {
+                launchTrash(going.map { it.second })
+            }
         }
     }
 
@@ -604,6 +628,19 @@ fun LocalFileExplorerScreen(
         )
     }
 
+    trashAsk?.let { ask ->
+        TrashConfirmDialog(
+            files = ask.names,
+            totalBytes = ask.names.sumOf { it.second },
+            blocked = ask.held,
+            onConfirm = {
+                trashAsk = null
+                launchTrash(ask.uris)
+                selected = emptyList()
+            },
+            onCancel = { trashAsk = null },
+        )
+    }
     if (showDestination && acting.isNotEmpty()) {
         val bytes = acting.sumOf { it.sizeBytes }
         DestinationSheet(
@@ -1012,3 +1049,10 @@ private fun ExplorerRenameDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** Files the browser asks to trash: what goes (names and sizes) and what a transfer keeps. */
+private data class TrashAsk(
+    val uris: List<android.net.Uri>,
+    val names: List<Pair<String, Long>>,
+    val held: List<Pair<String, Long>>,
+)
