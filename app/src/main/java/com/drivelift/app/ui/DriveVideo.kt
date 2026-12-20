@@ -761,7 +761,9 @@ internal fun VideoPlayer(
             return
         }
         review = ReviewSnapshot(at, savedSpeed, player.playWhenReady, range)
-        player.setPlaybackSpeed(0.5f)
+        // The speed shown and kept is Review's own half speed; the snapshot holds the one to go back to.
+        savedSpeed = REVIEW_SPEED
+        player.setPlaybackSpeed(REVIEW_SPEED)
         seekTo(range.startMs)
         player.play()
     }
@@ -1020,6 +1022,8 @@ internal fun VideoPlayer(
             queued ?: now, duration, player.videoFormat?.frameRate ?: -1f, forward,
             afterSeek = queued != null || lastSeekTarget == now,
         )
+        // A step out of a running loop is an explicit seek: Review ends and A-B pauses there.
+        noteUserSeek(target)
         steps.tap(target)
         pendingSeekTarget = target
         pendingSeekAtMs = android.os.SystemClock.elapsedRealtime()
@@ -1790,6 +1794,9 @@ internal suspend fun decodeSourceFrame(context: android.content.Context, uri: an
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f
+
+/** Review plays at half speed (player brief stage 4). */
+private const val REVIEW_SPEED = 0.5f
 private const val ZOOMED_THRESHOLD = 1.05f
 private const val SEEK_SETTLE_TOLERANCE_MS = 1_500L
 private const val SEEK_SETTLE_TIMEOUT_MS = 1_000L
