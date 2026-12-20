@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -90,9 +91,10 @@ internal sealed interface EditorAction {
     data class Seek(val us: Long) : EditorAction
     /** A scrub by a distance, applied to the playhead as it is when it arrives. */
     data class SeekBy(val deltaUs: Long) : EditorAction
-    data class SelectAt(val us: Long) : EditorAction
+    /** A tap on the timeline; [trackId] is the row tapped (null for the main strip). */
+    data class SelectAt(val us: Long, val trackId: String? = null) : EditorAction
     /** A long press: adds the clip (and its group) to the selection, or takes it out. */
-    data class SelectAdd(val us: Long) : EditorAction
+    data class SelectAdd(val us: Long, val trackId: String? = null) : EditorAction
     data class Tool(val tool: EditorTool) : EditorAction
     data class Handle(val handle: EditorHandle) : EditorAction
     data class Step(val seconds: Int = 0, val frames: Int = 0) : EditorAction
@@ -117,6 +119,13 @@ internal sealed interface EditorAction {
     data class JumpMarker(val forward: Boolean) : EditorAction
     data object ToggleLock : EditorAction
     data object ToggleSnap : EditorAction
+    data class Nudge(val kind: com.drivelift.app.feature.editor.PictureNudge, val steps: Int) : EditorAction
+    data object AddKeyframe : EditorAction
+    data object RemoveKeyframe : EditorAction
+    data object ResetPicture : EditorAction
+    data object AddLayer : EditorAction
+    data object RemoveLayer : EditorAction
+    data object PastePicture : EditorAction
 }
 
 /** Applies a session action that needs no player; the host handles the rest. */
@@ -127,8 +136,8 @@ internal fun EditorSession.on(
 ): EditorSession = when (action) {
     is EditorAction.Seek -> seek(action.us)
     is EditorAction.SeekBy -> seek(project.playheadUs + action.deltaUs)
-    is EditorAction.SelectAt -> seek(action.us).selectAt(action.us)
-    is EditorAction.SelectAdd -> selectAt(action.us, add = true)
+    is EditorAction.SelectAt -> seek(action.us).selectAt(action.us, trackId = action.trackId)
+    is EditorAction.SelectAdd -> selectAt(action.us, add = true, trackId = action.trackId)
     is EditorAction.Tool -> chooseTool(if (tool == action.tool) EditorTool.NONE else action.tool)
     is EditorAction.Handle -> chooseHandle(action.handle)
     is EditorAction.Step -> step(action.seconds, action.frames, frameTimes, frameIndex)
@@ -151,6 +160,13 @@ internal fun EditorSession.on(
     is EditorAction.JumpMarker -> jumpMarker(action.forward)
     EditorAction.ToggleLock -> toggleLock()
     EditorAction.ToggleSnap -> toggleSnapping()
+    is EditorAction.Nudge -> nudge(action.kind, action.steps)
+    EditorAction.AddKeyframe -> addKeyframeHere()
+    EditorAction.RemoveKeyframe -> removeKeyframeHere()
+    EditorAction.ResetPicture -> resetPicture()
+    EditorAction.AddLayer -> addLayer()
+    EditorAction.RemoveLayer -> removeEmptyLayer()
+    EditorAction.PastePicture -> pastePicture()
     EditorAction.Undo -> undo()
     EditorAction.Redo -> redo()
     else -> this
@@ -327,6 +343,10 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
         )
+        if (session.tool == EditorTool.PICTURE) {
+            EditorPictureControls(onAction)
+            return@Column
+        }
         if (session.tool == EditorTool.TRIM) {
             // What the handles and steps change: the clip's own edges, the cut, its content or its place.
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-modes"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -355,6 +375,29 @@ private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> U
     }
 }
 
+/** Stage 4: the selected clip's picture, a press at a time, plus its keyframes. */
+@Composable
+private fun EditorPictureControls(onAction: (EditorAction) -> Unit) {
+    val n = com.drivelift.app.feature.editor.PictureNudge.values()
+    fun nudge(kind: com.drivelift.app.feature.editor.PictureNudge, steps: Int) = onAction(EditorAction.Nudge(kind, steps))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-picture"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        EditorButton("Smaller", "video-editor-picture-smaller") { nudge(n[0], -1) }
+        EditorButton("Bigger", "video-editor-picture-bigger") { nudge(n[0], 1) }
+        EditorButton("Left", "video-editor-picture-left") { nudge(n[1], -1) }
+        EditorButton("Right", "video-editor-picture-right") { nudge(n[1], 1) }
+        EditorButton("Up", "video-editor-picture-up") { nudge(n[2], -1) }
+        EditorButton("Down", "video-editor-picture-down") { nudge(n[2], 1) }
+        EditorButton("Turn left 1°", "video-editor-picture-turn-left") { nudge(n[3], -1) }
+        EditorButton("Turn right 1°", "video-editor-picture-turn-right") { nudge(n[3], 1) }
+        EditorButton("Turn 90°", "video-editor-picture-turn-90") { nudge(n[3], 90) }
+        EditorButton("Fainter", "video-editor-picture-fainter") { nudge(n[4], -1) }
+        EditorButton("Stronger", "video-editor-picture-stronger") { nudge(n[4], 1) }
+        EditorButton("Add keyframe", "video-editor-keyframe-add") { onAction(EditorAction.AddKeyframe) }
+        EditorButton("Remove keyframe", "video-editor-keyframe-remove") { onAction(EditorAction.RemoveKeyframe) }
+        EditorButton("Reset picture", "video-editor-picture-reset") { onAction(EditorAction.ResetPicture) }
+    }
+}
+
 @Composable
 private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val hasClipboard = session.clipboard != null
@@ -364,6 +407,7 @@ private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> 
     ) {
         EditorChip("Mark range", "video-editor-mark", selected = session.tool == EditorTool.MARK) { onAction(EditorAction.Tool(EditorTool.MARK)) }
         EditorChip("Trim clip", "video-editor-trim", selected = session.tool == EditorTool.TRIM) { onAction(EditorAction.Tool(EditorTool.TRIM)) }
+        EditorChip("Picture", "video-editor-picture-tool", selected = session.tool == EditorTool.PICTURE) { onAction(EditorAction.Tool(EditorTool.PICTURE)) }
         EditorButton("Split", "video-editor-split") { onAction(EditorAction.Split) }
         EditorButton("Copy", "video-editor-copy") { onAction(EditorAction.Copy) }
         EditorButton("Paste insert", "video-editor-paste-insert", enabled = hasClipboard) { onAction(EditorAction.PasteInsert) }
@@ -372,6 +416,9 @@ private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> 
         EditorButton("Duplicate", "video-editor-duplicate") { onAction(EditorAction.Duplicate) }
         EditorButton("Delete", "video-editor-delete") { onAction(EditorAction.Delete) }
         EditorButton("Lift", "video-editor-lift") { onAction(EditorAction.Lift) }
+        EditorButton("Paste as picture in picture", "video-editor-paste-picture", enabled = hasClipboard) { onAction(EditorAction.PastePicture) }
+        EditorButton("Add layer", "video-editor-layer-add") { onAction(EditorAction.AddLayer) }
+        EditorButton("Remove empty layer", "video-editor-layer-remove") { onAction(EditorAction.RemoveLayer) }
         EditorButton("Group", "video-editor-group", enabled = session.project.selectedClipIds.size >= 2) { onAction(EditorAction.Group) }
         EditorButton("Ungroup", "video-editor-ungroup") { onAction(EditorAction.Ungroup) }
         EditorButton("Add marker", "video-editor-marker-add") { onAction(EditorAction.AddMarker) }
@@ -412,6 +459,13 @@ internal fun timelineX(timeUs: Long, playheadUs: Long, centerX: Float, pxPerSeco
 internal fun timelineTime(x: Float, playheadUs: Long, centerX: Float, pxPerSecond: Float): Long =
     playheadUs + ((x - centerX) / pxPerSecond * 1_000_000f).toLong()
 
+/** The picture layer under [y] (rows from [layersTop], [rowPx] each, top layer first), or null for the main strip. */
+internal fun timelineRowAt(y: Float, layersTop: Float, rowPx: Float, layerIdsTopFirst: List<String>): String? {
+    if (y < layersTop || rowPx <= 0f) return null
+    val row = ((y - layersTop) / rowPx).toInt()
+    return layerIdsTopFirst.getOrNull(row)
+}
+
 /** Seconds between ruler marks: one-second ticks when they have room, else fewer; majors every five. */
 internal fun rulerStepSeconds(pxPerSecond: Float, minGapPx: Float): Int = when {
     pxPerSecond >= minGapPx -> 1
@@ -433,6 +487,8 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // The gesture handlers outlive recompositions, so they read the latest playhead and callback.
     val currentPlayhead by rememberUpdatedState(project.playheadUs)
+    val layerIds = project.tracks.filter { it.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY }.map { it.id }.reversed()
+    val currentLayers by rememberUpdatedState(layerIds)
     val currentOnAction by rememberUpdatedState(onAction)
     // For screen readers: what the timeline holds, and its main moves as actions.
     val describe = "Timeline, ${project.mainTrack.clips.size} clips, ${project.markers.size} markers, " +
@@ -464,13 +520,43 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 }
                 .pointerInput(project.durationUs) {
                     detectTapGestures(
-                        onLongPress = { at -> currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) },
-                    ) { at -> currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond))) }
+                        onLongPress = { at ->
+                            val row = timelineRowAt(at.y, Tokens.EditorTrackTop.toPx(), Tokens.EditorLayerRow.toPx(), currentLayers)
+                            currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
+                        },
+                    ) { at ->
+                        // A tap on a picture layer's row selects on that layer; elsewhere, the main strip.
+                        val row = timelineRowAt(at.y, Tokens.EditorTrackTop.toPx(), Tokens.EditorLayerRow.toPx(), currentLayers)
+                        currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
+                    }
                 },
         ) {
             val rulerBottom = Tokens.EditorRulerBottom.toPx()
-            val trackTop = Tokens.EditorTrackTop.toPx()
+            // Picture layers (stage 4) sit in thin rows above the main strip, the top layer first.
+            val layersTop = Tokens.EditorTrackTop.toPx()
+            val rowPx = Tokens.EditorLayerRow.toPx()
+            val trackTop = layersTop + layerIds.size * rowPx
             val trackBottom = size.height - Tokens.EditorTrackBottomInset.toPx()
+            layerIds.forEachIndexed { row, id ->
+                val top = layersTop + row * rowPx
+                val track = project.track(id) ?: return@forEachIndexed
+                for (clip in track.clips) {
+                    val left = timelineX(clip.startUs, playhead, center, pxPerSecond)
+                    val right = timelineX(clip.endUs, playhead, center, pxPerSecond)
+                    if (right < 0f || left > size.width) continue
+                    val inset = Tokens.EditorLayerGap.toPx()
+                    drawRoundRect(GlassPalette.Well, Offset(left, top + inset), Size(right - left, rowPx - 2 * inset), CornerRadius(Tokens.EditorClipCorner.toPx()))
+                    drawLine(ink, Offset(left, top + inset), Offset(left, top + rowPx - inset), strokeWidth = Tokens.EditorCutLine.toPx())
+                    if (clip.id in project.selectedClipIds) {
+                        drawRoundRect(cyan, Offset(left, top + inset), Size(right - left, rowPx - 2 * inset), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
+                    }
+                    // Keyframes: small dots along the row.
+                    for (key in clip.keyframes) {
+                        val seq = clip.startUs + (key.sourceUs - clip.sourceInUs) * 100 / clip.speedHundredths
+                        drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), top + rowPx / 2f))
+                    }
+                }
+            }
             // Ruler: a mark every step, a taller one every five seconds anchored at zero.
             val step = rulerStepSeconds(pxPerSecond, minGap)
             val firstSecond = ((timelineTime(0f, playhead, center, pxPerSecond) / 1_000_000L) - 1).coerceAtLeast(0L)
@@ -495,6 +581,10 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 drawLine(ink, Offset(left, trackTop), Offset(left, trackBottom), strokeWidth = Tokens.EditorCutLine.toPx())
                 if (selected) {
                     drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
+                }
+                for (key in clip.keyframes) {
+                    val seq = clip.startUs + (key.sourceUs - clip.sourceInUs) * 100 / clip.speedHundredths
+                    drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), trackBottom - Tokens.EditorMarkerDot.toPx() * 2))
                 }
             }
             // Grouped clips carry a line along their top; a locked strip is dimmed.
@@ -534,7 +624,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             // Roll, Slip and Slide use the step buttons and typed times; only Trim has drag handles.
             EditorTool.TRIM -> session.selectedClip?.takeIf { session.trimMode == com.drivelift.app.feature.editor.TrimMode.TRIM }
                 ?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
-            EditorTool.NONE -> emptyList()
+            EditorTool.PICTURE, EditorTool.NONE -> emptyList()
         }
         for ((handle, atUs) in handles) {
             val x = timelineX(atUs, playhead, center, pxPerSecond)
@@ -752,6 +842,43 @@ internal fun EditorMonitor(aspect: Float, onTexture: (TextureView) -> Unit, modi
             override(frame)
         } else {
             AndroidView(factory = { TextureView(it).also(onTexture) }, modifier = frame)
+        }
+    }
+}
+
+/**
+ * Stage 4: the picture layers over the monitor, each drawn from its nearest timeline frame where
+ * its scale, position, turn and opacity put it at the playhead. A guide for placing them: the
+ * exported video renders every frame.
+ */
+@Composable
+internal fun EditorLayerPreview(project: com.drivelift.app.feature.editor.EditorProject, thumbs: EditorThumbs, aspect: Float, modifier: Modifier = Modifier) {
+    val layers = com.drivelift.app.feature.editor.EditorLayers.layersAt(project, project.playheadUs)
+    if (layers.isEmpty()) return
+    BoxWithConstraints(modifier.testTag("video-editor-layers"), contentAlignment = Alignment.Center) {
+        val a = aspect.coerceIn(0.3f, 3f)
+        val frameW = if (maxWidth / maxHeight > a) maxHeight * a else maxWidth
+        val frameH = frameW / a
+        val density = LocalDensity.current
+        for ((clip, t) in layers) {
+            val source = clip.sourceAt(project.playheadUs)
+            val frame = thumbs[clip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - source) }?.second
+            val place = Modifier
+                .width(frameW)
+                .height(frameH)
+                .graphicsLayer {
+                    scaleX = t.scale
+                    scaleY = t.scale
+                    translationX = t.x * with(density) { frameW.toPx() }
+                    translationY = t.y * with(density) { frameH.toPx() }
+                    rotationZ = t.rotationDeg
+                    alpha = t.opacity
+                }
+            if (frame != null) {
+                androidx.compose.foundation.Image(frame, contentDescription = "Picture layer", contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = place)
+            } else {
+                Box(place.background(GlassPalette.Well))
+            }
         }
     }
 }
@@ -1009,7 +1136,9 @@ internal fun VideoEditorHost(
         player.pause()
         exporting = true
         progress = null
-        exporter.startPieces(pieces, name) { result ->
+        // Picture layers and picture settings render on a whole-video export (stage 4).
+        val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
+        exporter.startPieces(pieces, name, layers) { result ->
             exporting = false
             exportOpen = false
             val text = when (result) {
@@ -1076,7 +1205,23 @@ internal fun VideoEditorHost(
         thumbs = thumbs,
         monitor = { m ->
             Box(m, contentAlignment = Alignment.Center) {
-                EditorMonitor(aspect, onTexture = { player.setVideoTextureView(it) }, modifier = Modifier.fillMaxSize())
+                // The main strip's own picture settings at the playhead (stage 4) move the monitor.
+                val mainPicture = committed.mainAt(committed.playheadUs)?.first
+                    ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, committed.playheadUs) }
+                    ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                EditorMonitor(
+                    aspect,
+                    onTexture = { player.setVideoTextureView(it) },
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = mainPicture.scale
+                        scaleY = mainPicture.scale
+                        translationX = mainPicture.x * size.width
+                        translationY = mainPicture.y * size.height
+                        rotationZ = mainPicture.rotationDeg
+                        alpha = mainPicture.opacity
+                    },
+                )
+                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize())
                 if (inGap) {
                     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("video-editor-gap"))
                 }

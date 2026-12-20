@@ -114,7 +114,7 @@ internal class ClipExporter(private val context: Context) {
         startPieces(
             listOf(com.drivelift.app.feature.editor.ExportPiece(source.toString(), range.startMs * 1000L, range.endMs * 1000L)),
             name,
-            onDone,
+            onDone = onDone,
         )
     }
 
@@ -124,7 +124,12 @@ internal class ClipExporter(private val context: Context) {
      * one export never removes another's files, and keeps its folder until it has been published
      * or has failed. Times are rounded to whole milliseconds here, where Media3 takes them.
      */
-    fun startPieces(pieces: List<com.drivelift.app.feature.editor.ExportPiece>, name: String, onDone: (ClipResult) -> Unit) {
+    fun startPieces(
+        pieces: List<com.drivelift.app.feature.editor.ExportPiece>,
+        name: String,
+        layers: com.drivelift.app.feature.editor.ExportLayerPlan? = null,
+        onDone: (ClipResult) -> Unit,
+    ) {
         if (transformer != null || pieces.isEmpty()) return
         val root = File(context.cacheDir, "clips")
         // Only folders of jobs this process no longer runs; never a live job's.
@@ -135,7 +140,7 @@ internal class ClipExporter(private val context: Context) {
         temp = out
         val expectedMs = pieces.sumOf { it.durationUs } / 1000L
         // A gap left by Lift has no video of its own: it is rendered as black with silence.
-        fun item(piece: com.drivelift.app.feature.editor.ExportPiece) =
+        fun item(piece: com.drivelift.app.feature.editor.ExportPiece, removeAudio: Boolean = false) =
             androidx.media3.transformer.EditedMediaItem.Builder(
                 MediaItem.Builder()
                     .setUri(Uri.parse(piece.uri!!))
@@ -146,8 +151,8 @@ internal class ClipExporter(private val context: Context) {
                             .build(),
                     )
                     .build(),
-            ).build()
-        val items = pieces.filterNot { it.isGap }.map(::item)
+            ).setRemoveAudio(removeAudio).build()
+        val items = pieces.filterNot { it.isGap }.map { item(it) }
         val hasGaps = pieces.any { it.isGap }
         val t = Transformer.Builder(context)
             // Copies most of a single clip as it is; a timeline of several pieces is encoded.
@@ -179,7 +184,30 @@ internal class ClipExporter(private val context: Context) {
             onDone(ClipResult.Failed("there is no video in that part"))
             return
         }
-        if (items.size == 1 && !hasGaps) {
+        if (layers != null) {
+            // Stage 4: picture layers over the main strip. Layers carry no sound; only the main
+            // strip is heard (brief section 6). Each input's scale, position, turn and opacity
+            // come from the project at each frame's time.
+            @Suppress("DEPRECATION")
+            fun sequenceOf(list: List<com.drivelift.app.feature.editor.ExportPiece>, removeAudio: Boolean) =
+                androidx.media3.transformer.EditedMediaItemSequence.Builder().apply {
+                    for (piece in list) if (piece.isGap) addGap(piece.durationUs) else addItem(item(piece, removeAudio))
+                }.build()
+            val sequences = layers.layers.filter { list -> list.any { !it.isGap } }.map { sequenceOf(it, removeAudio = true) } +
+                sequenceOf(layers.main, removeAudio = false)
+            val layerCount = sequences.size - 1
+            val inputTracks = layers.layers.withIndex().filter { (_, list) -> list.any { !it.isGap } }.map { it.index }
+            val compositor = object : androidx.media3.common.VideoCompositorSettings {
+                override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size =
+                    inputSizes.last()
+
+                override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings {
+                    val input = if (inputId < layerCount) inputTracks[inputId] else layers.layers.size
+                    return overlayFor(layers.pictureAt(input, presentationTimeUs))
+                }
+            }
+            t.start(Composition.Builder(sequences).setVideoCompositorSettings(compositor).build(), out.absolutePath)
+        } else if (items.size == 1 && !hasGaps) {
             t.start(items.single(), out.absolutePath)
         } else if (!hasGaps) {
             @Suppress("DEPRECATION")
@@ -194,6 +222,19 @@ internal class ClipExporter(private val context: Context) {
             t.start(Composition.Builder(sequence).build(), out.absolutePath)
         }
     }
+
+    /**
+     * Picture settings for the compositor: scale about the centre, the centre moved by a fraction
+     * of the frame (the compositor measures from -1 to 1, up positive), a clockwise turn and opacity.
+     */
+    private fun overlayFor(t: com.drivelift.app.feature.editor.ClipTransform): androidx.media3.effect.StaticOverlaySettings =
+        androidx.media3.effect.StaticOverlaySettings.Builder()
+            .setScale(t.scale, t.scale)
+            .setOverlayFrameAnchor(0f, 0f)
+            .setBackgroundFrameAnchor(2f * t.x, -2f * t.y)
+            .setRotationDegrees(-t.rotationDeg)
+            .setAlphaScale(t.opacity)
+            .build()
 
     /** 0 to 100, or null while it is not known yet. */
     fun progress(): Int? {

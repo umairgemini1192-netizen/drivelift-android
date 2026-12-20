@@ -302,4 +302,44 @@ class EditorSessionTest {
         e = e.undo().chooseTrimMode(TrimMode.ROLL).chooseHandle(EditorHandle.OUT).step(frames = 1)
         assertEquals(20 * s + media.frameUs, e.selectedClip!!.endUs)
     }
+
+    @Test
+    fun pictureInPictureAndAKeyframedZoomFromTheButtons() {
+        var e = EditorSession.open(project).chooseTool(EditorTool.MARK)
+            .setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        assertEquals(listOf("V1", "V2"), e.project.tracks.map { it.id })
+        assertEquals(30 * s, e.project.mainTrack.endUs)
+        val pip = e.project.track("V2")!!.clips.single()
+        assertEquals(setOf(pip.id), e.project.selectedClipIds)
+        // One undo takes the whole paste (layer and clip) back.
+        assertEquals(listOf("V1"), e.undo().project.tracks.map { it.id })
+        e = e.chooseTool(EditorTool.PICTURE)
+        assertEquals("Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%", e.rangeSummary())
+        e = e.nudge(PictureNudge.SCALE, 1).nudge(PictureNudge.TURN, -90).nudge(PictureNudge.OPACITY, -2)
+        assertEquals("Scale 60% · Move 22%, 22% · Turn -90° · Opacity 80%", e.rangeSummary())
+        // Animate: a keyframe at 20 s, then a bigger picture at 25 s.
+        e = e.seek(20 * s).addKeyframeHere().seek(25 * s).nudge(PictureNudge.SCALE, 4)
+        assertEquals(2, e.selectedClip!!.keyframes.size)
+        assertEquals("Scale 80% · Move 22%, 22% · Turn -90° · Opacity 80% · 2 keyframes", e.seek(22_500_000L).rangeSummary())
+        e = e.resetPicture()
+        assertEquals("Scale 100% · Move 0%, 0% · Turn 0° · Opacity 100%", e.rangeSummary())
+        assertEquals("There is no empty picture layer.", e.removeEmptyLayer().message)
+    }
+
+    @Test
+    fun aWholeExportWithLayersLinesThemUpInTime() {
+        var e = EditorSession.open(project)
+        assertEquals(null, ExportLayerPlan.of(e.project))
+        e = e.chooseTool(EditorTool.MARK).setMarkEdge(EditorHandle.IN, 5 * s).setMarkEdge(EditorHandle.OUT, 12 * s).copyNow()
+        e = e.seek(20 * s).pastePicture()
+        val plan = ExportLayerPlan.of(e.project)!!
+        assertEquals(listOf(listOf(true, false)), plan.layers.map { l -> l.map { it.isGap } })
+        assertEquals(20 * s, plan.layers.single().first().durationUs)
+        assertEquals(1, plan.main.size)
+        // Input 0 is the layer, input 1 the main strip.
+        assertEquals(EditorLayers.PIP, plan.pictureAt(0, 21 * s))
+        assertEquals(ClipTransform.NONE, plan.pictureAt(0, 5 * s))
+        assertEquals(ClipTransform.NONE, plan.pictureAt(1, 21 * s))
+    }
 }

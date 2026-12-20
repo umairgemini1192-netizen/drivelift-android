@@ -20,7 +20,8 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Stage 3 on screen: Trim, Roll, Slip and Slide modes, Lift, groups (long press adds to the selection), markers on the ruler with Previous and Next, Snap, Lock track, screen reader actions on the timeline | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 3b) |
 | Gaps left by Lift: preview plays a muted stand-in behind black; export renders black with silence | Built; preview unit tested, export pending a decoded check on a phone | `feature/editor/EditorPlayback.kt`, `ClipExporter.startPieces` (stage 3b) |
 | Overlay tracks (V2 and up), picture in picture, scale, position, rotation and opacity with keyframes kept in source time (model) | Built, unit tested (ED-15 and ED-16 at model level) | `feature/editor/EditorLayers.kt` (stage 4a) |
-| Stage 4 on screen and in the picture: layer controls, transform handles, keyframe buttons, overlay compositing in preview and export, V1-only sound check | Planned; needs a Media3 multi-sequence composition check first | stage 4b |
+| Stage 4 on screen: Picture tool (bigger, smaller, move, turn by 1° or 90°, fainter, stronger, keyframes, reset), Paste as picture in picture, Add and Remove layer, layer rows on the timeline with keyframe dots | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 4b) |
+| Stage 4 in the picture: the main strip's settings move the monitor; layers show over it from their nearest timeline frame (a placement guide); a whole-video export composites every frame through Media3's compositor with layer sound removed | Built; preview and export pending a decoded check on a phone (ED-06, ED-15) | `EditorLayerPreview`, `ClipExporter.startPieces` with `ExportLayerPlan` (stage 4b) |
 | Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
 | Full export options (aspect, codec, bitrate, HDR), profiling, cross-device regression | On the list, not built now (owner decision) | stage 7 |
@@ -31,3 +32,9 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 - Times given to Media3 are rounded to whole milliseconds at that boundary (preview and export); the project keeps microseconds.
 - A rotation while the editor is open closes it; the draft is kept and Resume draft reopens it.
 - Sound: the main strip's own sound only, as the brief requires; there are no other tracks yet.
+
+## Known limits of stage 4
+
+- The preview draws layers from the nearest of the timeline's 24 frames per video, as a guide for placing them; the exported video renders every frame.
+- Layers and picture settings render in a whole-video export. "Selected part only" exports the plain main strip.
+- The compositor's direction for turns and its input order have not been checked on a phone yet (ED-15).
