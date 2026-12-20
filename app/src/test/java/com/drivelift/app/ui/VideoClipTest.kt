@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.data.clipFileName
 import org.junit.Assert.assertEquals
@@ -65,9 +64,9 @@ class VideoClipTest {
         assertEquals("Trip_to_the_coast_clip_00-08_00-12.mp4", clipFileName("Trip to the coast.mp4", 8_000L, 12_000L))
     }
 
-    @Test
-    fun theDialogSavesTheTypedPartAndRefusesABadOne() {
-        var saved: ClipRange? = null
+    // Typing into a dialog's field keeps Robolectric from reaching idle, so the dialog is shown
+    // with a part already filled in; typed parts are checked in typedEndsMustBeInOrderAndInsideTheVideo.
+    private fun showDialog(suggested: ClipRange, onSave: (ClipRange) -> Unit) {
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -75,25 +74,37 @@ class VideoClipTest {
                     DriveLiftTheme {
                         ClipDialog(
                             sourceName = "Trip.mp4",
-                            suggested = ClipRange(8_000L, 12_000L),
+                            suggested = suggested,
                             durationMs = 88_000L,
                             progress = null,
                             exporting = false,
-                            onSave = { r -> saved = r },
+                            onSave = onSave,
                             onCancel = {},
                         )
                     }
                 }
             }
             pump()
-            compose.onNodeWithTag("video-clip-end").performTextReplacement("0:05")
-            pump()
-            compose.onNodeWithTag("video-clip-save").assertIsNotEnabled()
-            compose.onNodeWithTag("video-clip-end").performTextReplacement("0:20")
-            pump()
-            compose.onNodeWithTag("video-clip-save").performClick()
-            pump()
-            assertEquals(ClipRange(8_000L, 20_000L), saved)
+            if (suggested.endMs > suggested.startMs) {
+                compose.onNodeWithTag("video-clip-save").performClick()
+                pump()
+            } else {
+                compose.onNodeWithTag("video-clip-save").assertIsNotEnabled()
+            }
         }
+    }
+
+    @Test
+    fun theDialogSavesTheShownPart() {
+        var saved: ClipRange? = null
+        showDialog(ClipRange(8_000L, 20_000L)) { r -> saved = r }
+        assertEquals(ClipRange(8_000L, 20_000L), saved)
+    }
+
+    @Test
+    fun theDialogRefusesAnEndBeforeTheStart() {
+        var saved: ClipRange? = null
+        showDialog(ClipRange(8_000L, 5_000L)) { r -> saved = r }
+        assertNull(saved)
     }
 }
