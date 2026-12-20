@@ -815,9 +815,13 @@ internal fun VideoPlayer(
                         val guarded = inEdgeGuard(startX, size.width.toFloat(), guardPx)
                         val startPosition = pendingSeekTarget ?: position
                         val startLevel = if (startX < size.width / 2f) brightnessPercent() else volumePercent()
+                        // The first finger's last change: a real lift arrives unconsumed, a lift Android
+                        // made up to cancel the touch arrives consumed.
+                        var lastChange: androidx.compose.ui.input.pointer.PointerInputChange? = null
                         try {
                             do {
                                 val event = awaitPointerEvent()
+                                event.changes.firstOrNull { it.id == down.id }?.let { lastChange = it }
                                 val fingers = event.changes.count { it.pressed }
                                 val zoomedNow = zoom.scale > ZOOMED_THRESHOLD
                                 if (fingers >= 2 && mode != null) {
@@ -873,7 +877,8 @@ internal fun VideoPlayer(
                                     }
                                 }
                             } while (event.changes.any { it.pressed })
-                            if (mode == SwipeMode.SEEK) {
+                            val released = lastChange?.let { !it.pressed && !it.isConsumed } == true
+                            if (mode == SwipeMode.SEEK && released) {
                                 seekTo(swipeTarget)
                                 touched()
                             }
