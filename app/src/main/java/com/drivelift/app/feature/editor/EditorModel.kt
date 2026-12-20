@@ -1,0 +1,147 @@
+package com.drivelift.app.feature.editor
+
+/**
+ * The video editor's project (owner request, 20 December 2026: "an intuitive trimmer for precise,
+ * second-by-second cuts and the ability to copy and paste clips directly on the timeline").
+ *
+ * Every time is a whole number of microseconds, and every range starts inclusive and ends
+ * exclusive. Nothing is rounded through milliseconds or floating-point seconds. A clip is a
+ * reference to part of a source file; the file itself is never changed or copied.
+ */
+
+/** A source video the project uses, identified by its address, size and last change. */
+data class EditorMedia(
+    val id: String,
+    val uri: String,
+    val name: String,
+    val durationUs: Long,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    /** Average frame length from the file, for frame steps when exact frame times are unknown. */
+    val frameUs: Long = DEFAULT_FRAME_US,
+) {
+    /** Same file, same content: address, size and last change all match. */
+    fun sameRevisionAs(other: EditorMedia): Boolean =
+        uri == other.uri && sizeBytes == other.sizeBytes && modifiedMs == other.modifiedMs
+
+    companion object {
+        const val DEFAULT_FRAME_US = 33_333L
+    }
+}
+
+/** A start-inclusive, end-exclusive span of sequence or source time. */
+data class TimeRange(val startUs: Long, val endUs: Long) {
+    val durationUs: Long get() = endUs - startUs
+    val isEmpty: Boolean get() = endUs <= startUs
+    fun overlaps(start: Long, end: Long): Boolean = start < endUs && end > startUs
+}
+
+/**
+ * One use of part of a source on a track. [speedHundredths] is the playback rate in hundredths
+ * (100 is normal speed); stage 1 keeps it at 100 and later stages change it.
+ */
+data class EditorClip(
+    val id: String,
+    val mediaId: String,
+    val sourceInUs: Long,
+    val sourceOutUs: Long,
+    val startUs: Long,
+    val speedHundredths: Int = 100,
+) {
+    val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
+    val durationUs: Long get() = sourceLengthUs * 100 / speedHundredths
+    val endUs: Long get() = startUs + durationUs
+
+    /** The source time shown at sequence time [sequenceUs], which must fall inside the clip. */
+    fun sourceAt(sequenceUs: Long): Long =
+        (sourceInUs + (sequenceUs - startUs) * speedHundredths / 100).coerceIn(sourceInUs, sourceOutUs)
+
+    fun contains(sequenceUs: Long): Boolean = sequenceUs >= startUs && sequenceUs < endUs
+}
+
+enum class TrackKind {
+    /** V1: the main strip. The only track whose sound is heard. */
+    MAIN,
+
+    /** V2 and above: pictures only. */
+    OVERLAY,
+}
+
+data class EditorTrack(
+    val id: String,
+    val kind: TrackKind,
+    val clips: List<EditorClip> = emptyList(),
+    val locked: Boolean = false,
+) {
+    val endUs: Long get() = clips.maxOfOrNull { it.endUs } ?: 0L
+    fun sorted(): EditorTrack = copy(clips = clips.sortedBy { it.startUs })
+}
+
+data class EditorProject(
+    val id: String,
+    val name: String,
+    val media: List<EditorMedia>,
+    val tracks: List<EditorTrack>,
+    val playheadUs: Long = 0L,
+    val selectedClipIds: Set<String> = emptySet(),
+    /** A marked range for Copy, Cut and Export selection; null when none is marked. */
+    val mark: TimeRange? = null,
+    /** The next number for a fresh clip id, so every paste gets ids never used before. */
+    val nextSerial: Long = 1L,
+) {
+    val durationUs: Long get() = tracks.maxOfOrNull { it.endUs } ?: 0L
+    val mainTrack: EditorTrack get() = tracks.first { it.kind == TrackKind.MAIN }
+
+    fun mediaById(id: String): EditorMedia? = media.firstOrNull { it.id == id }
+    fun track(id: String): EditorTrack? = tracks.firstOrNull { it.id == id }
+    fun clip(id: String): EditorClip? = tracks.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
+    fun trackOf(clipId: String): EditorTrack? = tracks.firstOrNull { t -> t.clips.any { it.id == clipId } }
+
+    /** The main-strip clip shown at [sequenceUs], with the source time it shows, or null in a gap. */
+    fun mainAt(sequenceUs: Long): Pair<EditorClip, Long>? =
+        mainTrack.clips.firstOrNull { it.contains(sequenceUs) }?.let { it to it.sourceAt(sequenceUs) }
+
+    fun withTrack(track: EditorTrack): EditorProject =
+        copy(tracks = tracks.map { if (it.id == track.id) track.sorted() else it })
+
+    companion object {
+        const val MAIN_TRACK_ID = "V1"
+
+        /** A new project holding the whole of [media] on the main strip. */
+        fun startingWith(projectId: String, name: String, media: EditorMedia): EditorProject =
+            EditorProject(
+                id = projectId,
+                name = name,
+                media = listOf(media),
+                tracks = listOf(
+                    EditorTrack(
+                        id = MAIN_TRACK_ID,
+                        kind = TrackKind.MAIN,
+                        clips = listOf(EditorClip("c1", media.id, 0L, media.durationUs, 0L)),
+                    ),
+                ),
+                nextSerial = 2L,
+            )
+    }
+}
+
+/** What Copy put aside: clip references with their places relative to the copied span's start. */
+data class EditorClipboard(
+    val durationUs: Long,
+    val entries: List<Entry>,
+) {
+    data class Entry(
+        val mediaId: String,
+        val offsetUs: Long,
+        val sourceInUs: Long,
+        val sourceOutUs: Long,
+        val speedHundredths: Int,
+    )
+}
+
+/** The result of an edit: the new project, an explained refusal, or nothing to change. */
+sealed interface EditOutcome {
+    data class Applied(val project: EditorProject, val label: String) : EditOutcome
+    data class Refused(val reason: String) : EditOutcome
+    data object NoChange : EditOutcome
+}
