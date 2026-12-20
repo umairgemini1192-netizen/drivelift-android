@@ -118,6 +118,7 @@ class VideoSeekAndGesturesTest {
     @Test
     fun theSeekBarHasAnIPlayheadInAFullTouchAreaAndSeeksWithoutADrag() {
         var seekedTo = -1L
+        compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
@@ -146,6 +147,7 @@ class VideoSeekAndGesturesTest {
     fun grabbingThePlayheadAndLettingGoWithoutMovingLeavesTheTime() {
         var seekedTo = -1L
         val scrubbing = mutableListOf<Boolean>()
+        compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
                 it.setContent {
