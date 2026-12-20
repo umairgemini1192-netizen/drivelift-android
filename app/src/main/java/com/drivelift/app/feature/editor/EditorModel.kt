@@ -47,6 +47,8 @@ data class EditorClip(
     val sourceOutUs: Long,
     val startUs: Long,
     val speedHundredths: Int = 100,
+    /** Clips with the same group move, select and delete together (stage 3); null when alone. */
+    val groupId: String? = null,
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
     val durationUs: Long get() = sourceLengthUs * 100 / speedHundredths
@@ -88,6 +90,10 @@ data class EditorProject(
     val mark: TimeRange? = null,
     /** The next number for a fresh clip id, so every paste gets ids never used before. */
     val nextSerial: Long = 1L,
+    /** Named points on the timeline, in time order (stage 3). */
+    val markers: List<EditorMarker> = emptyList(),
+    /** The track that Paste and Split go to when no clip is selected; null means the main strip. */
+    val targetTrackId: String? = null,
 ) {
     val durationUs: Long get() = tracks.maxOfOrNull { it.endUs } ?: 0L
     val mainTrack: EditorTrack get() = tracks.first { it.kind == TrackKind.MAIN }
@@ -124,6 +130,9 @@ data class EditorProject(
             )
     }
 }
+
+/** A named point on the timeline, for finding a moment again and for snapping. */
+data class EditorMarker(val id: String, val timeUs: Long, val label: String)
 
 /** What Copy put aside: clip references with their places relative to the copied span's start. */
 data class EditorClipboard(

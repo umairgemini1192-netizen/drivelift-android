@@ -25,6 +25,8 @@ object EditorDraftCodec {
         put("nextSerial", project.nextSerial)
         put("selected", JSONArray(project.selectedClipIds.sorted()))
         project.mark?.let { put("mark", JSONObject().put("startUs", it.startUs).put("endUs", it.endUs)) }
+        project.targetTrackId?.let { put("target", it) }
+        put("markers", JSONArray(project.markers.map { JSONObject().put("id", it.id).put("timeUs", it.timeUs).put("label", it.label) }))
         put("media", JSONArray(project.media.map { m ->
             JSONObject()
                 .put("id", m.id).put("uri", m.uri).put("name", m.name)
@@ -39,6 +41,7 @@ object EditorDraftCodec {
                         .put("id", c.id).put("mediaId", c.mediaId)
                         .put("in", c.sourceInUs).put("out", c.sourceOutUs)
                         .put("start", c.startUs).put("speed", c.speedHundredths)
+                        .apply { c.groupId?.let { put("group", it) } }
                 }))
         }))
     }.toString()
@@ -64,12 +67,17 @@ object EditorDraftCodec {
                         id = c.getString("id"), mediaId = c.getString("mediaId"),
                         sourceInUs = c.getLong("in"), sourceOutUs = c.getLong("out"),
                         startUs = c.getLong("start"), speedHundredths = c.optInt("speed", 100),
+                        groupId = if (c.has("group")) c.getString("group") else null,
                     )
                 }.sortedBy { it.startUs },
             )
         }
         val selected = o.optJSONArray("selected")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         val mark = o.optJSONObject("mark")?.let { TimeRange(it.getLong("startUs"), it.getLong("endUs")) }
+        val markers = o.optJSONArray("markers")?.objects()?.map {
+            EditorMarker(it.getString("id"), it.getLong("timeUs"), it.optString("label", ""))
+        }?.sortedBy { it.timeUs } ?: emptyList()
+        val target = if (o.has("target")) o.getString("target") else null
         val project = EditorProject(
             id = o.getString("id"),
             name = o.getString("name"),
@@ -79,6 +87,8 @@ object EditorDraftCodec {
             selectedClipIds = selected,
             mark = mark,
             nextSerial = o.getLong("nextSerial"),
+            markers = markers,
+            targetTrackId = target,
         )
         project.takeIf { valid(it) }
     }.getOrNull()

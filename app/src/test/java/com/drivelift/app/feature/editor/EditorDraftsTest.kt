@@ -75,6 +75,16 @@ class EditorDraftsTest {
     }
 
     @Test
+    fun groupsMarkersAndTheTargetTrackSurviveADraft() {
+        val p = edited()
+        val grouped = (EditorFineEdits.addMarker(p, 3 * s) as EditOutcome.Applied).project
+        val clipIds = grouped.mainTrack.clips.map { it.id }.take(2).toSet()
+        val withGroup = if (clipIds.size == 2) (EditorFineEdits.group(grouped, clipIds) as EditOutcome.Applied).project else grouped
+        val targeted = withGroup.copy(targetTrackId = EditorProject.MAIN_TRACK_ID)
+        assertEquals(targeted, EditorDraftCodec.decode(EditorDraftCodec.encode(targeted)))
+    }
+
+    @Test
     fun aDraftThatPointsOutsideItsVideoIsRefused() {
         val p = edited()
         val broken = p.withTrack(p.mainTrack.copy(clips = p.mainTrack.clips.map { it.copy(sourceOutUs = 40 * s) }))
