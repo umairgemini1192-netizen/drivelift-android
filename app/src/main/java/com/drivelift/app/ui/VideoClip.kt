@@ -304,14 +304,23 @@ internal class ClipExporter(private val context: Context) {
                     // Layers top first, the main strip last. Every input runs the whole timeline
                     // (ExportLayerPlan pads each one), so the first input, which sets the output's
                     // timing, never ends early; a layer is hidden where it has no clip (Codex P1).
+                    // When a main-strip dissolve coincides with main picture settings, apply the
+                    // main strip's settings before its dissolve overlay so the compositor does not
+                    // apply the current clip's transform to the other clip's frozen dissolve frame.
+                    val mainEffectsOnItems = hasDissolves && layers.mainHasPictureTransform
                     val sequences = withClips.map { sequenceOf(it.value, isLayer = true, mainEffects = false) } +
-                        sequenceOf(layers.main, isLayer = false, mainEffects = false)
+                        sequenceOf(layers.main, isLayer = false, mainEffects = mainEffectsOnItems)
                     val inputTracks = withClips.map { it.index } + layers.layers.size
                     val compositor = object : androidx.media3.common.VideoCompositorSettings {
                         override fun getOutputSize(inputSizes: List<androidx.media3.common.util.Size>): androidx.media3.common.util.Size = frame
 
-                        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings =
-                            overlayFor(layers.pictureAt(inputTracks.getOrElse(inputId) { layers.layers.size }, presentationTimeUs))
+                        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): androidx.media3.effect.StaticOverlaySettings {
+                            val track = inputTracks.getOrElse(inputId) { layers.layers.size }
+                            if (mainEffectsOnItems && track == layers.layers.size) {
+                                return overlayFor(com.drivelift.app.feature.editor.ClipTransform.NONE)
+                            }
+                            return overlayFor(layers.pictureAt(track, presentationTimeUs))
+                        }
                     }
                     // The compositor takes standard range pictures only, so an HDR video is tone mapped
                     // first (Codex P2).
@@ -430,9 +439,13 @@ internal class ClipExporter(private val context: Context) {
             val right = project.clip(tr.rightClipId) ?: return null
             val leftUri = project.mediaById(left.mediaId)?.uri ?: return null
             val rightUri = project.mediaById(right.mediaId)?.uri ?: return null
+            val leftTransform = com.drivelift.app.feature.editor.EditorLayers.transformAt(
+                left, (left.endUs - 1L).coerceAtLeast(left.startUs),
+            )
+            val rightTransform = com.drivelift.app.feature.editor.EditorLayers.transformAt(right, right.startUs)
             currentTransition = tr
-            currentLeft = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color)
-            currentRight = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color)
+            currentLeft = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color, leftTransform)
+            currentRight = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color, rightTransform)
             return currentLeft!! to currentRight!!
         }
 
@@ -509,13 +522,17 @@ internal class ClipExporter(private val context: Context) {
         }
     }
 
-    /** Decodes one frame at [atUs], fits it into [width]x[height], and applies [color] for dissolves. */
+    /**
+     * Decodes one frame at [atUs], fits it into [width]x[height], and applies [color] plus
+     * boundary-time [transform] (scale, position, rotation, opacity) for dissolves.
+     */
     private fun scaledFrameWithColor(
         uri: String,
         atUs: Long,
         width: Int,
         height: Int,
         color: com.drivelift.app.feature.editor.ClipColor,
+        transform: com.drivelift.app.feature.editor.ClipTransform = com.drivelift.app.feature.editor.ClipTransform.NONE,
     ): android.graphics.Bitmap {
         val out = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
         val raw = runCatching {
@@ -531,13 +548,17 @@ internal class ClipExporter(private val context: Context) {
                     com.drivelift.app.feature.editor.EditorLookRender.androidColorMatrix(color),
                 )
             }
+            alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).toInt()
         }
         val scale = minOf(width.toFloat() / raw.width.coerceAtLeast(1), height.toFloat() / raw.height.coerceAtLeast(1))
         val drawW = raw.width * scale
         val drawH = raw.height * scale
-        val left = (width - drawW) / 2f
-        val top = (height - drawH) / 2f
-        canvas.drawBitmap(raw, null, android.graphics.RectF(left, top, left + drawW, top + drawH), paint)
+        canvas.save()
+        canvas.translate(width / 2f + transform.x * width, height / 2f + transform.y * height)
+        canvas.rotate(transform.rotationDeg)
+        canvas.scale(transform.scale, transform.scale)
+        canvas.drawBitmap(raw, null, android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f), paint)
+        canvas.restore()
         raw.recycle()
         return out
     }

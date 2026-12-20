@@ -1509,7 +1509,9 @@ internal fun VideoEditorHost(
                     if (leftClip != null && rightClip != null) {
                         val beforeCut = committed.playheadUs < leftClip.endUs
                         val blendClip = if (beforeCut) rightClip else leftClip
+                        val targetTimeline = if (beforeCut) rightClip.startUs else (leftClip.endUs - 1L).coerceAtLeast(leftClip.startUs)
                         val targetSource = if (beforeCut) rightClip.sourceInUs else (leftClip.sourceOutUs - 1L).coerceAtLeast(leftClip.sourceInUs)
+                        val blendLook = com.drivelift.app.feature.editor.EditorLayers.transformAt(blendClip, targetTimeline)
                         val blendFrame = thumbs[blendClip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - targetSource) }?.second
                         val blendAlpha = if (beforeCut) progress else 1f - progress
                         val blendFilter = remember(blendClip.color) {
@@ -1521,7 +1523,15 @@ internal fun VideoEditorHost(
                                 contentDescription = "Dissolve preview",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 colorFilter = blendFilter,
-                                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = blendAlpha.coerceIn(0f, 1f) }.testTag("video-editor-dissolve-preview"),
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = blendLook.scale
+                                    scaleY = blendLook.scale
+                                    val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
+                                    translationX = blendLook.x * fitWidth
+                                    translationY = blendLook.y * (fitWidth / aspect)
+                                    rotationZ = blendLook.rotationDeg
+                                    alpha = (blendLook.opacity * blendAlpha).coerceIn(0f, 1f)
+                                }.testTag("video-editor-dissolve-preview"),
                             )
                         }
                     }
