@@ -79,6 +79,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import com.drivelift.app.feature.vault.VaultBusy
+import com.drivelift.app.feature.vault.VaultMoveProgress
+import com.drivelift.app.transfer.Destination
+import com.drivelift.app.ui.RisingBar
+import com.drivelift.app.ui.SelectionActionBar
 import com.drivelift.app.feature.vault.VaultPhase
 import com.drivelift.app.feature.vault.VaultUiState
 import com.drivelift.app.feature.vault.engine.VaultEntry
@@ -117,9 +121,14 @@ data class VaultActions(
     val onToggleSelect: (VaultEntry) -> Unit = {},
     val onSelectAll: () -> Unit = {},
     val onClearSelection: () -> Unit = {},
-    val onSendToDrive: () -> Unit = {},
-    val onConfirmSend: () -> Unit = {},
-    val onCancelSend: () -> Unit = {},
+    /** Move to Drive on the selection bar: opens the app's destination sheet. */
+    val onMoveToDrive: () -> Unit = {},
+    val onCancelMove: () -> Unit = {},
+    /** "Choose a Drive folder" in the sheet: opens the app's Drive folder picker. */
+    val onBrowseFolders: () -> Unit = {},
+    val onCloseFolders: () -> Unit = {},
+    /** A destination was chosen: the files go into the app's Transfers queue. */
+    val onMoveTo: (Destination) -> Unit = {},
     val onMoveGallerySaves: () -> Unit = {},
     val onDismissGallerySaves: () -> Unit = {},
 )
@@ -129,6 +138,18 @@ data class VaultViewerActions(
     val onClose: () -> Unit,
     val onExport: () -> Unit,
     val onDelete: () -> Unit,
+    /** Move to Drive for this one file, through the app's destination sheet and Transfers. */
+    val onMoveToDrive: () -> Unit = {},
+)
+
+/**
+ * The app's shared Move to Drive parts, handed in by the vault window (they need the app's view
+ * model): the destination sheet and the Drive folder picker the Phone screen uses.
+ */
+class VaultDriveParts(
+    val destinationSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onBrowse: () -> Unit, onChosen: (Destination) -> Unit) -> Unit =
+        { _, _, _, _, _ -> },
+    val folderPicker: @Composable (onClose: () -> Unit, onPick: (Destination) -> Unit) -> Unit = { _, _ -> },
 )
 
 /** Decrypts a vault thumbnail in memory. Nothing is written to disk. */
@@ -143,6 +164,7 @@ fun VaultScreen(
     actions: VaultActions,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap? = { null },
     viewer: @Composable (VaultEntry, VaultViewerActions) -> Unit = { _, _ -> },
+    driveParts: VaultDriveParts = VaultDriveParts(),
 ) {
     GlassBackdrop(modifier = Modifier.fillMaxSize().testTag("vault-root"), blurred = !state.unlocked) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
@@ -169,12 +191,29 @@ fun VaultScreen(
                 else -> VaultOpen(state, actions, loadThumbnail)
             }
             state.busy?.let { VaultBusyCard(it, BUSY_IMPORT_NOTE) }
-            val sending = state.sending
-            if (sending != null && state.busy == null) VaultBusyCard(sending, BUSY_DRIVE_NOTE, tag = "vault-sending")
+            val moving = state.moveProgress
+            if (moving != null && state.busy == null && state.unlocked && !state.selecting && state.viewing == null) {
+                VaultMoveCard(moving)
+            }
             if (state.unlocked) {
                 if (state.selecting && state.viewing == null) BackHandler(onBack = actions.onClearSelection)
-                state.confirmSend?.let { ids ->
-                    VaultSendDialog(ids.size, actions.onConfirmSend, actions.onCancelSend)
+                state.askMove?.let { ids ->
+                    val context = LocalContext.current
+                    val bytes = state.entries.filter { it.id in ids }.sumOf { it.size }
+                    if (state.pickingFolder) {
+                        BackHandler(onBack = actions.onCloseFolders)
+                        Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("vault-folder-picker")) {
+                            driveParts.folderPicker(actions.onCloseFolders, actions.onMoveTo)
+                        }
+                    } else {
+                        driveParts.destinationSheet(
+                            if (ids.size == 1) "Move 1 item to Drive" else "Move ${ids.size} items to Drive",
+                            "${formatBytes(context, bytes)}. $VAULT_MOVE_NOTE",
+                            actions.onCancelMove,
+                            actions.onBrowseFolders,
+                            actions.onMoveTo,
+                        )
+                    }
                 }
                 state.originals?.let { plan ->
                     if (state.busy == null) VaultOriginalsDialog(plan, actions.onTrashOriginals, actions.onKeepOriginals)
@@ -190,6 +229,12 @@ fun VaultScreen(
                             onClose = actions.onCloseViewer,
                             onExport = { actions.onExport(entry) },
                             onDelete = { actions.onAskDelete(entry) },
+                            onMoveToDrive = {
+                                actions.onCloseViewer()
+                                actions.onClearSelection()
+                                actions.onToggleSelect(entry)
+                                actions.onMoveToDrive()
+                            },
                         ),
                     )
                 }
@@ -307,7 +352,30 @@ private fun VaultOpen(
                     action = "Add files" to actions.onAdd,
                 )
             } else {
-                VaultGrid(state.entries, state.selected, actions, loadThumbnail)
+                Box(Modifier.weight(1f)) {
+                    VaultGrid(state.entries, state.selected, state.moving, actions, loadThumbnail)
+                }
+            }
+        }
+        if (state.phase is VaultPhase.Ready && state.entries.isNotEmpty()) {
+            val picked = state.entries.filter { it.id in state.selected }
+            RisingBar(visible = state.selecting) {
+                SelectionActionBar(
+                    count = picked.size,
+                    bytes = picked.sumOf { it.size },
+                    onClear = actions.onClearSelection,
+                    onMoveToDrive = actions.onMoveToDrive,
+                    moveEnabled = picked.any { it.id !in state.moving },
+                    modifier = Modifier.navigationBarsPadding(),
+                    extras = {
+                        Text(
+                            VAULT_MOVE_NOTE,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = Tokens.Tiny).testTag("vault-move-note"),
+                        )
+                    },
+                )
             }
         }
     }
@@ -349,6 +417,15 @@ private fun VaultTopBar(state: VaultUiState, actions: VaultActions) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (state.phase is VaultPhase.Ready && state.entries.isNotEmpty()) {
+            // The way into selecting (a long press on a file works too), for Move to Drive.
+            IconButton(
+                onClick = actions.onSelectAll,
+                modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-select"),
+            ) {
+                Icon(Icons.Outlined.SelectAll, contentDescription = "Select files")
+            }
         }
         if (state.phase is VaultPhase.Ready) {
             IconButton(
@@ -418,6 +495,7 @@ private fun VaultMessage(
 private fun VaultGrid(
     entries: List<VaultEntry>,
     selected: Set<String>,
+    moving: Set<String>,
     actions: VaultActions,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
@@ -438,6 +516,7 @@ private fun VaultGrid(
             VaultTile(
                 entry = entry,
                 selected = entry.id in selected,
+                moving = entry.id in moving,
                 onTap = { if (selecting) actions.onToggleSelect(entry) else actions.onOpen(entry) },
                 onLongPress = { actions.onToggleSelect(entry) },
                 selecting = selecting,
@@ -460,6 +539,7 @@ private fun VaultGrid(
 private fun VaultTile(
     entry: VaultEntry,
     selected: Boolean,
+    moving: Boolean,
     selecting: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
@@ -476,8 +556,12 @@ private fun VaultTile(
             .testTag("vault-tile-${entry.id}")
             .semantics {
                 this.selected = selected
-                if (entry.sentToDrive) stateDescription = if (selected) "Selected, on Drive" else "On Drive"
-                else if (selected) stateDescription = "Selected"
+                val parts = buildList {
+                    if (selected) add("Selected")
+                    if (moving) add("Moving to Drive")
+                    else if (entry.sentToDrive) add("On Drive")
+                }
+                if (parts.isNotEmpty()) stateDescription = parts.joinToString(", ")
             },
         shape = Tokens.ThumbShape,
         borderBrush = if (selected) SolidColor(MaterialTheme.colorScheme.primary) else null,
@@ -515,7 +599,21 @@ private fun VaultTile(
                         modifier = Modifier.size(Tokens.Header),
                     )
                 }
-                if (entry.sentToDrive) {
+                if (moving) {
+                    // In the app's Transfers queue: it leaves the vault once its Drive copy is checked.
+                    Icon(
+                        Icons.Outlined.CloudUpload,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(Tokens.Tiny)
+                            .background(MaterialTheme.colorScheme.tertiary, CircleShape)
+                            .padding(Tokens.Hairline)
+                            .size(Tokens.IconSmall)
+                            .testTag("vault-moving-${entry.id}"),
+                    )
+                } else if (entry.sentToDrive) {
                     // The done mark: this file was sent to Drive and the copy there was checked.
                     Icon(
                         Icons.Outlined.CloudDone,
@@ -836,14 +934,6 @@ private fun VaultSelectionBar(state: VaultUiState, actions: VaultActions) {
         ) {
             Icon(Icons.Outlined.SelectAll, contentDescription = "Select all")
         }
-        Button(
-            onClick = actions.onSendToDrive,
-            enabled = state.sending == null,
-            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("vault-send-to-drive"),
-        ) {
-            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(Tokens.IconSmall))
-            Text("Send to Drive", modifier = Modifier.padding(start = Tokens.Tiny), maxLines = 1)
-        }
     }
 }
 
@@ -887,36 +977,50 @@ private fun VaultGallerySavesCard(count: Int, busy: Boolean, onMove: () -> Unit,
     }
 }
 
+/** What Transfers is doing with a vault file now: uploading it, or checking its Drive copy. */
 @Composable
-private fun VaultSendDialog(count: Int, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    Dialog(onDismissRequest = onCancel) {
-        VaultDialogFrame("vault-send") {
-            Text(
-                if (count == 1) "Send 1 file to Drive?" else "Send $count files to Drive?",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                "They upload to My Drive, in DriveLift Backup, Vault. On Drive they are normal files, not encrypted. " +
-                    "Each one is checked against the vault copy and then marked as on Drive. The vault copies stay here.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = Tokens.Small),
-            )
-            VaultDialogButtons(
-                primaryLabel = "Send to Drive",
-                onPrimary = onConfirm,
-                primaryDanger = false,
-                secondaryLabel = "Cancel",
-                onSecondary = onCancel,
-                tag = "vault-send",
-            )
+private fun VaultMoveCard(progress: VaultMoveProgress) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Edge), contentAlignment = Alignment.BottomCenter) {
+        GlassSurface(
+            level = GlassLevel.Island,
+            modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag("vault-moving"),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(Tokens.Gutter)) {
+                Text(
+                    (if (progress.checking) "Checking the Drive copy of " else "Moving to Drive: ") + progress.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detail = buildString {
+                    if (progress.total > 0) append("${formatBytes(context, progress.sent)} of ${formatBytes(context, progress.total)}")
+                    if (!progress.checking && progress.bytesPerSec > 0) append("  ·  ${formatBytes(context, progress.bytesPerSec)}/s")
+                    append(if (progress.left == 1) "  ·  1 file left" else "  ·  ${progress.left} files left")
+                }
+                Text(
+                    detail.removePrefix("  ·  "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Tokens.Tiny, bottom = Tokens.Small),
+                )
+                if (progress.total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (progress.sent.toFloat() / progress.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }
 
 internal const val BUSY_IMPORT_NOTE = "Each file is checked against its original before it is listed."
-internal const val BUSY_DRIVE_NOTE = "Each file is checked against the vault copy before it is marked as on Drive. You can leave the vault meanwhile."
+internal const val VAULT_MOVE_NOTE =
+    "Files go through Transfers like any Move to Drive. On Drive they are normal files, not encrypted. " +
+        "Each one leaves the vault only after its Drive copy is checked."
 
 internal const val VAULT_KEEP_NOTE =
     "The vault is not backed up. Uninstalling DriveLift, clearing its storage or resetting the phone deletes it for good, so export anything you want to keep elsewhere."

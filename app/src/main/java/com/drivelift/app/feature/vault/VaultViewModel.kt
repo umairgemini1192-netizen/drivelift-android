@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.drivelift.app.Graph
 import com.drivelift.app.data.TRANSFER_HOLDS_FILE
 import com.drivelift.app.data.trashOutcome
+import com.drivelift.app.transfer.Destination
+import com.drivelift.app.transfer.LiveProgress
 import com.drivelift.app.feature.savelink.SaveVaultRule
 import com.drivelift.app.feature.savelink.VaultSaveSink
 import com.drivelift.app.data.TrashState
@@ -26,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,12 +46,16 @@ data class VaultUiState(
     val originals: VaultOriginalsPlan? = null,
     val confirmDelete: VaultEntry? = null,
     val viewing: VaultEntry? = null,
-    /** Vault file ids picked with a long press, for Send to Drive. */
+    /** Vault file ids picked with a long press, for Move to Drive. */
     val selected: Set<String> = emptySet(),
-    /** Set while the "Send to Drive?" question is open: the ids it is about. */
-    val confirmSend: List<String>? = null,
-    /** A send to Drive in progress, shown under the grid. */
-    val sending: VaultBusy? = null,
+    /** Set while the app's Move to Drive destination sheet is open: the ids it is about. */
+    val askMove: List<String>? = null,
+    /** True while the app's Drive folder picker is open for that move. */
+    val pickingFolder: Boolean = false,
+    /** Vault files with a Move to Drive under way in Transfers (queued, uploading or being checked). */
+    val moving: Set<String> = emptySet(),
+    /** The vault file Transfers is uploading or checking right now. */
+    val moveProgress: VaultMoveProgress? = null,
     /**
      * X, Instagram and Facebook saves made before the vault took them, still in the phone's
      * Gallery (Pictures/DriveLift or Movies/DriveLift). Offered for a move; never moved unasked.
@@ -67,6 +74,17 @@ sealed interface VaultPhase {
 }
 
 data class VaultBusy(val label: String, val done: Int, val total: Int)
+
+/** The vault file the app's Transfers queue is working on, as the vault shows it. */
+data class VaultMoveProgress(
+    val name: String,
+    val checking: Boolean,
+    val sent: Long,
+    val total: Long,
+    val bytesPerSec: Long,
+    /** Vault files still in the queue, this one included. */
+    val left: Int,
+)
 
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val graph get() = Graph.get(getApplication())
@@ -108,30 +126,48 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var lastSummaryAt = VaultDriveProgress.state.value.last?.finishedAtMs ?: 0L
+    /** The row id Transfers works on, and its vault file id, looked up once per row. */
+    private var liveRow: Pair<Long, String?>? = null
 
     init {
-        // A send to Drive runs in the background; the screen follows it and refreshes the done
-        // marks as files finish.
+        // Move to Drive runs in the app's Transfers queue. The vault follows the rows that are its
+        // own files: a tile shows that it is moving, and a file that has left (checked on Drive,
+        // then removed from the vault) drops out of the grid.
         viewModelScope.launch {
-            var lastDone = -1
-            VaultDriveProgress.state.collect { progress ->
-                val sending = if (progress.running && progress.total > 0) {
-                    VaultBusy(label = "Sending to Drive", done = progress.done, total = progress.total)
-                } else null
-                _state.update { it.copy(sending = sending) }
-                if (progress.done != lastDone) {
-                    lastDone = progress.done
-                    refresh()
+            var lastMoving: Set<String>? = null
+            combine(graph.db.transfers().observeTrackedUris(), LiveProgress.state) { uris, live -> uris to live }
+                .collect { (uris, live) ->
+                    val moving = uris.mapNotNull { VaultMoves.idOf(it) }.toSet()
+                    val progress = progressFor(live, moving.size)
+                    _state.update { it.copy(moving = moving, moveProgress = progress) }
+                    if (lastMoving != null && lastMoving != moving) refresh()
+                    lastMoving = moving
                 }
-                val summary = progress.last
-                if (summary != null && summary.finishedAtMs > lastSummaryAt) {
-                    lastSummaryAt = summary.finishedAtMs
-                    _state.update { it.withNotice(summary.privateText(), summary.lockedText()) }
-                    refresh()
-                }
-            }
         }
+    }
+
+    private suspend fun progressFor(live: LiveProgress.State, left: Int): VaultMoveProgress? {
+        val working = live.phase == LiveProgress.Phase.UPLOADING || live.phase == LiveProgress.Phase.VERIFYING
+        if (!working || left == 0) return null
+        val cached = liveRow?.takeIf { it.first == live.itemId }
+        val vaultId = if (cached != null) {
+            cached.second
+        } else {
+            withContext(Dispatchers.IO) {
+                graph.db.transfers().get(live.itemId)?.mediaUri?.let { VaultMoves.idOf(it) }
+            }.also { liveRow = live.itemId to it }
+        }
+        vaultId ?: return null
+        // The real name shows only inside the unlocked vault; Transfers shows "Vault video".
+        val name = _state.value.entries.firstOrNull { it.id == vaultId }?.name ?: live.name
+        return VaultMoveProgress(
+            name = name,
+            checking = live.phase == LiveProgress.Phase.VERIFYING,
+            sent = live.sent,
+            total = live.total,
+            bytesPerSec = live.bytesPerSec,
+            left = left,
+        )
     }
 
     fun onUnlocked() {
@@ -151,7 +187,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         autoPrompted = false
         originalEntries = emptyMap()
         _state.update {
-            VaultUiState(unlocked = false, canUnlock = it.canUnlock, busy = it.busy, sending = it.sending)
+            VaultUiState(unlocked = false, canUnlock = it.canUnlock, busy = it.busy, moving = it.moving)
         }
     }
 
@@ -164,29 +200,86 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearSelection() = _state.update { it.copy(selected = emptySet()) }
 
-    /** Asks first: copies on Drive are not encrypted. */
-    fun askSendToDrive() = _state.update {
-        val ids = it.entries.filter { e -> e.id in it.selected }.map { e -> e.id }
-        if (!it.unlocked || ids.isEmpty()) it else it.copy(confirmSend = ids)
+    /** A short message from the app's shared parts (the player, the Drive sheet), shown in the vault. */
+    fun showMessage(text: String) = _state.update { it.withNotice(text, null) }
+
+    /**
+     * The snapshot button of the app's video player, for a vault video: the frame is encrypted
+     * into the vault as a JPEG and checked like any other file. It never goes to Pictures.
+     */
+    suspend fun saveFrame(bitmap: android.graphics.Bitmap, videoName: String, positionMs: Long) {
+        val name = com.drivelift.app.data.frameFileName(videoName, positionMs)
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = java.io.ByteArrayOutputStream().use { out ->
+                    if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, FRAME_QUALITY, out)) error("not encoded")
+                    out.toByteArray()
+                }
+                val thumb = java.io.ByteArrayOutputStream().use { out ->
+                    val scale = THUMB_EDGE.toFloat() / maxOf(bitmap.width, bitmap.height, 1)
+                    val small = android.graphics.Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).toInt().coerceAtLeast(1),
+                        (bitmap.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, THUMB_QUALITY, out)
+                    out.toByteArray()
+                }
+                store.import(java.io.ByteArrayInputStream(bytes), name, "image/jpeg", bytes.size.toLong(), thumb)
+            }
+        }
+        val saved = result.getOrNull() is com.drivelift.app.feature.vault.engine.VaultImportResult.Verified
+        _state.update {
+            it.withNotice(
+                if (saved) "Saved $name to the vault." else "Couldn't save the frame to the vault.",
+                if (saved) "Saved a frame to the vault." else "Couldn't save the frame to the vault.",
+            )
+        }
+        if (saved) refresh()
     }
 
-    fun cancelSendToDrive() = _state.update { it.copy(confirmSend = null) }
+    /** Opens the app's own Move to Drive sheet (the one the Phone screen uses) for the picked files. */
+    fun askMoveToDrive() = _state.update {
+        val ids = it.entries.filter { e -> e.id in it.selected && e.id !in it.moving }.map { e -> e.id }
+        if (!it.unlocked || ids.isEmpty()) it else it.copy(askMove = ids, pickingFolder = false)
+    }
 
-    fun confirmSendToDrive() {
-        val ids = _state.value.confirmSend ?: return
-        _state.update { it.copy(confirmSend = null, selected = emptySet()) }
-        val account = graph.prefs.accountEmail
-        if (account == null) {
-            _state.update { it.withNotice("Sign in to Google Drive in DriveLift first, then send again.", "Sign in to Google Drive in DriveLift first.") }
-            return
-        }
+    fun cancelMoveToDrive() = _state.update { it.copy(askMove = null, pickingFolder = false) }
+
+    /** "Choose a Drive folder" in the sheet: the app's Drive folder picker. */
+    fun browseDriveFolders() = _state.update { if (it.askMove != null) it.copy(pickingFolder = true) else it }
+
+    /** Back from the folder picker to the sheet. */
+    fun closeDriveFolders() = _state.update { it.copy(pickingFolder = false) }
+
+    /**
+     * Queues the picked files in the app's Transfers queue for [dest]. Each one is uploaded, its
+     * Drive copy is checked against the vault copy read again, and only then does it leave the
+     * vault. Auto-organize puts vault files in My Drive, DriveLift Backup, Vault.
+     */
+    fun moveToDrive(dest: Destination) {
+        val state = _state.value
+        val ids = state.askMove ?: return
+        _state.update { it.copy(askMove = null, pickingFolder = false, selected = emptySet()) }
+        val entries = state.entries.filter { it.id in ids }
+        if (entries.isEmpty()) return
+        val target = if (dest.folderId == null) Destination(null, AUTO_LABEL) else dest
         viewModelScope.launch {
-            // The waiting list is kept in the encrypted vault list, so any number of files can
-            // wait and a restart loses none; the work request itself carries no file ids. Each
-            // file is bound to the account connected now, and goes to no other.
-            val queued = withContext(Dispatchers.IO) { runCatching { store.queueForDrive(ids, account) } }
-            queued.onSuccess { VaultDriveWorker.enqueue(getApplication()) }
-                .onFailure { e -> showProblem(e) }
+            val added = withContext(Dispatchers.IO) {
+                runCatching { graph.transfers.enqueueRows(entries.map { VaultMoves.rowFor(it, target) }) }
+            }
+            added.onSuccess { n ->
+                val skipped = entries.size - n
+                val text = buildString {
+                    append(if (n == 1) "1 file is moving to Drive, to ${target.label}. " else "$n files are moving to Drive, to ${target.label}. ")
+                    append("Each one leaves the vault only after its Drive copy is checked. You can follow them here or in Transfers.")
+                    if (skipped > 0) append(" $skipped were already moving.")
+                }
+                _state.update { it.withNotice(text, "Files are moving to Drive. Follow them in Transfers.") }
+            }.onFailure {
+                _state.update { s -> s.withNotice("The files could not be queued for Drive. Try again.", "The files could not be queued for Drive.") }
+            }
         }
     }
 
@@ -262,18 +355,42 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { store.list() } }
             result.onSuccess { list ->
-                // Files still waiting for Drive (after a missing sign-in, say) start again here.
-                if (list.any { it.waitingForDrive } && !VaultDriveProgress.state.value.running) {
-                    VaultDriveWorker.resume(getApplication())
-                }
+                if (list.any { it.waitingForDrive }) endLegacySends()
                 // The vault may have locked while the list was read: a locked vault lists nothing.
                 _state.update {
                     if (it.unlocked) {
                         val ids = list.map { e -> e.id }.toSet()
-                        it.copy(phase = VaultPhase.Ready, entries = list, selected = it.selected.filter { id -> id in ids }.toSet())
+                        it.copy(
+                            phase = VaultPhase.Ready,
+                            entries = list,
+                            selected = it.selected.filter { id -> id in ids }.toSet(),
+                            // A file that left (moved to Drive) closes its viewer.
+                            viewing = it.viewing?.takeIf { v -> v.id in ids },
+                        )
                     } else it
                 }
             }.onFailure { e -> showProblem(e) }
+        }
+    }
+
+    /**
+     * Sends waiting from the former vault-only Send to Drive (preview.94) are ended, never sent by
+     * a second uploader: the owner moves those files again with Move to Drive.
+     */
+    private fun endLegacySends() {
+        viewModelScope.launch {
+            val ended = withContext(Dispatchers.IO) { runCatching { store.clearLegacyDriveQueue() }.getOrDefault(0) }
+            // A mismatched Drive copy the old sender left still goes to Drive's trash: the
+            // verification pass does that, and retries until it has.
+            if (withContext(Dispatchers.IO) { VaultMoves.hasLegacyBadCopies(store) }) graph.transfers.kickVerify()
+            if (ended > 0) {
+                val text = if (ended == 1) {
+                    "1 file was still waiting for the old Send to Drive, which is now Move to Drive. Select it and choose Move to Drive to send it."
+                } else {
+                    "$ended files were still waiting for the old Send to Drive, which is now Move to Drive. Select them and choose Move to Drive to send them."
+                }
+                _state.update { it.withNotice(text, text) }
+            }
         }
     }
 
@@ -540,9 +657,6 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private companion object {
-        const val GALLERY_MOVES = "vault_gallery_moves"
-    }
 
     /** True when [uri] holds exactly [entry]'s bytes (size and SHA-256), false when not, null when it cannot be read. */
     private fun sameBytes(context: android.content.Context, uri: Uri, entry: VaultEntry): Boolean? = try {
@@ -566,39 +680,21 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         resolver.query(uri, arrayOf(android.provider.BaseColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
     }.getOrDefault(false)
 
-    private fun VaultDriveProgress.Summary.privateText(): String = buildString {
-        if (signInNeeded) append("Sign in to Google Drive in DriveLift. The files waiting go the next time you open the vault. ")
-        when (sent) {
-            0 -> Unit
-            1 -> append("1 file was sent to Drive and checked. ")
-            else -> append("$sent files were sent to Drive and checked. ")
-        }
-        when (alreadyThere) {
-            0 -> Unit
-            1 -> append("1 was already on Drive. ")
-            else -> append("$alreadyThere were already on Drive. ")
-        }
-        if (failed.isNotEmpty()) append("Not sent: ").append(failed.joinToString("; ")).append(". ")
-        when (waiting) {
-            0 -> Unit
-            1 -> append("1 file is waiting for the connection; DriveLift sends it by itself. ")
-            else -> append("$waiting files are waiting for the connection; DriveLift sends them by itself. ")
-        }
-        if (sent > 0) append("They are in My Drive, DriveLift Backup, Vault. The vault copies stay.")
-    }.trim()
-
-    private fun VaultDriveProgress.Summary.lockedText(): String = when {
-        signInNeeded -> "Sign in to Google Drive in DriveLift. The files waiting go the next time you open the vault."
-        failed.isNotEmpty() -> "Some files were not sent to Drive. Unlock to see which."
-        waiting > 0 -> "Some files are waiting for the connection. DriveLift sends them by itself."
-        else -> "Sending to Drive finished."
-    }
-
     private fun showProblem(e: Throwable) {
         val message = when (e) {
             is VaultKeyUnavailableException, is VaultIndexUnreadableException -> e.message.orEmpty()
             else -> "The vault could not be read."
         }
         _state.update { it.copy(phase = VaultPhase.Problem(message), entries = emptyList(), viewing = null) }
+    }
+
+    companion object {
+        private const val GALLERY_MOVES = "vault_gallery_moves"
+        private const val FRAME_QUALITY = 95
+        private const val THUMB_QUALITY = 82
+        private const val THUMB_EDGE = 384
+
+        /** Where Auto-organize puts vault files. */
+        const val AUTO_LABEL = "DriveLift Backup / ${VaultMoves.FOLDER}"
     }
 }
