@@ -135,6 +135,7 @@ fun FavoritesScreen(
     // The phone file or Drive file open in the viewer, kept across rotation.
     var viewingMediaId by rememberSaveable { mutableLongStateOf(NONE) }
     var viewingDrive by rememberSaveable(stateSaver = OpenDriveFileSaver) { mutableStateOf<DriveFile?>(null) }
+    var viewingDriveLocation by rememberSaveable { mutableStateOf("") }
     // The account a Drive file was opened with; the viewer closes if another account takes over.
     var viewingDriveAccount by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(connectedAccount) {
@@ -227,6 +228,7 @@ fun FavoritesScreen(
                                         file.isFolder -> onOpenDriveFolder(file)
                                         else -> {
                                             viewingDriveAccount = connectedAccount
+                                            viewingDriveLocation = row.favorite.location
                                             viewingDrive = file
                                         }
                                     }
@@ -272,6 +274,13 @@ fun FavoritesScreen(
                     onClose = { viewingDrive = null },
                     onOpenExternally = {
                         openInDrive(context, file.id)?.let { scope.launch { vm.messages.emit(it) } }
+                    },
+                    location = viewingDriveLocation,
+                    sourceFolder = file.parentId?.let { parent ->
+                        com.drivelift.app.transfer.Destination(
+                            folderId = parent,
+                            label = viewingDriveLocation.ifBlank { "Source Drive folder" },
+                        )
                     },
                 )
             }

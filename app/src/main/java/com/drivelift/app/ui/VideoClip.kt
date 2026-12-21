@@ -103,7 +103,7 @@ internal fun clipLengthNote(expectedMs: Long, actualMs: Long?): String? = when {
 internal const val CLIP_LENGTH_TOLERANCE_MS = 300L
 
 internal sealed interface ClipResult {
-    data class Saved(val name: String, val note: String?) : ClipResult
+    data class Saved(val name: String, val note: String?, val uri: Uri? = null, val sizeBytes: Long = 0L) : ClipResult
     data class Failed(val reason: String) : ClipResult
     data object Cancelled : ClipResult
 }
@@ -783,9 +783,10 @@ internal class ClipExporter(private val context: Context) {
                 }
             }
             if (!beforeCommit()) return ClipResult.Cancelled
-            com.drivelift.app.data.saveClipToMovies(context, out, name)
+            val sizeBytes = out.length()
+            val saved = com.drivelift.app.data.saveClipToMovies(context, out, name)
                 ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
-            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
+            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual), saved, sizeBytes)
         } catch (e: Exception) {
             return if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(e.message ?: "the video could not be saved")
         } finally {

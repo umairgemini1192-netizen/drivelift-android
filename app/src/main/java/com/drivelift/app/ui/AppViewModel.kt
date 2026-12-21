@@ -374,10 +374,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun downloadDriveFileToCache(
         file: com.drivelift.app.drive.DriveFile,
+        targetFile: java.io.File? = null,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): java.io.File {
-        val dir = java.io.File(getApplication<Application>().cacheDir, "drive_downloads")
-        val target = java.io.File(dir, com.drivelift.app.drive.driveDownloadFileName(file))
+        val target = targetFile ?: java.io.File(
+            java.io.File(getApplication<Application>().cacheDir, "drive_downloads"),
+            com.drivelift.app.drive.driveDownloadFileName(file),
+        )
         return driveFolders.downloadToFile(file, target, onProgress)
     }
 
