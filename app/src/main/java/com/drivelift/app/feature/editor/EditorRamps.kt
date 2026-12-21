@@ -39,27 +39,38 @@ object EditorRamps {
     /** How many steps each eased part has. */
     const val STEPS = 8
 
+    /** One millisecond, the unit the export cuts source time in. */
+    private const val MS = 1_000L
+
     /** How much of the clip's source each eased part takes, in thousandths. */
     const val ZONE_PERMILLE = 300
 
-    /** The clip's steps, in order, covering its whole source range. One step when it has no ramp. */
-    fun steps(sourceLengthUs: Long, hundredths: Int, ramp: SpeedRamp): List<SpeedStep> {
+    /**
+     * The clip's steps, in order, covering its whole source range from [sourceInUs] to
+     * [sourceOutUs], relative to [sourceInUs]. One step when it has no ramp. Every boundary inside
+     * the clip falls on a whole millisecond of source time, the unit the export cuts in, so the
+     * exported pieces meet exactly and last as long as the timeline says (Codex P2).
+     */
+    fun steps(sourceInUs: Long, sourceOutUs: Long, hundredths: Int, ramp: SpeedRamp): List<SpeedStep> {
+        val sourceLengthUs = sourceOutUs - sourceInUs
         if (ramp == SpeedRamp.NONE || hundredths == 100 || sourceLengthUs <= 0L) {
             return listOf(SpeedStep(0L, sourceLengthUs.coerceAtLeast(0L), hundredths))
         }
         val zone = sourceLengthUs * ZONE_PERMILLE / 1000
-        if (zone < STEPS) return listOf(SpeedStep(0L, sourceLengthUs, hundredths))
-        val out = ArrayList<SpeedStep>()
+        if (zone < STEPS * MS) return listOf(SpeedStep(0L, sourceLengthUs, hundredths))
+        // A boundary inside the clip, moved to the nearest whole millisecond of source time.
+        fun snap(rel: Long): Long = (Math.floorDiv(sourceInUs + rel + MS / 2, MS) * MS - sourceInUs).coerceIn(0L, sourceLengthUs)
+        val raw = ArrayList<SpeedStep>()
         fun ease(from: Long, to: Long, startSpeed: Int, endSpeed: Int) {
             for (i in 0 until STEPS) {
                 val a = from + (to - from) * i / STEPS
                 val b = from + (to - from) * (i + 1) / STEPS
                 // The speed at the middle of the step, on a smooth curve (smoothstep).
                 val t = (i + 0.5) / STEPS
-                val s = t * t * (3 - 2 * t)
-                val speed = Math.round(startSpeed + (endSpeed - startSpeed) * s).toInt()
+                val sm = t * t * (3 - 2 * t)
+                val speed = Math.round(startSpeed + (endSpeed - startSpeed) * sm).toInt()
                     .coerceIn(EditorLooks.MIN_SPEED, EditorLooks.MAX_SPEED)
-                if (b > a) out += SpeedStep(a, b, speed)
+                raw += SpeedStep(a, b, speed)
             }
         }
         val easeIn = ramp == SpeedRamp.EASE_IN || ramp == SpeedRamp.EASE_IN_OUT
@@ -67,9 +78,15 @@ object EditorRamps {
         val holdStart = if (easeIn) zone else 0L
         val holdEnd = if (easeOut) sourceLengthUs - zone else sourceLengthUs
         if (easeIn) ease(0L, zone, 100, hundredths)
-        if (holdEnd > holdStart) out += SpeedStep(holdStart, holdEnd, hundredths)
+        if (holdEnd > holdStart) raw += SpeedStep(holdStart, holdEnd, hundredths)
         if (easeOut) ease(holdEnd, sourceLengthUs, hundredths, 100)
-        return mergeSame(out)
+        // Snap the inside boundaries; the clip's own ends stay where they are.
+        val snapped = raw.mapIndexed { i, st ->
+            val a = if (i == 0) 0L else snap(st.sourceStartUs)
+            val b = if (i == raw.lastIndex) sourceLengthUs else snap(st.sourceEndUs)
+            SpeedStep(a, b, st.hundredths)
+        }.filter { it.sourceEndUs > it.sourceStartUs }
+        return mergeSame(snapped)
     }
 
     /** Joins neighbouring steps that ended up at the same speed. */
@@ -86,11 +103,11 @@ object EditorRamps {
         return out
     }
 
-    fun steps(clip: EditorClip): List<SpeedStep> = steps(clip.sourceLengthUs, clip.speedHundredths, clip.ramp)
+    fun steps(clip: EditorClip): List<SpeedStep> = steps(clip.sourceInUs, clip.sourceOutUs, clip.speedHundredths, clip.ramp)
 
-    /** How long the clip lasts on the timeline. */
-    fun durationUs(sourceLengthUs: Long, hundredths: Int, ramp: SpeedRamp): Long =
-        steps(sourceLengthUs, hundredths, ramp).sumOf { it.durationUs }
+    /** How long the source from [sourceInUs] to [sourceOutUs] lasts on the timeline. */
+    fun durationUs(sourceInUs: Long, sourceOutUs: Long, hundredths: Int, ramp: SpeedRamp): Long =
+        steps(sourceInUs, sourceOutUs, hundredths, ramp).sumOf { it.durationUs }
 
     /** The source offset (from the in point) shown [timelineOffsetUs] into the clip. */
     fun sourceOffsetAt(steps: List<SpeedStep>, timelineOffsetUs: Long): Long {
@@ -108,7 +125,9 @@ object EditorRamps {
         var t = 0L
         for (s in steps) {
             if (sourceOffsetUs < s.sourceEndUs) {
-                return t + EditorLooks.durationAt((sourceOffsetUs - s.sourceStartUs).coerceAtLeast(0L), s.hundredths)
+                // Rounded up, so the time found shows this source time and not the one before it (Codex P2).
+                val inside = (sourceOffsetUs - s.sourceStartUs).coerceAtLeast(0L)
+                return t + (inside * 100 + s.hundredths - 1) / s.hundredths
             }
             t += s.durationUs
         }

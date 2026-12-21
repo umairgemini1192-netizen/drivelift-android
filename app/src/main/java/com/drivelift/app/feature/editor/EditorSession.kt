@@ -852,7 +852,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
  * ramp step, so the export follows the same steps as the timeline and the preview (stage 5c).
  */
 internal fun rampPieces(uri: String, sourceInUs: Long, sourceOutUs: Long, hundredths: Int, ramp: SpeedRamp, color: ClipColor): List<ExportPiece> =
-    EditorRamps.steps(sourceOutUs - sourceInUs, hundredths, ramp).map { s ->
+    EditorRamps.steps(sourceInUs, sourceOutUs, hundredths, ramp).map { s ->
         ExportPiece(uri, sourceInUs + s.sourceStartUs, sourceInUs + s.sourceEndUs, speedHundredths = s.hundredths, color = color)
     }
 

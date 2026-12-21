@@ -20,7 +20,7 @@ data class EditorSlot(
     val isGap: Boolean get() = clipId == null
 
     /** The slot's constant-speed steps; one step without a ramp. */
-    val steps: List<SpeedStep> by lazy { EditorRamps.steps(sourceOutUs - sourceInUs, speedHundredths, ramp) }
+    val steps: List<SpeedStep> by lazy { EditorRamps.steps(sourceInUs, sourceOutUs, speedHundredths, ramp) }
 
     /** The speed to play at [positionMs], the player's place inside the slot (source time from its in point), in hundredths. */
     fun speedAt(positionMs: Long): Int =

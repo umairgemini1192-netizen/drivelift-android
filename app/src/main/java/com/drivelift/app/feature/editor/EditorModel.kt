@@ -61,7 +61,7 @@ data class EditorClip(
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
     val durationUs: Long
         get() = if (ramp == SpeedRamp.NONE) sourceLengthUs * 100 / speedHundredths
-        else EditorRamps.durationUs(sourceLengthUs, speedHundredths, ramp)
+        else EditorRamps.durationUs(sourceInUs, sourceOutUs, speedHundredths, ramp)
     val endUs: Long get() = startUs + durationUs
 
     /** The source time shown at sequence time [sequenceUs], which must fall inside the clip. */
@@ -239,7 +239,7 @@ data class EditorClipboard(
         val ramp: SpeedRamp = SpeedRamp.NONE,
     ) {
         /** How long the entry lasts on the timeline. */
-        val durationUs: Long get() = EditorRamps.durationUs(sourceOutUs - sourceInUs, speedHundredths, ramp)
+        val durationUs: Long get() = EditorRamps.durationUs(sourceInUs, sourceOutUs, speedHundredths, ramp)
     }
 }
 

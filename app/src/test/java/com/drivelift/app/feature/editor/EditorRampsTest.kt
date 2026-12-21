@@ -19,19 +19,19 @@ class EditorRampsTest {
     @Test
     fun stepsCoverTheWholeSourceInOrderAndEaseBetweenNormalAndTheClipSpeed() {
         for (ramp in SpeedRamp.entries) {
-            val steps = EditorRamps.steps(10 * s, 25, ramp)
+            val steps = EditorRamps.steps(0L, 10 * s, 25, ramp)
             assertEquals(0L, steps.first().sourceStartUs)
             assertEquals(10 * s, steps.last().sourceEndUs)
             steps.zipWithNext().forEach { (a, b) -> assertEquals(a.sourceEndUs, b.sourceStartUs) }
             assertTrue(steps.all { it.hundredths in 25..100 })
         }
-        val inOut = EditorRamps.steps(10 * s, 25, SpeedRamp.EASE_IN_OUT)
+        val inOut = EditorRamps.steps(0L, 10 * s, 25, SpeedRamp.EASE_IN_OUT)
         assertTrue(inOut.first().hundredths > 80)
         assertTrue(inOut.last().hundredths > 80)
         assertTrue(inOut.any { it.hundredths == 25 })
         // Without a ramp, or at 1.00x, there is one step.
-        assertEquals(1, EditorRamps.steps(10 * s, 25, SpeedRamp.NONE).size)
-        assertEquals(1, EditorRamps.steps(10 * s, 100, SpeedRamp.EASE_IN_OUT).size)
+        assertEquals(1, EditorRamps.steps(0L, 10 * s, 25, SpeedRamp.NONE).size)
+        assertEquals(1, EditorRamps.steps(0L, 10 * s, 100, SpeedRamp.EASE_IN_OUT).size)
     }
 
     @Test
@@ -81,6 +81,47 @@ class EditorRampsTest {
         val pasted = session.project.mainTrack.clips.last()
         assertEquals(SpeedRamp.EASE_IN, pasted.ramp)
         assertEquals(length, pasted.durationUs)
+    }
+
+    @Test
+    fun frameStepsWalkForwardThroughARamp() {
+        // Codex P2: the inverse mapping rounds up, so each step reaches a new source frame.
+        val p = EditorRamps.setRamp(slowed(), "c1", SpeedRamp.EASE_IN_OUT).project()
+        val clip = p.clip("c1")!!
+        val frame = 33_333L
+        var last = -1L
+        for (k in 1..400) {
+            val source = k * frame
+            if (source >= clip.sourceOutUs) break
+            val at = clip.sequenceAt(source)
+            assertTrue("frame $k maps behind its source time", clip.sourceAt(at) >= source)
+            assertTrue(at > last)
+            last = at
+        }
+    }
+
+    @Test
+    fun exportedStepsMeetOnWholeMillisecondsAndKeepTheTimelineLength() {
+        // Codex P2: a source range that does not start on a whole millisecond, at 0.05x.
+        val m = media.copy(durationUs = 2 * s)
+        var p = EditorProject.startingWith("p3", "odd.mp4", m)
+        p = (EditorEdits.trim(p, "c1", 123_456L, 1_133_456L, ripple = true) as EditOutcome.Applied).project
+        p = EditorLooks.setSpeed(p, "c1", 5).project()
+        p = EditorRamps.setRamp(p, "c1", SpeedRamp.EASE_IN_OUT).project()
+        val pieces = EditorSession.open(p).exportPieces(selectionOnly = false)!!
+        pieces.zipWithNext().forEach { (a, b) ->
+            assertEquals(a.endUs, b.startUs)
+            assertEquals(0L, a.endUs % 1_000L)
+        }
+        assertEquals(123_456L, pieces.first().startUs)
+        assertEquals(1_133_456L, pieces.last().endUs)
+        // As the exporter cuts them: whole milliseconds inside, the clip's own ends outside.
+        val exported = pieces.mapIndexed { i, piece ->
+            val start = if (i == 0) piece.startUs else piece.startUs / 1000 * 1000
+            val end = if (i == pieces.lastIndex) piece.endUs else (piece.endUs + 999) / 1000 * 1000
+            EditorLooks.durationAt(end - start, piece.speedHundredths)
+        }.sum()
+        assertEquals(p.durationUs, exported)
     }
 
     @Test
