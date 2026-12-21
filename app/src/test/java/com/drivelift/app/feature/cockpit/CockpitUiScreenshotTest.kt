@@ -2597,6 +2597,7 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
                     compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
                 }
+                compose.onAllNodesWithTag("cockpit-island-prayer-icon", useUnmergedTree = true)[0].assertExists()
                 compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true).assertCountEquals(0)
                 compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true).assertCountEquals(0)
             },
