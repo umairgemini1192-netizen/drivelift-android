@@ -223,6 +223,12 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun onUnlocked() {
         prompting = false
         _state.update { it.copy(unlocked = true) }
+        // Remove any unencrypted vault editor temp files left behind by a prior crash.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                java.io.File(getApplication<Application>().noBackupFilesDir, com.drivelift.app.ui.VAULT_EDIT_TEMP_DIR).deleteRecursively()
+            }
+        }
         refresh()
         findGallerySaves()
         val moving = queuedMove
@@ -287,6 +293,33 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (saved) refresh()
+    }
+
+    /**
+     * Imports a video exported by the shared editor directly into the encrypted vault (called on
+     * [com.drivelift.app.ui.ClipExporter]'s background publish thread). The caller always deletes
+     * [file] right after this returns.
+     */
+    fun saveEditedVideo(file: java.io.File, name: String): com.drivelift.app.ui.ClipPublishOutcome {
+        return try {
+            val thumb = runCatching { com.drivelift.app.feature.savelink.vaultThumbnailFor(file, "video/mp4") }.getOrNull()
+            val result = file.inputStream().use { input ->
+                store.import(input, name, "video/mp4", file.length(), thumb)
+            }
+            when (result) {
+                is VaultImportResult.Verified -> {
+                    viewModelScope.launch { refresh() }
+                    com.drivelift.app.ui.ClipPublishOutcome.Saved(sizeBytes = result.entry.size)
+                }
+                is VaultImportResult.Failed -> com.drivelift.app.ui.ClipPublishOutcome.Failed(result.reason)
+            }
+        } catch (e: VaultKeyUnavailableException) {
+            com.drivelift.app.ui.ClipPublishOutcome.Failed(e.message ?: "the vault key is unavailable")
+        } catch (e: VaultIndexUnreadableException) {
+            com.drivelift.app.ui.ClipPublishOutcome.Failed(e.message ?: "the vault list could not be read")
+        } catch (e: Exception) {
+            com.drivelift.app.ui.ClipPublishOutcome.Failed(e.message ?: "the video could not be saved to the vault")
+        }
     }
 
     /** Opens the app's own Move to Drive sheet (the one the Phone screen uses) for the picked files. */
