@@ -956,8 +956,15 @@ internal fun VideoPlayer(
     var editorReturnMs by remember(player) { mutableLongStateOf(0L) }
     var editorRepeat by remember(player) { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var editorSpeed by remember(player) { mutableFloatStateOf(1f) }
+    val draftAccountHash by vm.connectedAccountHash.collectAsStateWithLifecycle()
+    val driveDraftId = remember(driveEdit?.file, draftAccountHash) {
+        driveEdit?.let { driveEditDraftId(draftAccountHash, it.file) }
+    }
     // Drive download-then-edit state (reuses AppViewModel.downloadDriveFileToCache and DotArcGauge).
-    var downloadedFile by remember(source.key) { mutableStateOf<java.io.File?>(null) }
+    var savedDownloadPath by rememberSaveable(source.key) { mutableStateOf<String?>(null) }
+    var downloadedFile by remember(source.key) {
+        mutableStateOf<java.io.File?>(savedDownloadPath?.let { java.io.File(it) }?.takeIf { it.exists() })
+    }
     var askMobileDownload by remember(source.key) { mutableStateOf(false) }
     var downloadActive by remember(source.key) { mutableStateOf(false) }
     var downloadBytes by remember(source.key) { mutableLongStateOf(0L) }
@@ -973,18 +980,16 @@ internal fun VideoPlayer(
             if (activity?.isChangingConfigurations != true) {
                 cleanupDriveEditFile(downloadedFile)
                 sweepDriveEditCache(context.cacheDir, keep = null)
+                savedDownloadPath = null
             }
         }
     }
-    LaunchedEffect(source.key, editing == null, downloadedFile) {
+    LaunchedEffect(source.key, editing == null, driveDraftId) {
         if (editing != null) return@LaunchedEffect
         if (canClip) {
             draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
-        } else if (driveEdit != null) {
-            val local = downloadedFile?.takeIf { it.exists() }
-            draftAvailable = local != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                drafts.has(com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(android.net.Uri.fromFile(local).toString()))
-            }
+        } else if (driveDraftId != null) {
+            draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(driveDraftId) }
         }
     }
 
@@ -1001,7 +1006,7 @@ internal fun VideoPlayer(
     fun openEditorWithLocalFile(localFile: java.io.File, resume: Boolean) {
         scope.launch {
             val fileUri = android.net.Uri.fromFile(localFile).toString()
-            val localDraftId = com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(fileUri)
+            val stableDraftId = driveDraftId ?: com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(fileUri)
             val total = duration.takeIf { it > 0L }
                 ?: player.duration.takeIf { it > 0L }
                 ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1026,11 +1031,22 @@ internal fun VideoPlayer(
                 modifiedMs = localFile.lastModified(),
                 frameUs = (1_000_000.0 / fps).toLong(),
             )
-            val draft = if (resume) drafts.load(localDraftId) else null
-            val usable = draft?.takeIf { d -> d.mediaById("m1")?.sameRevisionAs(media) == true }
+            val draft = if (resume) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.load(stableDraftId) }
+            } else {
+                null
+            }
+            val usable = draft?.let { d ->
+                rebindDriveDraft(
+                    draft = d,
+                    expectedDraftId = stableDraftId,
+                    media = media,
+                    driveSizeBytes = driveEdit?.file?.size ?: media.sizeBytes,
+                )
+            }
             if (resume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
             val range = (review?.range ?: abLoop(aMs, bMs))?.let { com.drivelift.app.feature.editor.TimeRange(it.startMs * 1000L, it.endMs * 1000L) }
-            val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(localDraftId, source.name, media)
+            val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(stableDraftId, source.name, media)
             review?.let { r ->
                 review = null
                 savedSpeed = r.speed
@@ -1083,6 +1099,7 @@ internal fun VideoPlayer(
                     return@launch
                 }
                 downloadedFile = cached
+                savedDownloadPath = cached.absolutePath
                 downloadActive = false
                 openEditorWithLocalFile(cached, resume = resume)
             } catch (e: CancellationException) {

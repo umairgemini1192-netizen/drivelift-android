@@ -21,6 +21,9 @@ import com.drivelift.app.data.CLIP_FOLDER
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.drive.DriveFile
 import com.drivelift.app.drive.driveDownloadFileName
+import com.drivelift.app.feature.editor.EditorDraftStore
+import com.drivelift.app.feature.editor.EditorMedia
+import com.drivelift.app.feature.editor.EditorProject
 import com.drivelift.app.transfer.Destination
 import java.io.File
 
@@ -96,6 +99,39 @@ internal fun sweepDriveEditCache(cacheDir: File, keep: File? = null) {
             child.deleteRecursively()
         }
     }
+}
+
+/**
+ * Stable draft project id for a Drive video, tied to account hash, file id, MD5, size, and
+ * modified time so saved edits survive rotation, viewer close/reopen, and re-downloads while
+ * ignoring drafts from other accounts or replaced Drive revisions.
+ */
+internal fun driveEditDraftId(accountHash: String?, file: DriveFile): String =
+    EditorDraftStore.projectIdFor(
+        "drive-edit:${accountHash.orEmpty()}:${file.id}:${file.md5.orEmpty()}:${file.size}:${file.modifiedTime.orEmpty()}",
+    )
+
+/**
+ * Rebinds a saved Drive draft's primary media entry (`m1`) to a freshly downloaded local file
+ * whose size matches the expected Drive revision. Returns null if the draft does not match.
+ */
+internal fun rebindDriveDraft(
+    draft: EditorProject,
+    expectedDraftId: String,
+    media: EditorMedia,
+    driveSizeBytes: Long,
+): EditorProject? {
+    if (draft.id != expectedDraftId) return null
+    val existing = draft.mediaById("m1") ?: return null
+    if (driveSizeBytes > 0L && existing.sizeBytes != media.sizeBytes) return null
+    val rebound = draft.media.map { m ->
+        if (m.id == "m1") {
+            m.copy(uri = media.uri, sizeBytes = media.sizeBytes, modifiedMs = media.modifiedMs, name = media.name)
+        } else {
+            m
+        }
+    }
+    return draft.copy(media = rebound)
 }
 
 /** Builds the Transfers row that uploads an exported video back to its source Drive folder. */

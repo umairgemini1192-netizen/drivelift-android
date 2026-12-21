@@ -147,6 +147,42 @@ class DriveVideoEditTest {
     }
 
     @Test
+    fun driveDraftIdentitySurvivesReDownloadAndRejectsOtherAccountsOrRevisions() {
+        val fileV1 = sampleFile(id = "vid42", name = "trip.mp4", size = 50L * mb).copy(
+            md5 = "aaa111",
+            modifiedTime = "2026-12-20T10:00:00Z",
+        )
+        val fileV2 = fileV1.copy(md5 = "bbb222", modifiedTime = "2026-12-21T10:00:00Z")
+        val idA1 = driveEditDraftId("acctA", fileV1)
+        val idA1Again = driveEditDraftId("acctA", fileV1)
+        val idA2 = driveEditDraftId("acctA", fileV2)
+        val idB1 = driveEditDraftId("acctB", fileV1)
+
+        assertEquals(idA1, idA1Again)
+        assertNotEquals(idA1, idA2)
+        assertNotEquals(idA1, idB1)
+
+        val oldMedia = com.drivelift.app.feature.editor.EditorMedia(
+            id = "m1",
+            uri = "file:///cache/vid42_a1_11111111_trip.mp4",
+            name = "trip.mp4",
+            durationUs = 10_000_000L,
+            sizeBytes = 50L * mb,
+            modifiedMs = 1_000L,
+        )
+        val savedProject = com.drivelift.app.feature.editor.EditorProject.startingWith(idA1, "trip.mp4", oldMedia)
+        val newMedia = oldMedia.copy(uri = "file:///cache/vid42_a2_22222222_trip.mp4", modifiedMs = 2_000L)
+
+        val rebound = rebindDriveDraft(savedProject, idA1, newMedia, driveSizeBytes = 50L * mb)
+        assertEquals(newMedia.uri, rebound?.mediaById("m1")?.uri)
+        assertEquals(2_000L, rebound?.mediaById("m1")?.modifiedMs)
+
+        // Wrong draft id or mismatched byte size is rejected.
+        org.junit.Assert.assertNull(rebindDriveDraft(savedProject, idA2, newMedia, driveSizeBytes = 50L * mb))
+        org.junit.Assert.assertNull(rebindDriveDraft(savedProject, idA1, newMedia.copy(sizeBytes = 51L * mb), driveSizeBytes = 50L * mb))
+    }
+
+    @Test
     fun googleVidsDownloadNameGetsMp4Extension() {
         val vid = DriveFile(
             id = "v1",
