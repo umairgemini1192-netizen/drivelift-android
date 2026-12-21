@@ -86,6 +86,7 @@ object EditorEdits {
                 speedHundredths = c.speedHundredths,
                 transform = c.transform,
                 keyframes = c.keyframes,
+                color = c.color,
             )
         }.filter { it.sourceOutUs > it.sourceInUs }
         if (entries.isEmpty()) return Result.failure(EditRefusal("There is no video in that range to copy."))
@@ -105,7 +106,7 @@ object EditorEdits {
             EditorClipboard(
                 durationUs = end - start,
                 entries = clips.map {
-                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes)
+                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes, it.color)
                 },
             ),
         )
@@ -117,7 +118,7 @@ object EditorEdits {
         clipboard.entries.map {
             EditorClip(
                 ids.fresh(), it.mediaId, it.sourceInUs, it.sourceOutUs, atUs + it.offsetUs, it.speedHundredths,
-                transform = it.transform, keyframes = it.keyframes,
+                transform = it.transform, keyframes = it.keyframes, color = it.color,
             )
         }
 
