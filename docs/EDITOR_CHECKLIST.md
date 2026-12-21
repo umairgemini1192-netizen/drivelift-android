@@ -22,7 +22,9 @@ Nothing below counts as device verified until it works on the owner's Pixel 8 Pr
 | Overlay tracks (V2 and up), picture in picture, scale, position, rotation and opacity with keyframes kept in source time (model) | Built, unit tested (ED-15 and ED-16 at model level) | `feature/editor/EditorLayers.kt` (stage 4a) |
 | Stage 4 on screen: Picture tool (bigger, smaller, move, turn by 1° or 90°, fainter, stronger, keyframes, reset), Paste as picture in picture, Add and Remove layer, layer rows on the timeline with keyframe dots | Built, Robolectric tested; device check pending | `ui/VideoEditor.kt` (stage 4b) |
 | Stage 4 in the picture: the main strip's settings move the monitor; layers show over it from their nearest timeline frame (a placement guide); a whole-video export composites every frame through Media3's compositor with layer sound removed | Built; preview and export pending a decoded check on a phone (ED-06, ED-15) | `EditorLayerPreview`, `ClipExporter.startPieces` with `ExportLayerPlan` (stage 4b) |
-| Titles, bilingual captions, transitions, color, speed 0.05x to 2.00x with curves (§7A), smooth slow motion (§7B), effect order | Planned | stage 5 |
+| Speed 0.05x to 2.00x in hundredths (all 196 settings), color, titles with a second language line, dissolves at cuts (model) | Built, unit tested (ED-13, model half of ED-07 and ED-16) | `feature/editor/EditorLooks.kt` (stage 5a) |
+| Stage 5 on screen and in the picture: speed selector, color sliders, title editor, dissolve control, rendering in preview and export, effect order | Planned | stage 5b |
+| Speed curves (ramps) and smooth slow motion with frame blending (§7A, §7B) | Not built yet: Media3 has no frame blending; needs a design decision | stage 5c |
 | Masks, tracking, stabilization, scopes, proxies, nested sequences, multicamera | On the list, not built now (owner decision) | stage 6 |
 | Full export options (aspect, codec, bitrate, HDR), profiling, cross-device regression | On the list, not built now (owner decision) | stage 7 |
 
