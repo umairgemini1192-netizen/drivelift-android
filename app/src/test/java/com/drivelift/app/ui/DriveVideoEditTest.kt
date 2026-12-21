@@ -295,4 +295,19 @@ class DriveVideoEditTest {
         }
         assertTrue(moved)
     }
+
+    @Test
+    fun longDriveNamesFitAndroidsFileNameLimit() {
+        // Codex P2: a 220-byte name plus the id, attempt and ".part" stays under 255 bytes.
+        val long = "a".repeat(216) + ".mp4"
+        val file = DriveFile(id = "1".repeat(33), name = long, mimeType = "video/mp4", size = 10L, md5 = null, trashed = false)
+        val attempt = driveEditAttemptFile(java.io.File("/cache"), file, 12)
+        assertTrue((attempt.name + ".part").toByteArray(Charsets.UTF_8).size <= 255)
+        assertTrue(attempt.name.endsWith(".mp4"))
+        // Non-Latin names are cut on whole characters.
+        val urdu = fitUtf8("\u0627".repeat(200) + ".mp4")
+        assertTrue(urdu.toByteArray(Charsets.UTF_8).size <= DRIVE_EDIT_NAME_MAX_BYTES)
+        assertTrue(urdu.endsWith(".mp4"))
+        assertEquals("short.mp4", fitUtf8("short.mp4"))
+    }
 }

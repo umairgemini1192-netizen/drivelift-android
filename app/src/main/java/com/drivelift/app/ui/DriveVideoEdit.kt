@@ -66,10 +66,37 @@ internal fun isOnMobileData(context: Context): Boolean {
         !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 }
 
+/** Room for the file name inside a cache name: Android allows 255 bytes, less the id, attempt and ".part". */
+internal const val DRIVE_EDIT_NAME_MAX_BYTES = 120
+
+/**
+ * [name] cut to at most [maxBytes] bytes of UTF-8, keeping its extension and never splitting a
+ * character, so a long or non-Latin Drive file name still fits Android's 255-byte limit (Codex P2).
+ */
+internal fun fitUtf8(name: String, maxBytes: Int = DRIVE_EDIT_NAME_MAX_BYTES): String {
+    if (name.toByteArray(Charsets.UTF_8).size <= maxBytes) return name
+    val dot = name.lastIndexOf('.')
+    val ext = if (dot > 0 && name.length - dot <= 10) name.substring(dot) else ""
+    val budget = maxBytes - ext.toByteArray(Charsets.UTF_8).size
+    val sb = StringBuilder()
+    var used = 0
+    var i = 0
+    val stem = name.substring(0, name.length - ext.length)
+    while (i < stem.length) {
+        val cp = stem.codePointAt(i)
+        val bytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+        if (used + bytes > budget) break
+        sb.appendCodePoint(cp)
+        used += bytes
+        i += Character.charCount(cp)
+    }
+    return sb.toString() + ext
+}
+
 /** Cache path for a Drive video downloaded temporarily for editing, keyed by file id and name. */
 internal fun driveEditCacheFile(cacheDir: File, file: DriveFile): File {
     val safeId = file.id.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "file" }.take(64)
-    val safeName = driveDownloadFileName(file)
+    val safeName = fitUtf8(driveDownloadFileName(file))
     return File(File(cacheDir, DRIVE_EDIT_CACHE_DIR), "${safeId}_$safeName")
 }
 
@@ -77,7 +104,7 @@ internal fun driveEditCacheFile(cacheDir: File, file: DriveFile): File {
 internal fun driveEditAttemptFile(cacheDir: File, file: DriveFile, attemptId: Int): File {
     val safeId = file.id.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "file" }.take(64)
     val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-    val safeName = driveDownloadFileName(file)
+    val safeName = fitUtf8(driveDownloadFileName(file))
     return File(File(cacheDir, DRIVE_EDIT_CACHE_DIR), "${safeId}_a${attemptId}_${suffix}_$safeName")
 }
 
