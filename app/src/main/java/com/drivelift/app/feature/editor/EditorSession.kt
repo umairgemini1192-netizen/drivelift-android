@@ -21,6 +21,18 @@ enum class EditorTool {
 
     /** The selected clip's picture: scale, position, turn, opacity and keyframes (stage 4). */
     PICTURE,
+
+    /** Per-clip playback speed from 0.05x to 2.00x in hundredths (stage 5). */
+    SPEED,
+
+    /** Per-clip brightness, contrast and saturation (stage 5). */
+    COLOR,
+
+    /** Bilingual titles and captions over the picture (stage 5). */
+    TITLE,
+
+    /** Dissolves across cuts on the main strip (stage 5). */
+    TRANSITION,
 }
 
 /** What a Picture step button changes. */
@@ -54,10 +66,13 @@ data class EditorSession(
     val trimMode: TrimMode = TrimMode.TRIM,
     /** Dragged mark edges snap to clip edges, markers and the playhead. */
     val snapping: Boolean = true,
+    /** Title selected for editing or removal in stage 5. */
+    val selectedTitleId: String? = null,
 ) {
     val project: EditorProject get() = pending ?: history.current
     val main: EditorTrack get() = project.mainTrack
     val selectedClip: EditorClip? get() = project.selectedClipIds.singleOrNull()?.let { project.clip(it) }
+    val selectedTitle: EditorTitle? get() = selectedTitleId?.let { id -> project.titles.firstOrNull { it.id == id } }
 
     // --- Moving around (not edits) ------------------------------------------------------------
 
@@ -102,6 +117,26 @@ data class EditorSession(
                 val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
                     ?: return copy(message = "Select a clip to change its picture.")
                 copy(tool = EditorTool.PICTURE, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
+            }
+            EditorTool.SPEED -> {
+                val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
+                    ?: return copy(message = "Select a clip to change its speed.")
+                copy(tool = EditorTool.SPEED, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
+            }
+            EditorTool.COLOR -> {
+                val clip = selectedClip ?: p.mainAt(p.playheadUs)?.first
+                    ?: return copy(message = "Select a clip to adjust its color.")
+                copy(tool = EditorTool.COLOR, history = history.move { it.copy(selectedClipIds = setOf(clip.id)) }, message = null)
+            }
+            EditorTool.TITLE -> {
+                val atPlayhead = EditorLooks.titlesAt(p, p.playheadUs).firstOrNull()?.id ?: selectedTitleId?.takeIf { id -> p.titles.any { it.id == id } }
+                copy(tool = EditorTool.TITLE, selectedTitleId = atPlayhead, message = null)
+            }
+            EditorTool.TRANSITION -> {
+                if (EditorLookRender.nearestCutUs(p, p.playheadUs) == null) {
+                    return copy(message = "Split a clip first so there is a cut for a dissolve.")
+                }
+                copy(tool = EditorTool.TRANSITION, message = null)
             }
             EditorTool.NONE -> copy(tool = EditorTool.NONE, message = null)
         }
@@ -154,7 +189,7 @@ data class EditorSession(
                 TrimMode.SLIDE -> it.startUs
             }
         }
-        EditorTool.PICTURE, EditorTool.NONE -> null
+        EditorTool.PICTURE, EditorTool.SPEED, EditorTool.COLOR, EditorTool.TITLE, EditorTool.TRANSITION, EditorTool.NONE -> null
     }
 
     /** Moves the active handle by whole seconds (the fraction stays) or by frames. */
@@ -199,7 +234,7 @@ data class EditorSession(
                 }
                 setTrim(handle, target)
             }
-            EditorTool.PICTURE, EditorTool.NONE -> this
+            EditorTool.PICTURE, EditorTool.SPEED, EditorTool.COLOR, EditorTool.TITLE, EditorTool.TRANSITION, EditorTool.NONE -> this
         }
     }
 
@@ -488,7 +523,108 @@ data class EditorSession(
             }
         }
         EditorTool.PICTURE -> pictureSummary()
+        EditorTool.SPEED -> selectedClip?.let { "Speed ${EditorLooks.label(it.speedHundredths)} · Duration ${EditorTime.formatDuration(it.durationUs)}" }
+        EditorTool.COLOR -> selectedClip?.let { colorSummary(it.color) }
+        EditorTool.TITLE -> titleSummary()
+        EditorTool.TRANSITION -> transitionSummary()
         EditorTool.NONE -> null
+    }
+
+    fun colorSummary(color: ClipColor): String {
+        fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
+        fun signed(f: Float): String = pct(f).let { if (it > 0) "+$it%" else "$it%" }
+        return "Brightness ${signed(color.brightness)} · Contrast ${signed(color.contrast)} · Saturation ${signed(color.saturation)}"
+    }
+
+    private fun titleSummary(): String {
+        val t = selectedTitle
+        return if (t != null) {
+            "Title ${EditorTime.format(t.startUs)} to ${EditorTime.format(t.endUs)} · ${EditorLookRender.titleLines(t).joinToString(" / ")}"
+        } else {
+            "${project.titles.size} ${if (project.titles.size == 1) "title" else "titles"} on this timeline"
+        }
+    }
+
+    private fun transitionSummary(): String {
+        val cut = EditorLookRender.nearestCutUs(project, project.playheadUs) ?: return "No cut on the main strip"
+        val left = project.mainTrack.clips.firstOrNull { it.endUs == cut }
+        val existing = left?.let { l -> project.transitions.firstOrNull { it.leftClipId == l.id } }
+        return if (existing != null) {
+            "Dissolve ${EditorTime.formatDuration(existing.durationUs)} at ${EditorTime.format(cut)}"
+        } else {
+            "Cut at ${EditorTime.format(cut)} · No dissolve"
+        }
+    }
+
+    // --- Stage 5: speed, color, titles and dissolves -------------------------------------------
+
+    fun setClipSpeed(hundredths: Int): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.setSpeed(history.current, clipId, hundredths))
+    }
+
+    fun nudgeClipSpeed(deltaHundredths: Int): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val target = (clip.speedHundredths + deltaHundredths).coerceIn(EditorLooks.MIN_SPEED, EditorLooks.MAX_SPEED)
+        return apply(EditorLooks.setSpeed(history.current, clip.id, target))
+    }
+
+    fun setClipColor(color: ClipColor): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.setColor(history.current, clipId, color))
+    }
+
+    fun nudgeColor(brightness: Float = 0f, contrast: Float = 0f, saturation: Float = 0f): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val cur = clip.color
+        fun step(v: Float, d: Float) = (kotlin.math.round((v + d) * 10f) / 10f).coerceIn(-1f, 1f)
+        return apply(EditorLooks.setColor(history.current, clip.id, ClipColor(step(cur.brightness, brightness), step(cur.contrast, contrast), step(cur.saturation, saturation))))
+    }
+
+    fun resetColor(): EditorSession = setClipColor(ClipColor.NONE)
+
+    fun saveTitle(id: String?, text: String, secondText: String, y: Float, size: Float): EditorSession {
+        val p = history.current
+        if (id == null) {
+            val outcome = EditorLooks.addTitle(p, p.playheadUs, text, secondText)
+            if (outcome !is EditOutcome.Applied) return apply(outcome)
+            val added = outcome.project.titles.maxByOrNull { it.id.removePrefix("t").toLongOrNull() ?: 0L }
+            val finalOutcome = if (added != null && (added.y != y || added.size != size)) {
+                val updated = EditorLooks.updateTitle(outcome.project, added.copy(y = y, size = size))
+                if (updated is EditOutcome.Applied) updated else outcome
+            } else {
+                outcome
+            }
+            return apply(finalOutcome).copy(selectedTitleId = added?.id)
+        }
+        val old = p.titles.firstOrNull { it.id == id } ?: return copy(message = "That title is gone.", selectedTitleId = null)
+        return apply(EditorLooks.updateTitle(p, old.copy(text = text.trim(), secondText = secondText.trim(), y = y, size = size)))
+            .copy(selectedTitleId = id)
+    }
+
+    fun removeTitle(id: String): EditorSession =
+        apply(EditorLooks.removeTitle(history.current, id)).copy(selectedTitleId = if (selectedTitleId == id) null else selectedTitleId)
+
+    fun selectTitle(id: String?): EditorSession {
+        val title = id?.let { tid -> history.current.titles.firstOrNull { it.id == tid } } ?: return copy(selectedTitleId = null)
+        return seek(title.startUs).copy(selectedTitleId = title.id, message = null)
+    }
+
+    fun setDissolve(durationUs: Long): EditorSession {
+        val p = history.current
+        val cut = EditorLookRender.nearestCutUs(p, p.playheadUs)
+            ?: return copy(message = "A dissolve goes on a cut between two clips.")
+        return apply(EditorLooks.addTransition(p, cut, durationUs))
+    }
+
+    fun removeDissolve(): EditorSession {
+        val p = history.current
+        val cut = EditorLookRender.nearestCutUs(p, p.playheadUs) ?: return copy(message = "No cut on the main strip.")
+        return apply(EditorLooks.removeTransition(p, cut))
     }
 
     /** "Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%", with the keyframe count when animated. */
@@ -575,7 +711,9 @@ data class EditorSession(
     fun exportPieces(selectionOnly: Boolean): List<ExportPiece>? {
         val p = history.current
         val clips: List<EditorClipboard.Entry> = if (!selectionOnly) {
-            p.mainTrack.clips.map { EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths) }
+            p.mainTrack.clips.map {
+                EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths, color = it.color)
+            }
         } else {
             copySource(p).getOrNull()?.entries ?: return null
         }
@@ -585,8 +723,8 @@ data class EditorSession(
         for (e in clips.sortedBy { it.offsetUs }) {
             val media = p.mediaById(e.mediaId) ?: continue
             if (e.offsetUs > cursor) pieces += ExportPiece(null, 0L, e.offsetUs - cursor)
-            pieces += ExportPiece(media.uri, e.sourceInUs, e.sourceOutUs)
-            cursor = e.offsetUs + (e.sourceOutUs - e.sourceInUs) * 100 / e.speedHundredths
+            pieces += ExportPiece(media.uri, e.sourceInUs, e.sourceOutUs, speedHundredths = e.speedHundredths, color = e.color)
+            cursor = e.offsetUs + EditorLooks.durationAt(e.sourceOutUs - e.sourceInUs, e.speedHundredths)
         }
         // A gap at the very start or end of the export is left out: it would only add black.
         while (pieces.firstOrNull()?.isGap == true) pieces.removeAt(0)
@@ -630,6 +768,11 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
     private val trackIds: List<String> =
         project.tracks.filter { it.kind == TrackKind.OVERLAY }.map { it.id }.reversed() + project.mainTrack.id
 
+    val mainHasPictureTransform: Boolean
+        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
+
+    val hasOverlays: Boolean get() = layers.any { list -> list.any { !it.isGap } }
+
     fun pictureAt(input: Int, timeUs: Long): ClipTransform {
         val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipTransform.NONE
         // A layer with no clip at this time is hidden: its padding must not cover what is below.
@@ -642,11 +785,15 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         /** How a layer looks where it has no clip: not at all. */
         val HIDDEN = ClipTransform(opacity = 0f)
 
-        /** Null when nothing needs compositing: no layer clips and no picture settings on the main strip. */
+        /** Null when nothing needs compositing, speed, color, titles or dissolves. */
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
-            val mainChanged = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
-            if (overlays.isEmpty() && !mainChanged) return null
+            val mainChanged = project.mainTrack.clips.any {
+                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || it.speedHundredths != 100
+            }
+            val layersHaveLooks = overlays.any { t -> t.clips.any { !it.color.isNone || it.speedHundredths != 100 } }
+            val hasStage5 = project.titles.isNotEmpty() || project.transitions.isNotEmpty()
+            if (overlays.isEmpty() && !mainChanged && !layersHaveLooks && !hasStage5) return null
             // Every input runs from the timeline's start to its end, gaps included, so the layers
             // line up in time and the first input never ends before the others (Codex P1).
             val total = project.durationUs
@@ -656,7 +803,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
                 for (c in t.clips.sortedBy { it.startUs }) {
                     val media = project.mediaById(c.mediaId) ?: continue
                     if (c.startUs > cursor) out += ExportPiece(null, 0L, c.startUs - cursor)
-                    out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs)
+                    out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs, speedHundredths = c.speedHundredths, color = c.color)
                     cursor = c.endUs
                 }
                 // An empty layer stays empty; an empty main strip is black for the whole timeline.
@@ -669,9 +816,16 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
     }
 }
 
-/** One stretch of a source to render, in source time. */
-data class ExportPiece(val uri: String?, val startUs: Long, val endUs: Long) {
-    val durationUs: Long get() = endUs - startUs
+/** One stretch of a source to render, in source time, with optional stage 5 speed and color. */
+data class ExportPiece(
+    val uri: String?,
+    val startUs: Long,
+    val endUs: Long,
+    val speedHundredths: Int = 100,
+    val color: ClipColor = ClipColor.NONE,
+) {
+    val sourceDurationUs: Long get() = endUs - startUs
+    val durationUs: Long get() = if (isGap || speedHundredths == 100) sourceDurationUs else EditorLooks.durationAt(sourceDurationUs, speedHundredths)
 
     /** A stretch of black with silence (a gap on the timeline); [uri] is null. */
     val isGap: Boolean get() = uri == null

@@ -13,6 +13,7 @@ data class EditorSlot(
     val uri: String,
     val sourceInUs: Long,
     val sourceOutUs: Long,
+    val speedHundredths: Int = 100,
 ) {
     val isGap: Boolean get() = clipId == null
     val endUs: Long get() = startUs + durationUs
@@ -38,7 +39,7 @@ object EditorPlayback {
         for (c in clips) {
             val media = project.mediaById(c.mediaId) ?: continue
             if (c.startUs > cursor) out += gap(filler, cursor, c.startUs - cursor)
-            out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs)
+            out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths)
             cursor = c.endUs
         }
         // A layer that runs past the main strip plays over black to the end, as the export does (Codex P2).
@@ -61,18 +62,20 @@ object EditorPlayback {
         return out
     }
 
-    /** The slot index and the millisecond inside it for sequence time [us]. */
+    /** The slot index and the millisecond inside it (source time) for sequence time [us]. */
     fun locate(slots: List<EditorSlot>, us: Long): Pair<Int, Long> {
         if (slots.isEmpty()) return 0 to 0L
         val index = slots.indexOfFirst { us < it.endUs }.let { if (it < 0) slots.size - 1 else it }
         val slot = slots[index]
         val inside = (us - slot.startUs).coerceIn(0L, (slot.durationUs - 1L).coerceAtLeast(0L))
-        return index to inside / 1000L
+        val sourceInside = (inside * slot.speedHundredths / 100).coerceIn(0L, (slot.sourceOutUs - slot.sourceInUs - 1L).coerceAtLeast(0L))
+        return index to sourceInside / 1000L
     }
 
-    /** Sequence time for the player at [positionMs] inside the item [itemId]; null if unknown. */
+    /** Sequence time for the player at [positionMs] (source time) inside the item [itemId]; null if unknown. */
     fun sequenceTime(slots: List<EditorSlot>, itemId: String?, positionMs: Long): Long? {
         val slot = slots.firstOrNull { it.itemId == itemId } ?: return null
-        return (slot.startUs + positionMs.coerceAtLeast(0L) * 1000L).coerceAtMost(slot.endUs)
+        val timelineOffset = positionMs.coerceAtLeast(0L) * 1000L * 100 / slot.speedHundredths
+        return (slot.startUs + timelineOffset).coerceAtMost(slot.endUs)
     }
 }

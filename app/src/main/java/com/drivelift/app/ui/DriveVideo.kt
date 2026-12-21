@@ -1002,6 +1002,10 @@ internal fun VideoPlayer(
 
     fun exitEditor() {
         editing = null
+        // Stop/reset before clearing editor effects so Media3 1.8 tears down the effects sink
+        // synchronously before re-preparing normal playback (VideoEditorHost dispose skips stop()).
+        player.stop()
+        player.setVideoEffects(emptyList())
         player.setMediaItem(
             MediaItem.Builder()
                 .setUri(source.uri)
