@@ -291,10 +291,12 @@ fun drivePreviewTypeLabel(file: DriveFile): String = when (classifyDriveVisualKi
 /** Local cache filename for a downloaded Drive file (Workspace docs export to PDF). */
 fun driveDownloadFileName(file: DriveFile): String {
     val clean = file.name.replace(Regex("[/\\\\:*?\"<>|\\u0000]"), "_").trim().ifBlank { "drive_file_${file.id}" }
-    return if (classifyDriveFile(file) == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
-        if (clean.endsWith(".pdf", ignoreCase = true)) clean else "$clean.pdf"
-    } else {
-        clean
+    return when {
+        classifyDriveFile(file) == DrivePreviewKind.WORKSPACE_PDF_EXPORT ->
+            if (clean.endsWith(".pdf", ignoreCase = true)) clean else "$clean.pdf"
+        file.mimeType.equals(GOOGLE_VIDS_MIME, ignoreCase = true) ->
+            if (clean.endsWith(".mp4", ignoreCase = true)) clean else "$clean.mp4"
+        else -> clean
     }
 }
 

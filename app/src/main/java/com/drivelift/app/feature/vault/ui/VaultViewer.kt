@@ -52,6 +52,7 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.util.UnstableApi
 import com.drivelift.app.data.readTextPreview
 import com.drivelift.app.feature.vault.VaultDataSource
+import com.drivelift.app.feature.vault.VaultMediaDataSource
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.feature.vault.engine.VaultKind
 import com.drivelift.app.feature.vault.engine.VaultStore
@@ -92,6 +93,7 @@ fun VaultViewer(
     entry: VaultEntry,
     actions: VaultViewerActions,
     saveFrame: suspend (android.graphics.Bitmap, String, Long) -> Unit,
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> com.drivelift.app.ui.ClipPublishOutcome)? = null,
 ) {
     var chromeVisible by remember(entry.id) { mutableStateOf(true) }
     var touches by remember(entry.id) { mutableIntStateOf(0) }
@@ -110,7 +112,7 @@ fun VaultViewer(
         if (entry.kind == VaultKind.VIDEO) {
             // The app's video player brings its own controls and close button.
             var videoFullScreen by remember(entry.id) { mutableStateOf(true) }
-            VaultVideo(appVm, store, entry, actions, saveFrame, onChrome = { chromeVisible = it }, onFullScreen = { videoFullScreen = it })
+            VaultVideo(appVm, store, entry, actions, saveFrame, saveEditedVideo, onChrome = { chromeVisible = it }, onFullScreen = { videoFullScreen = it })
             if (chromeVisible) {
                 VideoFloatingClose(
                     onClose = actions.onClose,
@@ -165,6 +167,7 @@ private fun VaultVideo(
     entry: VaultEntry,
     actions: VaultViewerActions,
     saveFrame: suspend (android.graphics.Bitmap, String, Long) -> Unit,
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> com.drivelift.app.ui.ClipPublishOutcome)?,
     onChrome: (Boolean) -> Unit,
     onFullScreen: (Boolean) -> Unit,
 ) {
@@ -178,8 +181,10 @@ private fun VaultVideo(
             uri = vaultUri(entry).toString(),
             dataSourceFactory = VaultDataSource.Factory({ store.openSeekable(entry) }, entry.size),
             local = true,
-            // Fails closed: no bookmarks or outside frame reads for vault files.
+            // Fails closed: no bookmarks, drafts, Compare or PiP for vault files.
             restricted = true,
+            sizeBytes = entry.size,
+            openMediaDataSource = { VaultMediaDataSource({ store.openSeekable(entry) }, entry.size) },
         )
     }
     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack), contentAlignment = Alignment.Center) {
@@ -199,6 +204,7 @@ private fun VaultVideo(
                     VideoMenuItem("Delete from vault", "video-menu-delete", Icons.Outlined.DeleteOutline, actions.onDelete),
                 ),
                 saveFrame = saveFrame,
+                saveEditedVideo = saveEditedVideo,
             )
         } else {
             ViewerNoticeCard(

@@ -181,7 +181,18 @@ class VaultActivity : FragmentActivity() {
                         onDismissGallerySaves = vm::dismissGallerySaves,
                     ),
                     loadThumbnail = { entry -> loadVaultThumbnail(store, entry) },
-                    viewer = { entry, chromeActions -> VaultViewer(appVm, store, entry, chromeActions, saveFrame = vm::saveFrame) },
+                    viewer = { entry, chromeActions ->
+                        VaultViewer(
+                            appVm,
+                            store,
+                            entry,
+                            chromeActions,
+                            saveFrame = vm::saveFrame,
+                            saveEditedVideo = { file, name, isCancelled, beforeCommit ->
+                                vm.saveEditedVideo(file, name, isCancelled, beforeCommit)
+                            },
+                        )
+                    },
                     driveParts = VaultDriveParts(
                         destinationSheet = { title, body, onDismiss, onBrowse, onChosen ->
                             DestinationSheet(
