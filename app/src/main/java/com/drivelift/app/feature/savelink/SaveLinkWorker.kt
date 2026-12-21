@@ -90,13 +90,13 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         SaveProgress.state.value = SaveProgress.State(
             id = item.id,
             name = item.name.ifBlank { SaveLinkModel.displayHost(item.source) },
-            reading = !item.source.startsWith("file:"),
+            reading = !SaveVaultRule.isSharedFileSource(item.source),
         )
-        if (item.source.startsWith("file:")) saveCachedFile(item) else saveLink(item)
+        if (SaveVaultRule.isSharedFileSource(item.source)) saveCachedFile(item) else saveLink(item)
     }
 
     private suspend fun saveCachedFile(item: DownloadEntity) {
-        val path = Uri.parse(item.source).path ?: throw PermanentSaveException("The shared file is gone.")
+        val path = SaveVaultRule.sharedFilePath(item.source) ?: throw PermanentSaveException("The shared file is gone.")
         val file = File(path)
         if (!file.exists()) throw PermanentSaveException("The shared file is gone.")
         val kind = SaveLinkModel.mediaKindOf(item.mime)
