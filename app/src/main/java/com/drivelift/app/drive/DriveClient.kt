@@ -58,6 +58,7 @@ data class DriveFile(
     val thumbnailLink: String? = null,
     val durationMillis: Long = 0L,
     val modifiedTime: String? = null,
+    val parentId: String? = null,
 ) {
     val isFolder: Boolean get() = mimeType == DriveClient.FOLDER_MIME
 }
@@ -327,6 +328,7 @@ class DriveClient internal constructor(
         thumbnailLink = o.optString("thumbnailLink").ifEmpty { null },
         durationMillis = o.optJSONObject("videoMediaMetadata")?.optString("durationMillis")?.toLongOrNull() ?: 0L,
         modifiedTime = o.optString("modifiedTime").ifEmpty { null },
+        parentId = o.optJSONArray("parents")?.optString(0)?.ifEmpty { null },
     )
 
     private suspend fun getJson(url: HttpUrl): JSONObject =
@@ -531,14 +533,15 @@ class DriveClient internal constructor(
         onProgress: (Long, Long) -> Unit,
     ): File {
         val kind = classifyDriveFile(file)
-        val url = if (kind == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
-            "$API/files".toHttpUrl().newBuilder()
+        val url = when {
+            kind == DrivePreviewKind.WORKSPACE_PDF_EXPORT -> "$API/files".toHttpUrl().newBuilder()
                 .addPathSegment(file.id)
                 .addPathSegment("export")
                 .addQueryParameter("mimeType", "application/pdf")
                 .build()
-        } else {
-            "$API/files".toHttpUrl().newBuilder()
+            drivePlaybackSource(file.mimeType) == DrivePlaybackSource.VIDS_DOWNLOAD_OPERATION ->
+                vidsDownloadUri(file, requirePinnedAccount(prefs.accountEmail))
+            else -> "$API/files".toHttpUrl().newBuilder()
                 .addPathSegment(file.id)
                 .addQueryParameter("alt", "media")
                 .build()
@@ -571,7 +574,7 @@ class DriveClient internal constructor(
                 temp.delete()
             }
             return destination
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             temp.delete()
             throw e
         }
@@ -1083,7 +1086,7 @@ class DriveClient internal constructor(
             .addQueryParameter("fields", "user(displayName,emailAddress),storageQuota(limit,usage)")
             .build()
         private const val FILE_FIELDS =
-            "id,name,mimeType,size,md5Checksum,modifiedTime,trashed,thumbnailLink,videoMediaMetadata(durationMillis)"
+            "id,name,mimeType,size,md5Checksum,modifiedTime,trashed,thumbnailLink,videoMediaMetadata(durationMillis),parents"
         private const val PAGE_SIZE = "1000"
         private const val MAX_CONCURRENT_THUMBNAILS = 4
         private const val MAX_REDIRECTS = 5

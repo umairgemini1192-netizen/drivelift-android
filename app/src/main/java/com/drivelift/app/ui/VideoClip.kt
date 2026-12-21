@@ -103,7 +103,7 @@ internal fun clipLengthNote(expectedMs: Long, actualMs: Long?): String? = when {
 internal const val CLIP_LENGTH_TOLERANCE_MS = 300L
 
 internal sealed interface ClipResult {
-    data class Saved(val name: String, val note: String?) : ClipResult
+    data class Saved(val name: String, val note: String?, val uri: Uri? = null, val sizeBytes: Long = 0L) : ClipResult
     data class Failed(val reason: String) : ClipResult
     data object Cancelled : ClipResult
 }
@@ -340,19 +340,29 @@ internal class ClipExporter(private val context: Context) {
                 if (jobDir == dir) jobDir = null
                 onDone(ClipResult.Failed(e.message ?: "the edit could not be rendered"))
             }
-        } else if (items.size == 1 && !hasGaps) {
-            t.start(items.single(), out.absolutePath)
-        } else if (!hasGaps) {
-            @Suppress("DEPRECATION")
-            t.start(Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build(), out.absolutePath)
         } else {
-            @Suppress("DEPRECATION")
-            val sequence = androidx.media3.transformer.EditedMediaItemSequence.Builder().apply {
-                for (piece in pieces) {
-                    if (piece.isGap) addGap(piece.durationUs) else addItem(item(piece))
+            try {
+                if (items.size == 1 && !hasGaps) {
+                    t.start(items.single(), out.absolutePath)
+                } else if (!hasGaps) {
+                    @Suppress("DEPRECATION")
+                    t.start(Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence(items)).build(), out.absolutePath)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val sequence = androidx.media3.transformer.EditedMediaItemSequence.Builder().apply {
+                        for (piece in pieces) {
+                            if (piece.isGap) addGap(piece.durationUs) else addItem(item(piece))
+                        }
+                    }.build()
+                    t.start(Composition.Builder(sequence).build(), out.absolutePath)
                 }
-            }.build()
-            t.start(Composition.Builder(sequence).build(), out.absolutePath)
+            } catch (e: RuntimeException) {
+                transformer = null
+                out.delete()
+                dir.deleteRecursively()
+                if (jobDir == dir) jobDir = null
+                onDone(ClipResult.Failed(e.message ?: "the edit could not be rendered"))
+            }
         }
     }
 
@@ -596,9 +606,10 @@ internal class ClipExporter(private val context: Context) {
                     r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 }
             }.getOrNull()
+            val sizeBytes = out.length()
             val saved = com.drivelift.app.data.saveClipToMovies(context, out, name)
                 ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
-            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
+            return ClipResult.Saved(name, clipLengthNote(expectedMs, actual), saved, sizeBytes)
         } finally {
             out.delete()
         }

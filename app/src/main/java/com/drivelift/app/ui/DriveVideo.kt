@@ -212,9 +212,12 @@ internal fun VideoPreviewContent(
     onOpenExternally: () -> Unit,
     onChromeVisibleChange: (Boolean) -> Unit = {},
     onFullScreenChange: (Boolean) -> Unit = {},
+    sourceFolder: com.drivelift.app.transfer.Destination? = null,
+    onCloseViewer: () -> Unit = {},
     infoLine: String = "",
     menuItems: List<VideoMenuItem> = emptyList(),
 ) {
+    val context = LocalContext.current
     var reload by remember(file.id) { mutableIntStateOf(0) }
     var stream by remember(file.id) { mutableStateOf<DriveVideoStream?>(null) }
     var problem by remember(file.id) { mutableStateOf<VideoProblem?>(null) }
@@ -242,12 +245,21 @@ internal fun VideoPreviewContent(
         if (current != null && problem == null) {
             val source = remember(current) {
                 VideoSource(
-                    file.id, file.name, current.url, OkHttpDataSource.Factory(current.callFactory), local = false,
+                    file.id,
+                    file.name,
+                    current.url,
+                    // Wrap OkHttpDataSource in DefaultDataSource so the same shared player can
+                    // both stream HTTPS from Drive and play a downloaded local file inside the editor.
+                    androidx.media3.datasource.DefaultDataSource.Factory(context, OkHttpDataSource.Factory(current.callFactory)),
+                    local = false,
                     // Kept per account, and forgotten when the file on Drive is replaced.
                     memoryKey = vm.connectedAccountHash.value?.let { account ->
                         videoMemoryKey("drive", account, file.id, "${file.size}/${file.modifiedTime.orEmpty()}")
                     },
                 )
+            }
+            val editConfig = remember(file, sourceFolder, onCloseViewer) {
+                DriveEditConfig(file = file, sourceFolder = sourceFolder, onCloseViewer = onCloseViewer)
             }
             VideoPlayer(
                 vm,
@@ -258,6 +270,7 @@ internal fun VideoPreviewContent(
                 onFullScreenChange = onFullScreenChange,
                 infoLine = infoLine,
                 menuItems = menuItems,
+                driveEdit = editConfig,
             )
         } else {
             if (cachedThumb != null) {
@@ -324,6 +337,8 @@ internal fun VideoPlayer(
      * passes its own, so a frame of a vault video is encrypted into the vault instead.
      */
     saveFrame: (suspend (android.graphics.Bitmap, String, Long) -> Unit)? = null,
+    /** Set for Drive videos so Edit timeline downloads the file first, then opens this same editor. */
+    driveEdit: DriveEditConfig? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -946,6 +961,23 @@ internal fun VideoPlayer(
     var editorReturnMs by remember(player) { mutableLongStateOf(0L) }
     var editorRepeat by remember(player) { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var editorSpeed by remember(player) { mutableFloatStateOf(1f) }
+    // Drive download-then-edit state (reuses AppViewModel.downloadDriveFileToCache and DotArcGauge).
+    var downloadedFile by remember(source.key) { mutableStateOf<java.io.File?>(null) }
+    var askMobileDownload by remember(source.key) { mutableStateOf(false) }
+    var downloadActive by remember(source.key) { mutableStateOf(false) }
+    var downloadBytes by remember(source.key) { mutableLongStateOf(0L) }
+    var downloadTotal by remember(source.key) { mutableLongStateOf(0L) }
+    var downloadError by remember(source.key) { mutableStateOf<String?>(null) }
+    var downloadJob by remember(source.key) { mutableStateOf<Job?>(null) }
+    DisposableEffect(source.key) {
+        onDispose {
+            downloadJob?.cancel()
+            if (activity?.isChangingConfigurations != true) {
+                cleanupDriveEditFile(downloadedFile)
+                driveEdit?.let { cleanupDriveEditFile(driveEditCacheFile(context.cacheDir, it.file)) }
+            }
+        }
+    }
 
     fun sourceModifiedMs(): Long = runCatching {
         if (clipUri.scheme == "file") {
@@ -957,7 +989,118 @@ internal fun VideoPlayer(
         }
     }.getOrDefault(0L)
 
+    fun openEditorWithLocalFile(localFile: java.io.File, resume: Boolean) {
+        scope.launch {
+            val fileUri = android.net.Uri.fromFile(localFile).toString()
+            val localDraftId = com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(fileUri)
+            val total = duration.takeIf { it > 0L }
+                ?: player.duration.takeIf { it > 0L }
+                ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        android.media.MediaMetadataRetriever().use { r ->
+                            r.setDataSource(localFile.absolutePath)
+                            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                        }
+                    }.getOrNull()
+                }
+            if (total == null || total <= 0L) {
+                say("The video's length is not known yet. Try again in a moment.")
+                return@launch
+            }
+            val fps = player.videoFormat?.frameRate?.takeIf { it > 0f } ?: DEFAULT_FRAME_RATE
+            val media = com.drivelift.app.feature.editor.EditorMedia(
+                id = "m1",
+                uri = fileUri,
+                name = source.name,
+                durationUs = total * 1000L,
+                sizeBytes = localFile.length(),
+                modifiedMs = localFile.lastModified(),
+                frameUs = (1_000_000.0 / fps).toLong(),
+            )
+            val draft = if (resume) drafts.load(localDraftId) else null
+            val usable = draft?.takeIf { d -> d.mediaById("m1")?.sameRevisionAs(media) == true }
+            if (resume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
+            val range = (review?.range ?: abLoop(aMs, bMs))?.let { com.drivelift.app.feature.editor.TimeRange(it.startMs * 1000L, it.endMs * 1000L) }
+            val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(localDraftId, source.name, media)
+            review?.let { r ->
+                review = null
+                savedSpeed = r.speed
+            }
+            abActive = false
+            editorReturnMs = nowMs()
+            editorRepeat = player.repeatMode
+            editorSpeed = savedSpeed
+            player.pause()
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.setPlaybackSpeed(1f)
+            controlsExpanded = false
+            menuOpen = false
+            editing = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+        }
+    }
+
+    fun startDriveEditDownload(config: DriveEditConfig) {
+        downloadJob?.cancel()
+        player.pause()
+        controlsExpanded = false
+        menuOpen = false
+        askMobileDownload = false
+        downloadActive = true
+        downloadBytes = 0L
+        downloadTotal = config.file.size
+        downloadError = null
+        val target = driveEditCacheFile(context.cacheDir, config.file)
+        downloadJob = scope.launch {
+            try {
+                val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    sweepDriveEditCache(context.cacheDir, keep = target)
+                    vm.downloadDriveFileToCache(config.file, targetFile = target) { done, all ->
+                        downloadBytes = done
+                        if (all > 0L) downloadTotal = all
+                    }
+                }
+                downloadedFile = cached
+                downloadActive = false
+                openEditorWithLocalFile(cached, resume = false)
+            } catch (e: CancellationException) {
+                cleanupDriveEditFile(target)
+                downloadActive = false
+                throw e
+            } catch (_: AuthRequiredException) {
+                cleanupDriveEditFile(target)
+                downloadError = "Google Drive authorization expired. Reconnect and try again."
+            } catch (e: Exception) {
+                cleanupDriveEditFile(target)
+                downloadError = describeError(e)
+            }
+        }
+    }
+
+    fun requestDriveEdit(config: DriveEditConfig) {
+        val existing = downloadedFile
+        if (existing != null && existing.exists() && (config.file.size <= 0L || existing.length() == config.file.size)) {
+            openEditorWithLocalFile(existing, resume = false)
+            return
+        }
+        val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
+        if (!driveEditSpaceFits(free, config.file.size)) {
+            val needed = driveEditRequiredBytes(config.file.size)
+            say("Not enough free space to download this video for editing. Needs about ${formatBytes(context, needed)}, ${formatBytes(context, free)} available.")
+            return
+        }
+        if (shouldConfirmMobileDownload(config.file.size, isOnMobileData(context))) {
+            askMobileDownload = true
+            return
+        }
+        startDriveEditDownload(config)
+    }
+
     fun openEditor(resume: Boolean) {
+        val config = driveEdit
+        if (!canClip && config != null) {
+            requestDriveEdit(config)
+            return
+        }
         if (!canClip) {
             say("The editor works on videos on this phone. Download this one first.")
             return
@@ -1854,7 +1997,7 @@ internal fun VideoPlayer(
                     },
                     // The editor (owner request, 20 December 2026): trim, copy and paste on a timeline.
                     if (!source.restricted) {
-                        ProAction(ProTab.EDITING, "Edit timeline", "video-pro-edit", androidx.compose.material.icons.Icons.Outlined.Movie, enabled = duration > 0) {
+                        ProAction(ProTab.EDITING, "Edit timeline", "video-pro-edit", androidx.compose.material.icons.Icons.Outlined.Movie, enabled = duration > 0 || driveEdit != null) {
                             openEditor(resume = false)
                         }
                     } else {
@@ -2026,13 +2169,47 @@ internal fun VideoPlayer(
             VideoEditorHost(
                 player = player,
                 initial = session,
-                sourceBytes = sourceBytes(),
+                sourceBytes = downloadedFile?.length() ?: sourceBytes(),
                 landscape = landscape,
                 exporter = clipper,
                 drafts = drafts,
                 say = { say(it) },
                 onExit = { exitEditor() },
                 modifier = Modifier.zIndex(4.6f),
+                driveSourceFolder = driveEdit?.sourceFolder,
+                onMoveExportedToDrive = if (driveEdit != null) {
+                    { uri, name, sizeBytes, dest ->
+                        val row = driveExportTransferRow(uri, name, sizeBytes, dest)
+                        vm.startFileTransfer(listOf(row), unreachable = 0)
+                        exitEditor()
+                        driveEdit.onCloseViewer()
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+        if (askMobileDownload && driveEdit != null) {
+            DriveEditMobileDataDialog(
+                fileName = driveEdit.file.name,
+                fileSizeBytes = driveEdit.file.size,
+                onConfirm = { startDriveEditDownload(driveEdit) },
+                onCancel = { askMobileDownload = false },
+            )
+        }
+        if (downloadActive && driveEdit != null) {
+            DriveEditDownloadDialog(
+                fileName = driveEdit.file.name,
+                downloadedBytes = downloadBytes,
+                totalBytes = downloadTotal,
+                error = downloadError,
+                onRetry = { requestDriveEdit(driveEdit) },
+                onCancel = {
+                    downloadJob?.cancel()
+                    cleanupDriveEditFile(driveEditCacheFile(context.cacheDir, driveEdit.file))
+                    downloadActive = false
+                    downloadError = null
+                },
             )
         }
         if (touchLocked && !privacyLocked) {

@@ -147,7 +147,7 @@ private val CrumbStackSaver = listSaver<List<Crumb>, String>(
 internal val OpenDriveFileSaver = listSaver<DriveFile?, Any?>(
     save = { f ->
         if (f == null) emptyList()
-        else listOf(f.id, f.name, f.mimeType, f.size, f.md5, f.trashed, f.durationMillis, f.modifiedTime)
+        else listOf(f.id, f.name, f.mimeType, f.size, f.md5, f.trashed, f.durationMillis, f.modifiedTime, f.parentId)
     },
     restore = { v ->
         if (v.isEmpty()) null
@@ -160,6 +160,7 @@ internal val OpenDriveFileSaver = listSaver<DriveFile?, Any?>(
             trashed = v[5] as Boolean,
             durationMillis = v[6] as Long,
             modifiedTime = v[7] as String?,
+            parentId = v.getOrNull(8) as? String,
         )
     },
 )
@@ -796,6 +797,7 @@ fun DriveBrowser(
                     },
                     onDelete = { askTrash(listOf(viewerFile ?: openFile)) },
                     location = path,
+                    sourceFolder = Destination(folderId = here.id, label = path),
                     folderFiles = shown.orEmpty(),
                     thumbProvider = { target -> thumbCache.get(driveMemoryCacheKey(accountKey, target)) },
                     onFileChanged = { active -> viewerFile = active },

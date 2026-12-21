@@ -295,6 +295,8 @@ fun DriveFileViewer(
     onDelete: (() -> Unit)? = null,
     /** The Drive path the file is shown in, recorded when it is starred. */
     location: String = "",
+    /** The Drive folder this file came from, so an edited video can be moved back there. */
+    sourceFolder: com.drivelift.app.transfer.Destination? = null,
     /** Current folder listing for swipeable image paging; defaults to just [file]. */
     folderFiles: List<DriveFile> = listOf(file),
     /** Resolves cached thumbnails for adjacent pages in the swipeable image viewer. */
@@ -388,6 +390,10 @@ fun DriveFileViewer(
                         // Only the page the pager has settled on plays; a neighbour is black until it is reached.
                         if (page == pagerState.settledPage) {
                             val driveFavorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, pageFile.id) }
+                            val pageSourceFolder = sourceFolder?.takeIf { pageFile.parentId == null || it.folderId == pageFile.parentId }
+                                ?: pageFile.parentId?.let { parent ->
+                                    com.drivelift.app.transfer.Destination(parent, location.ifBlank { "Source Drive folder" })
+                                }
                             VideoPreviewContent(
                                 vm = vm,
                                 file = pageFile,
@@ -396,6 +402,8 @@ fun DriveFileViewer(
                                 onOpenExternally = pageOpenExternally,
                                 onChromeVisibleChange = { chromeVisible = it },
                                 onFullScreenChange = { videoFullScreen = it },
+                                sourceFolder = pageSourceFolder,
+                                onCloseViewer = onClose,
                                 // Name, size and resolution go on the controls' info line (PR A: no top banner).
                                 infoLine = buildString {
                                     append(pageFile.name)

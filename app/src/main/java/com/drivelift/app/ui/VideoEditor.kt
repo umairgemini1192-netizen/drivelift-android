@@ -1014,7 +1014,38 @@ internal fun EditorExportDialog(
     progress: Int?,
     onExport: (selectionOnly: Boolean) -> Unit,
     onCancel: () -> Unit,
+    moveToDriveFolder: String? = null,
+    savedResult: ClipResult.Saved? = null,
+    onMoveToDrive: (() -> Unit)? = null,
 ) {
+    if (savedResult != null && moveToDriveFolder != null && onMoveToDrive != null) {
+        val body = "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${savedResult.name}." +
+            (savedResult.note?.let { " $it" } ?: "") +
+            " Move to Drive sends it back to $moveToDriveFolder through Transfers."
+        AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text("Video saved") },
+            text = {
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-export-saved-dialog"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onMoveToDrive, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-move-to-drive")) {
+                    Text("Move to Drive")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-done")) {
+                    Text("Done")
+                }
+            },
+        )
+        return
+    }
     var selectionOnly by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!exporting) onCancel() },
@@ -1038,9 +1069,14 @@ internal fun EditorExportDialog(
                     )
                 }
                 Text(
-                    "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. The original video and this draft stay as they are.",
+                    if (moveToDriveFolder != null) {
+                        "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. Afterward you can move it back to $moveToDriveFolder through Transfers."
+                    } else {
+                        "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. The original video and this draft stay as they are."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-export-note"),
                 )
                 if (exporting) {
                     val fraction = (progress?.div(100f) ?: 0f).coerceIn(0f, 1f)
@@ -1180,6 +1216,8 @@ internal fun VideoEditorHost(
     say: (String) -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    driveSourceFolder: com.drivelift.app.transfer.Destination? = null,
+    onMoveExportedToDrive: ((android.net.Uri, String, Long, com.drivelift.app.transfer.Destination) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1196,6 +1234,7 @@ internal fun VideoEditorHost(
     var exportOpen by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
+    var savedExport by remember { mutableStateOf<ClipResult.Saved?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
@@ -1463,7 +1502,17 @@ internal fun VideoEditorHost(
         progress = null
         exporter.startPieces(pieces, name, layers) { result ->
             exporting = false
-            exportOpen = false
+            val canMoveBack = result is ClipResult.Saved &&
+                result.uri != null &&
+                driveSourceFolder != null &&
+                onMoveExportedToDrive != null
+            if (canMoveBack) {
+                savedExport = result as ClipResult.Saved
+                exportOpen = true
+            } else {
+                savedExport = null
+                exportOpen = false
+            }
             val text = when (result) {
                 is ClipResult.Saved -> "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
                 is ClipResult.Failed -> "The video was not saved: ${result.reason}."
@@ -1676,7 +1725,23 @@ internal fun VideoEditorHost(
                     exporting = false
                     session = session.copy(message = "Export stopped. Nothing was saved.")
                 }
+                savedExport = null
                 exportOpen = false
+            },
+            moveToDriveFolder = driveSourceFolder?.label,
+            savedResult = savedExport,
+            onMoveToDrive = if (driveSourceFolder != null && onMoveExportedToDrive != null) {
+                {
+                    val saved = savedExport
+                    val uri = saved?.uri
+                    savedExport = null
+                    exportOpen = false
+                    if (saved != null && uri != null) {
+                        onMoveExportedToDrive(uri, saved.name, saved.sizeBytes, driveSourceFolder)
+                    }
+                }
+            } else {
+                null
             },
         )
     }

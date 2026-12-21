@@ -1,0 +1,220 @@
+package com.drivelift.app.ui
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.drivelift.app.data.CLIP_FOLDER
+import com.drivelift.app.data.TransferEntity
+import com.drivelift.app.drive.DriveFile
+import com.drivelift.app.drive.driveDownloadFileName
+import com.drivelift.app.transfer.Destination
+import java.io.File
+
+internal const val DRIVE_EDIT_CACHE_DIR = "drive_downloads/edit"
+internal const val DRIVE_EDIT_SPACE_MARGIN_BYTES = 50L * 1024L * 1024L
+internal const val DRIVE_EDIT_UNKNOWN_MIN_BYTES = 100L * 1024L * 1024L
+internal const val DRIVE_EDIT_MOBILE_WARN_BYTES = 25L * 1024L * 1024L
+
+/** Configuration passed from the Drive viewer into the shared video player for download-then-edit. */
+internal data class DriveEditConfig(
+    val file: DriveFile,
+    val sourceFolder: Destination?,
+    val onCloseViewer: () -> Unit,
+)
+
+/**
+ * Minimum free bytes required before downloading a Drive video for editing:
+ * the downloaded file itself plus working margin (at least 50 MB or 50% of the file).
+ * Unknown file sizes require a safe 100 MB floor.
+ */
+internal fun driveEditRequiredBytes(fileSizeBytes: Long): Long {
+    if (fileSizeBytes <= 0L) return DRIVE_EDIT_UNKNOWN_MIN_BYTES
+    if (fileSizeBytes > Long.MAX_VALUE / 2) return Long.MAX_VALUE
+    return fileSizeBytes + maxOf(DRIVE_EDIT_SPACE_MARGIN_BYTES, fileSizeBytes / 2)
+}
+
+internal fun driveEditSpaceFits(freeBytes: Long, fileSizeBytes: Long): Boolean =
+    freeBytes > 0L && freeBytes >= driveEditRequiredBytes(fileSizeBytes)
+
+/** True when downloading [fileSizeBytes] over mobile/metered data should ask the user first. */
+internal fun shouldConfirmMobileDownload(fileSizeBytes: Long, onMobileData: Boolean): Boolean =
+    onMobileData && (fileSizeBytes <= 0L || fileSizeBytes >= DRIVE_EDIT_MOBILE_WARN_BYTES)
+
+/** True when the active network is cellular or metered. */
+internal fun isOnMobileData(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+}
+
+/** Cache path for a Drive video downloaded temporarily for editing, keyed by file id and name. */
+internal fun driveEditCacheFile(cacheDir: File, file: DriveFile): File {
+    val safeId = file.id.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "file" }.take(64)
+    val safeName = driveDownloadFileName(file)
+    return File(File(cacheDir, DRIVE_EDIT_CACHE_DIR), "${safeId}_$safeName")
+}
+
+/** Deletes a downloaded Drive edit temp file and any matching `.part` partial download. */
+internal fun cleanupDriveEditFile(file: File?) {
+    if (file == null) return
+    file.delete()
+    file.parentFile?.let { parent -> File(parent, "${file.name}.part").delete() }
+}
+
+/** Removes stale Drive edit downloads except [keep]. */
+internal fun sweepDriveEditCache(cacheDir: File, keep: File? = null) {
+    val dir = File(cacheDir, DRIVE_EDIT_CACHE_DIR)
+    val keepPath = keep?.canonicalPath
+    val keepPartPath = keep?.let { File(it.parentFile, "${it.name}.part").canonicalPath }
+    dir.listFiles()?.forEach { child ->
+        val path = runCatching { child.canonicalPath }.getOrNull()
+        if (path != keepPath && path != keepPartPath) {
+            child.deleteRecursively()
+        }
+    }
+}
+
+/** Builds the Transfers row that uploads an exported video back to its source Drive folder. */
+internal fun driveExportTransferRow(
+    uri: Uri,
+    name: String,
+    sizeBytes: Long,
+    sourceFolder: Destination,
+    nowMs: Long = System.currentTimeMillis(),
+): TransferEntity = TransferEntity(
+    mediaUri = uri.toString(),
+    name = name,
+    mime = "video/mp4",
+    size = sizeBytes.coerceAtLeast(0L),
+    dateModifiedMs = nowMs,
+    dateTakenMs = nowMs,
+    bucketName = CLIP_FOLDER,
+    destFolderId = sourceFolder.folderId,
+    destLabel = sourceFolder.label,
+)
+
+/** Asks before downloading a large (or unknown-size) Drive video over mobile data. */
+@Composable
+internal fun DriveEditMobileDataDialog(
+    fileName: String,
+    fileSizeBytes: Long,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sizeText = if (fileSizeBytes > 0L) formatBytes(context, fileSizeBytes) else "an unknown size"
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Download over mobile data?") },
+        text = {
+            Text(
+                "$fileName is $sizeText. You are on mobile data. Download it now to open in the editor?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("drive-edit-mobile-dialog"),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("drive-edit-mobile-confirm"),
+            ) { Text("Download") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("drive-edit-mobile-cancel"),
+            ) { Text("Cancel") }
+        },
+    )
+}
+
+/** Progress dialog for downloading a Drive video before opening the editor, using the shared DotArcGauge. */
+@Composable
+internal fun DriveEditDownloadDialog(
+    fileName: String,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    error: String?,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val hasTotal = totalBytes > 0L
+    val fraction = if (hasTotal) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (error != null) "Download failed" else "Downloading for editing") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().testTag("drive-edit-download-dialog"),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    fileName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    DotArcGauge(
+                        fraction = fraction,
+                        label = if (hasTotal) "${(fraction * 100).toInt()}%" else "...",
+                        active = true,
+                        indeterminate = !hasTotal,
+                        modifier = Modifier.testTag("drive-edit-download-gauge"),
+                    )
+                    Text(
+                        if (hasTotal) {
+                            "${formatBytes(context, downloadedBytes)} of ${formatBytes(context, totalBytes)}"
+                        } else if (downloadedBytes > 0L) {
+                            "Downloaded ${formatBytes(context, downloadedBytes)}"
+                        } else {
+                            "Starting download"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (error != null) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("drive-edit-download-retry"),
+                ) { Text("Try again") }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("drive-edit-download-cancel"),
+            ) { Text("Cancel") }
+        },
+    )
+}
