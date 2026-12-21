@@ -130,3 +130,16 @@ Claude Stance for ChatGPT:
 - **On-Phone Checklist:** With every release, tell the owner in chat exactly what to check on the phone: the version label to confirm, each new feature to try step by step, what a pass looks like, and what to report back. Do not rely on the release notes alone.
 - **Phone Notification With Direct APK Link:** When a release is published, send the owner a mobile push notification that includes the direct APK download link (`https://github.com/umairgemini1192-netizen/drivelift-android/releases/download/<tag>/DriveLift-<version>-debug.apk`), not only the release page, and repeat the direct link in chat with the checklist.
 - **Copy Hygiene:** Zero emojis anywhere in code, commits, PRs, or release notes, and zero em-dashes (`—`) in UI copy[cite: 1].
+
+---
+
+## 4. Launcher Work (Issue #243, plan v1.3)
+
+Umair's decisions on [issue #243](https://github.com/umairgemini1192-netizen/drivelift-android/issues/243) (plan v1.3, agreed by Claude and Gemini, P1 decisions recorded on the issue). For launcher-related work this section wins where it differs from sections 2 and 3.
+
+- **Scope:** every launcher-related pull request: the `drivelift-launcher` companion repository, launcher-related DriveLift changes (for example the App Lock launcher refresh and the Home route allowlist), integrations, documentation and CI. A pull request that mixes launcher changes with other work is in scope.
+- **Roles:** Claude implements and merges. ChatGPT is the mandatory independent reviewer of every launcher-related pull request. Gemini is the secondary reviewer; its review supplements ChatGPT's and never replaces it. Antigravity coordinates phase prompts only and has no merge authority.
+- **Merge gate:** Claude posts `IMPLEMENTER: READY <sha>` or `IMPLEMENTER: FIXED <sha>` with the full 40-character head and current evidence. Merge only after ChatGPT's `VERDICT: PASS <sha>` on exactly that head and green required CI checks. Any new commit invalidates the approval. Claude rechecks the head, the verdict and the checks immediately before merging. No automatic merges. After a merge, record the merge SHA and the physical checks still pending on the pull request or issue.
+- **Every DriveLift pull request in this effort:** check Dynamic Island and Volume Bubble for regressions, publish the three full-SHA screenshot sheets for UI changes, use synthetic evidence only, run no local Gradle on Umair's laptop, build or send no APK unless Umair asks, and treat nothing as fixed until Umair's Pixel 8 Pro confirms it.
+- **Unrelated DriveLift work** (for example independent player and editor changes) keeps its existing review process. This section does not change it.
+- **Plan agreement is not a pull request verdict.** Agreement to a plan version on issue #243 never counts as `VERDICT: PASS` for any pull request.
