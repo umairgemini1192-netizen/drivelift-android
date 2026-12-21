@@ -9,19 +9,30 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
@@ -32,6 +43,7 @@ import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** How fast the charger is filling the battery, which colours the liquid battery. */
@@ -104,16 +116,21 @@ object IslandPowerModel {
     fun readoutIndex(nowMs: Long, count: Int, stepMs: Long): Int =
         if (count <= 0 || stepMs <= 0L) 0 else Math.floorMod(nowMs / stepMs, count.toLong()).toInt()
 
+    /** Maximum character count of the prayer countdown (`10m`). */
+    private const val PRAYER_COUNTDOWN_MAX_CHARS = 3
+
     /** The prayer readout when [prayerAtMs] is within [PRAYER_LEAD_MS] of [nowMs], else null. */
     fun prayerReadout(nowMs: Long, prayerLabel: String?, prayerAtMs: Long?): IslandReadout? {
-        if (prayerLabel == null || prayerAtMs == null) return null
+        val label = prayerLabel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (prayerAtMs == null) return null
         val left = prayerAtMs - nowMs
         if (left <= 0L || left > PRAYER_LEAD_MS) return null
         val minutes = ((left + 59_999L) / 60_000L).coerceIn(1L, 10L)
+        val minuteWord = if (minutes == 1L) "minute" else "minutes"
         return IslandReadout(
             value = "${minutes}m",
-            unit = prayerLabel.take(4),
-            spoken = "$prayerLabel in $minutes minutes",
+            unit = label,
+            spoken = "$label in $minutes $minuteWord",
             kind = IslandReadout.Kind.PRAYER,
         )
     }
@@ -287,9 +304,15 @@ object IslandPowerModel {
         )
     }
 
-    /** Width in dp of the two-line readout (four characters at most per line). */
-    fun readoutWidthDp(fontScale: Float = 1f): Float =
-        IslandBatteryChipModel.MAX_CHARS * Tokens.Cockpit.IdleStackedRateCharWidth.value * fontScale.coerceAtLeast(0.5f)
+    /** Width in dp of the readout (four characters for figures; mosque icon plus countdown for prayer). */
+    fun readoutWidthDp(fontScale: Float = 1f, kind: IslandReadout.Kind? = null): Float {
+        val safeScale = fontScale.coerceAtLeast(0.5f)
+        if (kind == IslandReadout.Kind.PRAYER) {
+            return Tokens.Cockpit.IslandPrayerIcon.value + Tokens.GridGap.value +
+                (PRAYER_COUNTDOWN_MAX_CHARS * Tokens.Cockpit.IdleStackedRateCharWidth.value * safeScale)
+        }
+        return IslandBatteryChipModel.MAX_CHARS * Tokens.Cockpit.IdleStackedRateCharWidth.value * safeScale
+    }
 }
 
 /**
@@ -343,6 +366,7 @@ internal fun islandReadoutTint(readout: IslandReadout, display: IslandPowerDispl
 internal fun IslandMiddleReadout(
     display: IslandPowerDisplay,
     modifier: Modifier = Modifier,
+    leadingGap: Dp = Tokens.NoInset,
     onTap: (() -> Unit)? = null,
 ) {
     val readout = display.readout ?: return
@@ -372,37 +396,158 @@ internal fun IslandMiddleReadout(
                 },
             ),
     ) { shown ->
+        val tint = islandReadoutTint(shown, display)
+        if (shown.kind == IslandReadout.Kind.PRAYER) {
+            PrayerReadoutChip(shown = shown, tint = tint, leadingGap = leadingGap)
+        } else {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = shown.spoken },
+            ) {
+                Text(
+                    text = shown.value,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = TABULAR_DIGITS,
+                    ),
+                    color = tint,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.testTag("cockpit-island-readout-value"),
+                )
+                Text(
+                    text = shown.unit,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+                        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The prayer-time chip inside [IslandMiddleReadout]: a mosque icon beside the countdown, with
+ * the full prayer name beneath only when it fits completely without clipping.
+ */
+@Composable
+private fun PrayerReadoutChip(
+    shown: IslandReadout,
+    tint: Color,
+    leadingGap: Dp,
+) {
+    val label = shown.unit.trim().replace('\n', ' ')
+    val baseTextStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
+    val valueStyle = baseTextStyle.copy(
+        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = TABULAR_DIGITS,
+    )
+    val nameStyle = baseTextStyle.copy(
+        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+        fontWeight = FontWeight.Medium,
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = shown.spoken },
+    ) {
+        val showName = remember(
+            label,
+            shown.value,
+            constraints.maxWidth,
+            constraints.maxHeight,
+            leadingGap,
+            density,
+            measurer,
+            valueStyle,
+            nameStyle,
+        ) {
+            if (label.isEmpty()) {
+                false
+            } else {
+                val nameMeasure = measurer.measure(
+                    text = label,
+                    style = nameStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+                val nameWidthPx = maxOf(
+                    nameMeasure.size.width,
+                    ceil(nameMeasure.multiParagraph.intrinsics.maxIntrinsicWidth).toInt(),
+                )
+                val gapPx = with(density) { leadingGap.roundToPx() }
+                val widthFits = !constraints.hasBoundedWidth ||
+                    nameWidthPx <= (constraints.maxWidth - gapPx).coerceAtLeast(0)
+                val heightFits = if (!constraints.hasBoundedHeight) {
+                    true
+                } else {
+                    val valueMeasure = measurer.measure(
+                        text = shown.value,
+                        style = valueStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                    val iconPx = with(density) { Tokens.Cockpit.IslandPrayerIcon.roundToPx() }
+                    val rowGapPx = with(density) { Tokens.GridGap.roundToPx() }
+                    maxOf(iconPx, valueMeasure.size.height) + rowGapPx + nameMeasure.size.height <=
+                        constraints.maxHeight
+                }
+                nameMeasure.lineCount == 1 && widthFits && heightFits
+            }
+        }
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
-            modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = shown.spoken },
         ) {
-            Text(
-                text = shown.value,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
-                    lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = TABULAR_DIGITS,
-                ),
-                color = islandReadoutTint(shown, display),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.testTag("cockpit-island-readout-value"),
-            )
-            Text(
-                text = shown.unit,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
-                    lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.GridGap),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Mosque,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier
+                        .size(Tokens.Cockpit.IslandPrayerIcon)
+                        .testTag("cockpit-island-prayer-icon"),
+                )
+                Text(
+                    text = shown.value,
+                    style = valueStyle,
+                    color = tint,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.testTag("cockpit-island-readout-value"),
+                )
+            }
+            if (showName) {
+                Text(
+                    text = label,
+                    style = nameStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.testTag("cockpit-island-prayer-name"),
+                )
+            }
         }
     }
 }
