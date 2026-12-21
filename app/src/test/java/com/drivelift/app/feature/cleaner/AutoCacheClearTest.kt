@@ -10,6 +10,8 @@ import com.drivelift.app.feature.cleaner.cache.SettingsScreen
 import com.drivelift.app.feature.cleaner.cache.SettingsScreenRead
 import com.drivelift.app.feature.cleaner.cache.autoClearSummary
 import com.drivelift.app.feature.cleaner.cache.decideClearStep
+import com.drivelift.app.feature.cleaner.cache.evaluateTrimResult
+import com.drivelift.app.feature.cleaner.cache.trimSummaryText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,5 +214,89 @@ class AutoCacheClearTest {
         assertEquals(GuidedCleanEnd(54_000L, 7), guidedCleanEnd(last, confirmedLast = true, carriedReclaimed = 50_000L, carriedCount = 5))
         assertEquals(GuidedCleanEnd(50_000L, 5), guidedCleanEnd(null, confirmedLast = false, carriedReclaimed = 50_000L, carriedCount = 5))
         assertEquals(null, guidedCleanEnd(last.copy(completedCount = 0, reclaimedBytes = 0L), confirmedLast = false, carriedReclaimed = 0L, carriedCount = 0))
+    }
+
+    @Test
+    fun autoCacheClearCountsOnlyAppsWhoseCacheBytesDroppedAndLogsBeforeAfter() = runBlocking {
+        val logs = mutableListOf<String>()
+        val fake = object : SettingsScreen, CacheMeter {
+            var current = ""
+            var onStorage = false
+            val cache = mutableMapOf<String, Long?>(
+                "a.dropped" to 300L,
+                "b.unchanged" to 200L,
+                "c.empty" to 0L,
+                "d.unknown" to 100L,
+            )
+            override fun openAppInfo(packageName: String): Boolean {
+                current = packageName
+                onStorage = false
+                return true
+            }
+            override fun read(): SettingsScreenRead =
+                if (onStorage) SettingsScreenRead(true, true, storageEntry = false)
+                else SettingsScreenRead(true, null, storageEntry = true)
+            override fun tap(labels: List<String>): Boolean {
+                if (labels == CacheClearLabels.STORAGE) {
+                    onStorage = true
+                } else {
+                    when (current) {
+                        "a.dropped" -> cache[current] = 0L
+                        "d.unknown" -> cache[current] = null
+                    }
+                }
+                return true
+            }
+            override fun returnToDriveLift() = Unit
+            override fun cacheBytes(packageName: String): Long? = cache[packageName]
+        }
+        val targets = listOf(target("a.dropped"), target("b.unchanged"), target("c.empty"), target("d.unknown"))
+        val result = AutoCacheClearRunner(fake, fake, stepTimeoutMs = 300L, pollMs = 1L, settleMs = 1L, log = { logs += it })
+            .run(targets, { false }) {}
+        assertEquals(1, result.cleared)
+        assertEquals(setOf("a.dropped"), result.clearedPackages)
+        assertEquals(1, result.alreadyEmpty)
+        assertEquals(listOf("b.unchanged", "d.unknown"), result.skipped.map { it.packageName })
+        assertEquals(300L, result.freedBytes)
+        assertTrue(logs.any { it.contains("a.dropped") && it.contains("before=300") && it.contains("after=0") })
+        assertTrue(logs.any { it.contains("b.unchanged") && it.contains("before=200") && it.contains("after=200") })
+        assertTrue(logs.any { it.contains("d.unknown") && it.contains("after=unknown") })
+    }
+
+    @Test
+    fun trimEvaluationCountsRealDropsLogsSizesAndFallsBackUnderTenPercent() {
+        val logs = mutableListOf<String>()
+        val targets = listOf(
+            GuidedCleanTarget("a.one", "One", 300L),
+            GuidedCleanTarget("b.two", "Two", 200L),
+        )
+        val under = evaluateTrimResult(
+            targets = targets,
+            before = mapOf("a.one" to 300L, "b.two" to 200L),
+            after = mapOf("a.one" to 280L, "b.two" to 200L),
+            log = { logs += it },
+        )
+        assertEquals(1, under.clearedCount)
+        assertEquals(setOf("a.one"), under.clearedPackages)
+        assertEquals(20L, under.freedBytes)
+        // A package partially trimmed and then cleared by accessibility counts once in the union.
+        assertEquals(1, (under.clearedPackages + setOf("a.one")).size)
+        assertEquals(500L, under.totalBeforeBytes)
+        assertTrue(under.needsAccessibilityFallback)
+        assertEquals(listOf("a.one", "b.two"), under.remainingTargets.map { it.packageName })
+        assertEquals("Auto Mode freed 20 B of 500 B (1 cleared).", trimSummaryText(under))
+        assertTrue(logs.any { it.contains("trim a.one: before=300 after=280 freed=20") })
+        assertTrue(logs.any { it.contains("trim summary:") && it.contains("fallback=true") })
+
+        val atTen = evaluateTrimResult(
+            targets = targets,
+            before = mapOf("a.one" to 300L, "b.two" to 200L),
+            after = mapOf("a.one" to 250L, "b.two" to 200L),
+        )
+        assertEquals(1, atTen.clearedCount)
+        assertEquals(50L, atTen.freedBytes)
+        assertFalse(atTen.needsAccessibilityFallback)
+        assertTrue(atTen.remainingTargets.isEmpty())
+        assertEquals("Auto Mode cleared 1 app cache, 50 B freed.", trimSummaryText(atTen))
     }
 }
