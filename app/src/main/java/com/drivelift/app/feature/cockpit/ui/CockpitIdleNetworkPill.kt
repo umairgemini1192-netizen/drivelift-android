@@ -958,7 +958,8 @@ private fun RowScope.BalancedIdleContent(
     onBatteryTap: () -> Unit,
 ) {
     val fontScale = LocalDensity.current.fontScale
-    val hasReadout = power.readout != null
+    val readoutKind = power.readout?.kind
+    val hasReadout = readoutKind != null
     val layout = remember(
         cutoutWidthDp,
         widthDeltaDp,
@@ -973,6 +974,7 @@ private fun RowScope.BalancedIdleContent(
         wifi?.figureText,
         torchOn,
         hasReadout,
+        readoutKind,
     ) {
         val base = IdlePillLayoutMath.compute(
             maxContentWidthDp = maxContentWidth.value,
@@ -992,7 +994,7 @@ private fun RowScope.BalancedIdleContent(
         val symmetric = effectiveCutout > 0f
         val maxWidth = maxOf(stretchMaxContentWidth.value, maxContentWidth.value)
         val speeds = BalancedIslandMath.speedsWidthDp(base, fontScale)
-        val leftNeed = BalancedIslandMath.leftNeedDp(wifi?.figureText, hasReadout, fontScale)
+        val leftNeed = BalancedIslandMath.leftNeedDp(wifi?.figureText, hasReadout, fontScale, readoutKind)
         val rightNeed = BalancedIslandMath.rightNeedDp(speeds)
         val grown = IdlePillLayoutMath.ensureLeftRoom(
             layout = base,
@@ -1010,8 +1012,9 @@ private fun RowScope.BalancedIdleContent(
         figureText = wifi?.figureText,
         hasReadout = hasReadout,
         fontScale = fontScale,
+        readoutKind = readoutKind,
     )
-    val readoutDp = if (plan.showReadout) Tokens.Snug.value + IslandPowerModel.readoutWidthDp(fontScale) else 0f
+    val readoutDp = if (plan.showReadout) Tokens.Snug.value + IslandPowerModel.readoutWidthDp(fontScale, readoutKind) else 0f
     val connectionRoom = (layout.leftContentWidthDp - readoutDp).coerceAtLeast(0f)
     val showWifiFigure = wifi != null && IdlePillLayoutMath.signalFigureAloneFits(connectionRoom, wifi.figureText, fontScale)
     val showArcsWithFigure = wifi != null && IdlePillLayoutMath.arcsBesideFigureFits(connectionRoom, wifi.figureText, fontScale)
@@ -1065,7 +1068,7 @@ private fun RowScope.BalancedIdleContent(
                     )
                 }
             }
-            if (plan.showReadout) IslandMiddleReadout(display = power, onTap = onBatteryTap)
+            if (plan.showReadout) IslandMiddleReadout(display = power, leadingGap = Tokens.Snug, onTap = onBatteryTap)
         }
     }
 
@@ -1370,8 +1373,14 @@ internal object BalancedIslandMath {
             Tokens.IconSmall.value + Tokens.Snug.value + (Tokens.Cockpit.IdleCompactLabelWidth.value * fontScale.coerceAtLeast(0.5f))
         }
 
-    fun leftNeedDp(figureText: String?, hasReadout: Boolean, fontScale: Float): Float =
-        connectionWidthDp(figureText, fontScale) + if (hasReadout) gap + IslandPowerModel.readoutWidthDp(fontScale) else 0f
+    fun leftNeedDp(
+        figureText: String?,
+        hasReadout: Boolean,
+        fontScale: Float,
+        readoutKind: IslandReadout.Kind? = null,
+    ): Float =
+        connectionWidthDp(figureText, fontScale) +
+            if (hasReadout) gap + IslandPowerModel.readoutWidthDp(fontScale, readoutKind) else 0f
 
     fun rightNeedDp(speedsDp: Float): Float = speedsDp.coerceAtLeast(0f)
 
@@ -1384,6 +1393,7 @@ internal object BalancedIslandMath {
         figureText: String?,
         hasReadout: Boolean,
         fontScale: Float,
+        readoutKind: IslandReadout.Kind? = null,
     ): BalancedIslandPlan {
         // The readout keeps its place over the Wi-Fi arcs: with the signal figure alone beside it
         // (the figure keeps the arcs' colour) it still shows at large text sizes.
@@ -1393,7 +1403,7 @@ internal object BalancedIslandMath {
             Tokens.IconSmall.value
         }
         val showReadout = hasReadout &&
-            leftRoomDp + 0.01f >= minConnection + gap + IslandPowerModel.readoutWidthDp(fontScale)
+            leftRoomDp + 0.01f >= minConnection + gap + IslandPowerModel.readoutWidthDp(fontScale, readoutKind)
         return BalancedIslandPlan(showReadout = showReadout)
     }
 }
