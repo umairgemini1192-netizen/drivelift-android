@@ -434,6 +434,10 @@ internal fun VideoControls(
     onTurn: () -> Unit = {},
     /** True while a finger is dragging/tapping the scrubber, false when it lifts. */
     onScrubbingChange: (Boolean) -> Unit = {},
+    /** Target position while dragging the scrubber, for throttled live preview seeks. */
+    onPreview: (Long) -> Unit = {},
+    /** Called when a scrubber drag is cancelled before lifting. */
+    onSeekCancel: () -> Unit = {},
     /** About one frame back (false) or forward (true). The player pauses first if it is playing. */
     onStepFrame: (Boolean) -> Unit = {},
     /** File name and size, shown before the quality on the info line. Empty shows quality only. */
@@ -586,8 +590,12 @@ internal fun VideoControls(
                         isSeeking = active
                         onScrubbingChange(active)
                     },
-                    onPreview = { target -> seekPositionMs = target },
+                    onPreview = { target ->
+                        seekPositionMs = target
+                        onPreview(target)
+                    },
                     onSeek = { target -> onSeek(target) },
+                    onSeekCancel = onSeekCancel,
                     modifier = Modifier.weight(1f),
                     marks = marks,
                     loop = loop,

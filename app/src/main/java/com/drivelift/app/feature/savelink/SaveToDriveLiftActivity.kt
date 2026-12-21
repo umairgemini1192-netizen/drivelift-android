@@ -48,8 +48,15 @@ class SaveToDriveLiftActivity : ComponentActivity() {
 
         fun describe(queuedFiles: Int, skippedFiles: Int, links: EnqueueResult?): String {
             val parts = ArrayList<String>()
-            val saving = queuedFiles + (links?.added ?: 0)
-            if (saving > 0) parts += "Saving to DriveLift. Tap the notification to follow it."
+            val linksAdded = links?.added ?: 0
+            when {
+                queuedFiles > 0 && linksAdded > 0 ->
+                    parts += "Saving to the vault and DriveLift. Tap the notification to follow it."
+                queuedFiles > 0 ->
+                    parts += "Saving to the vault. Tap the notification to follow it."
+                linksAdded > 0 ->
+                    parts += "Saving to DriveLift. Tap the notification to follow it."
+            }
             if (skippedFiles > 0) parts += "$skippedFiles shared file${if (skippedFiles == 1) " was" else "s were"} not a picture or video."
             if (links != null) {
                 if (links.alreadyQueued > 0) parts += "${links.alreadyQueued} already in the list."

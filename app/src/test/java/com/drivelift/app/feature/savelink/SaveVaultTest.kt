@@ -189,6 +189,32 @@ class SaveVaultTest {
         assertNull(SaveVaultRule.vaultId("content://media/external/images/media/3"))
     }
 
+    @Test
+    fun sharedFilesMarkedForTheVaultRouteToVaultAndToastSaysSo() {
+        val sharedFile = temp.newFile("my photo.jpg")
+        val source = SaveVaultRule.sharedVaultSource(sharedFile)
+        assertTrue(source.startsWith(SaveVaultRule.SHARED_VAULT_SCHEME))
+        assertTrue(SaveVaultRule.toVault(source))
+        assertTrue(SaveVaultRule.isSharedFileSource(source))
+        assertEquals(sharedFile.absolutePath, SaveVaultRule.sharedFilePath(source))
+        assertEquals(
+            "Vault",
+            folderOf(DownloadEntity(source = source, name = "my photo.jpg", mime = "image/jpeg")),
+        )
+        assertEquals(
+            "Saving to the vault. Tap the notification to follow it.",
+            SaveToDriveLiftActivity.describe(queuedFiles = 1, skippedFiles = 0, links = null),
+        )
+        assertEquals(
+            "Saving to the vault and DriveLift. Tap the notification to follow it.",
+            SaveToDriveLiftActivity.describe(queuedFiles = 1, skippedFiles = 0, links = EnqueueResult(1, 0, 0)),
+        )
+        assertEquals(
+            "Saving to DriveLift. Tap the notification to follow it.",
+            SaveToDriveLiftActivity.describe(queuedFiles = 0, skippedFiles = 0, links = EnqueueResult(1, 0, 0)),
+        )
+    }
+
     /** AES-GCM with an in-memory key: the same contract as the Keystore box, for tests only. */
     private class MemoryBox : SecretBox {
         private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()

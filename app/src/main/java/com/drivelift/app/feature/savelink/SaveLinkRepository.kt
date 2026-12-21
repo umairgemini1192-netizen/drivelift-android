@@ -144,7 +144,12 @@ class SaveLinkRepository(context: Context, private val db: AppDatabase) {
 
     suspend fun enqueueFiles(files: List<SharedFile>): Int {
         val rows = files.map {
-            DownloadEntity(source = it.file.toURI().toString(), name = it.name, mime = it.mime, total = it.file.length())
+            DownloadEntity(
+                source = SaveVaultRule.sharedVaultSource(it.file),
+                name = it.name,
+                mime = it.mime,
+                total = it.file.length(),
+            )
         }
         val inserted = if (rows.isEmpty()) 0 else dao.insertAll(rows).count { it != -1L }
         if (inserted > 0) kick(ExistingWorkPolicy.APPEND_OR_REPLACE)

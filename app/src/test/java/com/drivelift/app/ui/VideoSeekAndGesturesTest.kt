@@ -276,4 +276,80 @@ class VideoSeekAndGesturesTest {
         assertEquals("Volume muted", levelLabel("Volume", 0))
         assertEquals("Brightness 60%", levelLabel("Brightness", 60))
     }
+
+    @Test
+    fun liveSeekThrottlesPreviewsAndRestoresOnlyIfPreviewed() {
+        var now = 1_000L
+        val controller = LiveSeekController(throttleMs = 120L, now = { now })
+
+        // Nothing runs before a drag begins.
+        assertFalse(controller.shouldPreview(10_000L))
+
+        // Starting on the origin without moving emits no keyframe preview and cancels cleanly.
+        controller.begin(20_000L)
+        assertFalse(controller.shouldPreview(20_000L))
+        assertNull(controller.cancel())
+
+        // Dragging previews immediately on the first new target, then throttles for 120 ms.
+        controller.begin(20_000L)
+        assertTrue(controller.shouldPreview(24_000L))
+        assertFalse(controller.shouldPreview(24_000L))
+        now += 100L
+        assertFalse(controller.shouldPreview(28_000L))
+        now += 20L
+        assertTrue(controller.shouldPreview(28_000L))
+        // Duplicate targets are skipped even after the throttle window passes.
+        now += 200L
+        assertFalse(controller.shouldPreview(28_000L))
+        // Lifting finishes with the final target and resets state.
+        assertEquals(29_500L, controller.finish(29_500L))
+        assertFalse(controller.active)
+        assertFalse(controller.shouldPreview(30_000L))
+
+        // Cancelling after a preview returns the starting position so playback rolls back.
+        controller.begin(15_000L)
+        assertTrue(controller.shouldPreview(30_000L))
+        assertEquals(15_000L, controller.cancel())
+        assertFalse(controller.active)
+    }
+
+    @Test
+    fun aSeekBarLiftCommitsBeforeUnlockingAndCancelRollsBackWithoutSeeking() {
+        val events = mutableListOf<String>()
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoSeekBar(
+                            position = 44_000L, duration = 88_000L, bufferedShare = null,
+                            onScrubbingChange = { active -> events += if (active) "scrub-on" else "scrub-off" },
+                            onPreview = { t -> events += "preview-$t" },
+                            onSeek = { t -> events += "seek-$t" },
+                            onSeekCancel = { events += "cancel" },
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-scrubber").performTouchInput {
+                down(Offset(centerX + 6f, centerY))
+                up()
+            }
+            pump()
+            assertEquals(listOf("scrub-on", "preview-44000", "seek-44000", "scrub-off"), events)
+
+            events.clear()
+            compose.onNodeWithTag("video-scrubber").performTouchInput {
+                down(Offset(width * 0.25f, centerY))
+                moveTo(Offset(width * 0.75f, centerY))
+                cancel()
+            }
+            pump()
+            assertEquals("scrub-on", events.first())
+            assertTrue(events.any { it.startsWith("preview-") })
+            assertFalse(events.any { it.startsWith("seek-") })
+            assertEquals(listOf("cancel", "scrub-off"), events.takeLast(2))
+        }
+    }
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -406,6 +407,7 @@ fun DotArcGauge(
     modifier: Modifier = Modifier,
     fileFraction: Float? = null,
     active: Boolean = false,
+    indeterminate: Boolean = false,
 ) {
     val shown by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
@@ -417,7 +419,7 @@ fun DotArcGauge(
         animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
         label = "gauge-file",
     )
-    val moving = active && !LocalReducedMotion.current
+    val moving = (active || indeterminate) && !LocalReducedMotion.current
     val shimmer: State<Float> = if (moving) {
         rememberInfiniteTransition(label = "gauge-shimmer").animateFloat(
             initialValue = 0f,
@@ -432,25 +434,31 @@ fun DotArcGauge(
     val middle = MaterialTheme.colorScheme.secondary
     val end = MaterialTheme.colorScheme.primary
     val fileStart = GlassPalette.HudAmber
-    val split = fileFraction != null
-    val spoken = if (split) {
-        "Overall ${(fraction.coerceIn(0f, 1f) * 100).toInt()} percent, " +
-            "this file ${(fileFraction!!.coerceIn(0f, 1f) * 100).toInt()} percent"
+    val split = fileFraction != null && !indeterminate
+    val rangeInfo = if (indeterminate) {
+        ProgressBarRangeInfo.Indeterminate
     } else {
-        null
+        ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
     }
-    Box(
+    val spoken = when {
+        indeterminate -> "In progress"
+        split -> "Overall ${(fraction.coerceIn(0f, 1f) * 100).toInt()} percent, " +
+            "this file ${(fileFraction!!.coerceIn(0f, 1f) * 100).toInt()} percent"
+        else -> null
+    }
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .widthIn(max = Tokens.GaugeWidth)
             .height(Tokens.GaugeHeight)
             .semantics {
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                progressBarRangeInfo = rangeInfo
                 if (spoken != null) stateDescription = spoken
             }
             .testTag(if (split) "progress-gauge-split" else "progress-gauge"),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        val narrow = maxWidth < Tokens.GaugeWidth * 0.75f
         Canvas(Modifier.fillMaxSize()) {
             // Read here, in drawing only, so the moving light redraws the dots without recomposing.
             val phase = shimmer.value
@@ -467,18 +475,34 @@ fun DotArcGauge(
                 for (i in 0 until dots) {
                     val along = i / (dots - 1f)
                     val angle = PI + along * PI
-                    val lit = value > 0f && along <= value
-                    var colour = if (!lit) GlassPalette.Dim
-                    else if (along < 0.5f) lerp(first, middle, along * 2f)
-                    else lerp(middle, end, (along - 0.5f) * 2f)
+                    var colour: Color
                     var r = dotRadius
-                    if (lit && phase >= 0f) {
-                        // A band of light runs along the lit part of the arc; the inner arc runs half a
-                        // turn behind the outer one so the two read as separate.
-                        val band = ((if (fileRing) phase + 0.5f else phase) % 1f) * value
-                        val near = 1f - (kotlin.math.abs(along - band) / GAUGE_SHIMMER_WIDTH).coerceIn(0f, 1f)
-                        colour = lerp(colour, Color.White, near * 0.55f)
-                        if (i == lead) r = dotRadius * (1f + GAUGE_SHIMMER_GROWTH * sin(phase * 2f * PI).toFloat().let { it * it })
+                    if (indeterminate) {
+                        val bandCenter = if (phase >= 0f) {
+                            if (phase <= 0.5f) phase * 2f else (1f - phase) * 2f
+                        } else {
+                            0.5f
+                        }
+                        val near = (1f - (kotlin.math.abs(along - bandCenter) / (GAUGE_SHIMMER_WIDTH * 1.5f))).coerceIn(0f, 1f)
+                        val lit = near > 0f
+                        val base = if (!lit) GlassPalette.Dim
+                        else if (along < 0.5f) lerp(first, middle, along * 2f)
+                        else lerp(middle, end, (along - 0.5f) * 2f)
+                        colour = if (lit) lerp(base, Color.White, near * 0.35f) else base
+                        if (lit) r = dotRadius * (1f + GAUGE_SHIMMER_GROWTH * near * 0.6f)
+                    } else {
+                        val lit = value > 0f && along <= value
+                        colour = if (!lit) GlassPalette.Dim
+                        else if (along < 0.5f) lerp(first, middle, along * 2f)
+                        else lerp(middle, end, (along - 0.5f) * 2f)
+                        if (lit && phase >= 0f) {
+                            // A band of light runs along the lit part of the arc; the inner arc runs half a
+                            // turn behind the outer one so the two read as separate.
+                            val band = ((if (fileRing) phase + 0.5f else phase) % 1f) * value
+                            val near = 1f - (kotlin.math.abs(along - band) / GAUGE_SHIMMER_WIDTH).coerceIn(0f, 1f)
+                            colour = lerp(colour, Color.White, near * 0.55f)
+                            if (i == lead) r = dotRadius * (1f + GAUGE_SHIMMER_GROWTH * sin(phase * 2f * PI).toFloat().let { it * it })
+                        }
                     }
                     drawCircle(
                         color = colour,
@@ -491,9 +515,8 @@ fun DotArcGauge(
                 }
             }
         }
-        // With large text the smaller display style is used, so the figure stays inside the dome
-        // instead of covering the dots. It is still the largest text on the screen.
-        val large = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+        // With large text or in a narrow dialog the smaller display style keeps the figure inside the dome.
+        val large = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE || narrow
         Text(
             label,
             style = if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayLarge,

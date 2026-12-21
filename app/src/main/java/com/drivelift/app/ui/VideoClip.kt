@@ -7,11 +7,11 @@ import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -653,11 +653,14 @@ internal fun ClipDialog(
                     modifier = Modifier.testTag("video-clip-summary"),
                 )
                 if (exporting) {
-                    if (progress != null) {
-                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().testTag("video-clip-progress"))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().testTag("video-clip-progress"))
-                    }
+                    val fraction = (progress?.div(100f) ?: 0f).coerceIn(0f, 1f)
+                    DotArcGauge(
+                        fraction = fraction,
+                        label = if (progress != null) "$progress%" else "...",
+                        active = true,
+                        indeterminate = progress == null,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("video-clip-progress"),
+                    )
                 }
             }
         },
