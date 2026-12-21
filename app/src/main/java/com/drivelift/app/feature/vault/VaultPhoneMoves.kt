@@ -19,8 +19,15 @@ import java.io.IOException
  */
 object VaultPhoneMoves {
 
-    /** The folder the owner chose: its name as the Phone screen shows it and its MediaStore path. */
-    data class Folder(val name: String, val relativePath: String)
+    /**
+     * The folder the owner chose: its name as the Phone screen shows it, its MediaStore path and
+     * the storage volume it is on (the phone's own storage, an SD card or a USB drive).
+     */
+    data class Folder(
+        val name: String,
+        val relativePath: String,
+        val volume: String = MediaStore.VOLUME_EXTERNAL_PRIMARY,
+    )
 
     /** Which picked files can go to a phone folder: photos and videos only, as Android's folders take. */
     data class Plan(val movable: List<VaultEntry>, val other: List<VaultEntry>)
@@ -44,8 +51,8 @@ object VaultPhoneMoves {
     }
 
     sealed interface Result {
-        /** Written, checked and removed from the vault, under [savedName] (Android may add " (1)"). */
-        data class Moved(val savedName: String) : Result
+        /** Written, checked and removed from the vault, at [uri] under [savedName] (Android may add " (1)"). */
+        data class Moved(val savedName: String, val uri: Uri) : Result
 
         /** Written and checked, but the vault copy could not be removed: both copies are kept. */
         data class CopiedKept(val savedName: String) : Result
@@ -72,8 +79,9 @@ object VaultPhoneMoves {
             )
         }
         val collection = when (kind) {
-            VaultKind.IMAGE -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            // The folder's own volume, so a folder on an SD card gets the file there (Codex P2).
+            VaultKind.IMAGE -> MediaStore.Images.Media.getContentUri(folder.volume)
+            else -> MediaStore.Video.Media.getContentUri(folder.volume)
         }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, entry.name)
@@ -97,7 +105,7 @@ object VaultPhoneMoves {
             keep = true
             val savedName = displayName(resolver, uri) ?: entry.name
             val removed = runCatching { store.delete(entry) }.getOrDefault(false)
-            return if (removed) Result.Moved(savedName) else Result.CopiedKept(savedName)
+            return if (removed) Result.Moved(savedName, uri) else Result.CopiedKept(savedName)
         } catch (e: Exception) {
             return Result.Failed(e.message ?: "the file could not be written")
         } finally {

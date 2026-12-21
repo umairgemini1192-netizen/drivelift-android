@@ -17,6 +17,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,10 +42,14 @@ fun PhoneFolderSheet(
     title: String,
     body: String,
     onDismiss: () -> Unit,
-    onChosen: (name: String, path: String) -> Unit,
+    onChosen: (name: String, path: String, volume: String) -> Unit,
 ) {
     val context = LocalContext.current
     val folders by vm.folders.collectAsStateWithLifecycle()
+    val media by vm.media.collectAsStateWithLifecycle()
+    // Each folder's storage volume (the phone's own storage, an SD card or a USB drive), so the
+    // file lands in the folder that was picked and not in a same-named one elsewhere (Codex P2).
+    val volumes = remember(media) { media.associate { it.bucketId to it.volume } }
     LaunchedEffect(Unit) { vm.refreshMedia() }
     val shown = folders.filter { it.path.isNotEmpty() }.sortedBy { it.name.lowercase() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -74,7 +79,9 @@ fun PhoneFolderSheet(
                 GlassPanel(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny)
                         .testTag("phone-folder-${folder.bucketId}"),
-                    onClick = { onChosen(folder.name, folder.path) },
+                    onClick = {
+                        onChosen(folder.name, folder.path, volumes[folder.bucketId] ?: android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    },
                     onClickLabel = "Move to ${folder.name}",
                 ) {
                     Row(

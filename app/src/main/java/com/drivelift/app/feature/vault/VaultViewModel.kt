@@ -355,7 +355,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelMoveToPhone() = _state.update { it.copy(askPhoneMove = null) }
 
     /** A phone folder was picked: the move is shown for confirmation before anything changes. */
-    fun choosePhoneFolder(name: String, path: String) = _state.update {
+    fun choosePhoneFolder(name: String, path: String, volume: String) = _state.update {
         val ids = it.askPhoneMove ?: return@update it
         val picked = it.entries.filter { e -> e.id in ids }
         val plan = VaultPhoneMoves.plan(picked)
@@ -370,7 +370,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 confirmPhoneMove = VaultPhoneMoveAsk(
                     ids = plan.movable.map { e -> e.id },
                     names = plan.movable.map { e -> e.name to e.size },
-                    folder = VaultPhoneMoves.Folder(name, VaultPhoneMoves.relativePathFor(path)),
+                    folder = VaultPhoneMoves.Folder(name, VaultPhoneMoves.relativePathFor(path), volume),
                     other = plan.other.size,
                 ),
             )
@@ -399,7 +399,13 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     VaultPhoneMoves.moveOne(context.contentResolver, store, entry, ask.folder) { uri -> sameBytes(context, uri, entry) }
                 }
                 when (result) {
-                    is VaultPhoneMoves.Result.Moved -> moved++
+                    is VaultPhoneMoves.Result.Moved -> {
+                        moved++
+                        // A Downloader save that went to the vault now opens from its phone folder (Codex P2).
+                        withContext(Dispatchers.IO) {
+                            runCatching { graph.db.downloads().repointSaved(VaultSaveSink.SCHEME + entry.id, result.uri.toString()) }
+                        }
+                    }
                     is VaultPhoneMoves.Result.CopiedKept -> kept++
                     is VaultPhoneMoves.Result.Failed -> failed += entry to result.reason
                 }

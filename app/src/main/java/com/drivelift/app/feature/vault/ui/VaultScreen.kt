@@ -135,8 +135,8 @@ data class VaultActions(
     /** Move to a phone folder on the selection bar: opens the list of the phone's folders. */
     val onMoveToPhone: () -> Unit = {},
     val onCancelMoveToPhone: () -> Unit = {},
-    /** A phone folder was picked from the list: its name and path, shown for confirmation. */
-    val onChoosePhoneFolder: (name: String, path: String) -> Unit = { _, _ -> },
+    /** A phone folder was picked from the list: its name, path and storage volume, shown for confirmation. */
+    val onChoosePhoneFolder: (name: String, path: String, volume: String) -> Unit = { _, _, _ -> },
     val onConfirmMoveToPhone: () -> Unit = {},
     val onCancelPhoneMoveConfirm: () -> Unit = {},
 )
@@ -161,7 +161,7 @@ class VaultDriveParts(
         { _, _, _, _, _ -> },
     val folderPicker: @Composable (onClose: () -> Unit, onPick: (Destination) -> Unit) -> Unit = { _, _ -> },
     /** The phone's folders, as the Phone screen lists them, for a move out of the vault. */
-    val phoneFolderSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onChosen: (name: String, path: String) -> Unit) -> Unit =
+    val phoneFolderSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onChosen: (name: String, path: String, volume: String) -> Unit) -> Unit =
         { _, _, _, _ -> },
 )
 
