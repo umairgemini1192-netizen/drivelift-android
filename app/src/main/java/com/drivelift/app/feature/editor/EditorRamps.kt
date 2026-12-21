@@ -149,9 +149,12 @@ object EditorRamps {
      * would have to move every step. Null when [after] keeps every ramped clip of [before] whole,
      * otherwise the reason to give.
      */
-    fun brokenRamp(before: EditorProject, after: EditorProject): String? {
+    fun brokenRamp(before: EditorProject, after: EditorProject, clipboard: EditorClipboard? = null): String? {
         val earlier = before.tracks.flatMap { it.clips }.associateBy { it.id }
-        val wholes = earlier.values.filter { it.ramp != SpeedRamp.NONE }.map { Triple(it.mediaId, it.sourceInUs, it.sourceOutUs) }.toSet()
+        // Whole ramped clips: those on the timeline, and those copied or cut whole, so a cut clip
+        // can be pasted back after its original is gone (Codex P2).
+        val wholes = earlier.values.filter { it.ramp != SpeedRamp.NONE }.map { Triple(it.mediaId, it.sourceInUs, it.sourceOutUs) }.toSet() +
+            (clipboard?.entries.orEmpty()).filter { it.ramp != SpeedRamp.NONE }.map { Triple(it.mediaId, it.sourceInUs, it.sourceOutUs) }
         for (c in after.tracks.flatMap { it.clips }) {
             if (c.ramp == SpeedRamp.NONE) continue
             val old = earlier[c.id]

@@ -368,7 +368,7 @@ data class EditorSession(
     private fun apply(outcome: EditOutcome): EditorSession {
         // A ramped clip keeps its in and out points (stage 5c): a trim or split inside it is refused.
         if (outcome is EditOutcome.Applied) {
-            EditorRamps.brokenRamp(history.current, outcome.project)?.let { return copy(message = it, pending = null) }
+            EditorRamps.brokenRamp(history.current, outcome.project, clipboard)?.let { return copy(message = it, pending = null) }
         }
         return applyChecked(outcome)
     }

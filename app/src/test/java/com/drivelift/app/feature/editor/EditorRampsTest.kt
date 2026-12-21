@@ -68,6 +68,22 @@ class EditorRampsTest {
     }
 
     @Test
+    fun aCutRampedClipCanBePastedBack() {
+        // Codex P2: the original is gone after Cut, so the clipboard vouches for the whole clip.
+        var p = (EditorEdits.split(slowed(), "V1", 20 * s) as EditOutcome.Applied).project
+        val first = p.mainTrack.clips.first().id
+        p = EditorRamps.setRamp(p, first, SpeedRamp.EASE_IN).project()
+        val length = p.clip(first)!!.durationUs
+        var session = EditorSession.open(p).selectAt(0L)
+        session = session.cut()
+        assertNull(session.project.clip(first))
+        session = session.seek(session.project.durationUs).pasteInsert()
+        val pasted = session.project.mainTrack.clips.last()
+        assertEquals(SpeedRamp.EASE_IN, pasted.ramp)
+        assertEquals(length, pasted.durationUs)
+    }
+
+    @Test
     fun aRampNeedsASpeedToEaseTo() {
         assertTrue(EditorRamps.setRamp(base, "c1", SpeedRamp.EASE_IN) is EditOutcome.Refused)
         assertSame(EditOutcome.NoChange, EditorRamps.setRamp(base, "c1", SpeedRamp.NONE))
