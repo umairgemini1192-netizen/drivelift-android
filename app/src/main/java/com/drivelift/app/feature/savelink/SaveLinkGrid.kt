@@ -722,7 +722,7 @@ private fun BoxScope.DetailsCard(
         ) {
             Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                if (item.source.startsWith("file:")) "Shared from another app" else SaveLinkModel.displayHost(item.source),
+                if (SaveVaultRule.isSharedFileSource(item.source)) "Shared from another app" else SaveLinkModel.displayHost(item.source),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
