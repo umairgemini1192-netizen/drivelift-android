@@ -953,11 +953,6 @@ internal fun VideoPlayer(
     val drafts = remember(context) { com.drivelift.app.feature.editor.EditorDraftStore(context.applicationContext) }
     val draftId = remember(source.uri) { com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(source.uri) }
     var draftAvailable by remember(source.key) { mutableStateOf(false) }
-    LaunchedEffect(source.key, editing == null) {
-        if (canClip && editing == null) {
-            draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
-        }
-    }
     var editorReturnMs by remember(player) { mutableLongStateOf(0L) }
     var editorRepeat by remember(player) { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var editorSpeed by remember(player) { mutableFloatStateOf(1f) }
@@ -969,12 +964,26 @@ internal fun VideoPlayer(
     var downloadTotal by remember(source.key) { mutableLongStateOf(0L) }
     var downloadError by remember(source.key) { mutableStateOf<String?>(null) }
     var downloadJob by remember(source.key) { mutableStateOf<Job?>(null) }
+    var downloadAttemptId by remember(source.key) { mutableIntStateOf(0) }
+    var pendingDriveResume by remember(source.key) { mutableStateOf(false) }
     DisposableEffect(source.key) {
         onDispose {
+            ++downloadAttemptId
             downloadJob?.cancel()
             if (activity?.isChangingConfigurations != true) {
                 cleanupDriveEditFile(downloadedFile)
-                driveEdit?.let { cleanupDriveEditFile(driveEditCacheFile(context.cacheDir, it.file)) }
+                sweepDriveEditCache(context.cacheDir, keep = null)
+            }
+        }
+    }
+    LaunchedEffect(source.key, editing == null, downloadedFile) {
+        if (editing != null) return@LaunchedEffect
+        if (canClip) {
+            draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
+        } else if (driveEdit != null) {
+            val local = downloadedFile?.takeIf { it.exists() }
+            draftAvailable = local != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                drafts.has(com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(android.net.Uri.fromFile(local).toString()))
             }
         }
     }
@@ -1039,8 +1048,11 @@ internal fun VideoPlayer(
         }
     }
 
-    fun startDriveEditDownload(config: DriveEditConfig) {
-        downloadJob?.cancel()
+    fun startDriveEditDownload(config: DriveEditConfig, resume: Boolean) {
+        val previousJob = downloadJob
+        previousJob?.cancel()
+        val attempt = ++downloadAttemptId
+        val target = driveEditAttemptFile(context.cacheDir, config.file, attempt)
         player.pause()
         controlsExpanded = false
         menuOpen = false
@@ -1049,37 +1061,53 @@ internal fun VideoPlayer(
         downloadBytes = 0L
         downloadTotal = config.file.size
         downloadError = null
-        val target = driveEditCacheFile(context.cacheDir, config.file)
         downloadJob = scope.launch {
             try {
+                // Wait for any cancelled prior download to finish its cleanup before sweeping.
+                previousJob?.join()
+                if (downloadAttemptId != attempt) {
+                    cleanupDriveEditFile(target)
+                    return@launch
+                }
                 val cached = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     sweepDriveEditCache(context.cacheDir, keep = target)
                     vm.downloadDriveFileToCache(config.file, targetFile = target) { done, all ->
-                        downloadBytes = done
-                        if (all > 0L) downloadTotal = all
+                        if (downloadAttemptId == attempt) {
+                            downloadBytes = done
+                            if (all > 0L) downloadTotal = all
+                        }
                     }
+                }
+                if (downloadAttemptId != attempt) {
+                    cleanupDriveEditFile(target)
+                    return@launch
                 }
                 downloadedFile = cached
                 downloadActive = false
-                openEditorWithLocalFile(cached, resume = false)
+                openEditorWithLocalFile(cached, resume = resume)
             } catch (e: CancellationException) {
                 cleanupDriveEditFile(target)
-                downloadActive = false
+                if (downloadAttemptId == attempt) downloadActive = false
                 throw e
             } catch (_: AuthRequiredException) {
                 cleanupDriveEditFile(target)
-                downloadError = "Google Drive authorization expired. Reconnect and try again."
+                if (downloadAttemptId == attempt) {
+                    downloadError = "Google Drive authorization expired. Reconnect and try again."
+                }
             } catch (e: Exception) {
                 cleanupDriveEditFile(target)
-                downloadError = describeError(e)
+                if (downloadAttemptId == attempt) {
+                    downloadError = describeError(e)
+                }
             }
         }
     }
 
-    fun requestDriveEdit(config: DriveEditConfig) {
+    fun requestDriveEdit(config: DriveEditConfig, resume: Boolean) {
+        pendingDriveResume = resume
         val existing = downloadedFile
         if (existing != null && existing.exists() && (config.file.size <= 0L || existing.length() == config.file.size)) {
-            openEditorWithLocalFile(existing, resume = false)
+            openEditorWithLocalFile(existing, resume = resume)
             return
         }
         val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
@@ -1092,13 +1120,13 @@ internal fun VideoPlayer(
             askMobileDownload = true
             return
         }
-        startDriveEditDownload(config)
+        startDriveEditDownload(config, resume = resume)
     }
 
     fun openEditor(resume: Boolean) {
         val config = driveEdit
         if (!canClip && config != null) {
-            requestDriveEdit(config)
+            requestDriveEdit(config, resume = resume)
             return
         }
         if (!canClip) {
@@ -2193,7 +2221,7 @@ internal fun VideoPlayer(
             DriveEditMobileDataDialog(
                 fileName = driveEdit.file.name,
                 fileSizeBytes = driveEdit.file.size,
-                onConfirm = { startDriveEditDownload(driveEdit) },
+                onConfirm = { startDriveEditDownload(driveEdit, resume = pendingDriveResume) },
                 onCancel = { askMobileDownload = false },
             )
         }
@@ -2203,10 +2231,10 @@ internal fun VideoPlayer(
                 downloadedBytes = downloadBytes,
                 totalBytes = downloadTotal,
                 error = downloadError,
-                onRetry = { requestDriveEdit(driveEdit) },
+                onRetry = { requestDriveEdit(driveEdit, resume = pendingDriveResume) },
                 onCancel = {
+                    ++downloadAttemptId
                     downloadJob?.cancel()
-                    cleanupDriveEditFile(driveEditCacheFile(context.cacheDir, driveEdit.file))
                     downloadActive = false
                     downloadError = null
                 },

@@ -70,6 +70,14 @@ internal fun driveEditCacheFile(cacheDir: File, file: DriveFile): File {
     return File(File(cacheDir, DRIVE_EDIT_CACHE_DIR), "${safeId}_$safeName")
 }
 
+/** Unique per-attempt cache path so a cancelled download can never delete a newer attempt's files. */
+internal fun driveEditAttemptFile(cacheDir: File, file: DriveFile, attemptId: Int): File {
+    val safeId = file.id.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "file" }.take(64)
+    val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+    val safeName = driveDownloadFileName(file)
+    return File(File(cacheDir, DRIVE_EDIT_CACHE_DIR), "${safeId}_a${attemptId}_${suffix}_$safeName")
+}
+
 /** Deletes a downloaded Drive edit temp file and any matching `.part` partial download. */
 internal fun cleanupDriveEditFile(file: File?) {
     if (file == null) return

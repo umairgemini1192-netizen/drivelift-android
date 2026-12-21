@@ -126,6 +126,27 @@ class DriveVideoEditTest {
     }
 
     @Test
+    fun perAttemptFilesIsolateCancelledDownloadCleanup() {
+        val cacheDir = temp.newFolder("attempt-cache")
+        val f = sampleFile(id = "vid1", name = "clip.mp4")
+        val attempt1 = driveEditAttemptFile(cacheDir, f, attemptId = 1)
+        val attempt2 = driveEditAttemptFile(cacheDir, f, attemptId = 2)
+        assertNotEquals(attempt1.path, attempt2.path)
+
+        attempt1.parentFile!!.mkdirs()
+        attempt1.writeBytes(byteArrayOf(1))
+        val part1 = File(attempt1.parentFile, "${attempt1.name}.part").apply { writeBytes(byteArrayOf(2)) }
+        attempt2.writeBytes(byteArrayOf(3))
+        val part2 = File(attempt2.parentFile, "${attempt2.name}.part").apply { writeBytes(byteArrayOf(4)) }
+
+        cleanupDriveEditFile(attempt1)
+        assertFalse(attempt1.exists())
+        assertFalse(part1.exists())
+        assertTrue(attempt2.exists())
+        assertTrue(part2.exists())
+    }
+
+    @Test
     fun googleVidsDownloadNameGetsMp4Extension() {
         val vid = DriveFile(
             id = "v1",
