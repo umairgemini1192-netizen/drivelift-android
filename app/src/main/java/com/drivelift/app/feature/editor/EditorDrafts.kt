@@ -27,6 +27,13 @@ object EditorDraftCodec {
         project.mark?.let { put("mark", JSONObject().put("startUs", it.startUs).put("endUs", it.endUs)) }
         project.targetTrackId?.let { put("target", it) }
         put("markers", JSONArray(project.markers.map { JSONObject().put("id", it.id).put("timeUs", it.timeUs).put("label", it.label) }))
+        put("titles", JSONArray(project.titles.map {
+            JSONObject().put("id", it.id).put("start", it.startUs).put("end", it.endUs).put("text", it.text).put("second", it.secondText)
+                .put("size", it.size.toDouble()).put("x", it.x.toDouble()).put("y", it.y.toDouble())
+        }))
+        put("transitions", JSONArray(project.transitions.map {
+            JSONObject().put("left", it.leftClipId).put("right", it.rightClipId).put("duration", it.durationUs)
+        }))
         put("media", JSONArray(project.media.map { m ->
             JSONObject()
                 .put("id", m.id).put("uri", m.uri).put("name", m.name)
@@ -43,6 +50,11 @@ object EditorDraftCodec {
                         .put("start", c.startUs).put("speed", c.speedHundredths)
                         .apply { c.groupId?.let { put("group", it) } }
                         .apply { if (!c.transform.isNone) put("transform", transformJson(c.transform)) }
+                        .apply {
+                            if (!c.color.isNone) {
+                                put("color", JSONObject().put("b", c.color.brightness.toDouble()).put("c", c.color.contrast.toDouble()).put("s", c.color.saturation.toDouble()))
+                            }
+                        }
                         .apply {
                             if (c.keyframes.isNotEmpty()) {
                                 put("keys", JSONArray(c.keyframes.map { k -> transformJson(k.transform).put("at", k.sourceUs) }))
@@ -75,6 +87,9 @@ object EditorDraftCodec {
                         startUs = c.getLong("start"), speedHundredths = c.optInt("speed", 100),
                         groupId = if (c.has("group")) c.getString("group") else null,
                         transform = c.optJSONObject("transform")?.let(::readTransform) ?: ClipTransform.NONE,
+                        color = c.optJSONObject("color")?.let {
+                            ClipColor(it.optDouble("b", 0.0).toFloat(), it.optDouble("c", 0.0).toFloat(), it.optDouble("s", 0.0).toFloat())
+                        } ?: ClipColor.NONE,
                         keyframes = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
                             ?.sortedBy { it.sourceUs } ?: emptyList(),
                     )
@@ -87,6 +102,16 @@ object EditorDraftCodec {
             EditorMarker(it.getString("id"), it.getLong("timeUs"), it.optString("label", ""))
         }?.sortedBy { it.timeUs } ?: emptyList()
         val target = if (o.has("target")) o.getString("target") else null
+        val titles = o.optJSONArray("titles")?.objects()?.map {
+            EditorTitle(
+                id = it.getString("id"), startUs = it.getLong("start"), endUs = it.getLong("end"),
+                text = it.optString("text", ""), secondText = it.optString("second", ""),
+                size = it.optDouble("size", 0.06).toFloat(), x = it.optDouble("x", 0.0).toFloat(), y = it.optDouble("y", 0.35).toFloat(),
+            )
+        }?.sortedBy { it.startUs } ?: emptyList()
+        val transitions = o.optJSONArray("transitions")?.objects()?.map {
+            EditorTransition(it.getString("left"), it.getString("right"), it.getLong("duration"))
+        } ?: emptyList()
         val project = EditorProject(
             id = o.getString("id"),
             name = o.getString("name"),
@@ -98,6 +123,8 @@ object EditorDraftCodec {
             nextSerial = o.getLong("nextSerial"),
             markers = markers,
             targetTrackId = target,
+            titles = titles,
+            transitions = transitions,
         )
         project.takeIf { valid(it) }
     }.getOrNull()

@@ -88,6 +88,7 @@ data class AutoClearResult(
     val skipped: List<GuidedCleanTarget>,
     val freedBytes: Long,
     val stopped: Boolean,
+    val clearedPackages: Set<String> = emptySet(),
 )
 
 /**
@@ -137,10 +138,81 @@ internal interface SettingsScreen {
     fun returnToDriveLift()
 }
 
+/** Result of checking `pm trim-caches` against before/after `cacheBytes` readings per app. */
+internal data class TrimCacheEvaluation(
+    val clearedPackages: Set<String>,
+    val freedBytes: Long,
+    val totalBeforeBytes: Long,
+    val remainingTargets: List<GuidedCleanTarget>,
+    val needsAccessibilityFallback: Boolean,
+) {
+    val clearedCount: Int get() = clearedPackages.size
+}
+
+/**
+ * Counts only apps whose `cacheBytes` actually dropped after `pm trim-caches`, logs before and
+ * after sizes for phone diagnostics, and requests [AutoCacheClearRunner] fallback when the trim
+ * freed strictly less than 10% of the cache bytes measured beforehand.
+ */
+internal fun evaluateTrimResult(
+    targets: List<GuidedCleanTarget>,
+    before: Map<String, Long?>,
+    after: Map<String, Long?>,
+    log: (String) -> Unit = {},
+): TrimCacheEvaluation {
+    val distinct = targets.distinctBy { it.packageName }
+    val clearedPackages = linkedSetOf<String>()
+    var freedBytes = 0L
+    var totalBeforeBytes = 0L
+    var totalAfterBytes = 0L
+    val remaining = mutableListOf<GuidedCleanTarget>()
+    for (target in distinct) {
+        val b = before[target.packageName]
+        val a = after[target.packageName]
+        val drop = if (b != null && a != null) (b - a).coerceAtLeast(0L) else 0L
+        if (b != null) totalBeforeBytes += b.coerceAtLeast(0L)
+        if (a != null) totalAfterBytes += a.coerceAtLeast(0L)
+        if (b != null && a != null && a < b) {
+            clearedPackages += target.packageName
+            freedBytes += drop
+        }
+        val stillHasCache = when {
+            a != null -> a > 0L
+            b != null -> b > 0L
+            else -> target.cacheBytes > 0L
+        }
+        if (stillHasCache) remaining += target
+        log("trim ${target.packageName}: before=${b ?: "unknown"} after=${a ?: "unknown"} freed=$drop")
+    }
+    val pct = if (totalBeforeBytes > 0L) (freedBytes * 100L) / totalBeforeBytes else 0L
+    val fallback = totalBeforeBytes > 0L && freedBytes * 10L < totalBeforeBytes
+    log(
+        "trim summary: apps=${distinct.size} cleared=${clearedPackages.size} before=$totalBeforeBytes " +
+            "after=$totalAfterBytes freed=$freedBytes ($pct%) fallback=$fallback remaining=${remaining.size}",
+    )
+    return TrimCacheEvaluation(
+        clearedPackages = clearedPackages,
+        freedBytes = freedBytes,
+        totalBeforeBytes = totalBeforeBytes,
+        remainingTargets = if (fallback) remaining else emptyList(),
+        needsAccessibilityFallback = fallback,
+    )
+}
+
+internal fun trimSummaryText(eval: TrimCacheEvaluation, formatBytes: (Long) -> String = ::plainBytes): String =
+    if (eval.needsAccessibilityFallback) {
+        "Auto Mode freed ${formatBytes(eval.freedBytes)} of ${formatBytes(eval.totalBeforeBytes)} (${eval.clearedCount} cleared)."
+    } else {
+        buildString {
+            append("Auto Mode cleared ${eval.clearedCount} app ${if (eval.clearedCount == 1) "cache" else "caches"}")
+            if (eval.freedBytes > 0L) append(", ${formatBytes(eval.freedBytes)} freed.") else append(".")
+        }
+    }
+
 /**
  * Clears the cache of each target in turn. Stops between apps when [stopRequested] turns true, and
  * gives up on one app after [stepTimeoutMs] without the screen it needs (that app is skipped and
- * left to the guided steps).
+ * left to the guided steps). Counts only apps whose `cacheBytes` actually dropped.
  */
 internal class AutoCacheClearRunner(
     private val screen: SettingsScreen,
@@ -149,6 +221,7 @@ internal class AutoCacheClearRunner(
     private val pollMs: Long = POLL_MS,
     private val settleMs: Long = SETTLE_MS,
     private val now: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = {},
 ) {
     suspend fun run(
         targets: List<GuidedCleanTarget>,
@@ -156,6 +229,7 @@ internal class AutoCacheClearRunner(
         onProgress: (AutoClearProgress) -> Unit,
     ): AutoClearResult {
         var cleared = 0
+        val clearedPackages = linkedSetOf<String>()
         var empty = 0
         var freed = 0L
         val skipped = mutableListOf<GuidedCleanTarget>()
@@ -172,13 +246,29 @@ internal class AutoCacheClearRunner(
                 // A stop pressed while this app was open counts as a stop, also on the last app, so
                 // the app it cut short is not handed to the guided steps as if it had failed.
                 val stopNow = stopRequested()
+                val after = meter.cacheBytes(target.packageName)
+                val dropped = if (before != null && after != null) (before - after).coerceAtLeast(0L) else 0L
+                val cacheDropped = before != null && after != null && after < before
+                if (cacheDropped) freed += dropped
+                log(
+                    "auto-clear ${target.packageName}: outcome=$outcome before=${before ?: "unknown"} " +
+                        "after=${after ?: "unknown"} freed=$dropped",
+                )
                 when (outcome) {
-                    ClearOutcome.CLEARED -> cleared++
-                    ClearOutcome.ALREADY_EMPTY -> empty++
+                    ClearOutcome.CLEARED -> when {
+                        cacheDropped -> {
+                            cleared++
+                            clearedPackages += target.packageName
+                        }
+                        before == 0L && (after == null || after == 0L) -> empty++
+                        else -> if (!stopNow) skipped += target
+                    }
+                    ClearOutcome.ALREADY_EMPTY -> if (cacheDropped) {
+                        cleared++
+                        clearedPackages += target.packageName
+                    } else empty++
                     ClearOutcome.SKIPPED -> if (!stopNow) skipped += target
                 }
-                val after = meter.cacheBytes(target.packageName)
-                if (before != null && after != null) freed += (before - after).coerceAtLeast(0L)
                 if (stopNow) {
                     stopped = true
                     break
@@ -188,7 +278,7 @@ internal class AutoCacheClearRunner(
         } finally {
             screen.returnToDriveLift()
         }
-        return AutoClearResult(cleared, empty, skipped, freed, stopped)
+        return AutoClearResult(cleared, empty, skipped, freed, stopped, clearedPackages)
     }
 
     private suspend fun clearOne(packageName: String, stopRequested: () -> Boolean): ClearOutcome {
