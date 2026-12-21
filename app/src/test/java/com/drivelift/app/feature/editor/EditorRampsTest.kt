@@ -1,0 +1,135 @@
+package com.drivelift.app.feature.editor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Stage 5c (owner request, 21 December 2026): speed ramps and smooth slow motion. */
+class EditorRampsTest {
+    private val s = EditorTime.SECOND_US
+    private val media = EditorMedia("m1", "content://media/1", "clip.mp4", 10 * s, 1_000L, 5L)
+    private val base = EditorProject.startingWith("p1", "clip.mp4", media)
+
+    private fun EditOutcome.project(): EditorProject = (this as EditOutcome.Applied).project
+
+    private fun slowed(hundredths: Int = 25): EditorProject = EditorLooks.setSpeed(base, "c1", hundredths).project()
+
+    @Test
+    fun stepsCoverTheWholeSourceInOrderAndEaseBetweenNormalAndTheClipSpeed() {
+        for (ramp in SpeedRamp.entries) {
+            val steps = EditorRamps.steps(10 * s, 25, ramp)
+            assertEquals(0L, steps.first().sourceStartUs)
+            assertEquals(10 * s, steps.last().sourceEndUs)
+            steps.zipWithNext().forEach { (a, b) -> assertEquals(a.sourceEndUs, b.sourceStartUs) }
+            assertTrue(steps.all { it.hundredths in 25..100 })
+        }
+        val inOut = EditorRamps.steps(10 * s, 25, SpeedRamp.EASE_IN_OUT)
+        assertTrue(inOut.first().hundredths > 80)
+        assertTrue(inOut.last().hundredths > 80)
+        assertTrue(inOut.any { it.hundredths == 25 })
+        // Without a ramp, or at 1.00x, there is one step.
+        assertEquals(1, EditorRamps.steps(10 * s, 25, SpeedRamp.NONE).size)
+        assertEquals(1, EditorRamps.steps(10 * s, 100, SpeedRamp.EASE_IN_OUT).size)
+    }
+
+    @Test
+    fun aRampChangesTheLengthAndMovesLaterClips() {
+        var p = (EditorEdits.split(slowed(), "V1", 20 * s) as EditOutcome.Applied).project
+        val first = p.mainTrack.clips.first()
+        val second = p.mainTrack.clips.last()
+        assertEquals(20 * s, first.durationUs)
+        p = EditorRamps.setRamp(p, first.id, SpeedRamp.EASE_IN_OUT).project()
+        val ramped = p.clip(first.id)!!
+        // Easing back to normal speed at both ends makes the clip shorter than the steady 0.25x.
+        assertTrue(ramped.durationUs < 20 * s)
+        assertEquals(ramped.durationUs, EditorRamps.steps(ramped).sumOf { it.durationUs })
+        assertEquals(ramped.endUs, p.clip(second.id)!!.startUs)
+        // Back to No ramp gives the steady length again.
+        p = EditorRamps.setRamp(p, first.id, SpeedRamp.NONE).project()
+        assertEquals(20 * s, p.clip(first.id)!!.durationUs)
+    }
+
+    @Test
+    fun aRampNeedsASpeedToEaseTo() {
+        assertTrue(EditorRamps.setRamp(base, "c1", SpeedRamp.EASE_IN) is EditOutcome.Refused)
+        assertSame(EditOutcome.NoChange, EditorRamps.setRamp(base, "c1", SpeedRamp.NONE))
+    }
+
+    @Test
+    fun sourceAndTimelineTimesMapBothWays() {
+        val p = EditorRamps.setRamp(slowed(), "c1", SpeedRamp.EASE_IN_OUT).project()
+        val clip = p.clip("c1")!!
+        var last = -1L
+        var t = 0L
+        while (t < clip.durationUs) {
+            val source = clip.sourceAt(t)
+            assertTrue("source time must never go back", source >= last)
+            last = source
+            // Within one microsecond per step of rounding.
+            assertTrue(kotlin.math.abs(clip.sequenceAt(source) - t) <= EditorRamps.STEPS * 2)
+            t += 37_000L
+        }
+        assertEquals(0L, clip.sourceAt(0L))
+        assertEquals(clip.sourceOutUs, clip.sourceAt(clip.endUs))
+    }
+
+    @Test
+    fun thePreviewSlotPlaysEachStepAtItsSpeed() {
+        val p = EditorRamps.setRamp(slowed(), "c1", SpeedRamp.EASE_IN).project()
+        val slot = EditorPlayback.slots(p).single()
+        assertEquals(SpeedRamp.EASE_IN, slot.ramp)
+        assertEquals(p.clip("c1")!!.durationUs, slot.durationUs)
+        assertTrue(slot.speedAt(0L) > 80)
+        assertEquals(25, slot.speedAt(9_000L))
+        // Locate and sequence time agree on the ramp.
+        val (index, ms) = EditorPlayback.locate(listOf(slot), slot.durationUs / 2)
+        assertEquals(0, index)
+        val back = EditorPlayback.sequenceTime(listOf(slot), slot.itemId, ms)!!
+        // The player reports whole milliseconds of source time, which at 0.25x is up to 4 ms of timeline.
+        assertTrue(kotlin.math.abs(back - slot.durationUs / 2) <= 5_000L)
+    }
+
+    @Test
+    fun theExportRendersOneConstantPiecePerStepWithTheTimelineLength() {
+        val p = EditorRamps.setRamp(slowed(), "c1", SpeedRamp.EASE_IN_OUT).project()
+        val pieces = EditorSession.open(p).exportPieces(selectionOnly = false)!!
+        val steps = EditorRamps.steps(p.clip("c1")!!)
+        assertEquals(steps.size, pieces.size)
+        assertEquals(p.durationUs, pieces.sumOf { it.durationUs })
+        assertEquals(steps.map { it.hundredths }, pieces.map { it.speedHundredths })
+        val plan = ExportLayerPlan.of(p)!!
+        assertEquals(p.durationUs, plan.main.sumOf { it.durationUs })
+    }
+
+    @Test
+    fun aRampedClipIsNotCutButCanBeCopiedWhole() {
+        val p = EditorRamps.setRamp(slowed(), "c1", SpeedRamp.EASE_IN_OUT).project()
+        val session = EditorSession.open(p.copy(playheadUs = p.durationUs / 2))
+        val after = session.split()
+        assertSame(session.history, after.history)
+        assertTrue(after.message!!.contains("speed ramp"))
+        // A whole copy keeps the ramp and pastes at the same length.
+        val copied = EditorEdits.copyClips(p, setOf("c1")).getOrThrow()
+        val pasted = (EditorEdits.pasteInsert(p, copied, "V1", p.durationUs) as EditOutcome.Applied).project
+        assertEquals(SpeedRamp.EASE_IN_OUT, pasted.mainTrack.clips.last().ramp)
+        assertNull(EditorRamps.brokenRamp(p, pasted))
+        assertEquals(2 * p.durationUs, pasted.durationUs)
+        // Part of a ramp is refused.
+        assertTrue(EditorEdits.copyRange(p, "V1", TimeRange(0L, p.durationUs / 2)).isFailure)
+    }
+
+    @Test
+    fun smoothSlowMotionUsesTheRealFramesOfHighFrameRateFootage() {
+        assertEquals(25, EditorRamps.smoothSlowMotionHundredths(1_000_000L / 120))
+        assertEquals(12, EditorRamps.smoothSlowMotionHundredths(1_000_000L / 240))
+        assertEquals(50, EditorRamps.smoothSlowMotionHundredths(1_000_000L / 60))
+        assertNull(EditorRamps.smoothSlowMotionHundredths(1_000_000L / 30))
+        val hfr = media.copy(frameUs = 1_000_000L / 120)
+        val session = EditorSession.open(EditorProject.startingWith("p2", "slowmo.mp4", hfr)).selectAt(0L)
+        assertEquals(25, session.setSmoothSlowMotion().project.clip("c1")!!.speedHundredths)
+        val plain = EditorSession.open(base.copy(media = listOf(media.copy(frameUs = 1_000_000L / 30)))).selectAt(0L)
+        assertTrue(plain.setSmoothSlowMotion().message!!.contains("60 fps"))
+    }
+}

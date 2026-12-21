@@ -55,14 +55,29 @@ data class EditorClip(
     val keyframes: List<TransformKey> = emptyList(),
     /** Brightness, contrast and saturation (stage 5). */
     val color: ClipColor = ClipColor.NONE,
+    /** A speed ramp between 1.00x and [speedHundredths] (stage 5c); see [EditorRamps]. */
+    val ramp: SpeedRamp = SpeedRamp.NONE,
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
-    val durationUs: Long get() = sourceLengthUs * 100 / speedHundredths
+    val durationUs: Long
+        get() = if (ramp == SpeedRamp.NONE) sourceLengthUs * 100 / speedHundredths
+        else EditorRamps.durationUs(sourceLengthUs, speedHundredths, ramp)
     val endUs: Long get() = startUs + durationUs
 
     /** The source time shown at sequence time [sequenceUs], which must fall inside the clip. */
     fun sourceAt(sequenceUs: Long): Long =
-        (sourceInUs + (sequenceUs - startUs) * speedHundredths / 100).coerceIn(sourceInUs, sourceOutUs)
+        if (ramp == SpeedRamp.NONE) {
+            (sourceInUs + (sequenceUs - startUs) * speedHundredths / 100).coerceIn(sourceInUs, sourceOutUs)
+        } else {
+            (sourceInUs + EditorRamps.sourceOffsetAt(EditorRamps.steps(this), sequenceUs - startUs)).coerceIn(sourceInUs, sourceOutUs)
+        }
+
+    /** The sequence time where source time [sourceUs] plays, rounded up to whole microseconds. */
+    fun sequenceAt(sourceUs: Long): Long {
+        val offset = (sourceUs - sourceInUs).coerceIn(0L, sourceLengthUs)
+        return if (ramp == SpeedRamp.NONE) startUs + (offset * 100 + speedHundredths - 1) / speedHundredths
+        else startUs + EditorRamps.timelineOffsetAt(EditorRamps.steps(this), offset)
+    }
 
     fun contains(sequenceUs: Long): Boolean = sequenceUs >= startUs && sequenceUs < endUs
 }
@@ -220,7 +235,12 @@ data class EditorClipboard(
         val transform: ClipTransform = ClipTransform.NONE,
         val keyframes: List<TransformKey> = emptyList(),
         val color: ClipColor = ClipColor.NONE,
-    )
+        /** A whole copied clip keeps its speed ramp (stage 5c). */
+        val ramp: SpeedRamp = SpeedRamp.NONE,
+    ) {
+        /** How long the entry lasts on the timeline. */
+        val durationUs: Long get() = EditorRamps.durationUs(sourceOutUs - sourceInUs, speedHundredths, ramp)
+    }
 }
 
 /** The result of an edit: the new project, an explained refusal, or nothing to change. */
