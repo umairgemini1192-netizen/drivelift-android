@@ -332,7 +332,7 @@ internal fun VideoPlayer(
      * Where an edited video is saved in vault mode (encrypted into the vault, never Movies).
      * Non-null together with [VideoSource.restricted] enables vault edit mode.
      */
-    saveEditedVideo: ((java.io.File, String) -> ClipPublishOutcome)? = null,
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }

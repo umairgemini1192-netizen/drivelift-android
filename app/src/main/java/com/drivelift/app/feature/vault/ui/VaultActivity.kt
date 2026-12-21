@@ -182,7 +182,9 @@ class VaultActivity : FragmentActivity() {
                             entry,
                             chromeActions,
                             saveFrame = vm::saveFrame,
-                            saveEditedVideo = vm::saveEditedVideo,
+                            saveEditedVideo = { file, name, isCancelled, beforeCommit ->
+                                vm.saveEditedVideo(file, name, isCancelled, beforeCommit)
+                            },
                         )
                     },
                     driveParts = VaultDriveParts(

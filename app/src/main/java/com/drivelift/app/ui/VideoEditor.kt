@@ -1199,7 +1199,7 @@ internal fun VideoEditorHost(
     dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
     openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     exportTempRoot: java.io.File? = null,
-    publishExport: ((java.io.File, String) -> ClipPublishOutcome)? = null,
+    publishExport: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1723,9 +1723,17 @@ internal fun VideoEditorHost(
             onExport = ::export,
             onCancel = {
                 if (exporting) {
-                    exporter.cancel()
+                    val stopped = exporter.cancel()
                     exporting = false
-                    session = session.copy(message = "Export stopped. Nothing was saved.")
+                    session = session.copy(
+                        message = if (stopped) {
+                            "Export stopped. Nothing was saved."
+                        } else if (vaultMode) {
+                            "Saving to the vault is finishing."
+                        } else {
+                            "Saving the video is finishing."
+                        },
+                    )
                 }
                 exportOpen = false
             },

@@ -92,7 +92,7 @@ fun VaultViewer(
     entry: VaultEntry,
     actions: VaultViewerActions,
     saveFrame: suspend (android.graphics.Bitmap, String, Long) -> Unit,
-    saveEditedVideo: ((java.io.File, String) -> com.drivelift.app.ui.ClipPublishOutcome)? = null,
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> com.drivelift.app.ui.ClipPublishOutcome)? = null,
 ) {
     var chromeVisible by remember(entry.id) { mutableStateOf(true) }
     var touches by remember(entry.id) { mutableIntStateOf(0) }
@@ -166,7 +166,7 @@ private fun VaultVideo(
     entry: VaultEntry,
     actions: VaultViewerActions,
     saveFrame: suspend (android.graphics.Bitmap, String, Long) -> Unit,
-    saveEditedVideo: ((java.io.File, String) -> com.drivelift.app.ui.ClipPublishOutcome)?,
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> com.drivelift.app.ui.ClipPublishOutcome)?,
     onChrome: (Boolean) -> Unit,
     onFullScreen: (Boolean) -> Unit,
 ) {

@@ -256,23 +256,37 @@ class VaultVideoEditTest {
         assertFalse(clipFits(freeBytes = 60L * 1024 * 1024, sourceBytes = 100L * 1024 * 1024, sourceDurationMs = 30_000L, clip = range))
     }
 
+    @Test
+    fun vaultStoreImportHonorsCancellationBeforeCommit() {
+        val store = newStore()
+        val payload = randomBytes(128 * 1024, seed = 13)
+        // Cancelled before commit: nothing is indexed and no ciphertext/part files remain.
+        val aborted = store.import(
+            source = ByteArrayInputStream(payload),
+            name = "cancelled.mp4",
+            mime = "video/mp4",
+            expectedSize = payload.size.toLong(),
+            isCancelled = { false },
+            beforeCommit = { false },
+        )
+        assertTrue(aborted is VaultImportResult.Failed)
+        assertTrue(store.list().isEmpty())
+        assertTrue(vaultRoot.walkTopDown().none { it.name.endsWith(".data") || it.name.endsWith(".part") })
+    }
+
     private class MemorySecretBox : SecretBox {
         private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
-        override fun seal(plain: ByteArray, associatedData: ByteArray): ByteArray {
+        override fun seal(plain: ByteArray): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
-            cipher.updateAAD(associatedData)
             return cipher.iv + cipher.doFinal(plain)
         }
 
-        override fun open(sealed: ByteArray, associatedData: ByteArray): ByteArray {
-            val iv = sealed.copyOfRange(0, 12)
-            val body = sealed.copyOfRange(12, sealed.size)
+        override fun open(sealed: ByteArray): ByteArray? = runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-            cipher.updateAAD(associatedData)
-            return cipher.doFinal(body)
-        }
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed.copyOfRange(0, 12)))
+            cipher.doFinal(sealed.copyOfRange(12, sealed.size))
+        }.getOrNull()
     }
 }

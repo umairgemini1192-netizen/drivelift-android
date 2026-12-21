@@ -109,7 +109,7 @@ internal sealed interface ClipResult {
 }
 
 /** Result of handing a rendered temp MP4 to a caller-supplied destination (such as the vault). */
-internal sealed interface ClipPublishOutcome {
+sealed interface ClipPublishOutcome {
     data class Saved(val uri: Uri? = null, val sizeBytes: Long = 0L) : ClipPublishOutcome
     data class Failed(val reason: String) : ClipPublishOutcome
 }
@@ -162,15 +162,18 @@ internal class ClipExporter(private val context: Context) {
         const val FALLBACK_HEIGHT = 1080
     }
 
+    private enum class ExportStage { RENDERING, PUBLISHING, COMMITTED, CANCELLED }
+
     private val main = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
     private var temp: File? = null
     private var jobDir: File? = null
     private var tempStore: ClipTempStore? = null
     private var jobCancelled: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var jobStage: java.util.concurrent.atomic.AtomicReference<ExportStage>? = null
     private val publishing = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    val running: Boolean get() = transformer != null
+    val running: Boolean get() = transformer != null || publishing.get()
 
     fun start(source: Uri, range: ClipRange, name: String, onDone: (ClipResult) -> Unit) {
         startPieces(
@@ -193,17 +196,19 @@ internal class ClipExporter(private val context: Context) {
         dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
         openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
         tempRoot: File = File(context.cacheDir, "clips"),
-        publishTo: ((out: File, name: String) -> ClipPublishOutcome)? = null,
+        publishTo: ((out: File, name: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean) -> ClipPublishOutcome)? = null,
         onDone: (ClipResult) -> Unit,
     ) {
-        if (transformer != null || pieces.isEmpty()) return
+        if (transformer != null || publishing.get() || pieces.isEmpty()) return
         val store = ClipTempStore(tempRoot)
         val (dir, out) = store.beginJob()
         val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val stage = java.util.concurrent.atomic.AtomicReference(ExportStage.RENDERING)
         tempStore = store
         jobDir = dir
         temp = out
         jobCancelled = cancelled
+        jobStage = stage
         val expectedMs = pieces.sumOf { it.durationUs } / 1000L
         // A gap left by Lift has no video of its own: it is rendered as black with silence.
         fun item(
@@ -278,7 +283,7 @@ internal class ClipExporter(private val context: Context) {
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
-                    if (cancelled.get()) {
+                    if (cancelled.get() || !stage.compareAndSet(ExportStage.RENDERING, ExportStage.PUBLISHING)) {
                         out.delete()
                         store.cleanupJob(dir)
                         if (jobDir == dir) {
@@ -291,8 +296,20 @@ internal class ClipExporter(private val context: Context) {
                     publishing.set(true)
                     Thread {
                         val result = try {
-                            store.publishAndCleanup(dir, out, cancelled) { file ->
-                                publish(file, name, expectedMs, publishTo)
+                            val raw = store.publishAndCleanup(dir, out, cancelled) { file ->
+                                publish(
+                                    out = file,
+                                    name = name,
+                                    expectedMs = expectedMs,
+                                    publishTo = publishTo,
+                                    isCancelled = { cancelled.get() || stage.get() == ExportStage.CANCELLED },
+                                    beforeCommit = { stage.compareAndSet(ExportStage.PUBLISHING, ExportStage.COMMITTED) },
+                                )
+                            }
+                            if (raw !is ClipResult.Saved && (cancelled.get() || stage.get() == ExportStage.CANCELLED)) {
+                                ClipResult.Cancelled
+                            } else {
+                                raw
                             }
                         } finally {
                             publishing.set(false)
@@ -300,6 +317,7 @@ internal class ClipExporter(private val context: Context) {
                                 jobDir = null
                                 temp = null
                             }
+                            if (jobStage === stage) jobStage = null
                         }
                         main.post { onDone(result) }
                     }.start()
@@ -690,7 +708,20 @@ internal class ClipExporter(private val context: Context) {
         return if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress else null
     }
 
-    fun cancel() {
+    /**
+     * Cancels the active export if it has not yet committed to its destination.
+     * Returns `true` when cancelled (or idle), or `false` when the vault commit already won.
+     */
+    fun cancel(): Boolean {
+        val stage = jobStage
+        if (stage != null) {
+            while (true) {
+                val cur = stage.get()
+                if (cur == ExportStage.COMMITTED) return false
+                if (cur == ExportStage.CANCELLED) break
+                if (stage.compareAndSet(cur, ExportStage.CANCELLED)) break
+            }
+        }
         jobCancelled?.set(true)
         transformer?.cancel()
         transformer = null
@@ -702,7 +733,9 @@ internal class ClipExporter(private val context: Context) {
                 if (store != null) store.cleanupJob(dir) else dir.deleteRecursively()
             }
             jobDir = null
+            jobStage = null
         }
+        return true
     }
 
     /** A video's picture size as shown (turned for a portrait recording), even numbers; null if unreadable. */
@@ -729,9 +762,12 @@ internal class ClipExporter(private val context: Context) {
         out: File,
         name: String,
         expectedMs: Long,
-        publishTo: ((out: File, name: String) -> ClipPublishOutcome)? = null,
+        publishTo: ((out: File, name: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean) -> ClipPublishOutcome)? = null,
+        isCancelled: () -> Boolean = { false },
+        beforeCommit: () -> Boolean = { true },
     ): ClipResult {
         try {
+            if (isCancelled()) return ClipResult.Cancelled
             if (!out.exists() || out.length() == 0L) return ClipResult.Failed("the clip came out empty")
             val actual = runCatching {
                 android.media.MediaMetadataRetriever().use { r ->
@@ -740,16 +776,18 @@ internal class ClipExporter(private val context: Context) {
                 }
             }.getOrNull()
             if (publishTo != null) {
-                return when (val outcome = publishTo(out, name)) {
+                return when (val outcome = publishTo(out, name, isCancelled, beforeCommit)) {
                     is ClipPublishOutcome.Saved -> ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
-                    is ClipPublishOutcome.Failed -> ClipResult.Failed(outcome.reason)
+                    is ClipPublishOutcome.Failed ->
+                        if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(outcome.reason)
                 }
             }
+            if (!beforeCommit()) return ClipResult.Cancelled
             com.drivelift.app.data.saveClipToMovies(context, out, name)
                 ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
             return ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
         } catch (e: Exception) {
-            return ClipResult.Failed(e.message ?: "the video could not be saved")
+            return if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(e.message ?: "the video could not be saved")
         } finally {
             out.delete()
         }

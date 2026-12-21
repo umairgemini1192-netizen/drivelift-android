@@ -300,11 +300,26 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
      * [com.drivelift.app.ui.ClipExporter]'s background publish thread). The caller always deletes
      * [file] right after this returns.
      */
-    fun saveEditedVideo(file: java.io.File, name: String): com.drivelift.app.ui.ClipPublishOutcome {
+    fun saveEditedVideo(
+        file: java.io.File,
+        name: String,
+        isCancelled: () -> Boolean = { false },
+        beforeCommit: () -> Boolean = { true },
+    ): com.drivelift.app.ui.ClipPublishOutcome {
         return try {
+            if (isCancelled()) return com.drivelift.app.ui.ClipPublishOutcome.Failed("cancelled")
             val thumb = runCatching { com.drivelift.app.feature.savelink.vaultThumbnailFor(file, "video/mp4") }.getOrNull()
+            if (isCancelled()) return com.drivelift.app.ui.ClipPublishOutcome.Failed("cancelled")
             val result = file.inputStream().use { input ->
-                store.import(input, name, "video/mp4", file.length(), thumb)
+                store.import(
+                    source = input,
+                    name = name,
+                    mime = "video/mp4",
+                    expectedSize = file.length(),
+                    thumbnail = thumb,
+                    isCancelled = isCancelled,
+                    beforeCommit = beforeCommit,
+                )
             }
             when (result) {
                 is VaultImportResult.Verified -> {
