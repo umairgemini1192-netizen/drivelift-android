@@ -353,6 +353,7 @@ class VaultUiScreenshotTest {
     fun aLongPressPicksFilesAndTheSharedBarOffersMoveToDrive() {
         var picked: String? = null
         var sendAsked = 0
+        var phoneAsked = 0
         val withDone = entries.mapIndexed { i, e -> if (i == 1) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
         capture(
             name = "vault-selecting",
@@ -364,7 +365,7 @@ class VaultUiScreenshotTest {
                         entries = withDone,
                         selected = setOf(withDone[0].id, withDone[2].id),
                     ),
-                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }),
+                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }, onMoveToPhone = { phoneAsked++ }),
                     loadThumbnail = thumbs,
                 )
             },
@@ -384,9 +385,13 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("vault-tile-item0000a2").performClick()
                 assertEquals("item0000a2", picked)
                 compose.onNodeWithTag("selection-move-to-drive").performClick()
+                // The Phone screen's move-to-folder button: the vault's photos and videos can go to a phone folder.
+                compose.onNodeWithTag("vault-move-to-phone").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-move-to-phone").performClick()
             },
         )
         assertEquals(Variant.entries.size, sendAsked)
+        assertEquals(Variant.entries.size, phoneAsked)
     }
 
     @Test
