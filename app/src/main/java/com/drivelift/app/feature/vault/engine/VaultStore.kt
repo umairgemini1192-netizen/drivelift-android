@@ -50,7 +50,10 @@ class VaultStore(
         mime: String,
         expectedSize: Long,
         thumbnail: ByteArray? = null,
+        isCancelled: () -> Boolean = { false },
+        beforeCommit: () -> Boolean = { true },
     ): VaultImportResult {
+        if (isCancelled()) return VaultImportResult.Failed("cancelled")
         val aead = keys.streamingAead()
         // Read the index first: an index that cannot be read is never overwritten.
         synchronized(indexLock) { readIndex() }
@@ -66,6 +69,7 @@ class VaultStore(
             aead.newEncryptingStream(SyncOnClose(FileOutputStream(part)), aad(DATA_ROLE, id)).use { out ->
                 val buffer = ByteArray(BUFFER_BYTES)
                 while (true) {
+                    if (isCancelled()) return VaultImportResult.Failed("cancelled")
                     val n = source.read(buffer)
                     if (n < 0) break
                     if (n == 0) continue
@@ -74,6 +78,7 @@ class VaultStore(
                     written += n
                 }
             }
+            if (isCancelled()) return VaultImportResult.Failed("cancelled")
             val sourceSha = digest.digest().toHex()
             if (expectedSize >= 0 && expectedSize != written) {
                 return VaultImportResult.Failed("only $written of $expectedSize bytes could be read")
@@ -96,6 +101,7 @@ class VaultStore(
                 hasThumbnail = hasThumb,
             )
             synchronized(indexLock) {
+                if (isCancelled() || !beforeCommit()) return VaultImportResult.Failed("cancelled")
                 writeIndex(aead, readIndex() + entry)
                 indexed = readIndex().any { it.id == id && it.sha256 == sourceSha }
             }
