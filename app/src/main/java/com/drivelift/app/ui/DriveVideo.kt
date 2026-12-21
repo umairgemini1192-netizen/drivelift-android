@@ -135,6 +135,10 @@ internal class VideoSource(
      * source, the account, the video's id and its revision. Null keeps nothing (the vault).
      */
     val memoryKey: String? = null,
+    /** Known byte size for sources where ContentResolver cannot query OpenableColumns.SIZE (vault). */
+    val sizeBytes: Long? = null,
+    /** Optional seekable [android.media.MediaDataSource] factory for restricted sources (vault). */
+    val openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
 )
 
 /** Turns a player error into what the viewer shows. */
@@ -339,6 +343,11 @@ internal fun VideoPlayer(
     saveFrame: (suspend (android.graphics.Bitmap, String, Long) -> Unit)? = null,
     /** Set for Drive videos so Edit timeline downloads the file first, then opens this same editor. */
     driveEdit: DriveEditConfig? = null,
+    /**
+     * Where an edited video is saved in vault mode (encrypted into the vault, never Movies).
+     * Non-null together with [VideoSource.restricted] enables vault edit mode.
+     */
+    saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -916,9 +925,10 @@ internal fun VideoPlayer(
         }
     }
     val clipUri = remember(source.uri) { android.net.Uri.parse(source.uri) }
+    val vaultMode = source.restricted && saveEditedVideo != null
     val canClip = source.local && !source.restricted && (clipUri.scheme == "content" || clipUri.scheme == "file")
 
-    fun sourceBytes(): Long = runCatching {
+    fun sourceBytes(): Long = source.sizeBytes ?: runCatching {
         if (clipUri.scheme == "file") {
             java.io.File(clipUri.path.orEmpty()).length()
         } else {
@@ -1142,11 +1152,11 @@ internal fun VideoPlayer(
 
     fun openEditor(resume: Boolean) {
         val config = driveEdit
-        if (!canClip && config != null) {
+        if (!canClip && !vaultMode && config != null) {
             requestDriveEdit(config, resume = resume)
             return
         }
-        if (!canClip) {
+        if (!canClip && !vaultMode) {
             say("The editor works on videos on this phone. Download this one first.")
             return
         }
@@ -1162,15 +1172,18 @@ internal fun VideoPlayer(
             name = source.name,
             durationUs = total * 1000L,
             sizeBytes = sourceBytes(),
-            modifiedMs = sourceModifiedMs(),
+            modifiedMs = if (vaultMode) 0L else sourceModifiedMs(),
             frameUs = (1_000_000.0 / fps).toLong(),
         )
-        val draft = if (resume) drafts.load(draftId) else null
+        // Vault mode never reads or writes drafts on disk.
+        val effectiveResume = resume && !vaultMode
+        val projectId = if (vaultMode) "vault-session" else draftId
+        val draft = if (effectiveResume) drafts.load(draftId) else null
         val usable = draft?.takeIf { d -> d.mediaById("m1")?.sameRevisionAs(media) == true }
-        if (resume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
+        if (effectiveResume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
         // A Review or A-B range becomes the marked range; the whole video stays on the timeline.
         val range = (review?.range ?: abLoop(aMs, bMs))?.let { com.drivelift.app.feature.editor.TimeRange(it.startMs * 1000L, it.endMs * 1000L) }
-        val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(draftId, source.name, media)
+        val project = usable ?: com.drivelift.app.feature.editor.EditorProject.startingWith(projectId, source.name, media)
         // Review and the A-B loop stop, so their jumps never move the editor's playback.
         review?.let { r ->
             review = null
@@ -1209,7 +1222,7 @@ internal fun VideoPlayer(
         player.repeatMode = editorRepeat
         player.setPlaybackSpeed(editorSpeed)
         textureView?.let { player.setVideoTextureView(it) }
-        draftAvailable = true
+        if (!vaultMode) draftAvailable = true
         touched()
     }
 
@@ -1271,6 +1284,7 @@ internal fun VideoPlayer(
     val pickCompare = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent(),
     ) { uri ->
+        if (source.restricted) return@rememberLauncherForActivityResult
         if (uri != null) {
             player.pause()
             controlsExpanded = false
@@ -1293,6 +1307,10 @@ internal fun VideoPlayer(
     }
 
     fun enterPictureInPicture() {
+        if (source.restricted) {
+            say("Vault videos stay in DriveLift.")
+            return
+        }
         val host = activity
         if (host == null || !pictureInPictureSupported(context)) {
             say("This phone does not offer picture-in-picture.")
@@ -2041,7 +2059,7 @@ internal fun VideoPlayer(
                         null
                     },
                     // The editor (owner request, 20 December 2026): trim, copy and paste on a timeline.
-                    if (!source.restricted) {
+                    if (!source.restricted || vaultMode) {
                         ProAction(ProTab.EDITING, "Edit timeline", "video-pro-edit", androidx.compose.material.icons.Icons.Outlined.Movie, enabled = duration > 0 || driveEdit != null) {
                             openEditor(resume = false)
                         }
@@ -2217,10 +2235,15 @@ internal fun VideoPlayer(
                 sourceBytes = downloadedFile?.length() ?: sourceBytes(),
                 landscape = landscape,
                 exporter = clipper,
-                drafts = drafts,
+                drafts = if (vaultMode) null else drafts,
                 say = { say(it) },
                 onExit = { exitEditor() },
                 modifier = Modifier.zIndex(4.6f),
+                vaultMode = vaultMode,
+                dataSourceFactory = if (vaultMode) source.dataSourceFactory else null,
+                openMediaDataSource = if (vaultMode) source.openMediaDataSource else null,
+                exportTempRoot = if (vaultMode) java.io.File(context.noBackupFilesDir, VAULT_EDIT_TEMP_DIR) else null,
+                publishExport = if (vaultMode) saveEditedVideo else null,
                 driveSourceFolder = driveEdit?.sourceFolder,
                 onMoveExportedToDrive = if (driveEdit != null) {
                     { uri, name, sizeBytes, dest ->
@@ -2352,15 +2375,27 @@ private const val LOOP_BACKSTOP_MS = 300L
  * The frame at [atMs] of the file at [uri], decoded from the file itself at its own resolution
  * (the closest frame, with the file's rotation), off the main thread. Null when Android cannot.
  */
-internal suspend fun decodeSourceFrame(context: android.content.Context, uri: android.net.Uri, atMs: Long): android.graphics.Bitmap? =
+internal suspend fun decodeSourceFrame(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    atMs: Long,
+    openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+): android.graphics.Bitmap? =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
-            android.media.MediaMetadataRetriever().use { r ->
-                r.setDataSource(context, uri)
-                r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+            val dataSource = openMediaDataSource?.invoke()
+            try {
+                android.media.MediaMetadataRetriever().use { r ->
+                    if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, uri)
+                    r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                }
+            } finally {
+                dataSource?.close()
             }
         }.getOrNull()
     }
+
+internal const val VAULT_EDIT_TEMP_DIR = "vault-edit-temp"
 
 private const val MAX_VIDEO_ZOOM = 4f
 private const val DEFAULT_ASPECT = 16f / 9f

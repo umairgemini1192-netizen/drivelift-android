@@ -335,6 +335,8 @@ object Tokens {
         val IdleStackedRateCharWidth = 6.dp
         val IdleStackedRateTextSize = 10.sp
         val IdleStackedRateLineHeight = 11.sp
+        /** Mosque icon beside the prayer countdown in the collapsed island's middle readout. */
+        val IslandPrayerIcon = 11.dp
         val IdleCompactLabelWidth = 29.dp
         val IdleLabelWidth = 42.dp
         val WifiSsidMarqueeVelocity = 24.dp

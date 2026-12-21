@@ -108,6 +108,51 @@ internal sealed interface ClipResult {
     data object Cancelled : ClipResult
 }
 
+/** Result of handing a rendered temp MP4 to a caller-supplied destination (such as the vault). */
+sealed interface ClipPublishOutcome {
+    data class Saved(val uri: Uri? = null, val sizeBytes: Long = 0L) : ClipPublishOutcome
+    data class Failed(val reason: String) : ClipPublishOutcome
+}
+
+/**
+ * Manages temporary render directories under [root] so unencrypted export files are always isolated
+ * per job, swept when stale, and deleted immediately after publish, failure, or cancellation.
+ */
+internal class ClipTempStore(private val root: File) {
+    private val lock = Any()
+    private var activeDir: File? = null
+
+    fun sweepStale(exclude: File? = null) = synchronized(lock) {
+        val keep = exclude ?: activeDir
+        root.listFiles()?.filter { it.isFile || (it.isDirectory && it != keep) }?.forEach { it.deleteRecursively() }
+    }
+
+    fun beginJob(): Pair<File, File> = synchronized(lock) {
+        sweepStale(exclude = activeDir)
+        val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+        val dir = File(root, "job-${System.currentTimeMillis()}-$suffix").apply { mkdirs() }
+        activeDir = dir
+        dir to File(dir, "clip.mp4")
+    }
+
+    fun cleanupJob(dir: File) = synchronized(lock) {
+        dir.deleteRecursively()
+        if (activeDir == dir) activeDir = null
+    }
+
+    fun publishAndCleanup(
+        dir: File,
+        out: File,
+        cancelled: java.util.concurrent.atomic.AtomicBoolean,
+        publish: (File) -> ClipResult,
+    ): ClipResult = try {
+        if (cancelled.get()) ClipResult.Cancelled else publish(out)
+    } finally {
+        out.delete()
+        cleanupJob(dir)
+    }
+}
+
 /** Cuts one clip at a time; results come back on the main thread. */
 @OptIn(UnstableApi::class)
 internal class ClipExporter(private val context: Context) {
@@ -117,12 +162,18 @@ internal class ClipExporter(private val context: Context) {
         const val FALLBACK_HEIGHT = 1080
     }
 
+    private enum class ExportStage { RENDERING, PUBLISHING, COMMITTED, CANCELLED }
+
     private val main = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
     private var temp: File? = null
     private var jobDir: File? = null
+    private var tempStore: ClipTempStore? = null
+    private var jobCancelled: java.util.concurrent.atomic.AtomicBoolean? = null
+    private var jobStage: java.util.concurrent.atomic.AtomicReference<ExportStage>? = null
+    private val publishing = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    val running: Boolean get() = transformer != null
+    val running: Boolean get() = transformer != null || publishing.get()
 
     fun start(source: Uri, range: ClipRange, name: String, onDone: (ClipResult) -> Unit) {
         startPieces(
@@ -142,16 +193,22 @@ internal class ClipExporter(private val context: Context) {
         pieces: List<com.drivelift.app.feature.editor.ExportPiece>,
         name: String,
         layers: com.drivelift.app.feature.editor.ExportLayerPlan? = null,
+        dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
+        openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+        tempRoot: File = File(context.cacheDir, "clips"),
+        publishTo: ((out: File, name: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean) -> ClipPublishOutcome)? = null,
         onDone: (ClipResult) -> Unit,
     ) {
-        if (transformer != null || pieces.isEmpty()) return
-        val root = File(context.cacheDir, "clips")
-        // Only folders of jobs this process no longer runs; never a live job's.
-        root.listFiles()?.filter { it.isFile || (it.isDirectory && it != jobDir) }?.forEach { it.deleteRecursively() }
-        val dir = File(root, "job-${System.currentTimeMillis()}").apply { mkdirs() }
+        if (transformer != null || publishing.get() || pieces.isEmpty()) return
+        val store = ClipTempStore(tempRoot)
+        val (dir, out) = store.beginJob()
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val stage = java.util.concurrent.atomic.AtomicReference(ExportStage.RENDERING)
+        tempStore = store
         jobDir = dir
-        val out = File(dir, "clip.mp4")
         temp = out
+        jobCancelled = cancelled
+        jobStage = stage
         val expectedMs = pieces.sumOf { it.durationUs } / 1000L
         // A gap left by Lift has no video of its own: it is rendered as black with silence.
         fun item(
@@ -204,40 +261,100 @@ internal class ClipExporter(private val context: Context) {
         val hasGaps = pieces.any { it.isGap }
         val hasPieceLook = pieces.any { it.speedHundredths != 100 || !it.color.isNone }
         val t = Transformer.Builder(context)
-            // Copies most of a single plain clip as it is; speed, color, titles, dissolves or layers re-encode.
-            .experimentalSetTrimOptimizationEnabled(pieces.size == 1 && layers == null && !hasPieceLook)
+            // Copies most of a single plain clip as it is; speed, color, titles, dissolves, layers,
+            // or a custom data source (such as the vault) re-encode so the custom reader is used.
+            .experimentalSetTrimOptimizationEnabled(
+                pieces.size == 1 && layers == null && !hasPieceLook && dataSourceFactory == null,
+            )
+            .apply {
+                if (dataSourceFactory != null) {
+                    setAssetLoaderFactory(
+                        androidx.media3.transformer.ExoPlayerAssetLoader.Factory(
+                            context,
+                            androidx.media3.transformer.DefaultDecoderFactory.Builder(context)
+                                .setEnableDecoderFallback(true)
+                                .build(),
+                            androidx.media3.common.util.Clock.DEFAULT,
+                            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory),
+                        ),
+                    )
+                }
+            }
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
+                    if (cancelled.get() || !stage.compareAndSet(ExportStage.RENDERING, ExportStage.PUBLISHING)) {
+                        out.delete()
+                        store.cleanupJob(dir)
+                        if (jobDir == dir) {
+                            jobDir = null
+                            temp = null
+                        }
+                        main.post { onDone(ClipResult.Cancelled) }
+                        return
+                    }
+                    publishing.set(true)
                     Thread {
-                        val result = publish(out, name, expectedMs)
-                        dir.deleteRecursively()
-                        if (jobDir == dir) jobDir = null
+                        val result = try {
+                            val raw = store.publishAndCleanup(dir, out, cancelled) { file ->
+                                publish(
+                                    out = file,
+                                    name = name,
+                                    expectedMs = expectedMs,
+                                    publishTo = publishTo,
+                                    isCancelled = { cancelled.get() || stage.get() == ExportStage.CANCELLED },
+                                    beforeCommit = { stage.compareAndSet(ExportStage.PUBLISHING, ExportStage.COMMITTED) },
+                                )
+                            }
+                            if (raw !is ClipResult.Saved && (cancelled.get() || stage.get() == ExportStage.CANCELLED)) {
+                                ClipResult.Cancelled
+                            } else {
+                                raw
+                            }
+                        } finally {
+                            publishing.set(false)
+                            if (jobDir == dir) {
+                                jobDir = null
+                                temp = null
+                            }
+                            if (jobStage === stage) jobStage = null
+                        }
                         main.post { onDone(result) }
                     }.start()
                 }
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     transformer = null
-                    dir.deleteRecursively()
-                    if (jobDir == dir) jobDir = null
-                    onDone(ClipResult.Failed(exportException.message ?: "the video could not be cut"))
+                    out.delete()
+                    store.cleanupJob(dir)
+                    if (jobDir == dir) {
+                        jobDir = null
+                        temp = null
+                    }
+                    onDone(
+                        if (cancelled.get()) ClipResult.Cancelled
+                        else ClipResult.Failed(exportException.message ?: "the video could not be cut"),
+                    )
                 }
             })
             .build()
         transformer = t
         if (items.isEmpty()) {
             transformer = null
-            dir.deleteRecursively()
-            if (jobDir == dir) jobDir = null
+            out.delete()
+            store.cleanupJob(dir)
+            if (jobDir == dir) {
+                jobDir = null
+                temp = null
+            }
             onDone(ClipResult.Failed("there is no video in that part"))
             return
         }
         if (layers != null) {
-            val frame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let(::frameSizeOf)
+            val frame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let { frameSizeOf(it, openMediaDataSource) }
                 ?: androidx.media3.common.util.Size(FALLBACK_WIDTH, FALLBACK_HEIGHT)
             val emptyOverlayBitmap = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
-            val dissolveCache = BoundedDissolveFrameCache(layers.project, frame, emptyOverlayBitmap)
+            val dissolveCache = BoundedDissolveFrameCache(layers.project, frame, emptyOverlayBitmap, openMediaDataSource)
             val hasDissolves = layers.project.transitions.isNotEmpty()
             // Stage 4: picture layers over the main strip. Layers carry no sound; only the main
             // strip is heard (brief section 6). Main-strip dissolves run inside the main strip
@@ -336,8 +453,12 @@ internal class ClipExporter(private val context: Context) {
             } catch (e: RuntimeException) {
                 // Codex P1: a composition Media3 refuses ends the export with its reason, never a crash.
                 transformer = null
-                dir.deleteRecursively()
-                if (jobDir == dir) jobDir = null
+                out.delete()
+                store.cleanupJob(dir)
+                if (jobDir == dir) {
+                    jobDir = null
+                    temp = null
+                }
                 onDone(ClipResult.Failed(e.message ?: "the edit could not be rendered"))
             }
         } else {
@@ -359,8 +480,11 @@ internal class ClipExporter(private val context: Context) {
             } catch (e: RuntimeException) {
                 transformer = null
                 out.delete()
-                dir.deleteRecursively()
-                if (jobDir == dir) jobDir = null
+                store.cleanupJob(dir)
+                if (jobDir == dir) {
+                    jobDir = null
+                    temp = null
+                }
                 onDone(ClipResult.Failed(e.message ?: "the edit could not be rendered"))
             }
         }
@@ -434,6 +558,7 @@ internal class ClipExporter(private val context: Context) {
         private val project: com.drivelift.app.feature.editor.EditorProject,
         private val frame: androidx.media3.common.util.Size,
         private val empty: android.graphics.Bitmap,
+        private val openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     ) {
         private var currentTransition: com.drivelift.app.feature.editor.EditorTransition? = null
         private var currentLeft: android.graphics.Bitmap? = null
@@ -454,8 +579,8 @@ internal class ClipExporter(private val context: Context) {
             )
             val rightTransform = com.drivelift.app.feature.editor.EditorLayers.transformAt(right, right.startUs)
             currentTransition = tr
-            currentLeft = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color, leftTransform)
-            currentRight = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color, rightTransform)
+            currentLeft = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color, leftTransform, openMediaDataSource)
+            currentRight = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color, rightTransform, openMediaDataSource)
             return currentLeft!! to currentRight!!
         }
 
@@ -543,12 +668,18 @@ internal class ClipExporter(private val context: Context) {
         height: Int,
         color: com.drivelift.app.feature.editor.ClipColor,
         transform: com.drivelift.app.feature.editor.ClipTransform = com.drivelift.app.feature.editor.ClipTransform.NONE,
+        openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     ): android.graphics.Bitmap {
         val out = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
         val raw = runCatching {
-            android.media.MediaMetadataRetriever().use { r ->
-                r.setDataSource(context, Uri.parse(uri))
-                r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height)
+            val dataSource = openMediaDataSource?.invoke()
+            try {
+                android.media.MediaMetadataRetriever().use { r ->
+                    if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, Uri.parse(uri))
+                    r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height)
+                }
+            } finally {
+                dataSource?.close()
             }
         }.getOrNull() ?: return out
         val coloredRaw = if (color.isNone) raw else com.drivelift.app.feature.editor.EditorLookRender.applyLinearColor(raw, color)
@@ -577,28 +708,66 @@ internal class ClipExporter(private val context: Context) {
         return if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress else null
     }
 
-    fun cancel() {
+    /**
+     * Cancels the active export if it has not yet committed to its destination.
+     * Returns `true` when cancelled (or idle), or `false` when the vault commit already won.
+     */
+    fun cancel(): Boolean {
+        val stage = jobStage
+        if (stage != null) {
+            while (true) {
+                val cur = stage.get()
+                if (cur == ExportStage.COMMITTED) return false
+                if (cur == ExportStage.CANCELLED) break
+                if (stage.compareAndSet(cur, ExportStage.CANCELLED)) break
+            }
+        }
+        jobCancelled?.set(true)
         transformer?.cancel()
         transformer = null
-        temp?.delete()
-        jobDir?.deleteRecursively()
-        jobDir = null
+        if (!publishing.get()) {
+            temp?.delete()
+            temp = null
+            jobDir?.let { dir ->
+                val store = tempStore
+                if (store != null) store.cleanupJob(dir) else dir.deleteRecursively()
+            }
+            jobDir = null
+            jobStage = null
+        }
+        return true
     }
 
     /** A video's picture size as shown (turned for a portrait recording), even numbers; null if unreadable. */
-    private fun frameSizeOf(uri: String): androidx.media3.common.util.Size? = runCatching {
-        android.media.MediaMetadataRetriever().use { r ->
-            r.setDataSource(context, Uri.parse(uri))
-            val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return@use null
-            val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return@use null
-            val turn = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val (shownW, shownH) = if (turn % 180 != 0) h to w else w to h
-            if (shownW < 2 || shownH < 2) null else androidx.media3.common.util.Size(shownW and 1.inv(), shownH and 1.inv())
+    private fun frameSizeOf(
+        uri: String,
+        openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+    ): androidx.media3.common.util.Size? = runCatching {
+        val dataSource = openMediaDataSource?.invoke()
+        try {
+            android.media.MediaMetadataRetriever().use { r ->
+                if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, Uri.parse(uri))
+                val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return@use null
+                val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return@use null
+                val turn = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                val (shownW, shownH) = if (turn % 180 != 0) h to w else w to h
+                if (shownW < 2 || shownH < 2) null else androidx.media3.common.util.Size(shownW and 1.inv(), shownH and 1.inv())
+            }
+        } finally {
+            dataSource?.close()
         }
     }.getOrNull()
 
-    private fun publish(out: File, name: String, expectedMs: Long): ClipResult {
+    private fun publish(
+        out: File,
+        name: String,
+        expectedMs: Long,
+        publishTo: ((out: File, name: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean) -> ClipPublishOutcome)? = null,
+        isCancelled: () -> Boolean = { false },
+        beforeCommit: () -> Boolean = { true },
+    ): ClipResult {
         try {
+            if (isCancelled()) return ClipResult.Cancelled
             if (!out.exists() || out.length() == 0L) return ClipResult.Failed("the clip came out empty")
             val actual = runCatching {
                 android.media.MediaMetadataRetriever().use { r ->
@@ -606,10 +775,20 @@ internal class ClipExporter(private val context: Context) {
                     r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 }
             }.getOrNull()
+            if (publishTo != null) {
+                return when (val outcome = publishTo(out, name, isCancelled, beforeCommit)) {
+                    is ClipPublishOutcome.Saved -> ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
+                    is ClipPublishOutcome.Failed ->
+                        if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(outcome.reason)
+                }
+            }
+            if (!beforeCommit()) return ClipResult.Cancelled
             val sizeBytes = out.length()
             val saved = com.drivelift.app.data.saveClipToMovies(context, out, name)
                 ?: return ClipResult.Failed("it could not be saved; check that the phone has free space")
             return ClipResult.Saved(name, clipLengthNote(expectedMs, actual), saved, sizeBytes)
+        } catch (e: Exception) {
+            return if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(e.message ?: "the video could not be saved")
         } finally {
             out.delete()
         }
