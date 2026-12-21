@@ -150,11 +150,13 @@ object EditorRamps {
      * otherwise the reason to give.
      */
     fun brokenRamp(before: EditorProject, after: EditorProject): String? {
-        val ramped = before.tracks.flatMap { it.clips }.filter { it.ramp != SpeedRamp.NONE }.associateBy { it.id }
-        val wholes = ramped.values.map { Triple(it.mediaId, it.sourceInUs, it.sourceOutUs) }.toSet()
+        val earlier = before.tracks.flatMap { it.clips }.associateBy { it.id }
+        val wholes = earlier.values.filter { it.ramp != SpeedRamp.NONE }.map { Triple(it.mediaId, it.sourceInUs, it.sourceOutUs) }.toSet()
         for (c in after.tracks.flatMap { it.clips }) {
             if (c.ramp == SpeedRamp.NONE) continue
-            val old = ramped[c.id]
+            val old = earlier[c.id]
+            // A clip that was already there keeps its in and out points, whether or not it had a
+            // ramp before (adding a ramp is fine, Codex P1); a new clip must be a whole ramped copy.
             val whole = if (old != null) old.sourceInUs == c.sourceInUs && old.sourceOutUs == c.sourceOutUs
             else Triple(c.mediaId, c.sourceInUs, c.sourceOutUs) in wholes
             if (!whole) return "This clip has a speed ramp. Set its ramp to No ramp in Speed before trimming or splitting it."

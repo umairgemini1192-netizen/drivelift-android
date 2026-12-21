@@ -52,6 +52,22 @@ class EditorRampsTest {
     }
 
     @Test
+    fun theSessionAddsAndRemovesARampOnTheSelectedClip() {
+        // Codex P1: through the session, as the Speed tool does it, not only the model call.
+        var session = EditorSession.open(slowed()).selectAt(0L)
+        session = session.setClipRamp(SpeedRamp.EASE_IN_OUT)
+        assertEquals(SpeedRamp.EASE_IN_OUT, session.project.clip("c1")!!.ramp)
+        assertTrue(session.project.durationUs < 40 * s)
+        session = session.setClipRamp(SpeedRamp.NONE)
+        assertEquals(SpeedRamp.NONE, session.project.clip("c1")!!.ramp)
+        assertEquals(40 * s, session.project.durationUs)
+        // Changing the speed of a ramped clip keeps the ramp.
+        session = session.setClipRamp(SpeedRamp.EASE_OUT).setClipSpeed(50)
+        assertEquals(SpeedRamp.EASE_OUT, session.project.clip("c1")!!.ramp)
+        assertEquals(50, session.project.clip("c1")!!.speedHundredths)
+    }
+
+    @Test
     fun aRampNeedsASpeedToEaseTo() {
         assertTrue(EditorRamps.setRamp(base, "c1", SpeedRamp.EASE_IN) is EditOutcome.Refused)
         assertSame(EditOutcome.NoChange, EditorRamps.setRamp(base, "c1", SpeedRamp.NONE))
