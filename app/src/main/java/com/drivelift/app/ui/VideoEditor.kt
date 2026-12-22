@@ -1321,6 +1321,10 @@ internal fun EditorDraftsSheet(
                     }
                 }
             }
+        }
+    }
+}
+
 private fun captionSupportText(support: com.drivelift.app.feature.editor.CaptionSupport?): String = when (support) {
     com.drivelift.app.feature.editor.CaptionSupport.AVAILABLE -> "Ready offline"
     com.drivelift.app.feature.editor.CaptionSupport.DOWNLOADABLE_OFFLINE -> "Offline pack needed"
