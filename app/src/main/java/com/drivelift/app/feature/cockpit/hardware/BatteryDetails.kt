@@ -275,16 +275,10 @@ object BatteryDetailsModel {
     }
 
     /** Replaces spaces before measurement units with non-breaking spaces so units never wrap alone. */
-    fun noBreakUnits(text: String): String = text
-        .replace(" mAh", "\u00A0mAh")
-        .replace(" mA", "\u00A0mA")
-        .replace(" V", "\u00A0V")
-        .replace(" W", "\u00A0W")
-        .replace(" \u00B0C", "\u00A0\u00B0C")
-        .replace(" min", "\u00A0min")
-        .replace(" %/h", "\u00A0%/h")
-        .replace(" h ", "\u00A0h ")
-        .let { s -> if (s.endsWith(" h")) s.dropLast(2) + "\u00A0h" else s }
+    fun noBreakUnits(text: String): String = UNIT_AFTER_NUMBER.replace(text) { m -> "${m.groupValues[1]}\u00A0${m.groupValues[2]}" }
+
+    /** A number, one space, then a unit as a whole word, so "Wi-Fi" or "Very" are left alone. */
+    private val UNIT_AFTER_NUMBER = Regex("(\\d) (mAh|mA|V|W|\u00B0C|min|%/h|h)(?![\\p{L}\\d])")
 
     /**
      * Minutes until the battery is full: Android's own estimate first, otherwise the charge still

@@ -186,5 +186,8 @@ class BatteryHabitsModelTest {
         assertEquals("4.12\u00A0V", BatteryDetailsModel.noBreakUnits("4.12 V"))
         assertEquals("31.5\u00A0\u00B0C", BatteryDetailsModel.noBreakUnits("31.5 \u00B0C"))
         assertEquals("1\u00A0h 5\u00A0min", BatteryDetailsModel.noBreakUnits("1 h 5 min"))
+        // Words that only start like a unit keep their ordinary space.
+        assertEquals("On Wi-Fi at 5\u00A0W", BatteryDetailsModel.noBreakUnits("On Wi-Fi at 5 W"))
+        assertEquals("2 Very hot", BatteryDetailsModel.noBreakUnits("2 Very hot"))
     }
 }
