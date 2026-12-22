@@ -385,6 +385,8 @@ internal fun VideoEditorWorkspace(
     onAction: (EditorAction) -> Unit,
     modifier: Modifier = Modifier,
     vaultMode: Boolean = false,
+    /** True when this vault video's edits are kept as an encrypted draft inside the vault. */
+    vaultDrafts: Boolean = false,
     canCompare: Boolean = !vaultMode,
     navState: EditorUiNavState? = null,
     onNavStateChange: ((EditorUiNavState) -> Unit)? = null,
@@ -435,7 +437,7 @@ internal fun VideoEditorWorkspace(
             title = title,
             saved = saved,
             saveFailed = saveFailed,
-            vaultMode = vaultMode,
+            vaultMode = vaultMode && !vaultDrafts,
             canOpenDrafts = !vaultMode && onOpenDraft != null,
             landscape = landscape,
             onAction = handleAction,
@@ -2792,6 +2794,8 @@ internal fun VideoEditorHost(
         onDispose { isMounted = false }
     }
     var cropOpen by remember { mutableStateOf(false) }
+    // Asks before Back drops edits that no draft keeps.
+    var confirmLeave by remember { mutableStateOf(false) }
     var showingOriginal by remember { mutableStateOf(false) }
     var gestureTransformSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(gestureTransformSeq) {
@@ -3114,7 +3118,7 @@ internal fun VideoEditorHost(
     // Disabled entirely in vault mode.
     val editKey = committed.copy(playheadUs = 0L, selectedClipIds = emptySet(), mark = null)
     androidx.compose.runtime.LaunchedEffect(editKey, vaultMode, drafts) {
-        if (vaultMode || drafts == null) {
+        if (drafts == null) {
             saved = true
             saveFailed = false
             return@LaunchedEffect
@@ -3147,7 +3151,7 @@ internal fun VideoEditorHost(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 onSessionSnapshot?.invoke(latestSession, latestNav)
-                if (!vaultMode && drafts != null) {
+                if (drafts != null) {
                     val last = latestProject
                     val stamp = EditorDraftStore.nextStamp()
                     Thread { drafts.save(last, stamp) }.start()
@@ -3157,7 +3161,7 @@ internal fun VideoEditorHost(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            if (!vaultMode && drafts != null) {
+            if (drafts != null) {
                 val last = latestProject
                 val stamp = EditorDraftStore.nextStamp()
                 Thread { drafts.save(last, stamp) }.start()
@@ -3421,7 +3425,14 @@ internal fun VideoEditorHost(
         when (action) {
             EditorAction.Back -> {
                 player.pause()
-                if (!vaultMode && drafts != null) {
+                // Edits that no draft keeps are never dropped without asking (owner report,
+                // 23 December 2026 PKT: Back closed a vault edit and lost it).
+                if ((drafts == null || saveFailed) && session.history.canUndo && !confirmLeave) {
+                    confirmLeave = true
+                    return
+                }
+                confirmLeave = false
+                if (drafts != null) {
                     val last = session.history.current
                     val stamp = EditorDraftStore.nextStamp()
                     scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
@@ -3674,6 +3685,7 @@ internal fun VideoEditorHost(
         onAction = ::act,
         modifier = modifier,
         vaultMode = vaultMode,
+        vaultDrafts = vaultMode && drafts != null,
         canCompare = !vaultMode && onCompare != null,
         aiState = aiState,
         onAiAction = ::handleAiAction,
@@ -3710,6 +3722,25 @@ internal fun VideoEditorHost(
             null
         },
     )
+    if (confirmLeave) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Leave the editor?") },
+            text = { Text("These edits are not saved anywhere, so leaving now drops them.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { act(EditorAction.Back) },
+                    modifier = Modifier.testTag("video-editor-leave-confirm"),
+                ) { Text("Leave") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmLeave = false },
+                    modifier = Modifier.testTag("video-editor-leave-keep"),
+                ) { Text("Keep editing") }
+            },
+        )
+    }
     if (cropOpen) {
         val activeClip = session.activeClip
         EditorCropScreen(
