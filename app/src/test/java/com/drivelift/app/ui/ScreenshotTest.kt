@@ -3532,37 +3532,31 @@ class ScreenshotTest {
         }
         var index = 1
         var previous: Float? = null
-        // The last scroll position at which the target was on screen. A tall item (the Drive
-        // folder map with its list below) can leave the target low on screen and then jump past
-        // it on the next step; the loop then steps back to where it was last seen.
-        var lastSeen: Int? = null
-        var current = 0
         while (true) {
             val bounds = list.fetchSemanticsNode().boundsInRoot
             val top = targetTop()
             if (top != null && (top <= bounds.top + bounds.height * 0.4f || top == previous)) break
-            if (top != null) {
-                lastSeen = current
-            } else if (lastSeen != null) {
-                list.performScrollToIndex(lastSeen)
-                pump(2)
-                break
-            }
             previous = top
             // The screen has a few dozen items at most; past the last one the scroll itself fails.
             assertTrue("$target is not in the Storage list", index < 100)
+            // Past the last item there is nowhere further to go: stop where the list ends.
             try {
-                list.performScrollToIndex(index)
+                list.performScrollToIndex(index++)
             } catch (e: IllegalArgumentException) {
-                // End of the list: stay where the target was last on screen.
-                assertTrue("$target is not in the Storage list", lastSeen != null)
-                list.performScrollToIndex(lastSeen!!)
-                pump(2)
+                assertTrue("$target is not in the Storage list", top != null)
                 break
             }
-            current = index++
             pump(2)
         }
+        pump(4)
+    }
+
+    /**
+     * Brings the Drive folder item (the folder map with the folder list under it) to the top of
+     * the Storage list. The item is taller than a step of [scrollStorageTo], so jump to its key.
+     */
+    private fun scrollStorageToDriveFolders() {
+        compose.onNodeWithTag("storage-list").performScrollToKey("drive-folder-list")
         pump(4)
     }
 
@@ -3684,7 +3678,7 @@ class ScreenshotTest {
             act = {
                 openDriveFolders(count = true)
                 waitForPart("Counted at")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
                 // Eight folders first, the largest at the top; the other three behind the button.
                 // The folder map above also names the largest folders, so look inside the list.
                 compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertExists()
@@ -3692,7 +3686,7 @@ class ScreenshotTest {
                 compose.onNodeWithTag("drive-folders-more").press()
                 waitFor("Recipes")
                 compose.onNodeWithTag("drive-folders-more").assertDoesNotExist()
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -3705,7 +3699,7 @@ class ScreenshotTest {
             act = {
                 openDriveFolders(count = true)
                 waitForPart("Counted at")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
                 compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
                 compose.onNodeWithText("Inside Camera uploads").assertExists()
@@ -3716,12 +3710,12 @@ class ScreenshotTest {
                 scrollStorageTo(hasText("Google Drive folders"))
                 compose.onNodeWithText("My Drive / Camera uploads").assertExists()
                 // Back on the list returns to My Drive.
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
                 compose.onNodeWithText("Back to My Drive").press()
                 settle { currentVm!!.driveFolderOpen.value == null }
                 compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
             },
         ) { vm -> AppRoot(vm) }
     }
