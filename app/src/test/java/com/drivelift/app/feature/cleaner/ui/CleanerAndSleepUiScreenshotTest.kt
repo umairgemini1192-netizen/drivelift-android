@@ -275,7 +275,12 @@ class CleanerAndSleepUiScreenshotTest {
                 compose.onNodeWithTag("cleaner-segmented-capacity-bar").assertIsDisplayed()
                 compose.onNodeWithTag("cleaner-execute-button").assertHeightIsAtLeast(Tokens.TouchTarget)
                 if (variant == Variant.STANDARD) {
-                    compose.onNodeWithText("Advice: clean").assertExists()
+                    compose.onNodeWithTag("cleaner-categories-bars").assertExists()
+                    // The bars name the Cleaner's own categories (owner's redesign, 22 December 2026).
+                    compose.onNode(
+                        androidx.compose.ui.test.hasText("Hidden app caches") and
+                            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("cleaner-categories-bars")),
+                    ).assertExists()
                 }
             },
         )
@@ -537,6 +542,8 @@ class CleanerAndSleepUiScreenshotTest {
         )
         RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
         RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        // Tall screen: the category bars sit above the accordions, and scrolling never ends with a frozen clock.
+        RuntimeEnvironment.setQualifiers("+h2000dp")
         compose.mainClock.autoAdvance = false
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->

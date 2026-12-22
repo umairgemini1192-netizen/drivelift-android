@@ -329,14 +329,17 @@ class StorageIntelligenceHubUiTest {
                 waitForText("Some sources could not finish scanning")
 
                 compose.onNodeWithTag("si-hub").assertIsDisplayed()
+                compose.onNodeWithTag("si-hero-ring").assertIsDisplayed()
                 compose.onNodeWithText("Storage intelligence").assertIsDisplayed()
                 compose.onNodeWithText("Some sources could not finish scanning").assertIsDisplayed()
                 compose.onNodeWithText("Reconnect Google Drive").assertHeightIsAtLeast(Tokens.TouchTarget)
 
-                // Scroll to duplicates group & verify it composes cleanly across all screen sizes.
+                // Scroll to duplicates group & verify real/fallback thumbnails compose cleanly (no grey boxes).
                 compose.onNodeWithTag("si-list").performScrollToKey("dup-exact:145000000:MD5:a1b2c3d4e5f6")
                 pump(4)
                 compose.onNodeWithText("SYNTH_CLIP_01.mp4").assertExists()
+                compose.onNodeWithTag("si-node-thumb-local:901", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("si-node-thumb-gdrive:d901", useUnmergedTree = true).assertExists()
 
                 // Verify TabSelectionBar Select all is present on Duplicates across all screen sizes.
                 compose.onNodeWithTag("si-list").performScrollToKey("dup-select-bar")

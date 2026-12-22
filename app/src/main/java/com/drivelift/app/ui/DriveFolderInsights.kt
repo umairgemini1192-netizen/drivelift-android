@@ -1,6 +1,7 @@
 package com.drivelift.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -300,56 +306,91 @@ internal fun DriveFolderList(
     val current = openId?.let { tree.folders[it] } ?: tree.root
     val children = tree.childrenOf(current.id)
     val path = tree.pathTo(current.id)
-    GlassPanel(
-        Modifier
+    var driveListMode by rememberSaveable { mutableStateOf(false) }
+    val driveTreemap = remember(children, context) {
+        val accents = listOf(DashboardAccent.CYAN, DashboardAccent.VIOLET, DashboardAccent.GREEN)
+        children.take(3).mapIndexed { idx, folder ->
+            TreemapItem(
+                id = folder.id,
+                label = folder.name,
+                valueLabel = formatBytes(context, folder.bytes),
+                bytes = folder.bytes,
+                accent = accents[idx % accents.size],
+                icon = Icons.Outlined.Folder,
+            )
+        }
+    }
+    Column(
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Small)
-            .testTag("drive-folder-list"),
+            .padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Small),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
-        Column(Modifier.padding(vertical = Tokens.Small)) {
-            // Back sits on the list itself, so it stays in reach while the list is on screen.
-            if (path.size > 1) {
-                val parent = path[path.size - 2]
+        if (driveTreemap.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(
-                    onClick = { onOpen(if (parent.id == tree.rootId) null else parent.id) },
-                    modifier = Modifier.padding(horizontal = Tokens.Small),
+                    onClick = { driveListMode = !driveListMode },
+                    modifier = Modifier.testTag("storage-drive-view-toggle"),
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
-                    Spacer(Modifier.width(Tokens.Small))
-                    Text("Back to ${parent.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (driveListMode) "Map view" else "List view")
                 }
-                Text(
-                    "Inside ${current.name}",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny),
-                )
             }
-            if (children.isEmpty()) {
-                EmptyLine("No folders inside ${current.name}.")
-            }
-            children.take(shown).forEach { folder -> DriveFolderRow(folder, onOpen = { onOpen(folder.id) }) }
-            if (current.directFileCount > 0) {
-                LabelValueRow(
-                    title = "Files directly in ${current.name}",
-                    detail = "${files(current.directFileCount)}, not in a subfolder",
-                    value = formatBytes(context, current.directBytes),
-                )
-            }
-            val more = children.size - shown
-            if (more > 0) {
-                TextButton(
-                    onClick = onMore,
-                    modifier = Modifier.padding(horizontal = Tokens.Small).testTag("drive-folders-more"),
-                ) {
+            DashboardTreemap(
+                items = driveTreemap,
+                onItemClick = { onOpen(it.id) },
+                listMode = driveListMode,
+            )
+        }
+        GlassPanel(
+            Modifier
+                .fillMaxWidth()
+                .testTag("drive-folder-list"),
+        ) {
+            Column(Modifier.padding(vertical = Tokens.Small)) {
+                // Back sits on the list itself, so it stays in reach while the list is on screen.
+                if (path.size > 1) {
+                    val parent = path[path.size - 2]
+                    TextButton(
+                        onClick = { onOpen(if (parent.id == tree.rootId) null else parent.id) },
+                        modifier = Modifier.padding(horizontal = Tokens.Small),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+                        Spacer(Modifier.width(Tokens.Small))
+                        Text("Back to ${parent.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Text(
-                        when {
-                            more == 1 -> "Show 1 more folder"
-                            more <= AppViewModel.DRIVE_FOLDERS_MORE -> "Show ${num(more)} more folders"
-                            else -> "Show ${AppViewModel.DRIVE_FOLDERS_MORE} more of ${num(more)} folders"
-                        },
+                        "Inside ${current.name}",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny),
                     )
+                }
+                if (children.isEmpty()) {
+                    EmptyLine("No folders inside ${current.name}.")
+                }
+                children.take(shown).forEach { folder -> DriveFolderRow(folder, onOpen = { onOpen(folder.id) }) }
+                if (current.directFileCount > 0) {
+                    LabelValueRow(
+                        title = "Files directly in ${current.name}",
+                        detail = "${files(current.directFileCount)}, not in a subfolder",
+                        value = formatBytes(context, current.directBytes),
+                    )
+                }
+                val more = children.size - shown
+                if (more > 0) {
+                    TextButton(
+                        onClick = onMore,
+                        modifier = Modifier.padding(horizontal = Tokens.Small).testTag("drive-folders-more"),
+                    ) {
+                        Text(
+                            when {
+                                more == 1 -> "Show 1 more folder"
+                                more <= AppViewModel.DRIVE_FOLDERS_MORE -> "Show ${num(more)} more folders"
+                                else -> "Show ${AppViewModel.DRIVE_FOLDERS_MORE} more of ${num(more)} folders"
+                            },
+                        )
+                    }
                 }
             }
         }
