@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="jarvis/" />
+        <exclude domain="root" path="no_backup/jarvis/" />
+        <exclude domain="sharedpref" path="jarvis_actions.xml" />
+        <exclude domain="database" path="jarvis_actions.db" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="jarvis/" />
+        <exclude domain="root" path="no_backup/jarvis/" />
+        <exclude domain="sharedpref" path="jarvis_actions.xml" />
+        <exclude domain="database" path="jarvis_actions.db" />
+    </device-transfer>
+</data-extraction-rules>
