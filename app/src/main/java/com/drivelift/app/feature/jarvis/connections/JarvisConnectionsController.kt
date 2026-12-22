@@ -67,11 +67,26 @@ class JarvisConnectionsController(
     private val actionRecords: ActionRecordStore? = null,
 ) {
     private val stateLock = Any()
-    private val _state = MutableStateFlow(store.load())
+    private val _state = MutableStateFlow(
+        JarvisConnectionsState(privacyMode = true, enabledFeatures = emptySet()),
+    )
     val state: StateFlow<JarvisConnectionsState> = _state.asStateFlow()
 
     private val _storageError = MutableStateFlow<String?>(null)
     val storageError: StateFlow<String?> = _storageError.asStateFlow()
+
+    init {
+        try {
+            _state.value = store.load()
+        } catch (e: Exception) {
+            _state.value = JarvisConnectionsState(
+                privacyMode = true,
+                enabledFeatures = emptySet(),
+            )
+            _storageError.value = e.message?.takeIf { it.isNotBlank() }
+                ?: "Unable to load connections settings."
+        }
+    }
 
     fun clearStorageError() {
         _storageError.value = null
@@ -330,18 +345,29 @@ class JarvisConnectionsController(
         reason: String,
     ) {
         val store = actionRecords ?: return
-        val existing = store.get(actionId)
-        if (existing == null) {
-            val proposed = store.propose(
-                actionId = actionId,
-                actionTypeId = actionTypeId,
-                summary = summary,
-                undoable = undoable,
-            )
-            if (proposed !is ActionRecordResult.Success) return
+        val firstAttempt = store.propose(
+            actionId = actionId,
+            actionTypeId = actionTypeId,
+            summary = summary,
+            undoable = undoable,
+        )
+        val targetId = when (firstAttempt) {
+            is ActionRecordResult.Success -> actionId
+            is ActionRecordResult.DuplicateActionId -> {
+                val uniqueId = "$actionId-${UUID.randomUUID()}"
+                val retry = store.propose(
+                    actionId = uniqueId,
+                    actionTypeId = actionTypeId,
+                    summary = summary,
+                    undoable = undoable,
+                )
+                if (retry !is ActionRecordResult.Success) return
+                uniqueId
+            }
+            else -> return
         }
         store.transition(
-            actionId = actionId,
+            actionId = targetId,
             toState = ActionRecordState.FAILED,
             failureReason = reason,
         )

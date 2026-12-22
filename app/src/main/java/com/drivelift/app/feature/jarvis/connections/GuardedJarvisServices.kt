@@ -13,10 +13,9 @@ import com.drivelift.app.feature.jarvis.harness.JarvisSpeechService
 import com.drivelift.app.feature.jarvis.harness.JarvisTtsRequest
 import com.drivelift.app.feature.jarvis.harness.JarvisWeatherService
 import com.drivelift.app.feature.jarvis.harness.JarvisWeatherSnapshot
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 
-private val guardedSeq = AtomicLong(0L)
-private fun nextActionId(prefix: String): String = "$prefix-${guardedSeq.incrementAndGet()}"
+private fun nextActionId(prefix: String): String = "$prefix-${UUID.randomUUID()}"
 
 interface JarvisCalendarSyncService {
     suspend fun syncEvents(): Result<Int>

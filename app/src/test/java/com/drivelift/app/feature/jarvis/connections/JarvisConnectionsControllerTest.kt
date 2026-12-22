@@ -8,6 +8,8 @@ import com.drivelift.app.feature.jarvis.harness.FakeJarvisSpeechService
 import com.drivelift.app.feature.jarvis.harness.FakeJarvisWeatherService
 import com.drivelift.app.feature.jarvis.harness.JarvisAiRequest
 import com.drivelift.app.feature.jarvis.harness.JarvisDriveItem
+import com.drivelift.app.feature.jarvis.harness.JarvisDriveQuota
+import com.drivelift.app.feature.jarvis.harness.JarvisDriveService
 import com.drivelift.app.feature.jarvis.harness.JarvisHomeDevice
 import com.drivelift.app.feature.jarvis.harness.JarvisHomeDeviceKind
 import com.drivelift.app.feature.jarvis.harness.JarvisSpeechResult
@@ -524,6 +526,129 @@ class JarvisConnectionsControllerTest {
 
         controller.clearStorageError()
         assertNull(controller.storageError.value)
+    }
+
+    @Test
+    fun controllerLoadFailureFailsClosedWithoutOverwritingCiphertext() {
+        val store = JarvisConnectionsStore(dir = dir, box = box)
+        store.save(
+            JarvisConnectionsState(
+                privacyMode = false,
+                enabledFeatures = setOf(JarvisConnectionFeature.DRIVE, JarvisConnectionFeature.CLOUD_AI),
+            ),
+        )
+        val file = File(dir, "connections.enc")
+        val corrupt = byteArrayOf(9, 8, 7, 6, 5, 4, 3, 2)
+        file.writeBytes(corrupt)
+
+        val controller = JarvisConnectionsController(
+            store = store,
+            actionRecords = actionRecords,
+        )
+
+        assertTrue(controller.state.value.privacyMode)
+        assertTrue(controller.state.value.enabledFeatures.isEmpty())
+        for (feature in JarvisConnectionFeature.entries) {
+            assertFalse(controller.isNetworkAllowed(feature))
+        }
+        assertNotNull(controller.storageError.value)
+        assertTrue(controller.storageError.value!!.isNotBlank())
+        assertTrue(file.readBytes().contentEquals(corrupt))
+    }
+
+    @Test
+    fun guardedServicesUseUniqueActionIdsAcrossRestartsAndLogUncertainFailures() = runBlocking {
+        suspend fun runUncertainUpload(controller: JarvisConnectionsController) {
+            controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+            val started = CompletableDeferred<Unit>()
+            val hold = CompletableDeferred<JarvisDriveItem>()
+            val delegate = object : JarvisDriveService {
+                override suspend fun listFiles(folderId: String?): Result<List<JarvisDriveItem>> =
+                    Result.failure(UnsupportedOperationException())
+
+                override suspend fun uploadFile(
+                    name: String,
+                    mimeType: String,
+                    bytes: ByteArray,
+                    parentId: String?,
+                ): Result<JarvisDriveItem> {
+                    started.complete(Unit)
+                    return Result.success(hold.await())
+                }
+
+                override suspend fun getQuota(): Result<JarvisDriveQuota> =
+                    Result.failure(UnsupportedOperationException())
+            }
+            val guarded = GuardedJarvisDriveService(delegate, controller)
+            val job = async(Dispatchers.Default) {
+                guarded.uploadFile("doc.txt", "text/plain", byteArrayOf(1), null)
+            }
+            started.await()
+            controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, false)
+            val result = job.await()
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull() is JarvisNetworkCancelledException)
+        }
+
+        // First session
+        runUncertainUpload(newController())
+        // Simulated restart with a fresh controller and guarded service sharing the persistent ActionRecordStore
+        runUncertainUpload(newController())
+
+        val records = actionRecords.list()
+        assertEquals(2, records.size)
+        assertTrue(records.all { it.state == ActionRecordState.FAILED })
+        assertTrue(records.all { it.failureReason == JarvisNetworkCancelledException.STOPPED_MAY_HAVE_BEEN_SENT })
+    }
+
+    @Test
+    fun logFailureNeverReusesOrMutatesExistingActionRecord() = runBlocking {
+        val existingId = "existing-action-1"
+        actionRecords.propose(
+            actionId = existingId,
+            actionTypeId = "jarvis.drive.upload",
+            summary = "Existing completed action",
+            undoable = false,
+        )
+        actionRecords.transition(actionId = existingId, toState = ActionRecordState.DONE)
+
+        val controller = newController()
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, true)
+
+        val started = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<JarvisDriveItem>()
+        val job = async(Dispatchers.Default) {
+            controller.execute(
+                actionId = existingId,
+                actionTypeId = "jarvis.drive.upload",
+                feature = JarvisConnectionFeature.DRIVE,
+                summary = "New upload with colliding id",
+            ) {
+                markDispatched()
+                started.complete(Unit)
+                Result.success(hold.await())
+            }
+        }
+        started.await()
+        controller.setFeatureEnabled(JarvisConnectionFeature.DRIVE, false)
+        val result = job.await()
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is JarvisNetworkCancelledException)
+
+        val original = actionRecords.get(existingId)
+        assertNotNull(original)
+        assertEquals(ActionRecordState.DONE, original!!.state)
+        assertNull(original.failureReason)
+        assertEquals("Existing completed action", original.summary)
+
+        val records = actionRecords.list()
+        assertEquals(2, records.size)
+        val failureRecord = records.first { it.actionId != existingId }
+        assertEquals(ActionRecordState.FAILED, failureRecord.state)
+        assertEquals(
+            JarvisNetworkCancelledException.STOPPED_MAY_HAVE_BEEN_SENT,
+            failureRecord.failureReason,
+        )
     }
 
     private class InMemoryAesGcmBox : SecretBox {
