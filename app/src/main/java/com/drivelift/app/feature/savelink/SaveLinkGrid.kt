@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -75,14 +77,17 @@ import com.drivelift.app.data.MediaItem
 import com.drivelift.app.data.SortField
 import com.drivelift.app.data.matchesQuery
 import com.drivelift.app.data.sortedFiles
+import com.drivelift.app.ui.DashboardStatTile
 import com.drivelift.app.ui.DayHeader
 import com.drivelift.app.ui.FolderFindBar
+import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.GridDensity
 import com.drivelift.app.ui.LongPressGuard
 import com.drivelift.app.ui.ThumbCell
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.dragSelect
+import com.drivelift.app.ui.formatBytes
 import com.drivelift.app.ui.formatDuration
 import com.drivelift.app.ui.pinchGridDensity
 import java.time.Instant
@@ -130,6 +135,10 @@ fun SaveLinkContent(
     batchItems: List<DownloadEntity>? = null,
 ) {
     val context = LocalContext.current
+    // Never list files saved into the encrypted Vault here; they appear only inside the Vault.
+    val visibleItems = remember(items) { items.filterNot(SaveVaultRule::isSavedInVault) }
+    val phoneSavedItems = remember(visibleItems) { visibleItems.filter { it.status == DownloadStatus.SAVED.name } }
+    val phoneSavedBytes = remember(phoneSavedItems) { phoneSavedItems.sumOf { it.bytes } }
     var text by rememberSaveable { mutableStateOf("") }
     var localDensity by rememberSaveable { mutableStateOf(GridDensity.MEDIUM) }
     val gridDensity = density ?: localDensity
@@ -140,7 +149,7 @@ fun SaveLinkContent(
     // Codex review: the batch keeps its start while files finish one by one, so finished files stay in
     // Done and the totals, and the gauge never falls back between files. It resets once nothing waits.
     val batchStartHolder = rememberSaveable { longArrayOf(NO_BATCH) }
-    val batchSource = batchItems ?: items
+    val batchSource = batchItems ?: visibleItems
     val batchStart = SaveBatchModel.batchStart(batchSource, batchStartHolder[0].takeIf { it != NO_BATCH })
     batchStartHolder[0] = batchStart ?: NO_BATCH
     val batch = remember(batchSource, progress, batchStart) { SaveBatchModel.summary(batchSource, progress, batchStart) }
@@ -153,9 +162,9 @@ fun SaveLinkContent(
     var pasteOpenChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val pasteOpen = pasteOpenChoice ?: text.isNotBlank()
 
-    val shown = remember(items, query, sort) {
+    val shown = remember(visibleItems, query, sort) {
         sortedFiles(
-            items.filter { matchesQuery(it.name, query) }, sort,
+            visibleItems.filter { matchesQuery(it.name, query) }, sort,
             name = { it.name }, id = { it.id.toString() }, date = { it.createdAt }, size = { it.bytes },
         )
     }
@@ -174,11 +183,11 @@ fun SaveLinkContent(
         out
     }
     val indexById = remember(shown) { HashMap<Long, Int>().apply { shown.forEachIndexed { i, m -> put(m.id, i) } } }
-    val liveIds = remember(items) { items.map { it.id }.toSet() }
+    val liveIds = remember(visibleItems) { visibleItems.map { it.id }.toSet() }
     val selection = remember(selected, liveIds) { selected.filter { it in liveIds }.toSet() }
     val selectionRef = remember { mutableStateOf(selection) }
     selectionRef.value = selection
-    val details = remember(detailsId, items) { items.firstOrNull { it.id == detailsId } }
+    val details = remember(detailsId, visibleItems) { visibleItems.firstOrNull { it.id == detailsId } }
     val gridState = rememberLazyGridState()
     val longPress = remember { LongPressGuard() }
     val autoScroll = remember { mutableFloatStateOf(0f) }
@@ -221,7 +230,7 @@ fun SaveLinkContent(
                             if (selection.isEmpty()) "Save to DriveLift" else "${selection.size} selected",
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        if (items.isNotEmpty()) {
+                        if (visibleItems.isNotEmpty()) {
                             Text(
                                 if (selection.isEmpty()) "Tap to open. Hold to select, or hold and drag for a range."
                                 else "Remove them from this list, or tap more to add.",
@@ -245,7 +254,7 @@ fun SaveLinkContent(
                     }
                 },
                 actions = {
-                    if (items.isNotEmpty()) {
+                    if (visibleItems.isNotEmpty()) {
                         val all = shown.isNotEmpty() && shown.all { it.id in selection }
                         IconButton(
                             onClick = { changeDensity(gridDensity.nextAccessible()) },
@@ -312,10 +321,10 @@ fun SaveLinkContent(
                         SaveBatchPanel(summary = batch, onCancel = onCancel, onRetry = onRetry)
                     }
                 }
-                if (items.isEmpty()) {
+                if (visibleItems.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            "Nothing saved yet. Links you save and pictures you share to DriveLift show up here with their progress.",
+                            "Nothing saved to your phone yet. Files saved to the Vault appear only inside the Vault.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Medium).testTag("save-link-empty"),
@@ -323,18 +332,35 @@ fun SaveLinkContent(
                     }
                 } else {
                     item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
-                        FlowRow(
-                            modifier = Modifier.padding(horizontal = Tokens.Edge),
-                            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
                         ) {
-                            if (items.any { it.status == DownloadStatus.FAILED.name }) {
-                                TextButton(onClick = onRetryFailed, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
-                                    Text("Retry failed")
-                                }
+                            if (phoneSavedItems.isNotEmpty()) {
+                                DashboardStatTile(
+                                    value = if (phoneSavedItems.size == 1) {
+                                        "1 file saved · ${formatBytes(context, phoneSavedBytes)}"
+                                    } else {
+                                        "${phoneSavedItems.size} files saved · ${formatBytes(context, phoneSavedBytes)}"
+                                    },
+                                    label = "On this phone",
+                                    icon = Icons.Outlined.CheckCircle,
+                                    iconTint = GlassPalette.SuccessGreen,
+                                    modifier = Modifier.fillMaxWidth().testTag("save-link-phone-summary"),
+                                )
                             }
-                            if (items.any { it.status in SaveTiles.REMOVABLE }) {
-                                TextButton(onClick = onClearFinished, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
-                                    Text("Clear finished")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                            ) {
+                                if (visibleItems.any { it.status == DownloadStatus.FAILED.name }) {
+                                    TextButton(onClick = onRetryFailed, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                                        Text("Retry failed")
+                                    }
+                                }
+                                if (visibleItems.any { it.status in SaveTiles.REMOVABLE }) {
+                                    TextButton(onClick = onClearFinished, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                                        Text("Clear finished")
+                                    }
                                 }
                             }
                         }
@@ -382,8 +408,8 @@ fun SaveLinkContent(
                 }
             }
             if (selection.isNotEmpty()) {
-                val removable = remember(selection, items) {
-                    items.filter { it.id in selection && it.status in SaveTiles.REMOVABLE }.map { it.id }
+                val removable = remember(selection, visibleItems) {
+                    visibleItems.filter { it.id in selection && it.status in SaveTiles.REMOVABLE }.map { it.id }
                 }
                 GlassPanel(
                     Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Small)
@@ -542,8 +568,7 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
     Column(Modifier.padding(bottom = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
         Text(
             "Pictures and videos are saved at the largest quality the link gives. " +
-                "Saves from X, Instagram and Facebook go into your vault, out of the Gallery and Google Photos. " +
-                "You can also share a picture or link to DriveLift from another app.",
+                "Saves routed to your Vault appear only inside the Vault, never in this list.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -566,8 +591,14 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
             Button(
                 onClick = onSave,
                 enabled = text.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GlassPalette.PrimaryCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = GlassPalette.HudTileDisabled,
+                    disabledContentColor = MaterialTheme.colorScheme.outline,
+                ),
                 modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
-            ) { Text("Save") }
+            ) { Text("Save to phone") }
         }
     }
 }

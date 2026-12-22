@@ -190,6 +190,27 @@ class SaveVaultTest {
     }
 
     @Test
+    fun isSavedInVaultMatchesVaultSavesWithoutDeletingVaultEntries() {
+        val target = sink().create(MediaKind.IMAGE, "kept.jpg", "image/jpeg")!!
+        target.open()!!.use { it.write(bytes(512)) }
+        target.finish()
+        val vaultSavedUri = target.uri
+        val savedRows = listOf(
+            DownloadEntity(source = "https://example.com/a.jpg", name = "phone.jpg", status = DownloadStatus.SAVED.name, savedUri = "content://media/external/images/media/1"),
+            DownloadEntity(source = "https://example.com/b.mp4", name = "phone.mp4", status = DownloadStatus.SAVED.name, savedUri = "file:///storage/emulated/0/Movies/DriveLift/b.mp4"),
+            DownloadEntity(source = "https://x.com/u/status/1", name = "vault1.jpg", status = DownloadStatus.SAVED.name, savedUri = vaultSavedUri),
+            DownloadEntity(source = "https://www.instagram.com/reel/abc/", name = "vault2.mp4", status = DownloadStatus.SAVED.name, savedUri = null),
+            DownloadEntity(source = "vault-file:file:///tmp/shared.jpg", name = "vault3.jpg", status = DownloadStatus.SAVED.name, savedUri = null),
+            DownloadEntity(source = "https://x.com/u/status/2", name = "active.mp4", status = DownloadStatus.DOWNLOADING.name, savedUri = null),
+        )
+        val visible = savedRows.filterNot(SaveVaultRule::isSavedInVault)
+        assertEquals(listOf("phone.jpg", "phone.mp4", "active.mp4"), visible.map { it.name })
+        // Vault entry itself stays completely untouched.
+        assertEquals(1, store.list().size)
+        assertEquals("kept.jpg", store.list().single().name)
+    }
+
+    @Test
     fun sharedFilesMarkedForTheVaultRouteToVaultAndToastSaysSo() {
         val sharedFile = temp.newFile("my photo.jpg")
         val source = SaveVaultRule.sharedVaultSource(sharedFile)

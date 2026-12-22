@@ -76,6 +76,16 @@ object SaveVaultRule {
     /** The vault file id in [savedUri], or null when it is not a vault address. */
     fun vaultId(savedUri: String?): String? =
         savedUri?.takeIf { isVaultUri(it) }?.removePrefix(VaultSaveSink.SCHEME)?.takeIf { it.isNotBlank() }
+
+    /**
+     * True when [item] finished saving into the encrypted Vault rather than onto the phone.
+     * Hidden from Save to DriveLift so Vault files appear only inside the Vault.
+     */
+    fun isSavedInVault(item: DownloadEntity): Boolean {
+        if (item.status != DownloadStatus.SAVED.name) return false
+        if (isVaultUri(item.savedUri)) return true
+        return item.savedUri == null && toVault(item.source)
+    }
 }
 
 /**
