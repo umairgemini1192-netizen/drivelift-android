@@ -533,7 +533,7 @@ fun DriveStatusPill(
             val free = account?.takeIf { it.limitBytes > 0 }?.let {
                 formatBytes(context, (it.limitBytes - it.usedBytes).coerceAtLeast(0L))
             }
-            if (free != null) "Drive \u00B7 $free" else "Drive connected"
+            if (free != null) "Drive \u00B7 $free free" else "Drive connected"
         }
         DriveConn.CONNECTING, DriveConn.UNKNOWN -> "Connecting"
         DriveConn.DISCONNECTED -> "Connect Drive"

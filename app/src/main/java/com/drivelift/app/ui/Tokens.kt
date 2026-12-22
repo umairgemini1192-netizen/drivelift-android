@@ -629,7 +629,8 @@ object Tokens {
         val ArcWidth = 188.dp
         val ArcHeight = 104.dp
         val ArcStroke = 14.dp
-        val TreemapHeight = 168.dp
+        val TreemapHeight = 220.dp
+        val TreemapHeightLarge = 264.dp
         val TreemapGap = 8.dp
         val CardPadding = 14.dp
         val InnerCorner = 14.dp
