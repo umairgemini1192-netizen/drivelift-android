@@ -1,7 +1,11 @@
 package com.drivelift.app.ui
 
 import android.content.Context
+import android.os.Environment
+import android.os.StatFs
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +48,7 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -55,16 +60,19 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.EnhancedEncryption
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -73,11 +81,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,7 +120,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -123,13 +136,18 @@ import com.drivelift.app.data.SortField
 import com.drivelift.app.data.matchesQuery
 import com.drivelift.app.data.sortedFiles
 import com.drivelift.app.drive.DriveAbout
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------------------
 // Folder list
@@ -172,6 +190,20 @@ fun PhoneScreen(
     val account by vm.account.collectAsStateWithLifecycle()
     val totalBytes = remember(media) { media.sumOf { it.size } }
     val batteryTile by com.drivelift.app.feature.cockpit.ui.rememberBatteryTileText()
+    val batteryDetails by com.drivelift.app.feature.cockpit.ui.rememberBatteryHomeDetails()
+    var deviceTotalBytes by remember { mutableLongStateOf(0L) }
+    var deviceFreeBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val (total, free) = withContext(Dispatchers.IO) {
+            runCatching {
+                val statFs = StatFs(Environment.getDataDirectory().path)
+                statFs.totalBytes.coerceAtLeast(0L) to statFs.availableBytes.coerceAtLeast(0L)
+            }.getOrDefault(0L to 0L)
+        }
+        deviceTotalBytes = total
+        deviceFreeBytes = free
+    }
+    var showMoreSheet by rememberSaveable { mutableStateOf(false) }
 
     val listState = rememberPersistentLazyListState(vm.scrollPositions, "tab:phone:root")
     val folderLayoutPrefs = remember(context) { PhoneFolderLayoutPrefs(context) }
@@ -188,38 +220,37 @@ fun PhoneScreen(
     ) {
         item(key = "header") {
             PhoneCommandHeader(
-                totalBytes = totalBytes,
-                mediaCount = media.size,
-                folderCount = folders.size,
                 conn = conn,
                 account = account,
                 onDrivePillClick = {
                     if (conn == DriveConn.CONNECTED) onOpenDrive() else vm.connectDrive(interactive = true)
                 },
+                onOpenSearch = onOpenIntelligence,
                 onOpenSettings = onOpenSettings,
             )
         }
         item(key = "bento") {
-            PhoneCommandBentoGrid(
-                favoriteSubtitle = when {
-                    favoriteCounts.shown == 1 -> "1 folder or file"
-                    favoriteCounts.shown > 1 -> "${favoriteCounts.shown} saved"
-                    favoriteCounts.hidden > 0 -> "Another account"
-                    else -> "Starred items"
-                },
+            PhoneDashboardOverview(
+                mediaBytes = totalBytes,
+                mediaCount = media.size,
+                folderCount = folders.size,
+                deviceTotalBytes = deviceTotalBytes,
+                deviceFreeBytes = deviceFreeBytes,
+                conn = conn,
+                account = account,
                 autoModeOn = autoModeOn,
-                onOpenAppLock = onOpenAppLock,
-                onOpenCockpit = onOpenCockpit,
-                onOpenCleaner = onOpenCleaner,
+                battery = batteryTile,
+                batteryDetails = batteryDetails,
                 onOpenStorage = onOpenStorage,
-                onOpenFavorites = onOpenFavorites,
-                onOpenAllFiles = { onOpenExplorer(LocalFileCategory.ALL) },
+                onOpenBattery = onOpenBattery,
+                onOpenCleaner = onOpenCleaner,
+                onOpenDrive = {
+                    if (conn == DriveConn.CONNECTED) onOpenDrive() else vm.connectDrive(interactive = true)
+                },
                 onOpenVault = { com.drivelift.app.feature.vault.ui.VaultActivity.launch(context) },
                 onOpenDownloader = onOpenSaveLink,
-                googlePhotosSubtitle = googlePhotosStatus ?: GOOGLE_PHOTOS_IDLE,
-                onOpenGooglePhotos = openGooglePhotos,
-                battery = batteryTile,
-                onOpenBattery = onOpenBattery,
+                onOpenScan = onOpenIntelligence ?: onOpenStorage,
+                onOpenMore = { showMoreSheet = true },
                 modifier = Modifier.padding(horizontal = Tokens.Edge, vertical = Tokens.Tiny),
             )
         }
@@ -394,73 +425,95 @@ fun PhoneScreen(
     // Phone files waiting to be moved: the list is not a folder, so the pill asks to open one.
     PhoneMovePillBar(vm = vm, visible = true, hereBucketId = null, hereName = "", enabled = true, onMoveHere = {})
     }
+    if (showMoreSheet) {
+        PhoneMoreToolsSheet(
+            favoriteSubtitle = when {
+                favoriteCounts.shown == 1 -> "1 folder or file"
+                favoriteCounts.shown > 1 -> "${favoriteCounts.shown} saved"
+                favoriteCounts.hidden > 0 -> "Another account"
+                else -> "Starred items"
+            },
+            googlePhotosSubtitle = googlePhotosStatus ?: GOOGLE_PHOTOS_IDLE,
+            autoModeOn = autoModeOn,
+            onDismiss = { showMoreSheet = false },
+            onOpenAppLock = { showMoreSheet = false; onOpenAppLock() },
+            onOpenCockpit = { showMoreSheet = false; onOpenCockpit() },
+            onOpenGooglePhotos = { showMoreSheet = false; openGooglePhotos() },
+            onOpenFavorites = { showMoreSheet = false; onOpenFavorites() },
+            onOpenAllFiles = { showMoreSheet = false; onOpenExplorer(LocalFileCategory.ALL) },
+            onOpenCleaner = { showMoreSheet = false; onOpenCleaner() },
+            onOpenStorage = { showMoreSheet = false; onOpenStorage() },
+            onOpenBattery = { showMoreSheet = false; onOpenBattery() },
+            onOpenAutoMode = { showMoreSheet = false; onOpenAutoMode() },
+            onOpenIntelligence = onOpenIntelligence?.let { open -> { showMoreSheet = false; open() } },
+        )
+    }
 }
 
 @Composable
 private fun PhoneCommandHeader(
-    totalBytes: Long,
-    mediaCount: Int,
-    folderCount: Int,
     conn: DriveConn,
     account: DriveAbout?,
     onDrivePillClick: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    // Keep bare "Phone" out of Compose semantics so bottom-nav assertions targeting "Phone" stay unique.
+    val title: @Composable (Modifier) -> Unit = { mod ->
+        Text(
+            "Phone",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = mod.clearAndSetSemantics {
+                heading()
+                contentDescription = "Phone dashboard"
+            },
+        )
+    }
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Medium, bottom = Tokens.Small),
+            .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Medium, bottom = Tokens.Small),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         if (stacked) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    formatBytes(context, totalBytes),
-                    style = MaterialTheme.typography.displaySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                title(Modifier.weight(1f))
+                if (onOpenSearch != null) {
+                    MainSearchButton(onOpenSearch)
+                }
                 MainSettingsButton(onOpenSettings)
             }
-            Text(
-                "$mediaCount items  \u00B7  $folderCount folders",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(Tokens.Small))
             DriveStatusPill(conn = conn, account = account, onClick = onDrivePillClick)
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = Tokens.Small)) {
-                    Text(
-                        formatBytes(context, totalBytes),
-                        style = MaterialTheme.typography.displaySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "$mediaCount items  \u00B7  $folderCount folders",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                title(Modifier.weight(1f).padding(end = Tokens.Small))
                 DriveStatusPill(conn = conn, account = account, onClick = onDrivePillClick)
+                if (onOpenSearch != null) {
+                    MainSearchButton(onOpenSearch)
+                }
                 MainSettingsButton(onOpenSettings)
             }
         }
+    }
+}
+
+@Composable
+private fun MainSearchButton(onOpenSearch: () -> Unit) {
+    IconButton(
+        onClick = onOpenSearch,
+        modifier = Modifier.size(Tokens.TouchTarget).testTag("phone-header-search"),
+    ) {
+        Icon(Icons.Outlined.Search, contentDescription = "Search and rules")
     }
 }
 
@@ -537,40 +590,373 @@ fun DriveStatusPill(
 private const val GOOGLE_PHOTOS_IDLE = "Pick and import"
 
 @Composable
-private fun PhoneCommandBentoGrid(
-    favoriteSubtitle: String,
+private fun PhoneDashboardOverview(
+    mediaBytes: Long,
+    mediaCount: Int,
+    folderCount: Int,
+    deviceTotalBytes: Long,
+    deviceFreeBytes: Long,
+    conn: DriveConn,
+    account: DriveAbout?,
     autoModeOn: Boolean,
-    onOpenAppLock: () -> Unit,
-    onOpenCockpit: () -> Unit,
-    onOpenCleaner: () -> Unit,
+    battery: com.drivelift.app.feature.cockpit.ui.BatteryTileText?,
+    batteryDetails: BatteryDetails?,
     onOpenStorage: () -> Unit,
-    onOpenFavorites: () -> Unit,
-    onOpenAllFiles: () -> Unit,
+    onOpenBattery: () -> Unit,
+    onOpenCleaner: () -> Unit,
+    onOpenDrive: () -> Unit,
+    onOpenVault: () -> Unit,
+    onOpenDownloader: () -> Unit,
+    onOpenScan: () -> Unit,
+    onOpenMore: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenVault: () -> Unit = {},
-    onOpenDownloader: () -> Unit = {},
-    googlePhotosSubtitle: String = GOOGLE_PHOTOS_IDLE,
-    onOpenGooglePhotos: () -> Unit = {},
-    battery: com.drivelift.app.feature.cockpit.ui.BatteryTileText? = null,
-    onOpenBattery: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val hasDeviceStats = deviceTotalBytes > 0L
+    val usedBytes = (deviceTotalBytes - deviceFreeBytes).coerceAtLeast(0L)
+    val usedFraction = if (hasDeviceStats) (usedBytes.toFloat() / deviceTotalBytes.toFloat()).coerceIn(0f, 1f) else null
+    val usedPercent = usedFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
+    val batteryPercent = batteryDetails?.percent
+    val batteryCharging = batteryDetails?.isCharging == true || battery?.isCharging == true
+    val driveValue = when (conn) {
+        DriveConn.CONNECTED -> {
+            val about = account
+            if (about != null && about.limitBytes > 0L) {
+                "${formatBytes(context, about.usedBytes)} / ${formatBytes(context, about.limitBytes)}"
+            } else {
+                "Connected"
+            }
+        }
+        DriveConn.CONNECTING, DriveConn.UNKNOWN -> "Connecting"
+        DriveConn.DISCONNECTED -> "Connect Drive"
+    }
+    val batteryLiveLine = batteryDetails?.let { details ->
+        val ma = details.currentMilliAmps?.let { String.format(Locale.US, "%,d\u00A0mA", kotlin.math.abs(it)) }
+        val temp = details.temperatureTenthsC?.let {
+            BatteryDetailsModel.temperatureText(it)
+                .takeIf { text -> text != BatteryDetailsModel.NOT_REPORTED }
+                ?.replace(" ", "\u00A0")
+        }
+        listOfNotNull(ma, temp).joinToString(" \u00B7 ").ifEmpty { null }
+    } ?: battery?.subtitle ?: com.drivelift.app.feature.cockpit.ui.BatteryTileModel.IDLE_LINE
+    val batteryStatusLine = batteryDetails?.let { BatteryDetailsModel.headlineDetail(it) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("phone-bento-grid"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        DashboardHeroRingCard(
+            title = "Storage",
+            primaryLine = if (hasDeviceStats) {
+                "${formatBytes(context, usedBytes)} / ${formatBytes(context, deviceTotalBytes)}"
+            } else {
+                "${formatBytes(context, mediaBytes)} media"
+            },
+            secondaryLine = if (hasDeviceStats) {
+                "${formatBytes(context, deviceFreeBytes)} free \u00B7 $mediaCount items \u00B7 $folderCount folders"
+            } else {
+                "$mediaCount items \u00B7 $folderCount folders"
+            },
+            centerLabel = usedPercent?.let { "$it%" } ?: "No data",
+            fraction = usedFraction,
+            accent = DashboardAccent.CYAN,
+            state = if (hasDeviceStats) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+            stacked = stacked,
+            onClick = onOpenStorage,
+            onClickLabel = "Open Storage",
+            modifier = Modifier.testTag("storage-entry"),
+        )
+        DashboardHeroRingCard(
+            title = "Battery",
+            primaryLine = batteryLiveLine,
+            secondaryLine = batteryStatusLine,
+            centerLabel = batteryPercent?.let { "$it%" } ?: "No data",
+            fraction = batteryPercent?.let { (it / 100f).coerceIn(0f, 1f) },
+            accent = if (batteryCharging) DashboardAccent.GREEN else DashboardAccent.CYAN,
+            state = if (batteryPercent != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+            stacked = stacked,
+            onClick = onOpenBattery,
+            onClickLabel = "Open Battery",
+            modifier = Modifier.testTag("bento-battery-tile"),
+        )
+        if (stacked) {
+            DashboardStatTile(
+                value = if (autoModeOn) "Auto Mode on" else "Junk & Sleep Mode",
+                label = "Cleaner & Sleep",
+                icon = Icons.Outlined.CleaningServices,
+                iconTint = GlassPalette.PrimaryCyan,
+                valueColor = GlassPalette.PrimaryCyan,
+                onClick = onOpenCleaner,
+                modifier = Modifier.fillMaxWidth().testTag("bento-cleaner-tile"),
+            )
+            DashboardStatTile(
+                value = driveValue,
+                label = "Drive",
+                icon = Icons.Outlined.CloudDone,
+                iconTint = GlassPalette.SuccessGreen,
+                onClick = onOpenDrive,
+                modifier = Modifier.fillMaxWidth().testTag("phone-drive-card"),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardStatTile(
+                    value = if (autoModeOn) "Auto Mode on" else "Junk & Sleep Mode",
+                    label = "Cleaner & Sleep",
+                    icon = Icons.Outlined.CleaningServices,
+                    iconTint = GlassPalette.PrimaryCyan,
+                    valueColor = GlassPalette.PrimaryCyan,
+                    onClick = onOpenCleaner,
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-cleaner-tile"),
+                )
+                DashboardStatTile(
+                    value = driveValue,
+                    label = "Drive",
+                    icon = Icons.Outlined.CloudDone,
+                    iconTint = GlassPalette.SuccessGreen,
+                    onClick = onOpenDrive,
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("phone-drive-card"),
+                )
+            }
+        }
+        val vaultAction: @Composable (Modifier) -> Unit = { mod ->
+            PhoneQuickActionTile(
+                label = "Vault",
+                icon = Icons.Outlined.EnhancedEncryption,
+                iconTint = GlassPalette.SuccessGreen,
+                onClick = onOpenVault,
+                modifier = mod.testTag("bento-vault-tile"),
+            )
+        }
+        val saveAction: @Composable (Modifier) -> Unit = { mod ->
+            PhoneQuickActionTile(
+                label = "Save link",
+                icon = Icons.Outlined.Download,
+                iconTint = GlassPalette.PrimaryCyan,
+                onClick = onOpenDownloader,
+                modifier = mod.testTag("bento-downloader-tile"),
+            )
+        }
+        val scanAction: @Composable (Modifier) -> Unit = { mod ->
+            PhoneQuickActionTile(
+                label = "Scan",
+                icon = Icons.Outlined.Insights,
+                iconTint = GlassPalette.SecondaryViolet,
+                onClick = onOpenScan,
+                modifier = mod.testTag("phone-quick-scan-tile"),
+            )
+        }
+        val moreAction: @Composable (Modifier) -> Unit = { mod ->
+            PhoneQuickActionTile(
+                label = "More",
+                icon = Icons.Outlined.Apps,
+                iconTint = MaterialTheme.colorScheme.onSurface,
+                onClick = onOpenMore,
+                modifier = mod.testTag("phone-quick-more-tile"),
+            )
+        }
+        if (stacked) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                vaultAction(Modifier.weight(1f).fillMaxHeight())
+                saveAction(Modifier.weight(1f).fillMaxHeight())
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                scanAction(Modifier.weight(1f).fillMaxHeight())
+                moreAction(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                vaultAction(Modifier.weight(1f).fillMaxHeight())
+                saveAction(Modifier.weight(1f).fillMaxHeight())
+                scanAction(Modifier.weight(1f).fillMaxHeight())
+                moreAction(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardHeroRingCard(
+    title: String,
+    primaryLine: String,
+    secondaryLine: String?,
+    centerLabel: String,
+    fraction: Float?,
+    accent: DashboardAccent,
+    state: DashboardPartState,
+    stacked: Boolean,
+    onClick: () -> Unit,
+    onClickLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    DashboardCard(
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = Tokens.TouchTarget),
+        onClick = onClick,
+        onClickLabel = onClickLabel,
+    ) {
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardRingGauge(
+                    centerLabel = centerLabel,
+                    fraction = fraction,
+                    accent = accent,
+                    state = state,
+                    size = Tokens.Dashboard.RingCompact,
+                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
+                )
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(primaryLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                if (!secondaryLine.isNullOrBlank()) {
+                    Text(secondaryLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                DashboardRingGauge(
+                    centerLabel = centerLabel,
+                    fraction = fraction,
+                    accent = accent,
+                    state = state,
+                    size = Tokens.Dashboard.RingCompact,
+                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        primaryLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!secondaryLine.isNullOrBlank()) {
+                        Text(
+                            secondaryLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneQuickActionTile(
+    label: String,
+    icon: ImageVector,
+    iconTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DashboardCard(
+        modifier = modifier.defaultMinSize(minHeight = Tokens.TouchTarget),
+        onClick = onClick,
+        onClickLabel = label,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(Tokens.Icon),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneMoreToolsSheet(
+    favoriteSubtitle: String,
+    googlePhotosSubtitle: String,
+    autoModeOn: Boolean,
+    onDismiss: () -> Unit,
+    onOpenAppLock: () -> Unit,
+    onOpenCockpit: () -> Unit,
+    onOpenGooglePhotos: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenAllFiles: () -> Unit,
+    onOpenCleaner: () -> Unit,
+    onOpenStorage: () -> Unit,
+    onOpenBattery: () -> Unit,
+    onOpenAutoMode: () -> Unit,
+    onOpenIntelligence: (() -> Unit)?,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurfaceVariant) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = Tokens.Edge, end = Tokens.Edge, bottom = Tokens.Section)
+                .testTag("phone-more-sheet"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            Text(
+                "More tools",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = Tokens.Tiny).semantics { heading() },
+            )
             CommandBentoTile(
                 title = "App Lock",
                 subtitle = "Biometric & PIN",
                 icon = Icons.Outlined.Lock,
                 iconTint = MaterialTheme.colorScheme.primary,
                 onClick = onOpenAppLock,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-applock-tile"),
+                modifier = Modifier.fillMaxWidth().testTag("bento-applock-tile"),
             )
             CommandBentoTile(
                 title = "Cockpit",
@@ -578,43 +964,7 @@ private fun PhoneCommandBentoGrid(
                 icon = Icons.Outlined.Layers,
                 iconTint = MaterialTheme.colorScheme.secondary,
                 onClick = onOpenCockpit,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-cockpit-tile"),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            CommandBentoTile(
-                title = "Cleaner & Sleep",
-                subtitle = if (autoModeOn) "Auto Mode on" else "Junk & Sleep Mode",
-                icon = Icons.Outlined.CleaningServices,
-                iconTint = MaterialTheme.colorScheme.tertiary,
-                onClick = onOpenCleaner,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-cleaner-tile"),
-            )
-            CommandBentoTile(
-                title = "Storage",
-                subtitle = "Sizes & duplicates",
-                icon = Icons.Outlined.PieChart,
-                iconTint = MaterialTheme.colorScheme.primary,
-                onClick = onOpenStorage,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("storage-entry"),
-            )
-        }
-        // Saving into DriveLift, side by side (owner requests, 14 December 2026): the Downloader tile replaces
-        // the "Save link" button in the Folders heading, and Google Photos picks photos with Google's picker.
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            CommandBentoTile(
-                title = "Downloader",
-                subtitle = "Save from a link",
-                icon = Icons.Outlined.Download,
-                iconTint = MaterialTheme.colorScheme.secondary,
-                onClick = onOpenDownloader,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-downloader-tile"),
+                modifier = Modifier.fillMaxWidth().testTag("bento-cockpit-tile"),
             )
             CommandBentoTile(
                 title = "Google Photos",
@@ -622,22 +972,7 @@ private fun PhoneCommandBentoGrid(
                 icon = Icons.Outlined.PhotoLibrary,
                 iconTint = MaterialTheme.colorScheme.tertiary,
                 onClick = onOpenGooglePhotos,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-google-photos-tile"),
-            )
-        }
-        // The encrypted vault keeps its own tile, now the same size as the others, so Battery can sit
-        // under it and both columns line up (owner requests, 12 and 17 December 2026).
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            CommandBentoTile(
-                title = "Vault",
-                subtitle = "Encrypted, opens with fingerprint",
-                icon = Icons.Outlined.EnhancedEncryption,
-                iconTint = MaterialTheme.colorScheme.primary,
-                onClick = onOpenVault,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-vault-tile"),
+                modifier = Modifier.fillMaxWidth().testTag("bento-google-photos-tile"),
             )
             CommandBentoTile(
                 title = "Favorites",
@@ -645,23 +980,7 @@ private fun PhoneCommandBentoGrid(
                 icon = Icons.Filled.Star,
                 iconTint = MaterialTheme.colorScheme.secondary,
                 onClick = onOpenFavorites,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-favorites-tile"),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            // Battery on the main screen (owner request, 17 December 2026): the level, the live power
-            // and the charger check, and a tap opens the full Battery screen.
-            CommandBentoTile(
-                title = battery?.title ?: "Battery",
-                subtitle = battery?.subtitle ?: com.drivelift.app.feature.cockpit.ui.BatteryTileModel.IDLE_LINE,
-                icon = if (battery?.isCharging == true) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
-                iconTint = if (battery?.isCharging == true) GlassPalette.SuccessGreen else MaterialTheme.colorScheme.tertiary,
-                onClick = onOpenBattery,
-                spokenDescription = battery?.spoken,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-battery-tile"),
+                modifier = Modifier.fillMaxWidth().testTag("bento-favorites-tile"),
             )
             CommandBentoTile(
                 title = "All Files",
@@ -669,8 +988,50 @@ private fun PhoneCommandBentoGrid(
                 icon = Icons.Outlined.FolderOpen,
                 iconTint = MaterialTheme.colorScheme.tertiary,
                 onClick = onOpenAllFiles,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("bento-explorer-tile"),
+                modifier = Modifier.fillMaxWidth().testTag("bento-explorer-tile"),
             )
+            CommandBentoTile(
+                title = "Cleaner & Sleep",
+                subtitle = if (autoModeOn) "Auto Mode on" else "Junk & Sleep Mode",
+                icon = Icons.Outlined.CleaningServices,
+                iconTint = GlassPalette.PrimaryCyan,
+                onClick = onOpenCleaner,
+                modifier = Modifier.fillMaxWidth().testTag("more-cleaner-tile"),
+            )
+            CommandBentoTile(
+                title = "Storage",
+                subtitle = "Sizes & duplicates",
+                icon = Icons.Outlined.PieChart,
+                iconTint = GlassPalette.PrimaryCyan,
+                onClick = onOpenStorage,
+                modifier = Modifier.fillMaxWidth().testTag("more-storage-tile"),
+            )
+            CommandBentoTile(
+                title = "Battery",
+                subtitle = "Charge, drain, apps",
+                icon = Icons.Outlined.BatteryFull,
+                iconTint = GlassPalette.SuccessGreen,
+                onClick = onOpenBattery,
+                modifier = Modifier.fillMaxWidth().testTag("more-battery-tile"),
+            )
+            CommandBentoTile(
+                title = "Auto Mode",
+                subtitle = if (autoModeOn) "Ready" else "Set up once",
+                icon = Icons.Outlined.CheckCircle,
+                iconTint = GlassPalette.SuccessGreen,
+                onClick = onOpenAutoMode,
+                modifier = Modifier.fillMaxWidth().testTag("more-automode-tile"),
+            )
+            if (onOpenIntelligence != null) {
+                CommandBentoTile(
+                    title = "Search and rules",
+                    subtitle = "Find text in photos and PDFs offline",
+                    icon = Icons.AutoMirrored.Outlined.ManageSearch,
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onOpenIntelligence,
+                    modifier = Modifier.fillMaxWidth().testTag("more-intelligence-tile"),
+                )
+            }
         }
     }
 }
