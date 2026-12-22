@@ -360,7 +360,7 @@ private fun MoveSheetSkeletonRows() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
             ) {
-                Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(RoundedCornerShape(Tokens.TagShape)).background(GlassPalette.SkeletonFill))
+                Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(Tokens.TagShape).background(GlassPalette.SkeletonFill))
                 Box(Modifier.weight(1f).height(Tokens.Dashboard.SkeletonLineHeight).clip(Tokens.PillShape).background(GlassPalette.SkeletonFill))
             }
         }
@@ -393,7 +393,7 @@ fun UnifiedMoveSheet(
     val phoneItems = remember(folders, volumes) {
         folders.filter { it.path.isNotEmpty() }.sortedBy { it.name.lowercase() }.map { f ->
             MovePhoneFolderItem(
-                id = f.bucketId,
+                id = f.bucketId.toString(),
                 name = f.name,
                 path = f.path,
                 volume = volumes[f.bucketId] ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
