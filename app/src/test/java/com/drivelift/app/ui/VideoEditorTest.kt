@@ -136,19 +136,24 @@ class VideoEditorTest {
             }
             pump()
             openMore()
+            tap("video-editor-tab-layers")
             compose.onNodeWithTag("video-editor-paste-picture").assertIsNotEnabled()
+            tap("video-editor-tab-advanced")
             tap("video-editor-copy")
             session = session.seek(10 * s)
             pump()
+            tap("video-editor-tab-layers")
             tap("video-editor-paste-picture")
             assertEquals(listOf("V1", "V2"), session.project.tracks.map { it.id })
             assertEquals(30 * s, session.project.mainTrack.endUs)
             session = session.seek(15 * s)
             pump()
             compose.onNodeWithText("Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%").assertExists()
-            tap("video-editor-picture-bigger")
+            compose.onNodeWithTag("video-editor-picture-scale-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.6f) }
+            pump()
             tap("video-editor-picture-turn-90")
-            tap("video-editor-picture-fainter")
+            compose.onNodeWithTag("video-editor-picture-opacity-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.9f) }
+            pump()
             compose.onNodeWithText("Scale 60% · Move 22%, 22% · Turn 90° · Opacity 90%").assertExists()
             tap("video-editor-picture-reset")
             compose.onNodeWithText("Scale 100% · Move 0%, 0% · Turn 0° · Opacity 100%").assertExists()
@@ -185,36 +190,44 @@ class VideoEditorTest {
             }
             pump()
             openMore()
-            // Speed: 0.50x doubles the 30 s clip to 60 s; +0.01x moves to 0.51x.
+            tap("video-editor-tab-speed")
+            // Speed: 0.50x doubles the 30 s clip to 60 s; slider moves to 0.75x.
             tap("video-editor-speed-50")
             assertEquals(50, session.activeClip!!.speedHundredths)
             assertEquals(60 * s, session.project.durationUs)
-            tap("video-editor-speed-plus-1")
-            assertEquals(51, session.activeClip!!.speedHundredths)
-            // Back to 1.00x and split at 15 s for a dissolve.
+            compose.onNodeWithTag("video-editor-speed-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(75f) }
+            pump()
+            assertEquals(75, session.activeClip!!.speedHundredths)
+            // Back to 1.00x.
             tap("video-editor-speed-100")
             assertEquals(30 * s, session.project.durationUs)
-            // Color: brighter, more contrast, reset.
-            tap("video-editor-color-brighter")
-            tap("video-editor-color-contrast-up")
+            // Color sliders: brightness, contrast, reset.
+            tap("video-editor-tab-color")
+            compose.onNodeWithTag("video-editor-color-brightness-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.1f) }
+            pump()
+            compose.onNodeWithTag("video-editor-color-contrast-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.2f) }
+            pump()
             assertEquals(0.1f, session.activeClip!!.color.brightness, 1e-4f)
-            assertEquals(0.1f, session.activeClip!!.color.contrast, 1e-4f)
+            assertEquals(0.2f, session.activeClip!!.color.contrast, 1e-4f)
             tap("video-editor-color-reset")
             assertEquals(com.drivelift.app.feature.editor.ClipColor.NONE, session.activeClip!!.color)
             // Bilingual title (English + Urdu RTL), saved with default y/size.
+            tap("video-editor-tab-text")
             session = session.on(EditorAction.SaveTitle(null, "Lahore", "لاہور", 0.35f, 0.06f))
             pump()
             assertEquals(1, session.project.titles.size)
             assertEquals("لاہور", session.project.titles.single().secondText)
             tap("video-editor-title-remove")
             assertEquals(0, session.project.titles.size)
-            // Split and add/remove a 1.0 s dissolve.
+            // Split and add/remove a 1.0 s dissolve via the slider.
             tap("video-editor-more-close")
             session = session.seek(15 * s)
             pump()
             tap("video-editor-split")
             openMore()
-            tap("video-editor-dissolve-1000")
+            tap("video-editor-tab-transitions")
+            compose.onNodeWithTag("video-editor-dissolve-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(1.0f) }
+            pump()
             assertEquals(1, session.project.transitions.size)
             assertEquals(1 * s, session.project.transitions.single().durationUs)
             tap("video-editor-dissolve-remove")
@@ -402,10 +415,50 @@ class VideoEditorTest {
             pump()
             openMore()
             compose.onNodeWithTag("video-editor-more-sheet").assertExists()
-            compose.onNodeWithTag("video-editor-speed").assertExists()
+            // Exactly 6 icon tabs in order; only Advanced panel is shown initially.
+            val tabTags = listOf(
+                "video-editor-tab-advanced",
+                "video-editor-tab-speed",
+                "video-editor-tab-color",
+                "video-editor-tab-text",
+                "video-editor-tab-transitions",
+                "video-editor-tab-layers",
+            )
+            tabTags.forEach { compose.onNodeWithTag(it).assertExists() }
+            // The tabs read in order, row by row, and every tab sits fully on screen (none scrolls off).
+            val bounds = tabTags.map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+            for (i in 0 until bounds.size - 1) {
+                val a = bounds[i]
+                val b = bounds[i + 1]
+                assertTrue("Tab $i should precede tab ${i + 1}", b.top > a.top || (b.top == a.top && b.left > a.left))
+            }
+            val rootWidth = 360.dp // the test screen is w360dp
+            bounds.forEach { assertTrue("Every tab fits on screen", it.left.value >= 0f && it.right <= rootWidth) }
+            compose.onNodeWithTag("video-editor-panel-advanced").assertExists()
+            compose.onNodeWithTag("video-editor-panel-speed").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-panel-color").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-panel-text").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-panel-transitions").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-panel-layers").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-compare").assertExists()
+            // Switching tabs shows exactly one panel at a time (no duplicates).
+            tap("video-editor-tab-speed")
+            compose.onNodeWithTag("video-editor-panel-speed").assertExists()
             compose.onNodeWithTag("video-editor-ramp").assertExists()
             compose.onNodeWithTag("video-editor-smooth-slowmo").assertExists()
-            compose.onNodeWithTag("video-editor-compare").assertExists()
+            compose.onNodeWithTag("video-editor-panel-advanced").assertDoesNotExist()
+            tap("video-editor-tab-color")
+            compose.onNodeWithTag("video-editor-panel-color").assertExists()
+            compose.onNodeWithTag("video-editor-panel-speed").assertDoesNotExist()
+            tap("video-editor-tab-text")
+            compose.onNodeWithTag("video-editor-panel-text").assertExists()
+            compose.onNodeWithTag("video-editor-panel-color").assertDoesNotExist()
+            tap("video-editor-tab-transitions")
+            compose.onNodeWithTag("video-editor-panel-transitions").assertExists()
+            compose.onNodeWithTag("video-editor-panel-text").assertDoesNotExist()
+            tap("video-editor-tab-layers")
+            compose.onNodeWithTag("video-editor-panel-layers").assertExists()
+            compose.onNodeWithTag("video-editor-panel-transitions").assertDoesNotExist()
         }
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -430,8 +483,48 @@ class VideoEditorTest {
             pump()
             openMore()
             compose.onNodeWithTag("video-editor-more-sheet").assertExists()
-            compose.onNodeWithTag("video-editor-speed").assertExists()
+            compose.onNodeWithTag("video-editor-panel-advanced").assertExists()
             compose.onNodeWithTag("video-editor-compare").assertDoesNotExist()
+            tap("video-editor-tab-speed")
+            compose.onNodeWithTag("video-editor-panel-speed").assertExists()
+        }
+    }
+
+    @Test
+    fun moreSheetTabsAndSlidersFitAtLargeText() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        try {
+            val session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
+            compose.mainClock.autoAdvance = false
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    it.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "drive.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                                onAction = {},
+                            )
+                        }
+                    }
+                }
+                pump()
+                openMore()
+                compose.onNodeWithTag("video-editor-more-sheet").assertExists()
+                compose.onNodeWithTag("video-editor-tab-advanced").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("video-editor-tab-speed").assertHeightIsAtLeast(Tokens.TouchTarget)
+                tap("video-editor-tab-color")
+                compose.onNodeWithTag("video-editor-color-brightness-slider").assertExists()
+                compose.onNodeWithTag("video-editor-color-contrast-slider").assertExists()
+                compose.onNodeWithTag("video-editor-color-saturation-slider").assertExists()
+            }
+        } finally {
+            RuntimeEnvironment.setFontScale(1.0f)
         }
     }
 
