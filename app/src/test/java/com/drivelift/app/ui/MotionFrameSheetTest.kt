@@ -26,8 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
+import android.graphics.BitmapFactory
+import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -137,7 +137,7 @@ class MotionFrameSheetTest {
             }
         }
         compose.mainClock.advanceTimeBy(64)
-        if (record) save("liquid-waves", listOf(compose.onRoot().captureToImage().asAndroidBitmap()), listOf("frames"))
+        if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/motion-liquid-waves-standard.png")
     }
 
     /** Shows [content], captures it at each time in [times] (ms on the test clock) and saves one strip. */
@@ -163,9 +163,15 @@ class MotionFrameSheetTest {
             compose.mainClock.advanceTimeBy(step)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(step))
             now += step
-            shots += compose.onRoot().captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
+            if (record) {
+                // Roborazzi draws the frozen frame, as the screenshot tests do; the frames are then laid side by side.
+                val frame = File("build/tmp/motion-frames/$name-$t.png")
+                compose.onRoot().captureRoboImage(frame.path)
+                BitmapFactory.decodeFile(frame.path)?.let { shots += it }
+                frame.delete()
+            }
         }
-        if (record) save(name, shots, times.map { "$it ms" })
+        if (record && shots.isNotEmpty()) save(name, shots, times.map { "$it ms" })
     }
 
     private fun save(name: String, shots: List<Bitmap>, labels: List<String>) {
