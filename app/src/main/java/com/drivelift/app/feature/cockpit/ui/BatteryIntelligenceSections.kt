@@ -1,17 +1,17 @@
 package com.drivelift.app.feature.cockpit.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,6 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.DeviceThermostat
+import androidx.compose.material.icons.outlined.NetworkCell
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,25 +36,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import com.drivelift.app.feature.cockpit.hardware.AppBatteryModel
 import com.drivelift.app.feature.cockpit.hardware.AppUsageSnapshot
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryHabitsModel
+import com.drivelift.app.feature.cockpit.hardware.BatteryHabitsSummary
+import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
+import com.drivelift.app.feature.cockpit.hardware.BatterySettingsTarget
 import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
+import com.drivelift.app.feature.cockpit.hardware.ChargeSession
 import com.drivelift.app.feature.cockpit.hardware.ChargerCheck
 import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
 import com.drivelift.app.feature.cockpit.hardware.ChargerSpeed
@@ -55,8 +58,18 @@ import com.drivelift.app.feature.cockpit.hardware.DayBucket
 import com.drivelift.app.feature.cockpit.hardware.HourBucket
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.cockpit.hardware.ScreenDrain
+import com.drivelift.app.ui.DashboardAccent
+import com.drivelift.app.ui.DashboardCard
+import com.drivelift.app.ui.DashboardGlowChart
+import com.drivelift.app.ui.DashboardHorizontalPillBar
+import com.drivelift.app.ui.DashboardPartState
+import com.drivelift.app.ui.DashboardSegmentedArc
+import com.drivelift.app.ui.DashboardStatTile
+import com.drivelift.app.ui.DashboardVerticalPillBars
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LabelValueRow
+import com.drivelift.app.ui.PillBarColumn
+import com.drivelift.app.ui.GlowSeries
 import com.drivelift.app.ui.Tokens
 import java.time.Instant
 import java.time.LocalDate
@@ -203,11 +216,9 @@ internal fun ChargerCheckPanel(check: ChargerCheck) {
 }
 
 /**
- * The last 24 hours (owner report, 18 December 2026: bars alone "lack basic information"). The top
- * of the chart is the battery level, 0 to 100%, with a % scale on the right; it turns green while
- * charging. Under it, one bar per hour shows how much was used, split by screen on and off, on its
- * own % scale. Hour labels every 6 hours and a Now marker run along the bottom, the stretch before
- * DriveLift's first reading is marked "No data", and a tap or drag on any hour reads it out below.
+ * The last 24 hours (mocks 03a & 11b), built on the shared [DashboardGlowChart]: two glowing
+ * series (Drain cyan, Charge green), honest gaps before DriveLift's first reading, dark-backed
+ * readout bubble, and tap/drag inspection for any hour.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -222,26 +233,42 @@ internal fun DayChartPanel(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
-    val grid = muted.copy(alpha = GRID_ALPHA)
-    val axis = muted.copy(alpha = AXIS_ALPHA)
-    val level = GlassPalette.HudElectricCyan
-    val charged = GlassPalette.SuccessGreen
-    val screenOn = GlassPalette.HudAmber
-    val screenOff = GlassPalette.HudVioletBlue
-    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = muted)
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val gutterPx = with(density) { measurer.measure("100%", labelStyle).size.width + Tokens.Tiny.toPx() }
-    var selectedStart by remember { mutableStateOf<Long?>(null) }
-    val selected = hours.firstOrNull { it.startMs == selectedStart }
-    val windowStart = hours.firstOrNull()?.startMs ?: nowMs
+    val levelColor = GlassPalette.HudElectricCyan
+    val chargedColor = GlassPalette.SuccessGreen
+    var selectedIndex by remember { mutableStateOf<Int?>(null) }
+    val selected = selectedIndex?.let { hours.getOrNull(it) }
     val firstReading = BatteryTimelineModel.firstReadingMs(levels)
-    fun pick(x: Float, width: Int) {
-        if (hours.isEmpty()) return
-        val plot = (width - gutterPx).coerceAtLeast(1f)
-        val i = (x / plot * hours.size).toInt().coerceIn(0, hours.size - 1)
-        selectedStart = hours[i].startMs
+    val maxScale = remember(hours) {
+        hours.maxOfOrNull { maxOf(it.drainedPercent, it.chargedPercent) }?.coerceAtLeast(10) ?: 10
     }
+    val drainSeries = remember(hours, firstReading, maxScale) {
+        GlowSeries(
+            label = "Drain",
+            accent = DashboardAccent.CYAN,
+            points = hours.map { h ->
+                val recorded = firstReading != null && firstReading < h.startMs + BatteryTimelineModel.HOUR_MS
+                if (!recorded) null else (h.drainedPercent.toFloat() / maxScale.toFloat()).coerceIn(0f, 1f)
+            },
+        )
+    }
+    val chargeSeries = remember(hours, firstReading, maxScale) {
+        GlowSeries(
+            label = "Charge",
+            accent = DashboardAccent.GREEN,
+            points = hours.map { h ->
+                val recorded = firstReading != null && firstReading < h.startMs + BatteryTimelineModel.HOUR_MS
+                if (!recorded) null else (h.chargedPercent.toFloat() / maxScale.toFloat()).coerceIn(0f, 1f)
+            },
+        )
+    }
+    val xLabels = remember(hours, zone, is24Hour) {
+        if (hours.isEmpty()) emptyList()
+        else listOf(0, hours.size / 4, hours.size / 2, (hours.size * 3) / 4, hours.lastIndex)
+            .distinct()
+            .map { idx -> BatteryIntelligenceText.hourLabel(hours[idx].startMs, zone, is24Hour) }
+    }
+    val yLabels = remember(maxScale) { listOf("$maxScale%", "${maxScale / 2}%", "0%") }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -249,134 +276,30 @@ internal fun DayChartPanel(
             .testTag("battery-day-chart"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Tokens.Cockpit.BatteryChartHeight)
+        DashboardGlowChart(
+            series = listOf(drainSeries, chargeSeries),
+            xLabels = xLabels,
+            yLabels = yLabels,
+            selectedIndex = selectedIndex,
+            onSelectIndex = { idx -> selectedIndex = idx },
+            bubbleText = { idx ->
+                val h = hours.getOrNull(idx)
+                if (h == null) ""
+                else if (firstReading == null || firstReading >= h.startMs + BatteryTimelineModel.HOUR_MS) "No data"
+                else "-${h.drainedPercent}% / +${h.chargedPercent}%"
+            },
+            state = if (hours.isEmpty() || firstReading == null) DashboardPartState.EMPTY else DashboardPartState.NORMAL,
+            plotModifier = Modifier
                 .testTag("battery-day-canvas")
-                .pointerInput(hours, gutterPx) {
-                    detectTapGestures { pick(it.x, size.width) }
-                }
-                .pointerInput(hours, gutterPx) {
-                    detectHorizontalDragGestures(onDragStart = { pick(it.x, size.width) }) { change, _ ->
-                        pick(change.position.x, size.width)
-                    }
-                }
                 .clearAndSetSemantics { contentDescription = BatteryIntelligenceText.chartDescription(hours, zone) },
-        ) {
-            if (hours.isEmpty()) return@Canvas
-            val spanMs = hours.size * BatteryTimelineModel.HOUR_MS
-            val plotW = size.width - gutterPx
-            fun x(t: Long) = ((t - windowStart).toFloat() / spanMs * plotW).coerceIn(0f, plotW)
-            val gap = Tokens.Small.toPx()
-            val labelH = measurer.measure("0%", labelStyle).size.height.toFloat()
-            val levelTop = labelH / 2f
-            val levelBottom = size.height * LEVEL_SHARE
-            val barsTop = levelBottom + gap + labelH / 2f
-            val barsBottom = size.height - labelH - gap
-            fun levelY(p: Int) = levelBottom - (levelBottom - levelTop) * p / 100f
-            fun rightLabel(text: String, y: Float) {
-                val m = measurer.measure(text, labelStyle)
-                drawText(m, topLeft = Offset(size.width - m.size.width, y - m.size.height / 2f))
-            }
-
-            // Before DriveLift's first reading: shaded and labelled, never a guessed level.
-            val noDataEnd = when {
-                firstReading == null -> nowMs
-                firstReading > windowStart -> minOf(firstReading, nowMs)
-                else -> null
-            }
-            if (noDataEnd != null && x(noDataEnd) > 0f) {
-                drawRect(grid, Offset(0f, levelTop), Size(x(noDataEnd), barsBottom - levelTop))
-                val m = measurer.measure("No data", labelStyle)
-                if (m.size.width + gap < x(noDataEnd)) {
-                    drawText(m, topLeft = Offset((x(noDataEnd) - m.size.width) / 2f, (levelTop + levelBottom - m.size.height) / 2f))
-                }
-            }
-
-            // Selected hour, behind everything else.
-            selected?.let { h ->
-                drawRect(
-                    ink.copy(alpha = SELECT_ALPHA),
-                    Offset(x(h.startMs), levelTop),
-                    Size(x(h.startMs + BatteryTimelineModel.HOUR_MS) - x(h.startMs), barsBottom - levelTop),
-                )
-            }
-
-            // Level scale: 0, 50 and 100%.
-            listOf(100, 50, 0).forEach { p ->
-                drawLine(grid, Offset(0f, levelY(p)), Offset(plotW, levelY(p)), strokeWidth = GRID_STROKE_PX)
-                rightLabel("$p%", levelY(p))
-            }
-
-            // The level line, green while on the charger, with a soft fill under it.
-            val line = BatteryTimelineModel.levelLine(levels, windowStart, nowMs)
-            if (line.isNotEmpty()) {
-                val fill = Path().apply {
-                    moveTo(x(line.first().timeMs), levelBottom)
-                    line.forEach { lineTo(x(it.timeMs), levelY(it.percent)) }
-                    lineTo(x(line.last().timeMs), levelBottom)
-                    close()
-                }
-                drawPath(fill, Brush.verticalGradient(listOf(level.copy(alpha = FILL_TOP_ALPHA), level.copy(alpha = 0f)), levelTop, levelBottom))
-                val stroke = Tokens.Cockpit.BatteryLevelStroke.toPx()
-                for (i in 1 until line.size) {
-                    val a = line[i - 1]
-                    val b = line[i]
-                    drawLine(
-                        if (a.charging) charged else level,
-                        Offset(x(a.timeMs), levelY(a.percent)),
-                        Offset(x(b.timeMs), levelY(b.percent)),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
-                }
-                val end = line.last()
-                drawCircle(if (end.charging) charged else level, radius = stroke * 2f, center = Offset(x(end.timeMs), levelY(end.percent)))
-            }
-
-            // Use per hour, on its own scale.
-            val scale = hours.maxOf { it.drainedPercent }.coerceAtLeast(MIN_SCALE)
-            val perPoint = (barsBottom - barsTop) / scale
-            val slot = plotW / hours.size
-            val barWidth = slot * BAR_SHARE
-            val radius = CornerRadius(barWidth / 3f, barWidth / 3f)
-            hours.forEachIndexed { i, hour ->
-                val bx = i * slot + (slot - barWidth) / 2f
-                val onH = hour.drainedScreenOn * perPoint
-                val offH = hour.drainedScreenOff * perPoint
-                if (onH > 0f) drawRoundRect(screenOn, Offset(bx, barsBottom - onH), Size(barWidth, onH), radius)
-                if (offH > 0f) drawRoundRect(screenOff, Offset(bx, barsBottom - onH - offH), Size(barWidth, offH), radius)
-            }
-            drawLine(grid, Offset(0f, barsTop), Offset(plotW, barsTop), strokeWidth = GRID_STROKE_PX)
-            drawLine(axis, Offset(0f, barsBottom), Offset(plotW, barsBottom), strokeWidth = AXIS_STROKE_PX)
-            rightLabel("$scale%", barsTop)
-            rightLabel("0%", barsBottom)
-
-            // Now marker and hour labels every 6 hours.
-            val nowX = x(nowMs)
-            drawLine(axis, Offset(nowX, levelTop), Offset(nowX, barsBottom), strokeWidth = GRID_STROKE_PX,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(gap / 2f, gap / 2f)))
-            val nowLabel = measurer.measure("Now", labelStyle.copy(color = ink, fontWeight = FontWeight.SemiBold))
-            val nowLeft = (nowX - nowLabel.size.width / 2f).coerceIn(0f, size.width - nowLabel.size.width)
-            val labelY = barsBottom + gap / 2f
-            drawText(nowLabel, topLeft = Offset(nowLeft, labelY))
-            hours.forEach { hour ->
-                val hourOfDay = Instant.ofEpochMilli(hour.startMs).atZone(zone).hour
-                if (hourOfDay % LABEL_EVERY_HOURS != 0) return@forEach
-                val m = measurer.measure(BatteryIntelligenceText.hourLabel(hour.startMs, zone, is24Hour), labelStyle)
-                val left = (x(hour.startMs) - m.size.width / 2f).coerceAtLeast(0f)
-                if (left + m.size.width + gap < nowLeft) drawText(m, topLeft = Offset(left, labelY))
-            }
-        }
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
             verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
         ) {
-            LegendDot(level, "Battery level")
-            LegendDot(charged, "Charging")
-            LegendDot(screenOn, "Used, screen on")
-            LegendDot(screenOff, "Used, screen off")
+            LegendDot(levelColor, "Battery level")
+            LegendDot(levelColor, "Drain")
+            LegendDot(chargedColor, "Charge")
         }
         // The readout for the tapped hour, or a hint until one is tapped.
         Column(
@@ -442,15 +365,340 @@ private fun LegendDot(color: Color, label: String) {
     }
 }
 
-/** One row per day: how much was used and how much charged. */
+/** Paired pill bars for the last 7 days (mocks 03a & 11b), plus selectable day summary. */
 @Composable
 internal fun WeekPanel(days: List<DayBucket>, today: LocalDate) {
-    Column(Modifier.testTag("battery-week")) {
-        days.asReversed().forEach { day ->
+    val hasAny = days.any { it.hasData }
+    val maxDay = remember(days) {
+        days.maxOfOrNull { maxOf(it.drainedPercent, it.chargedPercent) }?.coerceAtLeast(100) ?: 100
+    }
+    var selectedIdx by remember(days) {
+        mutableStateOf(days.lastIndex.takeIf { it >= 0 })
+    }
+    val columns = remember(days, maxDay, today) {
+        days.map { day ->
+            val shortLabel = day.date.dayOfWeek.name.take(1)
+            PillBarColumn(
+                label = shortLabel,
+                primaryFraction = if (day.hasData) (day.drainedPercent.toFloat() / maxDay.toFloat()).coerceIn(0f, 1f) else 0f,
+                secondaryFraction = if (day.hasData) (day.chargedPercent.toFloat() / maxDay.toFloat()).coerceIn(0f, 1f) else 0f,
+                contentDescription = if (day.hasData) {
+                    "${BatteryIntelligenceText.dayTitle(day.date, today)}, used ${day.drainedPercent}%, charged ${day.chargedPercent}%"
+                } else {
+                    "${BatteryIntelligenceText.dayTitle(day.date, today)}, no data"
+                },
+            )
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+            .testTag("battery-week"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        DashboardVerticalPillBars(
+            columns = columns,
+            selectedIndex = selectedIdx,
+            onSelectIndex = { selectedIdx = it },
+            primaryAccent = DashboardAccent.CYAN,
+            secondaryAccent = DashboardAccent.GREEN,
+            yLabels = listOf("$maxDay%", "${maxDay / 2}%", "0%"),
+            state = if (hasAny) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Medium)) {
+            LegendDot(GlassPalette.PrimaryCyan, "Used")
+            LegendDot(GlassPalette.SuccessGreen, "Charged")
+        }
+        selectedIdx?.let { idx -> days.getOrNull(idx) }?.let { day ->
             LabelValueRow(
                 title = BatteryIntelligenceText.dayTitle(day.date, today),
                 detail = if (day.hasData) "Charged ${day.chargedPercent}%" else "Before DriveLift was watching",
                 value = if (day.hasData) "Used ${day.drainedPercent}%" else "No data",
+            )
+        }
+    }
+}
+
+/** Charge history strip + cyan-outlined callout for selected session + recorded rows (mocks 03b & 11c). */
+@Composable
+internal fun ChargeHistorySection(sessions: List<ChargeSession>, nowMs: Long) {
+    var selectedIdx by remember(sessions) { mutableStateOf(0.takeIf { sessions.isNotEmpty() }) }
+    val recent = remember(sessions) { sessions.take(BatteryHistoryModel.RECENT_COUNT) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+            .testTag("battery-charge-history"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        if (sessions.isEmpty()) {
+            Text(
+                "No charges recorded yet. DriveLift records each charge from this version on.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            val stripCols = remember(recent) {
+                recent.asReversed().mapIndexed { idx, s ->
+                    val gain = (s.endPercent - s.startPercent).coerceIn(0, 100)
+                    PillBarColumn(
+                        label = "${idx + 1}",
+                        primaryFraction = (gain / 100f).coerceAtLeast(0.08f),
+                        contentDescription = BatteryHistoryModel.sessionSummary(s),
+                    )
+                }
+            }
+            DashboardVerticalPillBars(
+                columns = stripCols,
+                selectedIndex = selectedIdx?.let { (recent.lastIndex - it).coerceIn(0, recent.lastIndex) },
+                onSelectIndex = { reversedIdx -> selectedIdx = (recent.lastIndex - reversedIdx).coerceIn(0, recent.lastIndex) },
+                primaryAccent = DashboardAccent.GREEN,
+                compact = true,
+            )
+            val chosen = selectedIdx?.let { recent.getOrNull(it) } ?: recent.first()
+            DashboardCard(highlighted = true) {
+                Text(
+                    BatteryHistoryModel.whenText(chosen.startMs, nowMs),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    BatteryDetailsModel.noBreakUnits(BatteryHistoryModel.sessionSummary(chosen)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                BatteryHistoryModel.sessionChargerText(chosen)?.let { chargerLine ->
+                    Text(
+                        BatteryDetailsModel.noBreakUnits(chargerLine),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlassPalette.PrimaryCyan,
+                    )
+                }
+            }
+            sessions.drop(1).forEach { session ->
+                Column {
+                    Text(
+                        BatteryHistoryModel.whenText(session.startMs, nowMs),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        BatteryDetailsModel.noBreakUnits(BatteryHistoryModel.sessionSummary(session)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BatteryHistoryModel.sessionChargerText(session)?.let { chargerLine ->
+                        Text(
+                            BatteryDetailsModel.noBreakUnits(chargerLine),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Manual vs Auto brightness duration and estimated extra drain (mocks 03b & 11d). */
+@Composable
+internal fun BrightnessPanel(habits: BatteryHabitsSummary) {
+    val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val manualText = BatteryHabitsModel.brightnessDurationText(habits.manualBrightnessMs, habits.hasBrightnessData)
+    val extraText = BatteryHabitsModel.extraDrainText(habits.extraDrainVsAutoPercentEst)
+    val manualState = if (habits.hasBrightnessData) DashboardPartState.NORMAL else DashboardPartState.EMPTY
+    val extraState = if (habits.extraDrainVsAutoPercentEst != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+            .testTag("battery-brightness"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        if (stacked) {
+            DashboardStatTile(
+                value = manualText,
+                label = "Manual brightness",
+                icon = Icons.Outlined.BrightnessAuto,
+                iconTint = GlassPalette.HudAmber,
+                vertical = true,
+                state = manualState,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = extraText,
+                label = "Extra vs Auto",
+                valueColor = GlassPalette.HudAmber,
+                vertical = true,
+                state = extraState,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardStatTile(
+                    value = manualText,
+                    label = "Manual",
+                    icon = Icons.Outlined.BrightnessAuto,
+                    iconTint = GlassPalette.HudAmber,
+                    state = manualState,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                DashboardStatTile(
+                    value = extraText,
+                    label = "Extra vs Auto",
+                    valueColor = GlassPalette.HudAmber,
+                    state = extraState,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+        if (habits.hasBrightnessData) {
+            Text(
+                "Auto brightness time: ${BatteryHabitsModel.brightnessDurationText(habits.autoBrightnessMs, true)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "DriveLift tracks Manual vs Auto brightness automatically while sampling battery readings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Weekly habit KPIs, network drain bars, segmented habit score arc, and Settings-only tips (mocks 03c & 11d-11f). */
+@Composable
+internal fun WeeklyHabitsPanel(
+    habits: BatteryHabitsSummary,
+    onOpenSettings: (BatterySettingsTarget) -> Unit,
+) {
+    val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val screenOnVal = BatteryHabitsModel.rateText(habits.screenOnDrainPerHour)
+    val standbyVal = BatteryHabitsModel.rateText(habits.standbyDrainPerHour)
+    val above40Val = BatteryHabitsModel.above40CText(habits.above40CMs, habits.hasTemperatureData)
+    val nightsVal = BatteryHabitsModel.nightsText(habits.nightsChargedTo100, habits.observedDays)
+    val netMax = maxOf(habits.mobileDrainPerHourEst ?: 0.0, habits.wifiDrainPerHourEst ?: 0.0, 1.0)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+            .testTag("battery-habits"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        if (stacked) {
+            DashboardStatTile(
+                value = screenOnVal,
+                label = "Screen-on drain",
+                state = if (habits.screenOnDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = standbyVal,
+                label = "Standby drain",
+                state = if (habits.standbyDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = above40Val,
+                label = "Above 40\u00A0\u00B0C",
+                icon = Icons.Outlined.DeviceThermostat,
+                iconTint = GlassPalette.HudAmber,
+                valueColor = if (habits.above40CMs > 0L) GlassPalette.HudAmber else MaterialTheme.colorScheme.onSurface,
+                state = if (habits.hasTemperatureData) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = nightsVal,
+                label = "Nights at 100%",
+                icon = Icons.Outlined.BatteryChargingFull,
+                iconTint = GlassPalette.SuccessGreen,
+                state = if (habits.observedDays > 0) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardStatTile(
+                    value = standbyVal,
+                    label = "Standby drain",
+                    vertical = true,
+                    state = if (habits.standbyDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                DashboardStatTile(
+                    value = above40Val,
+                    label = "Above 40\u00A0\u00B0C",
+                    valueColor = if (habits.above40CMs > 0L) GlassPalette.HudAmber else MaterialTheme.colorScheme.onSurface,
+                    vertical = true,
+                    state = if (habits.hasTemperatureData) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                DashboardStatTile(
+                    value = nightsVal,
+                    label = "Nights at 100%",
+                    vertical = true,
+                    state = if (habits.observedDays > 0) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+            DashboardStatTile(
+                value = screenOnVal,
+                label = "Screen-on drain",
+                state = if (habits.screenOnDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Text("Network drain", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = Tokens.Tiny))
+        DashboardHorizontalPillBar(
+            label = "Mobile data",
+            valueText = BatteryHabitsModel.rateEstText(habits.mobileDrainPerHourEst),
+            fraction = ((habits.mobileDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
+            accent = DashboardAccent.CYAN,
+            icon = Icons.Outlined.NetworkCell,
+            state = if (habits.mobileDrainPerHourEst != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+        )
+        DashboardHorizontalPillBar(
+            label = "Wi-Fi",
+            valueText = BatteryHabitsModel.rateEstText(habits.wifiDrainPerHourEst),
+            fraction = ((habits.wifiDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
+            accent = DashboardAccent.CYAN,
+            icon = Icons.Outlined.Wifi,
+            state = if (habits.wifiDrainPerHourEst != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+        )
+
+        val score = habits.habitScore
+        DashboardSegmentedArc(
+            centerLabel = score?.let { "$it/100" } ?: "No data",
+            subLabel = "Weekly habit score",
+            filledBlocks = score?.let { ((it / 100f) * 12).roundToInt().coerceIn(0, 12) } ?: 0,
+            totalBlocks = 12,
+            blockAccent = DashboardAccent.GREEN,
+            state = if (score != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+            modifier = Modifier.padding(top = Tokens.Small).testTag("battery-habit-score"),
+        )
+        Text(
+            "Describes your charging, heat, and brightness habits, not battery hardware health.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        habits.tips.take(2).forEach { tip ->
+            DashboardStatTile(
+                value = tip.title,
+                label = tip.subtitle,
+                trailingIcon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                onClick = { onOpenSettings(tip.target) },
+                modifier = Modifier.fillMaxWidth().testTag("battery-tip-${tip.id}"),
             )
         }
     }
@@ -492,23 +740,36 @@ internal fun AppsPanel(
                 modifier = pad,
             )
             else -> {
-                state.snapshot.estimates.forEach { app ->
-                    val detail = buildString {
-                        append(AppBatteryModel.screenTimeText(app.foregroundMs))
-                        app.busiestHourStartMs?.let { append(", most ${BatteryIntelligenceText.hourRange(it, zone, is24Hour)}") }
+                val maxAppPct = state.snapshot.estimates.maxOfOrNull { it.estimatedPercent }?.coerceAtLeast(1.0) ?: 1.0
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    state.snapshot.estimates.forEach { app ->
+                        val detail = buildString {
+                            append(BatteryDetailsModel.noBreakUnits(AppBatteryModel.screenTimeText(app.foregroundMs)))
+                            app.busiestHourStartMs?.let { append(", most ${BatteryIntelligenceText.hourRange(it, zone, is24Hour)}") }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Hairline)) {
+                            DashboardHorizontalPillBar(
+                                label = state.snapshot.labels[app.packageName] ?: app.packageName,
+                                valueText = AppBatteryModel.estimateText(app.estimatedPercent),
+                                fraction = (app.estimatedPercent / maxAppPct).toFloat().coerceIn(0f, 1f),
+                                accent = DashboardAccent.CYAN,
+                            )
+                            Text(
+                                detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = muted,
+                            )
+                        }
                     }
-                    LabelValueRow(
-                        title = state.snapshot.labels[app.packageName] ?: app.packageName,
-                        detail = detail,
-                        value = AppBatteryModel.estimateText(app.estimatedPercent),
+                    Text(
+                        "Estimate: the battery used with the screen on in each hour, shared by how long each app was on screen. Use with the screen off is not split by app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
                     )
                 }
-                Text(
-                    "Estimate: the battery used with the screen on in each hour, shared by how long each app was on screen. Use with the screen off is not split by app.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = muted,
-                    modifier = pad,
-                )
             }
         }
         AndroidFiguresBlock(state.androidFigures, onReadAndroidFigures)
@@ -531,8 +792,8 @@ private fun AndroidFiguresBlock(state: AndroidFiguresState, onRead: () -> Unit) 
             AndroidFiguresState.Loading -> Text("Reading Android's battery figures", style = MaterialTheme.typography.bodySmall, color = muted, modifier = pad)
             is AndroidFiguresState.Failed -> Text(state.message, style = MaterialTheme.typography.bodySmall, color = muted, modifier = pad)
             is AndroidFiguresState.Loaded -> {
-                Text("Since the last full charge", style = MaterialTheme.typography.bodySmall, color = muted, modifier = pad)
-                state.rows.forEach { (name, figure) -> LabelValueRow(name, null, figure) }
+                Text("Since the last full charge (share est.)", style = MaterialTheme.typography.bodySmall, color = muted, modifier = pad)
+                state.rows.forEach { (name, figure) -> LabelValueRow(name, null, BatteryDetailsModel.noBreakUnits(figure)) }
             }
         }
         if (state !is AndroidFiguresState.Loading) {
@@ -567,13 +828,4 @@ internal fun androidFigureRows(
 }
 
 private const val BADGE_FILL_ALPHA = 0.18f
-private const val AXIS_ALPHA = 0.5f
-private const val GRID_ALPHA = 0.16f
 private const val SELECT_ALPHA = 0.08f
-private const val FILL_TOP_ALPHA = 0.28f
-private const val GRID_STROKE_PX = 1f
-private const val LEVEL_SHARE = 0.58f
-private const val LABEL_EVERY_HOURS = 6
-private const val AXIS_STROKE_PX = 2f
-private const val BAR_SHARE = 0.62f
-private const val MIN_SCALE = 5

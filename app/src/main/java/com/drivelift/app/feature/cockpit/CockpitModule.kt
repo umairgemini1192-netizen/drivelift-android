@@ -211,7 +211,7 @@ class CockpitModule(
             scope = scope,
             flashController = ledFlashController,
             onBatteryBroadcast = {
-                batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app))
+                batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app, includeHabitsContext = true))
             },
         )
     }
@@ -222,7 +222,7 @@ class CockpitModule(
      */
     private fun recordScreenChange(screenOn: Boolean) {
         scope.launch(Dispatchers.Default) {
-            runCatching { batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app), screenOn) }
+            runCatching { batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app, includeHabitsContext = true), screenOn) }
         }
     }
 

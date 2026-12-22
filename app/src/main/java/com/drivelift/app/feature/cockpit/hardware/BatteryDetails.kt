@@ -3,8 +3,11 @@ package com.drivelift.app.feature.cockpit.hardware
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetModel
 import java.util.Locale
@@ -23,6 +26,9 @@ enum class BatteryHealth { GOOD, OVERHEAT, COLD, OVER_VOLTAGE, DEAD, FAILURE, UN
 
 /** How the charging liquid on the Battery screen is coloured. */
 enum class BatteryLiquidTone { CHARGING, NORMAL, LOW, HOT }
+
+/** Active network transport sampled alongside battery readings (no new service or permission). */
+enum class BatteryNetworkTransport { WIFI, MOBILE }
 
 /**
  * Everything Android tells an app about the battery at one moment. A null field means the phone
@@ -47,6 +53,12 @@ data class BatteryDetails(
     /** The charger's own rating, when the phone reports it (not every phone does). */
     val chargerMaxMilliAmps: Int? = null,
     val chargerMaxMilliVolts: Int? = null,
+    /** True when Android is set to manual brightness, false for Auto, null when unavailable. */
+    val manualBrightness: Boolean? = null,
+    /** Active network transport (Wi-Fi or mobile data), null when offline or unavailable. */
+    val networkTransport: BatteryNetworkTransport? = null,
+    /** True when [manualBrightness] and [networkTransport] were sampled on this read (event-driven sampler only). */
+    val habitsContextSampled: Boolean = false,
 ) {
     val isPluggedIn: Boolean get() = plug != BatteryPlug.NONE
 
@@ -251,13 +263,24 @@ object BatteryDetailsModel {
 
     fun technologyText(technology: String?): String = technology?.takeIf { it.isNotBlank() } ?: NOT_REPORTED
 
-    /** The charger's rating, such as "25 W (9.0 V, 2.8 A)", when the phone reports it. */
-    fun chargerRatingText(details: BatteryDetails): String? {
+    /**
+     * The charger's rating, such as "25 W (9.0 V, 2.8 A)", when the phone reports it and it does
+     * not contradict the measured power (for example Pixel PPS reporting 5 W while pulling 27 W).
+     */
+    fun chargerRatingText(details: BatteryDetails, peakWatts: Double? = null): String? {
         val ma = details.chargerMaxMilliAmps?.takeIf { it > 0 } ?: return null
         val mv = details.chargerMaxMilliVolts?.takeIf { it > 0 } ?: return null
         val watts = ma.toLong() * mv / 1_000_000.0
+        val measured = listOfNotNull(peakWatts, ChargerCheckModel.nowWatts(details)).maxOrNull()
+        if (ChargerCheckModel.effectiveRatingWatts(watts, measured) == null) return null
         return String.format(Locale.US, "%.0f W (%.1f V, %.1f A)", watts, mv / 1_000.0, ma / 1_000.0)
     }
+
+    /** Replaces spaces before measurement units with non-breaking spaces so units never wrap alone. */
+    fun noBreakUnits(text: String): String = UNIT_AFTER_NUMBER.replace(text) { m -> "${m.groupValues[1]}\u00A0${m.groupValues[2]}" }
+
+    /** A number, one space, then a unit as a whole word, so "Wi-Fi" or "Very" are left alone. */
+    private val UNIT_AFTER_NUMBER = Regex("(\\d) (mAh|mA|V|W|\u00B0C|min|%/h|h)(?![\\p{L}\\d])")
 
     /**
      * Minutes until the battery is full: Android's own estimate first, otherwise the charge still
@@ -388,7 +411,7 @@ object BatteryDetailsReader {
     private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
     private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
 
-    fun read(context: Context): BatteryDetails {
+    fun read(context: Context, includeHabitsContext: Boolean = false): BatteryDetails {
         val appContext = context.applicationContext ?: context
         val intent = runCatching {
             ContextCompat.registerReceiver(
@@ -403,9 +426,41 @@ object BatteryDetailsReader {
             appContext.getSharedPreferences(BatteryCurrentSign.PREFS, Context.MODE_PRIVATE)
         }.getOrNull()
         val learned = prefs?.getInt(BatteryCurrentSign.KEY_IN_SIGN, 0)?.takeIf { it != 0 }
-        return fromSources(intent, manager, learned) { sign ->
-            prefs?.edit()?.putInt(BatteryCurrentSign.KEY_IN_SIGN, sign)?.apply()
+        val manualBrightness = if (includeHabitsContext) {
+            runCatching {
+                when (Settings.System.getInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1)) {
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL -> true
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC -> false
+                    else -> null
+                }
+            }.getOrNull()
+        } else {
+            null
         }
+        val networkTransport = if (includeHabitsContext) {
+            runCatching {
+                val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching null) ?: return@runCatching null
+                when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> BatteryNetworkTransport.WIFI
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> BatteryNetworkTransport.MOBILE
+                    else -> null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+        return fromSources(
+            intent = intent,
+            manager = manager,
+            learnedInSign = learned,
+            onLearnInSign = { sign ->
+                prefs?.edit()?.putInt(BatteryCurrentSign.KEY_IN_SIGN, sign)?.apply()
+            },
+            manualBrightness = manualBrightness,
+            networkTransport = networkTransport,
+            habitsContextSampled = includeHabitsContext,
+        )
     }
 
     internal fun fromSources(
@@ -413,6 +468,9 @@ object BatteryDetailsReader {
         manager: BatteryManager?,
         learnedInSign: Int? = null,
         onLearnInSign: (Int) -> Unit = {},
+        manualBrightness: Boolean? = null,
+        networkTransport: BatteryNetworkTransport? = null,
+        habitsContextSampled: Boolean = false,
     ): BatteryDetails {
         val status = BatteryDetailsModel.statusFrom(
             intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1,
@@ -485,6 +543,9 @@ object BatteryDetailsReader {
                 ?.takeIf { it > 0 && plug != BatteryPlug.NONE }?.let { it / 1_000 },
             chargerMaxMilliVolts = intent?.getIntExtra(EXTRA_MAX_CHARGING_VOLTAGE, -1)
                 ?.takeIf { it > 0 && plug != BatteryPlug.NONE }?.let { it / 1_000 },
+            manualBrightness = manualBrightness,
+            networkTransport = networkTransport,
+            habitsContextSampled = habitsContextSampled,
         )
     }
 }

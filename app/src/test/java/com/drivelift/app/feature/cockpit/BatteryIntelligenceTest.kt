@@ -291,8 +291,8 @@ class BatteryIntelligenceTest {
         assertEquals(40 * minute, estimates[0].foregroundMs)
         assertEquals(50 * minute, estimates[1].foregroundMs)
         assertEquals(noon - hour, estimates[0].busiestHourStartMs)
-        assertEquals("About 4%", AppBatteryModel.estimateText(estimates[0].estimatedPercent))
-        assertEquals("Under 1%", AppBatteryModel.estimateText(0.4))
+        assertEquals("4% est.", AppBatteryModel.estimateText(estimates[0].estimatedPercent))
+        assertEquals("Under 1% est.", AppBatteryModel.estimateText(0.4))
         assertEquals("40 min on screen", AppBatteryModel.screenTimeText(estimates[0].foregroundMs))
         assertEquals("com.youtube", AppBatteryModel.topAppInHour(spans, noon - hour))
         assertEquals(
