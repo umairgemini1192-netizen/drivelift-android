@@ -18,12 +18,16 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -199,46 +203,62 @@ object EditorAutoCaptions {
             }
             return CaptionResult.Unavailable(detail)
         }
-        val tempDir = File(if (vaultMode) context.noBackupFilesDir else context.cacheDir, TEMP_DIR_NAME).apply { mkdirs() }
-        val pcmFile = File(tempDir, "cap-${System.currentTimeMillis()}.pcm")
+        // The decoded audio goes straight from the decoder to the recognizer through a pipe, so no
+        // copy of the sound (a vault video's included) is ever written to storage.
+        val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrNull()
+            ?: return CaptionResult.Failed("On-device captioning could not start.")
+        val readEnd = pipe[0]
+        val writeEnd = pipe[1]
         return try {
-            val totalDurationUs = withContext(Dispatchers.IO) {
-                decodeMainTrackToPcm16kMono(context, project, pcmFile, openMediaDataSource) { frac ->
-                    onProgress(frac * 0.45f)
+            coroutineScope {
+                val recognizerDone = AtomicBoolean(false)
+                val decoding = async(Dispatchers.IO) {
+                    try {
+                        // Non-blocking writes, so a recognizer that stops reading can never leave
+                        // the decoder stuck on a full pipe.
+                        java.io.BufferedOutputStream(
+                            NonBlockingPipeOutput(writeEnd.fileDescriptor) { recognizerDone.get() },
+                            PIPE_WRITE_BUFFER_BYTES,
+                        ).use { out ->
+                            decodeMainTrackToPcm16kMono(context, project, out, openMediaDataSource) { frac ->
+                                onProgress(frac * 0.95f)
+                            }
+                        }
+                    } catch (e: IOException) {
+                        0L
+                    } finally {
+                        // End of stream for the recognizer.
+                        runCatching { writeEnd.close() }
+                    }
+                }
+                val phrases = recognizePcmOnDevice(context, readEnd, localeTag)
+                recognizerDone.set(true)
+                val totalDurationUs = runCatching { decoding.await() }.getOrDefault(0L)
+                    .takeIf { it > 0L } ?: project.durationUs
+                onProgress(1f)
+                when {
+                    phrases.isEmpty() -> CaptionResult.Failed("No speech was recognized on-device.")
+                    else -> CaptionResult.Ready(
+                        splitTranscriptIntoSegments(phrases.joinToString(" "), 0L, minOf(totalDurationUs, project.durationUs)),
+                    )
                 }
             }
-            if (totalDurationUs <= 0L || !pcmFile.exists() || pcmFile.length() == 0L) {
-                return CaptionResult.Failed("No audio track could be decoded from this video.")
-            }
-            val phrases = recognizePcmFileOnDevice(context, pcmFile, localeTag)
-            onProgress(1f)
-            if (phrases.isEmpty()) {
-                return CaptionResult.Failed("No speech was recognized on-device.")
-            }
-            val combined = phrases.joinToString(" ")
-            val segments = splitTranscriptIntoSegments(combined, 0L, minOf(totalDurationUs, project.durationUs))
-            CaptionResult.Ready(segments)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             CaptionResult.Failed(e.message ?: "On-device captioning failed.")
         } finally {
-            pcmFile.delete()
-            if (tempDir.listFiles()?.isEmpty() == true) tempDir.delete()
+            runCatching { readEnd.close() }
+            runCatching { writeEnd.close() }
         }
     }
 
-    private suspend fun recognizePcmFileOnDevice(
+    private suspend fun recognizePcmOnDevice(
         context: Context,
-        pcmFile: File,
+        pfd: ParcelFileDescriptor,
         localeTag: String,
     ): List<String> = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine { cont ->
-            val pfd = runCatching {
-                ParcelFileDescriptor.open(pcmFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            }.getOrNull()
-            if (pfd == null) {
-                cont.resume(emptyList())
-                return@suspendCancellableCoroutine
-            }
             val recognizer = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }.getOrNull()
             if (recognizer == null) {
                 runCatching { pfd.close() }
@@ -299,20 +319,18 @@ object EditorAutoCaptions {
     private suspend fun decodeMainTrackToPcm16kMono(
         context: Context,
         project: EditorProject,
-        outFile: File,
+        out: OutputStream,
         openMediaDataSource: (() -> MediaDataSource)?,
         onProgress: (Float) -> Unit,
     ): Long {
         val clips = project.mainTrack.clips.sortedBy { it.startUs }
         if (clips.isEmpty()) return 0L
         var writtenSamples = 0L
-        FileOutputStream(outFile).use { fos ->
-            clips.forEachIndexed { idx, clip ->
-                coroutineContext.ensureActive()
-                val media = project.mediaById(clip.mediaId) ?: return@forEachIndexed
-                writtenSamples += decodeClipToPcm16kMono(context, media.uri, clip, openMediaDataSource, fos) { f ->
-                    onProgress(((idx + f) / clips.size).coerceIn(0f, 1f))
-                }
+        clips.forEachIndexed { idx, clip ->
+            coroutineContext.ensureActive()
+            val media = project.mediaById(clip.mediaId) ?: return@forEachIndexed
+            writtenSamples += decodeClipToPcm16kMono(context, media.uri, clip, openMediaDataSource, out) { f ->
+                onProgress(((idx + f) / clips.size).coerceIn(0f, 1f))
             }
         }
         return (writtenSamples * 1_000_000L) / TARGET_SAMPLE_RATE
@@ -323,7 +341,7 @@ object EditorAutoCaptions {
         uri: String,
         clip: EditorClip,
         openMediaDataSource: (() -> MediaDataSource)?,
-        fos: FileOutputStream,
+        fos: OutputStream,
         onProgress: (Float) -> Unit,
     ): Long {
         val extractor = MediaExtractor()
@@ -410,3 +428,41 @@ object EditorAutoCaptions {
         return emitted
     }
 }
+
+/**
+ * Writes PCM into the recognizer's pipe without ever blocking: when the pipe is full it waits a
+ * few milliseconds and tries again, and gives up as soon as [stopped] says the recognizer is done.
+ */
+private class NonBlockingPipeOutput(
+    private val fd: java.io.FileDescriptor,
+    private val stopped: () -> Boolean,
+) : java.io.OutputStream() {
+    init {
+        android.system.Os.fcntlInt(fd, android.system.OsConstants.F_SETFL, android.system.OsConstants.O_NONBLOCK)
+    }
+
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        var offset = off
+        var left = len
+        while (left > 0) {
+            if (stopped()) throw IOException("The recognizer stopped reading.")
+            val written = try {
+                android.system.Os.write(fd, b, offset, left)
+            } catch (e: android.system.ErrnoException) {
+                if (e.errno == android.system.OsConstants.EAGAIN) {
+                    Thread.sleep(PIPE_RETRY_MS)
+                    0
+                } else {
+                    throw IOException(e)
+                }
+            }
+            offset += written
+            left -= written
+        }
+    }
+}
+
+private const val PIPE_RETRY_MS = 5L
+private const val PIPE_WRITE_BUFFER_BYTES = 32 * 1024
