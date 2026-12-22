@@ -57,6 +57,8 @@ data class BatteryDetails(
     val manualBrightness: Boolean? = null,
     /** Active network transport (Wi-Fi or mobile data), null when offline or unavailable. */
     val networkTransport: BatteryNetworkTransport? = null,
+    /** True when [manualBrightness] and [networkTransport] were sampled on this read (event-driven sampler only). */
+    val habitsContextSampled: Boolean = false,
 ) {
     val isPluggedIn: Boolean get() = plug != BatteryPlug.NONE
 
@@ -409,7 +411,7 @@ object BatteryDetailsReader {
     private const val EXTRA_MAX_CHARGING_CURRENT = "max_charging_current"
     private const val EXTRA_MAX_CHARGING_VOLTAGE = "max_charging_voltage"
 
-    fun read(context: Context): BatteryDetails {
+    fun read(context: Context, includeHabitsContext: Boolean = false): BatteryDetails {
         val appContext = context.applicationContext ?: context
         val intent = runCatching {
             ContextCompat.registerReceiver(
@@ -424,22 +426,30 @@ object BatteryDetailsReader {
             appContext.getSharedPreferences(BatteryCurrentSign.PREFS, Context.MODE_PRIVATE)
         }.getOrNull()
         val learned = prefs?.getInt(BatteryCurrentSign.KEY_IN_SIGN, 0)?.takeIf { it != 0 }
-        val manualBrightness = runCatching {
-            when (Settings.System.getInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1)) {
-                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL -> true
-                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC -> false
-                else -> null
-            }
-        }.getOrNull()
-        val networkTransport = runCatching {
-            val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching null) ?: return@runCatching null
-            when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> BatteryNetworkTransport.WIFI
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> BatteryNetworkTransport.MOBILE
-                else -> null
-            }
-        }.getOrNull()
+        val manualBrightness = if (includeHabitsContext) {
+            runCatching {
+                when (Settings.System.getInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1)) {
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL -> true
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC -> false
+                    else -> null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+        val networkTransport = if (includeHabitsContext) {
+            runCatching {
+                val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching null) ?: return@runCatching null
+                when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> BatteryNetworkTransport.WIFI
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> BatteryNetworkTransport.MOBILE
+                    else -> null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
         return fromSources(
             intent = intent,
             manager = manager,
@@ -449,6 +459,7 @@ object BatteryDetailsReader {
             },
             manualBrightness = manualBrightness,
             networkTransport = networkTransport,
+            habitsContextSampled = includeHabitsContext,
         )
     }
 
@@ -459,6 +470,7 @@ object BatteryDetailsReader {
         onLearnInSign: (Int) -> Unit = {},
         manualBrightness: Boolean? = null,
         networkTransport: BatteryNetworkTransport? = null,
+        habitsContextSampled: Boolean = false,
     ): BatteryDetails {
         val status = BatteryDetailsModel.statusFrom(
             intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1,
@@ -533,6 +545,7 @@ object BatteryDetailsReader {
                 ?.takeIf { it > 0 && plug != BatteryPlug.NONE }?.let { it / 1_000 },
             manualBrightness = manualBrightness,
             networkTransport = networkTransport,
+            habitsContextSampled = habitsContextSampled,
         )
     }
 }

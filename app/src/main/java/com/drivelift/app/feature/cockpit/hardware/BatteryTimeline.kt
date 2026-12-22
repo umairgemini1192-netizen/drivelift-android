@@ -107,17 +107,22 @@ object BatteryTimelineModel {
             return listOf(sample)
         }
         val kept = levels.filter { nowMs - it.timeMs <= KEEP_MS }
-        val lastHot = (last?.temperatureTenthsC ?: 0) >= HOT_SAMPLE_TENTHS_C
-        val nowHot = (temperatureTenthsC ?: 0) >= HOT_SAMPLE_TENTHS_C
-        val tempPresenceChanged = (last?.temperatureTenthsC != null) != (temperatureTenthsC != null)
+        val lastTemp = last?.temperatureTenthsC
+        val lastHot = (lastTemp ?: 0) >= HOT_SAMPLE_TENTHS_C
+        val hotChanged = when {
+            temperatureTenthsC == null -> lastHot
+            !lastHot -> temperatureTenthsC >= HOT_SAMPLE_TENTHS_C
+            else -> temperatureTenthsC < HOT_CLEAR_TENTHS_C
+        }
+        val firstTempSample = lastTemp == null && temperatureTenthsC != null
         val unchanged = last != null &&
             last.percent == safe &&
             last.charging == charging &&
             last.screenOn == screenOn &&
             last.manualBrightness == manualBrightness &&
             last.network == network &&
-            lastHot == nowHot &&
-            !tempPresenceChanged
+            !hotChanged &&
+            !firstTempSample
         if (unchanged) {
             return if (kept.size == levels.size) levels else kept
         }
@@ -125,6 +130,7 @@ object BatteryTimelineModel {
     }
 
     const val HOT_SAMPLE_TENTHS_C = 400
+    const val HOT_CLEAR_TENTHS_C = 390
 
     /** Start of the clock hour that holds [timeMs]. */
     fun hourStart(timeMs: Long, zone: ZoneId): Long =

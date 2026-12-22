@@ -96,7 +96,18 @@ object BatteryHistoryModel {
     ): BatteryHistoryState {
         val next = chargeAndDrain(state, nowMs, details)
         val percent = details.percent ?: return next
-        val screen = screenOn ?: state.levels.lastOrNull()?.screenOn ?: false
+        val last = state.levels.lastOrNull()
+        val screen = screenOn ?: last?.screenOn ?: false
+        val manualBrightness = if (details.habitsContextSampled || details.manualBrightness != null) {
+            details.manualBrightness
+        } else {
+            last?.manualBrightness
+        }
+        val network = if (details.habitsContextSampled || details.networkTransport != null) {
+            details.networkTransport
+        } else {
+            last?.network
+        }
         val levels = BatteryTimelineModel.onLevel(
             levels = state.levels,
             nowMs = nowMs,
@@ -104,8 +115,8 @@ object BatteryHistoryModel {
             charging = isOnCharger(details),
             screenOn = screen,
             temperatureTenthsC = details.temperatureTenthsC,
-            manualBrightness = details.manualBrightness,
-            network = details.networkTransport,
+            manualBrightness = manualBrightness,
+            network = network,
         )
         return if (levels === next.levels) next else next.copy(levels = levels)
     }

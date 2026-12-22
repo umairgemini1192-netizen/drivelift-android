@@ -46,6 +46,7 @@ class BatteryHabitsModelTest {
         tempTenthsC: Int? = 320,
         manualBrightness: Boolean? = null,
         network: BatteryNetworkTransport? = null,
+        habitsContextSampled: Boolean = false,
     ) = BatteryDetails(
         percent = percent,
         status = if (charging) BatteryChargeStatus.CHARGING else BatteryChargeStatus.DISCHARGING,
@@ -62,6 +63,7 @@ class BatteryHabitsModelTest {
         chargerMaxMilliVolts = chargerMv,
         manualBrightness = manualBrightness,
         networkTransport = network,
+        habitsContextSampled = habitsContextSampled,
     )
 
     @Test
@@ -189,5 +191,79 @@ class BatteryHabitsModelTest {
         // Words that only start like a unit keep their ordinary space.
         assertEquals("On Wi-Fi at 5\u00A0W", BatteryDetailsModel.noBreakUnits("On Wi-Fi at 5 W"))
         assertEquals("2 Very hot", BatteryDetailsModel.noBreakUnits("2 Very hot"))
+    }
+
+    @Test
+    fun unsampledIslandTicksPreserveContextAndHeatCrossingUsesHysteresis() {
+        var state = BatteryHistoryState()
+        state = BatteryHistoryModel.onReading(
+            state = state,
+            nowMs = base,
+            details = reading(
+                percent = 80,
+                charging = true,
+                milliAmps = 2_000,
+                tempTenthsC = 400,
+                manualBrightness = true,
+                network = BatteryNetworkTransport.WIFI,
+                habitsContextSampled = true,
+            ),
+            screenOn = true,
+        )
+        assertEquals(1, state.levels.size)
+
+        listOf(399, 400, 395, 390).forEachIndexed { idx, temp ->
+            state = BatteryHistoryModel.onReading(
+                state = state,
+                nowMs = base + (idx + 1) * 1_000L,
+                details = reading(
+                    percent = 80,
+                    charging = true,
+                    milliAmps = 2_000,
+                    tempTenthsC = temp,
+                    manualBrightness = null,
+                    network = null,
+                    habitsContextSampled = false,
+                ),
+                screenOn = true,
+            )
+            assertEquals(1, state.levels.size)
+        }
+
+        state = BatteryHistoryModel.onReading(
+            state = state,
+            nowMs = base + 5_000L,
+            details = reading(
+                percent = 80,
+                charging = true,
+                milliAmps = 2_000,
+                tempTenthsC = 389,
+                manualBrightness = null,
+                network = null,
+                habitsContextSampled = false,
+            ),
+            screenOn = true,
+        )
+        assertEquals(2, state.levels.size)
+        assertEquals(389, state.levels.last().temperatureTenthsC)
+        assertEquals(true, state.levels.last().manualBrightness)
+        assertEquals(BatteryNetworkTransport.WIFI, state.levels.last().network)
+
+        state = BatteryHistoryModel.onReading(
+            state = state,
+            nowMs = base + 6_000L,
+            details = reading(
+                percent = 80,
+                charging = true,
+                milliAmps = 2_000,
+                tempTenthsC = 385,
+                manualBrightness = true,
+                network = null,
+                habitsContextSampled = true,
+            ),
+            screenOn = true,
+        )
+        assertEquals(3, state.levels.size)
+        assertNull(state.levels.last().network)
     }
 }
