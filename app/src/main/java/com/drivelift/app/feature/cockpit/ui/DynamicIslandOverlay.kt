@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Directions
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.FlashlightOff
@@ -314,6 +315,8 @@ fun DynamicIslandOverlay(
     onCycleRingerMode: () -> Unit = {},
     onTapDns: () -> Unit = {},
     onLongPressDns: () -> Unit = {},
+    onTapAndroidAuto: () -> Unit = {},
+    onLongPressAndroidAuto: () -> Unit = {},
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
     onTurnOffTorch: () -> Unit = {},
@@ -586,6 +589,8 @@ fun DynamicIslandOverlay(
                     onCycleRingerMode = onCycleRingerMode,
                     onTapDns = onTapDns,
                     onLongPressDns = onLongPressDns,
+                    onTapAndroidAuto = onTapAndroidAuto,
+                    onLongPressAndroidAuto = onLongPressAndroidAuto,
                     onToggleTorch = onToggleTorch,
                     onTorchBrightnessChange = onTorchBrightnessChange,
                     onToggleTorchSos = onToggleTorchSos,
@@ -1499,6 +1504,8 @@ fun ExpandedCockpitCard(
     onCycleRingerMode: () -> Unit = {},
     onTapDns: () -> Unit = {},
     onLongPressDns: () -> Unit = {},
+    onTapAndroidAuto: () -> Unit = {},
+    onLongPressAndroidAuto: () -> Unit = {},
     callAudio: CallAudioUiState = CallAudioUiState(),
     activityActions: CockpitActivityActions = CockpitActivityActions(),
 ) {
@@ -1560,6 +1567,8 @@ fun ExpandedCockpitCard(
             onCycleRingerMode = onCycleRingerMode,
             onTapDns = onTapDns,
             onLongPressDns = onLongPressDns,
+            onTapAndroidAuto = onTapAndroidAuto,
+            onLongPressAndroidAuto = onLongPressAndroidAuto,
             onToggleTorch = onToggleTorch,
             onTorchBrightnessChange = onTorchBrightnessChange,
             onToggleTorchSos = onToggleTorchSos,
@@ -1601,6 +1610,8 @@ private fun ExpandedCockpitCardContent(
     onCycleRingerMode: () -> Unit,
     onTapDns: () -> Unit,
     onLongPressDns: () -> Unit,
+    onTapAndroidAuto: () -> Unit = {},
+    onLongPressAndroidAuto: () -> Unit = {},
     onToggleTorch: () -> Unit,
     onTorchBrightnessChange: (Int) -> Unit,
     onToggleTorchSos: () -> Unit,
@@ -1986,6 +1997,8 @@ private fun ExpandedCockpitCardContent(
             onCycleRingerMode = onCycleRingerMode,
             onTapDns = onTapDns,
             onLongPressDns = onLongPressDns,
+            onTapAndroidAuto = onTapAndroidAuto,
+            onLongPressAndroidAuto = onLongPressAndroidAuto,
             onToggleTorch = onToggleTorch,
             onTorchBrightnessChange = onTorchBrightnessChange,
             onToggleTorchSos = onToggleTorchSos,
@@ -2403,6 +2416,8 @@ private fun QuickDeckSection(
     onCycleRingerMode: () -> Unit,
     onTapDns: () -> Unit,
     onLongPressDns: () -> Unit,
+    onTapAndroidAuto: () -> Unit = {},
+    onLongPressAndroidAuto: () -> Unit = {},
     onToggleTorch: () -> Unit,
     onTorchBrightnessChange: (Int) -> Unit,
     onToggleTorchSos: () -> Unit,
@@ -2630,20 +2645,52 @@ private fun QuickDeckSection(
             }
         }
 
-        // Row 3: Full-width labelled Torch tile aligned with the exact outer grid edges (no lone odd square).
-        QuickDeckTile(
-            icon = if (torchIsOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
-            title = "Torch",
-            subtitle = torchSubtitle,
-            active = torchIsOn,
-            enabled = torchEnabled,
-            accent = GlassPalette.PrimaryCyan,
-            onClick = onToggleTorch,
-            clickLabel = torchClickLabel,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cockpit-torch-toggle"),
-        )
+        // Row 3: Torch, with Android Auto beside it when the phone has it (owner request,
+        // 23 December 2026 PKT). The Android Auto tile shows only the state read from the phone.
+        val auto = quickControls.androidAuto
+        val torchTile: @Composable (Modifier) -> Unit = { m ->
+            QuickDeckTile(
+                icon = if (torchIsOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
+                title = "Torch",
+                subtitle = torchSubtitle,
+                active = torchIsOn,
+                enabled = torchEnabled,
+                accent = GlassPalette.PrimaryCyan,
+                onClick = onToggleTorch,
+                clickLabel = torchClickLabel,
+                modifier = m.testTag("cockpit-torch-toggle"),
+            )
+        }
+        val autoTile: @Composable (Modifier) -> Unit = { m ->
+            QuickDeckTile(
+                icon = Icons.Outlined.DirectionsCar,
+                title = "Android Auto",
+                subtitle = auto.label,
+                active = auto.enabled && !auto.busy,
+                enabled = !auto.busy,
+                accent = GlassPalette.PrimaryCyan,
+                onClick = onTapAndroidAuto,
+                clickLabel = if (auto.enabled) "Turn Android Auto off" else "Turn Android Auto on",
+                onLongClick = onLongPressAndroidAuto,
+                longClickLabel = "Open Android Auto app info",
+                modifier = m.testTag("cockpit-tile-android-auto"),
+            )
+        }
+        when {
+            !auto.installed -> torchTile(Modifier.fillMaxWidth())
+            stackTiles -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                torchTile(Modifier.fillMaxWidth())
+                autoTile(Modifier.fillMaxWidth())
+            }
+            else -> Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                torchTile(Modifier.weight(1f))
+                autoTile(Modifier.weight(1f))
+            }
+        }
 
         // Row 4: Private DNS switch (owner's request, 16 December 2026). Tap turns it off, or back
         // on to the provider hostname used last; long press opens network settings. Full width so

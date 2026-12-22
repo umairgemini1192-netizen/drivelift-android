@@ -268,7 +268,7 @@ class AdbSilentExecutorTest {
 
         assertTrue(outcome is AutoSessionOutcome.Completed)
         assertEquals(
-            listOf("am force-stop com.example.social", "pm trim-caches 999999999999"),
+            listOf(sleepLine("com.example.social"), "pm trim-caches 999999999999"),
             transport.executedCommands,
         )
         // Turned Wireless debugging ON for the run, then restored OFF afterwards.
@@ -908,5 +908,26 @@ class AdbSilentExecutorTest {
         assertTrue(prefs.isBootstrapComplete)
         assertTrue(gateway.adbWifiEnabled)
         assertTrue(gateway.adbWifiWrites.isEmpty())
+    }
+
+    private fun sleepLine(pkg: String) =
+        "appops set $pkg RUN_ANY_IN_BACKGROUND ignore && am set-inactive $pkg true && am force-stop $pkg && appops get $pkg RUN_ANY_IN_BACKGROUND"
+
+    /** Owner report, 23 December 2026 PKT: Sleep restricts background, stops the app and checks it. */
+    @Test
+    fun sleepRestrictsBackgroundAndReadsItBack() = runBlocking {
+        assertEquals(sleepLine("com.example.social"), AdbSilentExecutor.buildForceStopCommand("com.example.social"))
+        assertTrue(AdbSilentExecutor.sleepVerified("RUN_ANY_IN_BACKGROUND: ignore; time=+1s"))
+        assertTrue(AdbSilentExecutor.sleepVerified(""))
+        org.junit.Assert.assertFalse(AdbSilentExecutor.sleepVerified("RUN_ANY_IN_BACKGROUND: allow"))
+        val transport = FakeAdbTransport(
+            shellHandler = { Result.success(AdbCommandResult(0, "RUN_ANY_IN_BACKGROUND: allow")) },
+        )
+        val gateway = FakeSystemGateway(onWifi = true, writeSecureSettings = true, adbWifiEnabled = false)
+        val res = configuredExecutor(transport = transport, gateway = gateway).sleepApp(sampleCandidate("com.example.social"))
+        assertTrue(res.isFailure)
+        assertTrue(res.exceptionOrNull()!!.message!!.contains("did not stay asleep"))
+        // Messengers are never slept.
+        assertTrue(configuredExecutor(transport = FakeAdbTransport(), gateway = gateway).sleepApp(sampleCandidate("com.whatsapp")).isFailure)
     }
 }

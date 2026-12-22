@@ -138,7 +138,9 @@ class AndroidAppStorageStatsSource(
             ?: return@withContext emptyList()
 
         val endMs = nowMs()
-        val startMs = (endMs - usageWindowDays.coerceAtLeast(1).toLong() * MILLIS_PER_DAY).coerceAtLeast(0L)
+        // Sleep Mode ranks by the last 24 hours, not 90 days, so the list shows what drains the
+        // battery now (owner report, 23 December 2026 PKT).
+        val startMs = (endMs - SLEEP_WINDOW_MS).coerceAtLeast(0L)
         val statsList = runCatching {
             usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_BEST, startMs, endMs)
         }.getOrNull().orEmpty()
@@ -248,6 +250,7 @@ class AndroidAppStorageStatsSource(
 
     companion object {
         const val DEFAULT_USAGE_WINDOW_DAYS = 90
+        const val SLEEP_WINDOW_MS = 24L * 60L * 60L * 1000L
         private const val MILLIS_PER_DAY = 86_400_000L
         private const val RECENT_ACTIVE_MS = 30L * 60_000L
 
