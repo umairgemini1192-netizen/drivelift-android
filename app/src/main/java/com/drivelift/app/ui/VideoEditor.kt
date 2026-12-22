@@ -188,7 +188,9 @@ internal fun EditorSession.on(
     EditorAction.Split -> split()
     EditorAction.Duplicate -> duplicate()
     EditorAction.Delete -> delete()
-    is EditorAction.Mode -> (if (!hasActiveRange && tool != EditorTool.TRIM) chooseTool(EditorTool.TRIM) else this).chooseTrimMode(action.mode)
+    // Codex P2: picking Trim, Roll, Slip or Slide always leaves the range, so the steps and typed
+    // times then change the clip, not the range set with Start here and End here.
+    is EditorAction.Mode -> (if (tool != EditorTool.TRIM) chooseTool(EditorTool.TRIM) else this).chooseTrimMode(action.mode)
     EditorAction.Lift -> lift()
     EditorAction.Group -> group()
     EditorAction.Ungroup -> ungroup()

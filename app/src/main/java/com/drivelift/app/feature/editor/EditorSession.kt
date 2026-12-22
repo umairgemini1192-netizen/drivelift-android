@@ -614,7 +614,7 @@ data class EditorSession(
     /** Live readout shown while dragging a clip's start or end edge on the timeline. */
     fun activeTrimPreviewLabel(): String? =
         if (pending == null) null else activeClip?.let {
-            "Start ${EditorTime.format(it.sourceInUs)} · End ${EditorTime.format(it.sourceOutUs)} · ${EditorTime.formatDuration(it.durationUs)}"
+            "Start ${EditorTime.format(it.sourceInUs)} · End ${EditorTime.format(it.sourceOutUs)} · Duration ${EditorTime.formatDuration(it.durationUs)}"
         }
 
     fun speedSummary(): String? = activeClip?.let {

@@ -482,6 +482,23 @@ class VideoEditorTest {
     }
 
     @Test
+    fun pickingARollOrSlipModeLeavesTheRange() {
+        // Codex P2: after Start here and End here, a fine-trim mode from More edits the clip.
+        var session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
+        session = session.seek(5 * s).on(EditorAction.StartHere)
+        session = session.seek(12 * s).on(EditorAction.EndHere)
+        assertTrue(session.hasActiveRange)
+        session = session.on(EditorAction.Mode(com.drivelift.app.feature.editor.TrimMode.ROLL))
+        assertEquals(com.drivelift.app.feature.editor.EditorTool.TRIM, session.tool)
+        assertEquals(com.drivelift.app.feature.editor.TrimMode.ROLL, session.trimMode)
+        org.junit.Assert.assertFalse(session.hasActiveRange)
+        // Start here brings the range back as it was.
+        session = session.seek(5 * s).on(EditorAction.StartHere)
+        assertTrue(session.hasActiveRange)
+        assertEquals(12 * s, session.project.mark?.endUs)
+    }
+
+    @Test
     fun theTimelineMathAndTheExportNames() {
         // The fixed playhead sits at the centre: 2 s later is 96 px right at 48 px per second.
         assertEquals(276f, timelineX(12 * s, 10 * s, 180f, 48f), 0.01f)
