@@ -2452,9 +2452,8 @@ class ScreenshotTest {
     }
 
     /**
-     * The video editor (owner request, 20 December 2026): 00:05 to 00:12 copied and pasted at
-     * 00:20 (37 s), the pasted clip selected for trimming, with the In and Out line, the step
-     * buttons and the actions. The picture is a dark stand-in; the frames are drawn colours.
+     * The redesigned video editor: simple main screen with Play, Split, Delete, More, Undo,
+     * Export, and Start here / End here range controls over the timeline.
      */
     @Test
     fun videoEditor() {
@@ -2463,20 +2462,19 @@ class ScreenshotTest {
         var session = com.drivelift.app.feature.editor.EditorSession.open(
             com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
         )
-        session = session.chooseTool(com.drivelift.app.feature.editor.EditorTool.MARK)
-            .setMarkEdge(com.drivelift.app.feature.editor.EditorHandle.IN, 5 * second)
-            .setMarkEdge(com.drivelift.app.feature.editor.EditorHandle.OUT, 12 * second)
-            .copyNow()
-            .seek(20 * second)
-            .pasteInsert()
-            .chooseTool(com.drivelift.app.feature.editor.EditorTool.TRIM)
+        session = session.seek(10 * second)
+            .split()
+            .seek(5 * second)
+            .setRangeStartHere()
+            .seek(12 * second)
+            .setRangeEndHere()
         val colors = listOf(0xFF2B5876.toInt(), 0xFF4E4376.toInt(), 0xFF1D976C.toInt(), 0xFFB24592.toInt())
         val frames = colors.mapIndexed { i, c ->
             (i * 8 * second) to android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
                 .apply { eraseColor(c) }
                 .let(::editorFrame)
         }
-        eachVariant("video-editor", expect = "In 00:05 · Out 00:12 · Duration 7s") { _ ->
+        eachVariant("video-editor", expect = "Range 00:05 to 00:12 · 7s") { _ ->
             VideoEditorWorkspace(
                 session = session,
                 title = "VID_0003.mp4",
@@ -2484,6 +2482,36 @@ class ScreenshotTest {
                 playing = false,
                 landscape = false,
                 thumbs = mapOf("m1" to frames),
+                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                onAction = {},
+            )
+        }
+    }
+
+    /** The editor's single More tools sheet holding every moved secondary tool. */
+    @Test
+    fun videoEditorMoreSheet() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        eachVariant(
+            "video-editor-more",
+            expect = "More tools",
+            overlay = true,
+            act = {
+                waitFor("More")
+                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
+            },
+        ) { _ ->
+            VideoEditorWorkspace(
+                session = session,
+                title = "VID_0003.mp4",
+                saved = true,
+                playing = false,
+                landscape = false,
+                thumbs = emptyMap(),
                 monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
                 onAction = {},
             )

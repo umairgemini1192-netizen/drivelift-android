@@ -2244,6 +2244,14 @@ internal fun VideoPlayer(
                 openMediaDataSource = if (vaultMode) source.openMediaDataSource else null,
                 exportTempRoot = if (vaultMode) java.io.File(context.noBackupFilesDir, VAULT_EDIT_TEMP_DIR) else null,
                 publishExport = if (vaultMode) saveEditedVideo else null,
+                onCompare = if (!source.restricted) {
+                    {
+                        exitEditor()
+                        runCatching { pickCompare.launch("video/*") }.onFailure { say("No video picker is available on this phone.") }
+                    }
+                } else {
+                    null
+                },
                 driveSourceFolder = driveEdit?.sourceFolder,
                 onMoveExportedToDrive = if (driveEdit != null) {
                     { uri, name, sizeBytes, dest ->

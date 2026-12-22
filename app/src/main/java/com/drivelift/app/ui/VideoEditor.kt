@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -27,13 +31,17 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +71,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.drivelift.app.feature.editor.ClipColor
 import com.drivelift.app.feature.editor.EditorClip
@@ -105,9 +114,15 @@ internal sealed interface EditorAction {
     data class Handle(val handle: EditorHandle) : EditorAction
     data class Step(val seconds: Int = 0, val frames: Int = 0) : EditorAction
     data class MarkHere(val handle: EditorHandle) : EditorAction
+    data object StartHere : EditorAction
+    data object EndHere : EditorAction
+    data object ClearRange : EditorAction
     /** A handle dragged: sequence time for the mark, source time for a trim; [snapUs] is the snap reach. */
     data class DragHandle(val handle: EditorHandle, val us: Long, val snapUs: Long = 0L) : EditorAction
+    /** Direct clip edge drag on the main timeline without entering a separate Trim mode. */
+    data class DragClipTrim(val clipId: String, val handle: EditorHandle, val sourceUs: Long) : EditorAction
     data object ReleaseHandle : EditorAction
+    data object Compare : EditorAction
     data object TypeTime : EditorAction
     data object Copy : EditorAction
     data object PasteInsert : EditorAction
@@ -158,9 +173,13 @@ internal fun EditorSession.on(
     is EditorAction.SelectAdd -> selectAt(action.us, add = true, trackId = action.trackId)
     is EditorAction.Tool -> chooseTool(if (tool == action.tool) EditorTool.NONE else action.tool)
     is EditorAction.Handle -> chooseHandle(action.handle)
-    is EditorAction.Step -> step(action.seconds, action.frames, frameTimes, frameIndex)
+    is EditorAction.Step -> (if (!hasActiveRange && tool != EditorTool.TRIM) chooseTool(EditorTool.TRIM) else this).step(action.seconds, action.frames, frameTimes, frameIndex)
     is EditorAction.MarkHere -> markAtPlayhead(action.handle)
+    EditorAction.StartHere -> setRangeStartHere()
+    EditorAction.EndHere -> setRangeEndHere()
+    EditorAction.ClearRange -> clearMark()
     is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else dragMarkEdge(action.handle, action.us, action.snapUs)
+    is EditorAction.DragClipTrim -> dragClipTrim(action.clipId, action.handle, action.sourceUs)
     EditorAction.ReleaseHandle -> releaseTrim()
     EditorAction.Copy -> copyNow()
     EditorAction.PasteInsert -> pasteInsert()
@@ -169,7 +188,7 @@ internal fun EditorSession.on(
     EditorAction.Split -> split()
     EditorAction.Duplicate -> duplicate()
     EditorAction.Delete -> delete()
-    is EditorAction.Mode -> chooseTrimMode(action.mode)
+    is EditorAction.Mode -> (if (!hasActiveRange && tool != EditorTool.TRIM) chooseTool(EditorTool.TRIM) else this).chooseTrimMode(action.mode)
     EditorAction.Lift -> lift()
     EditorAction.Group -> group()
     EditorAction.Ungroup -> ungroup()
@@ -217,8 +236,10 @@ internal fun VideoEditorWorkspace(
     onAction: (EditorAction) -> Unit,
     modifier: Modifier = Modifier,
     vaultMode: Boolean = false,
+    canCompare: Boolean = !vaultMode,
 ) {
     val project = session.project
+    var moreOpen by remember { mutableStateOf(false) }
     Column(
         modifier
             .fillMaxSize()
@@ -227,55 +248,142 @@ internal fun VideoEditorWorkspace(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("video-editor"),
     ) {
-        EditorHeader(title, saved, saveFailed, vaultMode, session.history.canUndo, session.history.canRedo, landscape, onAction)
+        EditorHeader(title, saved, saveFailed, vaultMode, session.history.canUndo, landscape, onAction)
         if (landscape) {
             // A landscape phone has too little height for everything in one column, so the
-            // picture and its transport sit on the left and the timeline and its controls on the
-            // right, where the controls scroll (Codex P2).
+            // picture and status sit on the left and the timeline and main buttons on the right.
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.weight(0.45f).fillMaxHeight()) {
                     Box(
                         Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
                         contentAlignment = Alignment.Center,
                     ) { monitor(Modifier.fillMaxSize()) }
-                    EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+                    EditorStatusStrip(session, project.playheadUs, project.durationUs)
                 }
-                Column(Modifier.weight(0.55f).fillMaxHeight()) {
+                Column(Modifier.weight(0.55f).fillMaxHeight().verticalScroll(rememberScrollState())) {
                     EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                        EditorControls(session, onAction)
-                    }
+                    EditorMainBar(session, playing, onAction, onOpenMore = { moreOpen = true })
                 }
             }
         } else {
             Box(
-                Modifier.weight(0.45f).fillMaxWidth().padding(horizontal = Tokens.Small),
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
                 contentAlignment = Alignment.Center,
             ) { monitor(Modifier.fillMaxSize()) }
-            EditorTransport(project.playheadUs, project.durationUs, playing, onAction)
+            EditorStatusStrip(session, project.playheadUs, project.durationUs)
             EditorTimeline(session, thumbs, onAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
-            EditorControls(session, onAction)
+            EditorMainBar(session, playing, onAction, onOpenMore = { moreOpen = true })
+        }
+    }
+    if (moreOpen) {
+        EditorMoreSheet(
+            session = session,
+            canCompare = canCompare && !vaultMode,
+            onAction = { action ->
+                if (action is EditorAction.Compare || action is EditorAction.OpenTitle || action is EditorAction.TypeTime) {
+                    moreOpen = false
+                }
+                onAction(action)
+            },
+            onDismiss = { moreOpen = false },
+        )
+    }
+}
+
+/** Timecode, active range or live trim readout, and any message under the preview. */
+@Composable
+private fun EditorStatusStrip(session: EditorSession, playheadUs: Long, durationUs: Long) {
+    val rangeLine = session.activeRangeLabel() ?: session.activeTrimPreviewLabel()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        Text(
+            "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("video-editor-time"),
+        )
+        rangeLine?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
+            )
+        }
+        session.message?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = Tokens.Gutter).testTag("video-editor-message"),
+            )
         }
     }
 }
 
-/** The range line, any message and the edit buttons, under the timeline. */
+/** Primary thumb-reach controls (Play, Split, Delete, More) and simple Start here / End here range row. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditorControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
-    EditorRangeBar(session, onAction)
-    session.message?.let {
-        Text(
-            it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny).testTag("video-editor-message"),
-        )
+private fun EditorMainBar(
+    session: EditorSession,
+    playing: Boolean,
+    onAction: (EditorAction) -> Unit,
+    onOpenMore: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small, vertical = Tokens.Small),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        FlowRow(
+            Modifier.fillMaxWidth().testTag("video-editor-actions"),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            FilledTonalButton(
+                onClick = { onAction(EditorAction.PlayPause) },
+                contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-play"),
+            ) { Text(if (playing) "Pause" else "Play") }
+            EditorButton("Split", "video-editor-split") { onAction(EditorAction.Split) }
+            EditorButton("Delete", "video-editor-delete") { onAction(EditorAction.Delete) }
+            EditorButton("More", "video-editor-more", onClick = onOpenMore)
+        }
+        FlowRow(
+            Modifier.fillMaxWidth().testTag("video-editor-range-actions"),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            EditorChip("Start here", "video-editor-start-here", selected = session.hasActiveRange && session.handle == EditorHandle.IN) {
+                onAction(EditorAction.StartHere)
+            }
+            EditorChip("End here", "video-editor-end-here", selected = session.hasActiveRange && session.handle == EditorHandle.OUT) {
+                onAction(EditorAction.EndHere)
+            }
+            if (session.hasActiveRange) {
+                TextButton(
+                    onClick = { onAction(EditorAction.ClearRange) },
+                    contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-range-clear"),
+                ) { Text("Clear") }
+            }
+        }
     }
-    EditorActionBar(session, onAction)
 }
 
 @Composable
-private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, vaultMode: Boolean, canUndo: Boolean, canRedo: Boolean, landscape: Boolean, onAction: (EditorAction) -> Unit) {
+private fun EditorHeader(
+    title: String,
+    saved: Boolean,
+    saveFailed: Boolean,
+    vaultMode: Boolean,
+    canUndo: Boolean,
+    landscape: Boolean,
+    onAction: (EditorAction) -> Unit,
+) {
     val titleBlock: @Composable (Modifier) -> Unit = { m ->
         Column(m) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -293,132 +401,222 @@ private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, vau
             )
         }
     }
-    val actions: @Composable () -> Unit = {
-        TextButton(onClick = { onAction(EditorAction.Undo) }, enabled = canUndo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-undo")) { Text("Undo", maxLines = 1) }
-        TextButton(onClick = { onAction(EditorAction.Redo) }, enabled = canRedo, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-redo")) { Text("Redo", maxLines = 1) }
-        FilledTonalButton(onClick = { onAction(EditorAction.Export) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export")) { Text("Export", maxLines = 1) }
+    val undoButton: @Composable () -> Unit = {
+        TextButton(
+            onClick = { onAction(EditorAction.Undo) },
+            enabled = canUndo,
+            contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-undo"),
+        ) { Text("Undo") }
+    }
+    val exportButton: @Composable () -> Unit = {
+        FilledTonalButton(
+            onClick = { onAction(EditorAction.Export) },
+            contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export"),
+        ) { Text("Export") }
     }
     val done: @Composable () -> Unit = {
-        TextButton(onClick = { onAction(EditorAction.Back) }, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-back")) { Text("Done", maxLines = 1) }
+        TextButton(
+            onClick = { onAction(EditorAction.Back) },
+            contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-back"),
+        ) { Text("Done") }
     }
-    if (landscape) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-        ) {
-            done()
-            titleBlock(Modifier.weight(1f))
-            actions()
-        }
-    } else {
-        // Portrait: the title and save line get their own row and the actions scroll sideways,
-        // so neither is squeezed out on a narrow phone or at a large font (Codex P1).
-        Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                done()
-                titleBlock(Modifier.weight(1f))
-            }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small)) {
+        val stackHeader = !landscape && (fontScale >= Tokens.STACK_AT_FONT_SCALE || maxWidth < Tokens.COMPACT_WIDTH_DP.dp)
+        if (stackHeader) {
+            Column(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                ) { actions() }
+                ) {
+                    done()
+                    titleBlock(Modifier.weight(1f))
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small, Alignment.End),
+                ) {
+                    undoButton()
+                    exportButton()
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun EditorTransport(playheadUs: Long, durationUs: Long, playing: Boolean, onAction: (EditorAction) -> Unit) {
-    // The timecode has its own line and the buttons scroll sideways, so neither is squeezed out
-    // on a narrow phone or at a large font size (Codex P1).
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
-        Text(
-            "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            modifier = Modifier.testTag("video-editor-time"),
-        )
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        } else {
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
             ) {
-                EditorButton("Back a frame", "video-editor-frame-back") { onAction(EditorAction.Frame(false)) }
-                FilledTonalButton(
-                    onClick = { onAction(EditorAction.PlayPause) },
-                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-play"),
-                ) { Text(if (playing) "Pause" else "Play", maxLines = 1) }
-                EditorButton("Forward a frame", "video-editor-frame-forward") { onAction(EditorAction.Frame(true)) }
+                done()
+                titleBlock(Modifier.weight(1f))
+                undoButton()
+                exportButton()
             }
         }
     }
 }
 
-/** The In and Out line, the handle choice and the step buttons for the active tool. */
+/** Single More sheet holding every secondary editor tool without removing any feature. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun EditorRangeBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
-    val summary = session.rangeSummary() ?: return
-    Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-        Text(
-            summary,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = Tokens.Small).testTag("video-editor-range"),
-        )
-        if (session.tool == EditorTool.PICTURE) {
-            EditorPictureControls(session, onAction)
-            return@Column
-        }
-        if (session.tool == EditorTool.SPEED) {
-            EditorSpeedControls(session, onAction)
-            return@Column
-        }
-        if (session.tool == EditorTool.COLOR) {
-            EditorColorControls(onAction)
-            return@Column
-        }
-        if (session.tool == EditorTool.TITLE) {
-            EditorTitleControls(session, onAction)
-            return@Column
-        }
-        if (session.tool == EditorTool.TRANSITION) {
-            EditorDissolveControls(onAction)
-            return@Column
-        }
-        if (session.tool == EditorTool.TRIM) {
-            // What the handles and steps change: the clip's own edges, the cut, its content or its place.
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-modes"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                for ((mode, label) in listOf(
-                    com.drivelift.app.feature.editor.TrimMode.TRIM to "Trim",
-                    com.drivelift.app.feature.editor.TrimMode.ROLL to "Roll",
-                    com.drivelift.app.feature.editor.TrimMode.SLIP to "Slip",
-                    com.drivelift.app.feature.editor.TrimMode.SLIDE to "Slide",
-                )) {
-                    EditorChip(label, "video-editor-mode-${mode.name.lowercase()}", selected = session.trimMode == mode) { onAction(EditorAction.Mode(mode)) }
+private fun EditorMoreSheet(
+    session: EditorSession,
+    canCompare: Boolean,
+    onAction: (EditorAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Edge)
+                .padding(bottom = Tokens.Edge)
+                .navigationBarsPadding()
+                .testTag("video-editor-more-sheet"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("More tools", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                    modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-more-close"),
+                ) { Text("Close") }
+            }
+            session.message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-more-message"),
+                )
+            }
+            MoreSection("Speed and slow motion", session.speedSummary()) {
+                EditorSpeedControls(session, onAction)
+            }
+            if (canCompare) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MoreSection("Compare") {
+                    EditorButton("Compare with another video", "video-editor-compare") {
+                        onAction(EditorAction.Compare)
+                    }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-            EditorChip("In", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
-            EditorChip("Out", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
-            EditorButton("−1s", "video-editor-minus-second") { onAction(EditorAction.Step(seconds = -1)) }
-            EditorButton("+1s", "video-editor-plus-second") { onAction(EditorAction.Step(seconds = 1)) }
-            EditorButton("−1 frame", "video-editor-minus-frame") { onAction(EditorAction.Step(frames = -1)) }
-            EditorButton("+1 frame", "video-editor-plus-frame") { onAction(EditorAction.Step(frames = 1)) }
-            if (session.tool == EditorTool.MARK) {
-                EditorButton("Set at playhead", "video-editor-mark-here") { onAction(EditorAction.MarkHere(session.handle)) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Color", session.activeColorSummary()) {
+                EditorColorControls(onAction)
             }
-            EditorButton("Type time", "video-editor-type-time") { onAction(EditorAction.TypeTime) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Titles", session.activeTitleSummary()) {
+                EditorTitleControls(session, onAction)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Dissolve", session.activeTransitionSummary()) {
+                EditorDissolveControls(onAction)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Picture and layers", session.activePictureSummary()) {
+                EditorPictureControls(session, onAction)
+                val hasClipboard = session.clipboard != null
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    EditorButton("Paste as picture in picture", "video-editor-paste-picture", enabled = hasClipboard) { onAction(EditorAction.PastePicture) }
+                    EditorButton("Add layer", "video-editor-layer-add") { onAction(EditorAction.AddLayer) }
+                    EditorButton("Remove empty layer", "video-editor-layer-remove") { onAction(EditorAction.RemoveLayer) }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Clip and history") {
+                val hasClipboard = session.clipboard != null
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    EditorButton("Redo", "video-editor-redo", enabled = session.history.canRedo) { onAction(EditorAction.Redo) }
+                    EditorButton("Back a frame", "video-editor-frame-back") { onAction(EditorAction.Frame(false)) }
+                    EditorButton("Forward a frame", "video-editor-frame-forward") { onAction(EditorAction.Frame(true)) }
+                    EditorButton("Copy", "video-editor-copy") { onAction(EditorAction.Copy) }
+                    EditorButton("Paste insert", "video-editor-paste-insert", enabled = hasClipboard) { onAction(EditorAction.PasteInsert) }
+                    EditorButton("Paste overwrite", "video-editor-paste-overwrite", enabled = hasClipboard) { onAction(EditorAction.PasteOverwrite) }
+                    EditorButton("Cut", "video-editor-cut") { onAction(EditorAction.Cut) }
+                    EditorButton("Duplicate", "video-editor-duplicate") { onAction(EditorAction.Duplicate) }
+                    EditorButton("Lift", "video-editor-lift") { onAction(EditorAction.Lift) }
+                    EditorButton("Group", "video-editor-group", enabled = session.project.selectedClipIds.size >= 2) { onAction(EditorAction.Group) }
+                    EditorButton("Ungroup", "video-editor-ungroup") { onAction(EditorAction.Ungroup) }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MoreSection("Fine trim and markers", session.fineTrimSummary()) {
+                EditorFineTrimControls(session, onAction)
+            }
         }
+    }
+}
+
+@Composable
+private fun MoreSection(title: String, summary: String? = null, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        summary?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        content()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorFineTrimControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag("video-editor-modes"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        for ((mode, label) in listOf(
+            com.drivelift.app.feature.editor.TrimMode.TRIM to "Trim",
+            com.drivelift.app.feature.editor.TrimMode.ROLL to "Roll",
+            com.drivelift.app.feature.editor.TrimMode.SLIP to "Slip",
+            com.drivelift.app.feature.editor.TrimMode.SLIDE to "Slide",
+        )) {
+            EditorChip(label, "video-editor-mode-${mode.name.lowercase()}", selected = session.trimMode == mode) {
+                onAction(EditorAction.Mode(mode))
+            }
+        }
+    }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        EditorChip("Start", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
+        EditorChip("End", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
+        EditorButton("−1s", "video-editor-minus-second") { onAction(EditorAction.Step(seconds = -1)) }
+        EditorButton("+1s", "video-editor-plus-second") { onAction(EditorAction.Step(seconds = 1)) }
+        EditorButton("−1 frame", "video-editor-minus-frame") { onAction(EditorAction.Step(frames = -1)) }
+        EditorButton("+1 frame", "video-editor-plus-frame") { onAction(EditorAction.Step(frames = 1)) }
+        EditorButton("Type time", "video-editor-type-time") { onAction(EditorAction.TypeTime) }
+    }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        EditorButton("Add marker", "video-editor-marker-add") { onAction(EditorAction.AddMarker) }
+        EditorButton("Previous marker", "video-editor-marker-previous") { onAction(EditorAction.JumpMarker(false)) }
+        EditorButton("Next marker", "video-editor-marker-next") { onAction(EditorAction.JumpMarker(true)) }
+        EditorButton("Remove marker", "video-editor-marker-remove") { onAction(EditorAction.RemoveMarker) }
+        EditorChip("Snap", "video-editor-snap", selected = session.snapping) { onAction(EditorAction.ToggleSnap) }
+        EditorChip("Lock track", "video-editor-lock", selected = session.project.mainTrack.locked) { onAction(EditorAction.ToggleLock) }
     }
 }
 
@@ -456,11 +654,16 @@ private fun EditorEdgeFrame(frame: androidx.compose.ui.graphics.ImageBitmap, cli
 }
 
 /** Stage 4: the selected clip's picture, a press at a time, plus its keyframes. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorPictureControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val n = com.drivelift.app.feature.editor.PictureNudge.values()
     fun nudge(kind: com.drivelift.app.feature.editor.PictureNudge, steps: Int) = onAction(EditorAction.Nudge(kind, steps))
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-picture"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag("video-editor-picture"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
         EditorButton("Smaller", "video-editor-picture-smaller") { nudge(n[0], -1) }
         EditorButton("Bigger", "video-editor-picture-bigger") { nudge(n[0], 1) }
         EditorButton("Left", "video-editor-picture-left") { nudge(n[1], -1) }
@@ -486,12 +689,18 @@ private fun EditorPictureControls(session: EditorSession, onAction: (EditorActio
 }
 
 /** Stage 5: per-clip speed from 0.05x to 2.00x in hundredths; stage 5c adds ramps and smooth slow motion. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorSpeedControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
-    val current = session.selectedClip?.speedHundredths ?: 100
-    val ramp = session.selectedClip?.ramp ?: com.drivelift.app.feature.editor.SpeedRamp.NONE
+    val active = session.activeClip
+    val current = active?.speedHundredths ?: 100
+    val ramp = active?.ramp ?: com.drivelift.app.feature.editor.SpeedRamp.NONE
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        FlowRow(
+            Modifier.fillMaxWidth().testTag("video-editor-speed"),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
             for (preset in listOf(5, 25, 50, 75, 100, 125, 150, 200)) {
                 EditorChip(EditorLooks.label(preset), "video-editor-speed-$preset", selected = current == preset) {
                     onAction(EditorAction.SetSpeed(preset))
@@ -503,7 +712,11 @@ private fun EditorSpeedControls(session: EditorSession, onAction: (EditorAction)
             EditorButton("+0.10x", "video-editor-speed-plus-10") { onAction(EditorAction.NudgeSpeed(10)) }
         }
         // Stage 5c: ease between 1.00x and the clip's speed, and slow motion from high frame rate footage.
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-ramp"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        FlowRow(
+            Modifier.fillMaxWidth().testTag("video-editor-ramp"),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
             for (r in com.drivelift.app.feature.editor.SpeedRamp.entries) {
                 EditorChip(r.label, "video-editor-ramp-${r.name.lowercase()}", selected = ramp == r) {
                     onAction(EditorAction.SetRamp(r))
@@ -515,9 +728,14 @@ private fun EditorSpeedControls(session: EditorSession, onAction: (EditorAction)
 }
 
 /** Stage 5: per-clip brightness, contrast and saturation. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorColorControls(onAction: (EditorAction) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-color"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag("video-editor-color"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
         EditorButton("Darker", "video-editor-color-darker") { onAction(EditorAction.NudgeColor(brightness = -0.1f)) }
         EditorButton("Brighter", "video-editor-color-brighter") { onAction(EditorAction.NudgeColor(brightness = 0.1f)) }
         EditorButton("Less contrast", "video-editor-color-contrast-down") { onAction(EditorAction.NudgeColor(contrast = -0.1f)) }
@@ -529,10 +747,15 @@ private fun EditorColorControls(onAction: (EditorAction) -> Unit) {
 }
 
 /** Stage 5: bilingual titles (including right-to-left Urdu and Arabic). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorTitleControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val selected = session.selectedTitle
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-titles"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag("video-editor-titles"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
         EditorButton("Add title", "video-editor-title-add") { onAction(EditorAction.OpenTitle(null)) }
         if (selected != null) {
             EditorButton("Edit title", "video-editor-title-edit") { onAction(EditorAction.OpenTitle(selected)) }
@@ -548,9 +771,14 @@ private fun EditorTitleControls(session: EditorSession, onAction: (EditorAction)
 }
 
 /** Stage 5: dissolves across the nearest cut on the main strip. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorDissolveControls(onAction: (EditorAction) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-dissolves"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag("video-editor-dissolves"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
         for ((ms, label) in listOf(500L to "0.5s", 1000L to "1.0s", 1500L to "1.5s", 2000L to "2.0s")) {
             EditorButton("Dissolve $label", "video-editor-dissolve-$ms") { onAction(EditorAction.SetDissolve(ms * 1_000L)) }
         }
@@ -559,56 +787,33 @@ private fun EditorDissolveControls(onAction: (EditorAction) -> Unit) {
 }
 
 @Composable
-private fun EditorActionBar(session: EditorSession, onAction: (EditorAction) -> Unit) {
-    val hasClipboard = session.clipboard != null
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(Tokens.Small).testTag("video-editor-actions"),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
-        EditorChip("Mark range", "video-editor-mark", selected = session.tool == EditorTool.MARK) { onAction(EditorAction.Tool(EditorTool.MARK)) }
-        EditorChip("Trim clip", "video-editor-trim", selected = session.tool == EditorTool.TRIM) { onAction(EditorAction.Tool(EditorTool.TRIM)) }
-        EditorChip("Picture", "video-editor-picture-tool", selected = session.tool == EditorTool.PICTURE) { onAction(EditorAction.Tool(EditorTool.PICTURE)) }
-        EditorChip("Speed", "video-editor-speed-tool", selected = session.tool == EditorTool.SPEED) { onAction(EditorAction.Tool(EditorTool.SPEED)) }
-        EditorChip("Color", "video-editor-color-tool", selected = session.tool == EditorTool.COLOR) { onAction(EditorAction.Tool(EditorTool.COLOR)) }
-        EditorChip("Titles", "video-editor-title-tool", selected = session.tool == EditorTool.TITLE) { onAction(EditorAction.Tool(EditorTool.TITLE)) }
-        EditorChip("Dissolve", "video-editor-dissolve-tool", selected = session.tool == EditorTool.TRANSITION) { onAction(EditorAction.Tool(EditorTool.TRANSITION)) }
-        EditorButton("Split", "video-editor-split") { onAction(EditorAction.Split) }
-        EditorButton("Copy", "video-editor-copy") { onAction(EditorAction.Copy) }
-        EditorButton("Paste insert", "video-editor-paste-insert", enabled = hasClipboard) { onAction(EditorAction.PasteInsert) }
-        EditorButton("Paste overwrite", "video-editor-paste-overwrite", enabled = hasClipboard) { onAction(EditorAction.PasteOverwrite) }
-        EditorButton("Cut", "video-editor-cut") { onAction(EditorAction.Cut) }
-        EditorButton("Duplicate", "video-editor-duplicate") { onAction(EditorAction.Duplicate) }
-        EditorButton("Delete", "video-editor-delete") { onAction(EditorAction.Delete) }
-        EditorButton("Lift", "video-editor-lift") { onAction(EditorAction.Lift) }
-        EditorButton("Paste as picture in picture", "video-editor-paste-picture", enabled = hasClipboard) { onAction(EditorAction.PastePicture) }
-        EditorButton("Add layer", "video-editor-layer-add") { onAction(EditorAction.AddLayer) }
-        EditorButton("Remove empty layer", "video-editor-layer-remove") { onAction(EditorAction.RemoveLayer) }
-        EditorButton("Group", "video-editor-group", enabled = session.project.selectedClipIds.size >= 2) { onAction(EditorAction.Group) }
-        EditorButton("Ungroup", "video-editor-ungroup") { onAction(EditorAction.Ungroup) }
-        EditorButton("Add marker", "video-editor-marker-add") { onAction(EditorAction.AddMarker) }
-        EditorButton("Previous marker", "video-editor-marker-previous") { onAction(EditorAction.JumpMarker(false)) }
-        EditorButton("Next marker", "video-editor-marker-next") { onAction(EditorAction.JumpMarker(true)) }
-        EditorButton("Remove marker", "video-editor-marker-remove") { onAction(EditorAction.RemoveMarker) }
-        EditorChip("Snap", "video-editor-snap", selected = session.snapping) { onAction(EditorAction.ToggleSnap) }
-        EditorChip("Lock track", "video-editor-lock", selected = session.project.mainTrack.locked) { onAction(EditorAction.ToggleLock) }
-    }
-}
-
-@Composable
 private fun EditorButton(label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag)) {
-        Text(label, maxLines = 1)
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+        modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag),
+    ) {
+        Text(label)
     }
 }
 
 @Composable
 private fun EditorChip(label: String, tag: String, selected: Boolean, onClick: () -> Unit) {
     if (selected) {
-        FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag).semantics { contentDescription = "$label, on" }) {
-            Text(label, maxLines = 1)
+        FilledTonalButton(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag).semantics { contentDescription = "$label, on" },
+        ) {
+            Text(label)
         }
     } else {
-        OutlinedButton(onClick = onClick, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag)) { Text(label, maxLines = 1) }
+        OutlinedButton(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+            modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag(tag),
+        ) { Text(label) }
     }
 }
 
@@ -773,12 +978,14 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 drawLine(cyan, Offset(x, 0f), Offset(x, trackTop), strokeWidth = Tokens.EditorMarkLine.toPx())
                 drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(x, Tokens.EditorMarkerDot.toPx()))
             }
-            // The marked range.
-            project.mark?.let { m ->
-                val l = timelineX(m.startUs, playhead, center, pxPerSecond)
-                val r = timelineX(m.endUs, playhead, center, pxPerSecond)
-                drawRect(cyan.copy(alpha = Tokens.EDITOR_MARK_ALPHA), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
-                drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
+            // The active range set with Start here / End here.
+            if (session.hasActiveRange) {
+                project.mark?.let { m ->
+                    val l = timelineX(m.startUs, playhead, center, pxPerSecond)
+                    val r = timelineX(m.endUs, playhead, center, pxPerSecond)
+                    drawRect(cyan.copy(alpha = Tokens.EDITOR_MARK_ALPHA), Offset(l, trackTop), Size(r - l, trackBottom - trackTop))
+                    drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
+                }
             }
             // Stage 5: title bars along the top edge of the track, and small markers at dissolve cuts.
             for (title in project.titles) {
@@ -813,13 +1020,16 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             drawLine(ink, Offset(center - cap, rulerBottom), Offset(center + cap, rulerBottom), strokeWidth = Tokens.SeekCapThickness.toPx())
             drawLine(ink, Offset(center - cap, size.height - 1f), Offset(center + cap, size.height - 1f), strokeWidth = Tokens.SeekCapThickness.toPx())
         }
-        // Drag handles: the mark's ends, or the selected clip's ends while trimming.
-        val handles: List<Pair<EditorHandle, Long>> = when (session.tool) {
-            EditorTool.MARK -> project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
-            // Roll, Slip and Slide use the step buttons and typed times; only Trim has drag handles.
-            EditorTool.TRIM -> session.selectedClip?.takeIf { session.trimMode == com.drivelift.app.feature.editor.TrimMode.TRIM }
-                ?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
-            EditorTool.PICTURE, EditorTool.SPEED, EditorTool.COLOR, EditorTool.TITLE, EditorTool.TRANSITION, EditorTool.NONE -> emptyList()
+        // Drag handles: the active range's ends, or the active clip's ends directly on the timeline.
+        val rangeMode = session.hasActiveRange
+        val trimClip = if (rangeMode) null else session.activeClip
+        val currentRangeMode by rememberUpdatedState(rangeMode)
+        val currentTrimClip by rememberUpdatedState(trimClip)
+        val currentPxPerSecond by rememberUpdatedState(pxPerSecond)
+        val handles: List<Pair<EditorHandle, Long>> = if (rangeMode) {
+            project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
+        } else {
+            trimClip?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
         }
         for ((handle, atUs) in handles) {
             val x = timelineX(atUs, playhead, center, pxPerSecond)
@@ -827,20 +1037,34 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             EditorHandleGrip(
                 handle = handle,
                 active = active,
+                description = when {
+                    rangeMode && handle == EditorHandle.IN -> "Range start handle"
+                    rangeMode -> "Range end handle"
+                    handle == EditorHandle.IN -> "Clip start handle"
+                    else -> "Clip end handle"
+                },
                 modifier = Modifier
                     .offset { IntOffset((x - handleWidth / 2f).roundToInt(), 0) }
                     .width(Tokens.TouchTarget)
                     .fillMaxHeight(),
                 onDrag = { dxPx, startUs ->
-                    val deltaUs = (dxPx / pxPerSecond * 1_000_000f).toLong()
-                    // Snapping reaches a fixed distance on screen, whatever the zoom.
-                    val snapUs = (snapPx / pxPerSecond * 1_000_000f).toLong()
-                    onAction(EditorAction.DragHandle(handle, startUs + deltaUs, snapUs))
+                    val scale = currentPxPerSecond
+                    val deltaUs = (dxPx / scale * 1_000_000f).toLong()
+                    if (currentRangeMode) {
+                        // Snapping reaches a fixed distance on screen, whatever the zoom.
+                        val snapUs = (snapPx / scale * 1_000_000f).toLong()
+                        onAction(EditorAction.DragHandle(handle, startUs + deltaUs, snapUs))
+                    } else {
+                        val clip = currentTrimClip ?: return@EditorHandleGrip
+                        val sourceDelta = deltaUs * clip.speedHundredths / 100L
+                        onAction(EditorAction.DragClipTrim(clip.id, handle, startUs + sourceDelta))
+                    }
                 },
                 startValue = {
-                    when (session.tool) {
-                        EditorTool.TRIM -> session.selectedClip?.let { if (handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs } ?: 0L
-                        else -> atUs
+                    if (currentRangeMode) {
+                        atUs
+                    } else {
+                        currentTrimClip?.let { if (handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs } ?: 0L
                     }
                 },
                 onRelease = { onAction(EditorAction.ReleaseHandle) },
@@ -888,6 +1112,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawClipFrames(
 private fun EditorHandleGrip(
     handle: EditorHandle,
     active: Boolean,
+    description: String,
     modifier: Modifier,
     startValue: () -> Long,
     onDrag: (Float, Long) -> Unit,
@@ -906,7 +1131,7 @@ private fun EditorHandleGrip(
     Box(
         modifier
             .testTag(tag)
-            .semantics { contentDescription = if (handle == EditorHandle.IN) "In handle" else "Out handle" }
+            .semantics { contentDescription = description }
             .pointerInput(handle) {
                 detectTapGestures { currentChoose() }
             }
@@ -1083,7 +1308,7 @@ internal fun EditorExportDialog(
                         modifier = Modifier.testTag("video-editor-export-selection"),
                     )
                     Text(
-                        selectionUs?.let { "Selected part only, ${EditorTime.formatDuration(it)}" } ?: "Selected part only (mark a range or select a clip first)",
+                        selectionUs?.let { "Selected part only, ${EditorTime.formatDuration(it)}" } ?: "Selected part only (set a range or tap a clip first)",
                         color = if (selectionUs != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1251,6 +1476,7 @@ internal fun VideoEditorHost(
     openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     exportTempRoot: java.io.File? = null,
     publishExport: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
+    onCompare: (() -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1441,7 +1667,7 @@ internal fun VideoEditorHost(
         }
     }
     // While a trim edge is dragged, the frame it now starts or ends on.
-    val pendingClip = session.pending?.let { p -> session.selectedClip?.let { p.clip(it.id) } }
+    val pendingClip = session.pending?.let { p -> (session.selectedClip ?: session.activeClip)?.let { p.clip(it.id) } }
     val previewKey = pendingClip?.let { if (session.handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs - 1L }
     androidx.compose.runtime.LaunchedEffect(previewKey, openMediaDataSource) {
         if (previewKey == null || pendingClip == null) {
@@ -1530,7 +1756,7 @@ internal fun VideoEditorHost(
     fun export(selectionOnly: Boolean) {
         val pieces = session.exportPieces(selectionOnly)
         if (pieces == null) {
-            session = session.copy(message = "Mark a range or select a clip to export a part.")
+            session = session.copy(message = "Set a range or tap a clip to export a part.")
             return
         }
         // Picture layers and picture settings render on a whole-video export (stage 4).
@@ -1616,7 +1842,28 @@ internal fun VideoEditorHost(
                 editingTitle = action.title
                 titleDialogOpen = true
             }
-            EditorAction.TypeTime -> if (session.handleTime() != null) typing = true else session = session.copy(message = "Choose Mark range or Trim clip first.")
+            EditorAction.Compare -> {
+                player.pause()
+                if (!vaultMode && drafts != null) {
+                    val last = session.history.current
+                    val stamp = EditorDraftStore.nextStamp()
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
+                }
+                onCompare?.invoke()
+            }
+            EditorAction.TypeTime -> {
+                val ready = if (!session.hasActiveRange && session.tool != EditorTool.TRIM) {
+                    session.chooseTool(EditorTool.TRIM)
+                } else {
+                    session
+                }
+                if (ready.handleTime() != null) {
+                    session = ready
+                    typing = true
+                } else {
+                    session = session.copy(message = "Tap a clip or set a range first.")
+                }
+            }
             else -> {
                 // Codex P2: a marker jump moves the player too, like any other seek.
                 val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker || (action is EditorAction.SelectTitle && action.id != null)
@@ -1624,9 +1871,9 @@ internal fun VideoEditorHost(
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
                     moves -> seekPlayer(session.project.playheadUs)
-                    // Dragging a mark edge shows the frame there.
+                    // Dragging a range edge shows the frame there.
                     // Codex P2: at the edge as it was set, after any snap, so the picture matches the range.
-                    action is EditorAction.DragHandle && session.tool == EditorTool.MARK ->
+                    action is EditorAction.DragHandle && session.hasActiveRange ->
                         session.project.mark?.let { seekPlayer(if (action.handle == EditorHandle.IN) it.startUs else it.endUs) }
                     action is EditorAction.MarkHere -> Unit
                 }
@@ -1741,11 +1988,12 @@ internal fun VideoEditorHost(
         onAction = ::act,
         modifier = modifier,
         vaultMode = vaultMode,
+        canCompare = !vaultMode && onCompare != null,
     )
     if (typing) {
-        val handleName = if (session.handle == EditorHandle.IN) "In" else "Out"
+        val handleName = if (session.handle == EditorHandle.IN) "Start" else "End"
         EditorTimeDialog(
-            // Trim and Slip take a time in the original video; Roll, Slide and the mark a time on the timeline.
+            // Trim and Slip take a time in the original video; Roll, Slide and the range a time on the timeline.
             label = when {
                 session.tool != EditorTool.TRIM -> "Range $handleName"
                 session.trimMode == com.drivelift.app.feature.editor.TrimMode.ROLL -> "Cut at (time on the timeline)"
