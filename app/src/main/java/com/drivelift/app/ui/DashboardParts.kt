@@ -61,6 +61,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1355,32 +1358,72 @@ internal fun DashboardFitText(
     color: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier,
 ) {
+    // A plain Layout (not BoxWithConstraints) so tiles in rows that ask for intrinsic heights
+    // can still measure this text.
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val maxPx = constraints.maxWidth
-        val chosen = remember(text, style, smallest, maxPx) {
-            if (maxPx == androidx.compose.ui.unit.Constraints.Infinity) {
-                style
-            } else {
-                val steps = 4
-                val sizes = (0..steps).map { i ->
-                    val f = i / steps.toFloat()
-                    style.copy(fontSize = androidx.compose.ui.unit.lerp(style.fontSize, smallest.fontSize, f))
-                }
-                sizes.firstOrNull { candidate ->
-                    measurer.measure(text, candidate, maxLines = 1, softWrap = false).size.width <= maxPx
-                } ?: smallest
-            }
+    val big = style.copy(color = color, textAlign = TextAlign.Center)
+    val small = smallest.copy(color = color, textAlign = TextAlign.Center)
+    val drawn = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    fun oneLine(s: androidx.compose.ui.text.TextStyle) =
+        measurer.measure(text, s, maxLines = 1, softWrap = false)
+    fun pick(maxPx: Int): androidx.compose.ui.text.TextLayoutResult {
+        if (maxPx == androidx.compose.ui.unit.Constraints.Infinity) return oneLine(big)
+        val steps = 4
+        for (i in 0..steps) {
+            val f = i / steps.toFloat()
+            val candidate = oneLine(big.copy(fontSize = androidx.compose.ui.unit.lerp(big.fontSize, small.fontSize, f)))
+            if (candidate.size.width <= maxPx) return candidate
         }
-        val fits = maxPx == androidx.compose.ui.unit.Constraints.Infinity ||
-            measurer.measure(text, chosen, maxLines = 1, softWrap = false).size.width <= maxPx
-        Text(
-            text,
-            style = chosen,
-            color = color,
-            textAlign = TextAlign.Center,
-            maxLines = if (fits) 1 else Int.MAX_VALUE,
-            softWrap = !fits,
-        )
+        // Even the smallest size does not fit on one line: wrap rather than clip.
+        return measurer.measure(text, small, constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxPx))
     }
+    androidx.compose.ui.layout.Layout(
+        content = {},
+        modifier = modifier
+            .semantics { this.text = androidx.compose.ui.text.AnnotatedString(text) }
+            .drawBehind {
+                drawn[0]?.let { r ->
+                    drawText(
+                        r,
+                        topLeft = androidx.compose.ui.geometry.Offset(
+                            (size.width - r.size.width) / 2f,
+                            (size.height - r.size.height) / 2f,
+                        ),
+                    )
+                }
+            },
+        measurePolicy = object : androidx.compose.ui.layout.MeasurePolicy {
+            override fun androidx.compose.ui.layout.MeasureScope.measure(
+                measurables: List<androidx.compose.ui.layout.Measurable>,
+                constraints: androidx.compose.ui.unit.Constraints,
+            ): androidx.compose.ui.layout.MeasureResult {
+                val r = pick(constraints.maxWidth)
+                drawn[0] = r
+                return layout(
+                    r.size.width.coerceIn(constraints.minWidth, constraints.maxWidth),
+                    r.size.height.coerceIn(constraints.minHeight, constraints.maxHeight),
+                ) {}
+            }
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                width: Int,
+            ) = pick(width).size.height
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                width: Int,
+            ) = pick(width).size.height
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicWidth(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                height: Int,
+            ) = oneLine(small).size.width
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicWidth(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                height: Int,
+            ) = oneLine(big).size.width
+        },
+    )
 }
