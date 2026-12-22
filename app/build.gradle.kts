@@ -183,6 +183,9 @@ dependencies {
     // On-Device Intelligence: bundled ML Kit Latin OCR, Tesseract (Arabic + Urdu, standard
     // non-OpenMP build) and PdfBox for digital PDF text layers. All run offline on the phone.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // On-device person-only clip filter: Pose Detection + Selfie Segmentation (zero network).
+    implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
