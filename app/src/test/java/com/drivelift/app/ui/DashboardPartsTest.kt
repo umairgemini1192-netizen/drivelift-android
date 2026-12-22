@@ -259,4 +259,30 @@ class DashboardPartsTest {
             RuntimeEnvironment.setFontScale(1.0f)
         }
     }
+
+    @Test
+    fun treemapShowsNameAndSizeOnSmallWhatsAppTile() {
+        val items = listOf(
+            TreemapItem("cam", "Camera", "60 GB", 60_000_000_000L, DashboardAccent.CYAN),
+            TreemapItem("sc", "Screenshots", "12 GB", 12_000_000_000L, DashboardAccent.VIOLET),
+            TreemapItem("wa", "WhatsApp Images", "2.4 GB", 2_400_000_000L, DashboardAccent.GREEN),
+        )
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            Column(Modifier.padding(Tokens.Medium)) {
+                                DashboardTreemap(items = items, onItemClick = {})
+                            }
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithText("WhatsApp Images").assertExists()
+            compose.onNodeWithText("2.4 GB").assertExists()
+        }
+    }
 }

@@ -120,6 +120,7 @@ import kotlin.math.sin
 fun BatteryDetailsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    handleBack: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -168,7 +169,7 @@ fun BatteryDetailsScreen(
         }
     }
     val scope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
+    if (handleBack) BackHandler(onBack = onBack)
     BatteryDetailsContent(
         details = details,
         onBack = onBack,

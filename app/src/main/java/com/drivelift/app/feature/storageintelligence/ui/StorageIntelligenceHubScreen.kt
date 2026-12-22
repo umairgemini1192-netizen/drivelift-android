@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -155,6 +156,8 @@ fun StorageIntelligenceHubScreen(
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
     }
+
+    BackHandler(enabled = state.selectedCount > 0 && viewingItem == null) { vm.clearSelection() }
 
     Scaffold(
         modifier = Modifier
