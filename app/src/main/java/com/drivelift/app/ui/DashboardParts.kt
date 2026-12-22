@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -496,12 +497,20 @@ fun DashboardGlowChart(
                     val bubble = bubbleText?.invoke(idx)
                     if (!bubble.isNullOrBlank()) {
                         val frac = if (pointCount <= 1) 0.5f else idx.toFloat() / (pointCount - 1)
-                        val bubbleX = (frac * widthPx - widthPx * 0.16f).coerceIn(8f, (widthPx - widthPx * 0.38f).coerceAtLeast(8f))
                         val primaryVal = series.firstOrNull()?.points?.getOrNull(idx) ?: 0.5f
                         val bubbleY = ((1f - primaryVal) * heightPx - heightPx * 0.28f).coerceIn(6f, (heightPx - heightPx * 0.30f).coerceAtLeast(6f))
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(bubbleX.roundToInt(), bubbleY.roundToInt()) }
+                                // Centered on the tapped hour, then kept wholly inside the chart by
+                                // its measured width, so a long readout at large text is never cut.
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = widthPx.roundToInt().coerceAtLeast(0)))
+                                    val x = (frac * widthPx - placeable.width / 2f)
+                                        .coerceIn(0f, (widthPx - placeable.width).coerceAtLeast(0f))
+                                    layout(placeable.width, placeable.height) {
+                                        placeable.place(x.roundToInt(), bubbleY.roundToInt())
+                                    }
+                                }
                                 .clip(RoundedCornerShape(Tokens.SelectedCorner))
                                 .background(GlassPalette.ChartBacking, RoundedCornerShape(Tokens.SelectedCorner))
                                 .border(Tokens.Hairline, GlassPalette.PrimaryCyan, RoundedCornerShape(Tokens.SelectedCorner))
