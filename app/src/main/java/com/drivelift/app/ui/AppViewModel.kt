@@ -259,6 +259,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Fill (true) or Fit (false) for every video; see [com.drivelift.app.data.Prefs.videoFill]. */
     val videoFill: StateFlow<Boolean> = graph.prefs.videoFill
     fun setVideoFill(fill: Boolean) = graph.prefs.setVideoFill(fill)
+
+    /** Sideways swipe on a video: seek (true) or next file (false); see [com.drivelift.app.data.Prefs.videoSwipeSeek]. */
+    val videoSwipeSeek: StateFlow<Boolean> = graph.prefs.videoSwipeSeek
+    fun setVideoSwipeSeek(seek: Boolean) = graph.prefs.setVideoSwipeSeek(seek)
+
+    /** The video player's Quick shortcuts and floating strip; see [com.drivelift.app.data.Prefs.videoPins]. */
+    val videoPins: StateFlow<List<String>> = graph.prefs.videoPins
+    fun setVideoPins(pins: List<String>) = graph.prefs.setVideoPins(pins)
+    val videoFloating: StateFlow<Boolean> = graph.prefs.videoFloating
+    val videoBackgroundAudio: StateFlow<Boolean> = graph.prefs.videoBackgroundAudio
+    fun setVideoBackgroundAudio(on: Boolean) = graph.prefs.setVideoBackgroundAudio(on)
+    fun setVideoFloating(on: Boolean) = graph.prefs.setVideoFloating(on)
+    internal fun videoFloatSpot(landscape: Boolean): FloatSpot = graph.prefs.videoFloatSpot(landscape)
+    internal fun setVideoFloatSpot(landscape: Boolean, spot: FloatSpot) = graph.prefs.setVideoFloatSpot(landscape, spot)
     val phoneSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.phoneSort
     val driveSort: StateFlow<com.drivelift.app.data.FileSort> = graph.prefs.driveSort
     /** Seconds the video player's skip buttons jump, kept across restarts. */
@@ -318,7 +332,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dao.count(ACCOUNT_BOUND_STATUSES) +
             (if (driveTrashRun.value?.working == true) 1 else 0) +
             (if (driveMoveRun.value?.working == true) 1 else 0) +
-            (if (driveRenameRun.value?.working == true) 1 else 0)
+            (if (driveRenameRun.value?.working == true) 1 else 0) +
+            legacyVaultCleanupWaiting()
+
+    /**
+     * A mismatched Drive copy left by preview.94's vault sender is trashed only as the account
+     * that made it, so it blocks a switch until it is gone, as a transfer does.
+     */
+    private suspend fun legacyVaultCleanupWaiting(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (com.drivelift.app.feature.vault.VaultMoves.hasLegacyBadCopies(
+                com.drivelift.app.feature.vault.VaultModule.store(getApplication()),
+            )
+        ) 1 else 0
+    }
 
     /** Account this session has a working authorization for. Null until a connection succeeds. */
     private var provenEmail: String? = null
@@ -348,10 +374,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun downloadDriveFileToCache(
         file: com.drivelift.app.drive.DriveFile,
+        targetFile: java.io.File? = null,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
     ): java.io.File {
-        val dir = java.io.File(getApplication<Application>().cacheDir, "drive_downloads")
-        val target = java.io.File(dir, com.drivelift.app.drive.driveDownloadFileName(file))
+        val target = targetFile ?: java.io.File(
+            java.io.File(getApplication<Application>().cacheDir, "drive_downloads"),
+            com.drivelift.app.drive.driveDownloadFileName(file),
+        )
         return driveFolders.downloadToFile(file, target, onProgress)
     }
 
@@ -478,6 +507,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Queues browsed files (the phone's file browser) for Move to Drive through the same Transfers
+     * pipeline as Phone screen files, then shows Transfers. [unreachable] files Android gave no
+     * address for are counted in the message.
+     */
+    fun startFileTransfer(rows: List<com.drivelift.app.data.TransferEntity>, unreachable: Int) {
+        viewModelScope.launch {
+            val added = if (rows.isEmpty()) 0 else graph.transfers.enqueueRows(rows)
+            val skipped = rows.size - added + unreachable
+            messages.emit(
+                when {
+                    added == 0 -> "Nothing was queued. These files are already in a transfer or Android could not find them."
+                    skipped == 0 -> "$added ${if (added == 1) "file" else "files"} queued for Drive"
+                    else -> "$added queued. $skipped were already in a transfer or Android could not find them"
+                },
+            )
+            if (added > 0) tab.value = TAB_TRANSFERS
+        }
+    }
+
+    /**
+     * Which of [uris] a transfer still needs (waiting, uploading or not yet checked), by any of the
+     * file's media store addresses. Those are left alone by the browser's trash, move and rename,
+     * and not queued twice.
+     */
+    /**
+     * Reserves files the browser is about to send to Android's trash, checked against transfers in
+     * the same step as queuing takes (as the vault does), so a transfer queued while Android's
+     * prompt is open cannot be undercut. Release the result with [endBrowserTrash].
+     */
+    suspend fun beginBrowserTrash(uris: List<android.net.Uri>): List<android.net.Uri> =
+        graph.phoneFileFence.beginCheckedTrash(uris.map { it.toString() }) { asked ->
+            filesHeldByTransfers(asked.map(android.net.Uri::parse)).map { it.toString() }.toSet()
+        }.map(android.net.Uri::parse)
+
+    fun endBrowserTrash(uris: List<android.net.Uri>) = graph.phoneFileFence.endTrash(uris.map { it.toString() })
+
+    suspend fun filesHeldByTransfers(uris: List<android.net.Uri>): Set<android.net.Uri> {
+        val byAddress = uris.flatMap { uri -> com.drivelift.app.data.LocalFileActions.sameFileAddresses(uri).map { it to uri } }
+        if (byAddress.isEmpty()) return emptySet()
+        val rows = byAddress.map { it.first }.chunked(400).flatMap { graph.db.transfers().byMediaUris(it) }
+        val held = rows.filter { it.status in com.drivelift.app.data.TRANSFER_HOLDS_FILE }.map { it.mediaUri }.toSet()
+        return byAddress.filter { it.first in held }.map { it.second }.toSet()
+    }
+
     fun pin(preset: PresetEntity) {
         viewModelScope.launch { graph.db.presets().upsert(preset) }
     }
@@ -598,9 +672,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val notSent: Int = 0,
         /** A duplicate cleanup's reservation (issue #42), released once Android has answered. */
         val cleanup: com.drivelift.app.transfer.PhoneFileFence.Reservation? = null,
+        /**
+         * The file browser's batch: addresses already checked against transfers and reserved
+         * ([requestBrowserTrash]), sent as they are rather than looked up by [ids].
+         */
+        val reservedUris: List<String>? = null,
     )
 
     val pendingTrash = MutableStateFlow<PendingTrash?>(null)
+
+    /** Counts trash requests Android has answered, so the file browser reloads after each. */
+    val trashAnswers = MutableStateFlow(0)
+
+    /**
+     * The file browser's trash (images, videos and audio): checked against transfers and reserved
+     * in one step, then shown by PhoneTrashHost like the Phone screen's, so the reservation is
+     * released on Android's answer even after a rotation or the app locking. Returns whether the
+     * request was taken.
+     */
+    suspend fun requestBrowserTrash(uris: List<android.net.Uri>): Boolean {
+        if (uris.isEmpty()) return false
+        if (pendingTrash.value != null) {
+            messages.tryEmit("Another trash request is still open. Nothing was sent; try again once it is answered.")
+            return false
+        }
+        val reserved = beginBrowserTrash(uris)
+        if (reserved.isEmpty()) {
+            messages.tryEmit("Nothing went to the trash: a transfer needs these files now.")
+            return false
+        }
+        if (pendingTrash.value != null) {
+            endBrowserTrash(reserved)
+            messages.tryEmit("Another trash request is still open. Nothing was sent; try again once it is answered.")
+            return false
+        }
+        pendingTrash.value = PendingTrash(ids = emptyList(), notSent = uris.size - reserved.size, reservedUris = reserved.map { it.toString() })
+        return true
+    }
 
     /**
      * Asks for exactly [ids] to be moved to the phone's trash; PhoneTrashHost shows Android's
@@ -627,6 +735,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startPendingTrash(): android.app.PendingIntent? {
         val pending = pendingTrash.value?.takeIf { !it.launched } ?: return null
+        pending.reservedUris?.let { reserved ->
+            // The browser's batch is already checked and reserved.
+            pendingTrash.value = pending.copy(launched = true, submitted = reserved)
+            return graph.trashRequest(getApplication<android.app.Application>().contentResolver, reserved.map(android.net.Uri::parse))
+        }
         val byId = media.value.associateBy { it.id }
         // Reserved until Android answers: no transfer can be queued for these meanwhile, and a
         // copy a duplicate cleanup keeps is never sent ([com.drivelift.app.transfer.PhoneFileFence]).
@@ -655,6 +768,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pending = pendingTrash.value
         val submitted = pending?.submitted?.takeIf { it.isNotEmpty() } ?: savedSubmitted
         pendingTrash.value = null
+        trashAnswers.value += 1
         submitted?.let(graph.phoneFileFence::endTrash)
         pending?.cleanup?.let(graph.phoneFileFence::endCleanup)
         if (failure != null) {

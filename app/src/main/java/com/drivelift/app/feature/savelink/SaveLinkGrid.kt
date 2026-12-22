@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
@@ -541,6 +542,7 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
     Column(Modifier.padding(bottom = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
         Text(
             "Pictures and videos are saved at the largest quality the link gives. " +
+                "Saves from X, Instagram and Facebook go into your vault, out of the Gallery and Google Photos. " +
                 "You can also share a picture or link to DriveLift from another app.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -586,7 +588,7 @@ private fun SaveTile(
     // An older saved video has no stored size: read it from the file once and keep it on the row.
     LaunchedEffect(item.id, item.status, item.width, item.height) {
         val uri = item.savedUri
-        val needs = item.status == DownloadStatus.SAVED.name && uri != null &&
+        val needs = item.status == DownloadStatus.SAVED.name && uri != null && !SaveVaultRule.isVaultUri(uri) &&
             (item.width <= 0 || item.height <= 0) && (media?.isVideo ?: SaveTiles.isVideo(item))
         if (needs && uri != null) {
             SaveTiles.readVideoSize(context, uri)?.let { onSizeKnown(item.id, it.first, it.second) }
@@ -630,7 +632,19 @@ private fun SaveTile(
                 tile.speedText?.let { TileTag(it, Modifier.align(Alignment.BottomEnd).testTag("save-link-speed-${item.id}")) }
             }
             TileKind.FAILED, TileKind.CANCELLED -> ErrorBadge(cancelled = tile.kind == TileKind.CANCELLED)
-            TileKind.SAVED -> if (tile.isVideo) {
+            TileKind.SAVED -> if (tile.inVault) {
+                // Nothing of a vault file shows outside the vault: a lock, and a tap opens the vault.
+                Icon(
+                    Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.align(Alignment.Center).size(Tokens.TouchTarget)
+                        .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.6f), CircleShape)
+                        .padding(Tokens.Small)
+                        .testTag("save-link-vault-${item.id}"),
+                )
+                TileTag(VaultSaveSink.FOLDER_LABEL, Modifier.align(Alignment.TopStart))
+            } else if (tile.isVideo) {
                 Icon(
                     Icons.Outlined.PlayArrow,
                     contentDescription = null,
@@ -708,7 +722,7 @@ private fun BoxScope.DetailsCard(
         ) {
             Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                if (item.source.startsWith("file:")) "Shared from another app" else SaveLinkModel.displayHost(item.source),
+                if (SaveVaultRule.isSharedFileSource(item.source)) "Shared from another app" else SaveLinkModel.displayHost(item.source),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

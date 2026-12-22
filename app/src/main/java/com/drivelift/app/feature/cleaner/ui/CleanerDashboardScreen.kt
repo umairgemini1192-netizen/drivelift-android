@@ -143,6 +143,10 @@ data class CleanerDashboardUiState(
     val autoProgressMessage: String? = null,
     val deepCleanCards: List<DeepCleanCardSummary> = defaultDeepCleanCards(),
     val guidedPill: GuidedPillState? = null,
+    /** A one-tap clean running over Android Settings, or null. */
+    val autoClear: com.drivelift.app.feature.cleaner.cache.AutoClearProgress? = null,
+    /** What the last one-tap clean did, measured; shown with the celebration. */
+    val autoClearSummary: String? = null,
     val celebrationReclaimedBytes: Long? = null,
     val celebrationDeletedCount: Int = 0,
     val celebrationWirelessDebuggingTurnedOff: Boolean = false,
@@ -162,6 +166,11 @@ data class CleanerDashboardUiState(
     val isCelebration: Boolean
         get() = celebrationReclaimedBytes != null
 }
+
+/** "Clearing caches, 3 of 49: Chrome", for the one-tap clean's progress pill. */
+internal fun autoClearMessage(progress: com.drivelift.app.feature.cleaner.cache.AutoClearProgress): String =
+    "Clearing caches, ${(progress.done + 1).coerceAtMost(progress.total)} of ${progress.total}" +
+        if (progress.currentAppLabel.isBlank()) "" else ": ${progress.currentAppLabel}"
 
 /**
  * Stateful Cleaner Dashboard entry point connected to [Graph.cleanerAndSleep].
@@ -223,6 +232,8 @@ fun CleanerDashboardScreen(
         onCancelGuidedSession = { module.cancelGuidedCleanSession() },
         onAutoModeAction = onOpenAutoMode,
         onCancelAutoClean = { module.cancelAutoCleanBatch() },
+        // The one-tap clean stops after the app it is on, so what it cleared is still counted.
+        onStopAutoClear = { module.stopAutoClear() },
         modifier = modifier,
     )
 }
@@ -251,6 +262,7 @@ fun CleanerDashboardContent(
     onAutoModeAction: () -> Unit = {},
     onNextGuidedApp: () -> Unit = onConfirmGuidedStep,
     onCancelAutoClean: () -> Unit = {},
+    onStopAutoClear: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -294,6 +306,21 @@ fun CleanerDashboardContent(
                     }
                 },
             )
+
+            val autoClear = state.autoClear
+            if (autoClear != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Tokens.Edge, vertical = Tokens.Small)
+                        .testTag("cleaner-auto-clear"),
+                ) {
+                    AutoModeProgressPill(
+                        message = autoClearMessage(autoClear),
+                        onCancel = onStopAutoClear,
+                    )
+                }
+            }
 
             if (state.autoProgressMessage != null) {
                 Box(
@@ -370,13 +397,15 @@ fun CleanerDashboardContent(
                             state.breakdown.totalReclaimableBytes
                         }
                         val heroHeadline = when {
-                            state.isCelebration -> "Space reclaimed"
+                            state.isCelebration -> "Space freed"
                             state.breakdown.totalReclaimableBytes == 0L -> "Storage is clean"
-                            else -> "Reclaimable storage"
+                            // Found, not promised: apps refill caches, so only the measured result counts.
+                            else -> "Junk found"
                         }
                         val heroSubtitle = when {
                             state.isCelebration ->
-                                "Cleaned ${state.celebrationDeletedCount} items. Safe unneeded categories are clear."
+                                state.autoClearSummary
+                                    ?: "Cleaned ${state.celebrationDeletedCount} items. Safe unneeded categories are clear."
                             state.breakdown.totalReclaimableBytes == 0L ->
                                 "No junk files or app caches need attention right now."
                             else ->

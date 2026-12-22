@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Background audio for a video the user chose to keep playing (Pro > Playback). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Desktop Drop hosts a LAN server for a connected laptop. connectedDevice has no six hour
          Android 15 timeout and is backed by CHANGE_WIFI_STATE below. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -100,6 +102,7 @@
             android:name=".ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -162,6 +165,16 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- A video's sound while DriveLift is in the background, when the user turned it on. -->
+        <service
+            android:name=".ui.VideoPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".feature.desktopdrop.service.DesktopDropService"
@@ -303,6 +316,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Stop button on the one-tap cache clean notification. -->
+        <receiver
+            android:name=".feature.cleaner.cache.AutoCacheClearStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.drivelift.app.action.STOP_CACHE_CLEAN" />
             </intent-filter>
         </receiver>
 

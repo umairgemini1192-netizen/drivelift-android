@@ -196,9 +196,15 @@ internal fun InAppDocumentContent(
     onOpenExternally: () -> Unit,
 ) {
     when (kind) {
-        InAppViewerKind.PDF -> PdfPagesView(file, externalLabel, onOpenExternally)
-        InAppViewerKind.TEXT -> TextFileView(file)
-        InAppViewerKind.AUDIO -> AudioFileView(file, displayName, externalLabel, onOpenExternally)
+        InAppViewerKind.PDF -> PdfDocumentView(file.path, { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }, externalLabel, onOpenExternally)
+        InAppViewerKind.TEXT -> TextDocumentView(file.path, { readTextPreview(file) })
+        InAppViewerKind.AUDIO -> AudioPlayerView(
+            key = file.path,
+            uri = Uri.fromFile(file),
+            displayName = displayName,
+            secondaryLabel = externalLabel,
+            onSecondary = onOpenExternally,
+        )
         InAppViewerKind.ZIP -> ZipContentsView(file, externalLabel, onOpenExternally)
     }
 }
@@ -503,6 +509,7 @@ private fun LocalFileVideo(
     val source = remember(file.path, reload) {
         VideoSource(
             key = "file:${file.path}",
+            memoryKey = videoMemoryKey("file", null, file.path, "${file.length()}/${file.lastModified()}"),
             name = file.name,
             uri = Uri.fromFile(file).toString(),
             dataSourceFactory = DefaultDataSource.Factory(context),
@@ -590,8 +597,10 @@ private class OpenPdf(private val descriptor: ParcelFileDescriptor, private val 
     }
 
     companion object {
-        fun open(file: File): OpenPdf {
-            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        fun open(file: File): OpenPdf = open(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+
+        /** Opens a PDF from [descriptor], which it then owns and closes. */
+        fun open(descriptor: ParcelFileDescriptor): OpenPdf {
             var renderer: PdfRenderer? = null
             try {
                 renderer = PdfRenderer(descriptor)
@@ -647,18 +656,28 @@ private class PdfZoomState {
     }
 }
 
+/**
+ * The app's one PDF viewer: pages drawn by Android's PDF renderer, pinch zoom, page counter.
+ * [open] gives a fresh descriptor of the document (a file, or the vault's in-memory copy), which
+ * the viewer owns and closes. [key] names the document, so a new one starts afresh.
+ */
 @Composable
-private fun PdfPagesView(file: File, externalLabel: String, onOpenExternally: () -> Unit) {
-    var state by remember(file.path) { mutableStateOf<PdfState>(PdfState.Loading) }
-    var reload by remember(file.path) { mutableIntStateOf(0) }
+internal fun PdfDocumentView(
+    key: Any,
+    open: () -> ParcelFileDescriptor,
+    externalLabel: String,
+    onOpenExternally: () -> Unit,
+) {
+    var state by remember(key) { mutableStateOf<PdfState>(PdfState.Loading) }
+    var reload by remember(key) { mutableIntStateOf(0) }
 
-    LaunchedEffect(file.path, reload) {
+    LaunchedEffect(key, reload) {
         state = PdfState.Loading
         // Set inside the IO block, so a PDF that finishes opening after the viewer closed is
         // still known here and can be closed. Once state holds it, the DisposableEffect owns it.
         var opened: OpenPdf? = null
         state = try {
-            withContext(Dispatchers.IO) { opened = OpenPdf.open(file) }
+            withContext(Dispatchers.IO) { opened = OpenPdf.open(open()) }
             PdfState.Ready(checkNotNull(opened))
         } catch (e: CancellationException) {
             opened?.close()
@@ -837,13 +856,17 @@ private sealed interface TextState {
     data class Error(val message: String) : TextState
 }
 
+/**
+ * The app's one text viewer: the start of the file as lines, selectable. [read] reads the preview
+ * (a file, or a vault file decrypted in memory); [key] names the document.
+ */
 @Composable
-private fun TextFileView(file: File) {
+internal fun TextDocumentView(key: Any, read: () -> TextPreview) {
     val context = LocalContext.current
-    var state by remember(file.path) { mutableStateOf<TextState>(TextState.Loading) }
-    LaunchedEffect(file.path) {
+    var state by remember(key) { mutableStateOf<TextState>(TextState.Loading) }
+    LaunchedEffect(key) {
         state = try {
-            TextState.Ready(withContext(Dispatchers.IO) { readTextPreview(file) })
+            TextState.Ready(withContext(Dispatchers.IO) { read() })
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -907,156 +930,6 @@ private fun TextNotice(message: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(Tokens.Edge),
             )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Audio
-
-@Composable
-private fun AudioFileView(file: File, displayName: String, externalLabel: String, onOpenExternally: () -> Unit) {
-    val context = LocalContext.current
-    var reload by remember(file.path) { mutableIntStateOf(0) }
-    val player = remember(file.path, reload) {
-        ExoPlayer.Builder(context)
-            // Takes audio focus like any media app, so a call or another player pauses this one,
-            // and unplugging headphones pauses instead of switching to the speaker.
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build().apply {
-            setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(file)))
-            prepare()
-        }
-    }
-    var playing by remember(player) { mutableStateOf(false) }
-    var position by remember(player) { mutableLongStateOf(0L) }
-    var duration by remember(player) { mutableLongStateOf(0L) }
-    var error by remember(player) { mutableStateOf<String?>(null) }
-    var seeking by remember(player) { mutableStateOf<Float?>(null) }
-
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
-            }
-
-            override fun onPlayerError(e: PlaybackException) {
-                error = "This audio file could not be played on this phone."
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    player.pause()
-                    player.seekTo(0)
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
-    }
-    LaunchedEffect(player) {
-        while (true) {
-            position = player.currentPosition.coerceAtLeast(0L)
-            val d = player.duration
-            duration = if (d > 0) d else 0L
-            delay(250)
-        }
-    }
-
-    Box(
-        Modifier.fillMaxSize().padding(top = Tokens.ViewerTopClearance, start = Tokens.Edge, end = Tokens.Edge, bottom = Tokens.Edge),
-        contentAlignment = Alignment.Center,
-    ) {
-        val e = error
-        if (e != null) {
-            ViewerNoticeCard(
-                title = "Could not play audio",
-                body = e,
-                primaryLabel = "Try again",
-                onPrimary = { reload++ },
-                secondaryLabel = externalLabel,
-                onSecondary = onOpenExternally,
-            )
-        } else GlassPanel(modifier = Modifier.fillMaxWidth().widthIn(max = Tokens.ReadableWidth).testTag("audio-player")) {
-            Column(Modifier.padding(Tokens.Edge), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(Tokens.EmptyState),
-                )
-                Spacer(Modifier.height(Tokens.Medium))
-                Text(
-                    displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(Tokens.Gutter))
-                val shown = seeking ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                Slider(
-                    value = shown,
-                    onValueChange = { seeking = it },
-                    onValueChangeFinished = {
-                        seeking?.let { if (duration > 0) player.seekTo((it * duration).toLong()) }
-                        seeking = null
-                    },
-                    enabled = duration > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Playback position" },
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val shownPosition = seeking?.let { (it * duration).toLong() } ?: position
-                    Text(
-                        formatDuration(shownPosition),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        if (duration > 0) formatDuration(duration) else "--:--",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(Tokens.Small))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter)) {
-                    IconButton(
-                        onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) },
-                        modifier = Modifier.size(Tokens.TouchTarget),
-                    ) {
-                        Icon(Icons.Outlined.Replay10, contentDescription = "Back 10 seconds")
-                    }
-                    FilledIconButton(
-                        onClick = { if (player.isPlaying) player.pause() else player.play() },
-                        modifier = Modifier.size(Tokens.PlayerLead).testTag("audio-play-pause"),
-                    ) {
-                        Icon(
-                            if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (playing) "Pause" else "Play",
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val end = if (duration > 0) duration else Long.MAX_VALUE
-                            player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
-                        },
-                        modifier = Modifier.size(Tokens.TouchTarget),
-                    ) {
-                        Icon(Icons.Outlined.Forward10, contentDescription = "Forward 10 seconds")
-                    }
-                }
-            }
         }
     }
 }

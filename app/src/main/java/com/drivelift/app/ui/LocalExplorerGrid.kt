@@ -3,6 +3,8 @@ package com.drivelift.app.ui
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -231,6 +233,9 @@ internal fun LocalFileGridCard(
     entry: LocalFsEntry,
     onClick: () -> Unit,
     onShowDetails: () -> Unit,
+    /** Picked for the shared file actions: drawn with the selection edge. */
+    selected: Boolean = false,
+    longClickLabel: String = "Show details",
 ) {
     val context = LocalContext.current
     val wellShape = Tokens.concentricShape(Tokens.PanelRadius, Tokens.Medium)
@@ -243,11 +248,12 @@ internal fun LocalFileGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
+            .selectedEdge(selected)
             .testTag("explorer-file-tile-${entry.name}"),
         onClick = onClick,
         onClickLabel = "Open ${entry.name}",
         onLongClick = onShowDetails,
-        onLongClickLabel = "Show details",
+        onLongClickLabel = longClickLabel,
     ) {
         Box(Modifier.fillMaxSize().background(GlassPalette.Thumb)) {
             // The type icon sits under the picture, so a file Android cannot make a picture of
@@ -366,6 +372,8 @@ internal fun LocalFileDetailsSheet(
     reader: LocalFileDetailsReader,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
+    /** The app's shared file actions for this file (Move to Drive, trash, rename, move...), or none. */
+    actions: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var details by remember(entry.path) { mutableStateOf<LocalFileDetails?>(null) }
@@ -436,6 +444,14 @@ internal fun LocalFileDetailsSheet(
                 ) { Text(if (entry.isDirectory) "Open folder" else "Open") }
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) { Text("Close") }
             }
+            actions?.invoke()
         }
     }
 }
+
+/** The selection edge on a browsed file picked for the shared file actions, also spoken. */
+@Composable
+internal fun Modifier.selectedEdge(selected: Boolean): Modifier =
+    if (!selected) this else this
+        .border(Tokens.SelectedEdge, MaterialTheme.colorScheme.primary, Tokens.PanelShape)
+        .semantics { this.selected = true }

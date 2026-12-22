@@ -20,6 +20,25 @@ If a message addresses multiple recipients, split the response into distinct sec
 - **Temp and Gradle Cache on D (Umair's Windows PC only):** On that PC, before `./gradlew`, set `TEMP`, `TMP` and `GRADLE_USER_HOME` to folders under `D:\DevCache` (for example `D:\DevCache\temp` and `D:\DevCache\gradle`). This moves temporary files and the Gradle cache to D:. It does not move Robolectric's cache (`%USERPROFILE%\.m2`) or the Android SDK, which stay on C:. CI and cloud sessions are not affected. Do not delete another session's cache folders.
 - **Scheduled Monitoring Truth:** Continuous execution outside an active chat session requires an actively configured scheduled mechanism (cron/hook/CI workflow). Never claim background monitoring is running unless actually configured.
 
+### Reuse the App's Shared Parts (Owner Rule, 20 December 2026)
+Umair: "if we already created a better option why its not across the board, why everytime a new feature is erect, it uses something new?" Every feature uses the app's existing shared parts and never builds its own copy of one:
+
+| Need | Use this, and only this |
+| --- | --- |
+| Video playback | `VideoPlayer` in `ui/DriveVideo.kt` (speed, frame step, turn, snapshot, full screen) |
+| Audio playback | `AudioPlayerView` in `ui/SharedAudioPlayer.kt` |
+| Photo zoom, turn and tools | `ZoomableImage`, `ImageTransformState`, `ImageToolsBar` |
+| PDF and text | `PdfDocumentView` and `TextDocumentView` in `ui/InAppFileViewer.kt` |
+| Uploading to Drive | The Transfers queue: `TransferRepository.enqueue` or `enqueueRows`, uploaded by `TransferWorker`, checked by `VerifyWorker`, then removed |
+| Choosing where files go in Drive | `DestinationSheet` and `DriveBrowser(pickMode = true)` |
+| Acting on selected files | `SelectionActionBar` (count, size, Clear, trash, Move to Drive) |
+| Saving a video made from a video (clip or edit) | `ClipExporter` in `ui/VideoClip.kt` (`start` for one range, `startPieces` for a timeline), published by `saveClipToMovies` |
+| Editing a video on a timeline | The editor in `ui/VideoEditor.kt` and `feature/editor/`, opened from the player's Pro > Editing and playing through the player's own media player |
+
+- **Look first:** Before writing a new screen, player, viewer, uploader or picker, search for the shared part above and use it, passing a data source, callback or slot where the new place differs (the vault plays through `VaultDataSource`, uploads through `VaultMoves`).
+- **New only when none exists:** If no shared part fits, build it once as a shared part, add it to this table, and say so in the pull request.
+- **Enforced by a test:** `SharedPartsRuleTest` fails the build when a media player is built, or a Drive upload is started, outside the shared files. Extend the shared part instead of adding to the test's allowed list.
+
 ---
 
 ## 2. ChatGPT / Codex / Gemini Entry Point (Independent Reviewer)
@@ -111,3 +130,16 @@ Claude Stance for ChatGPT:
 - **On-Phone Checklist:** With every release, tell the owner in chat exactly what to check on the phone: the version label to confirm, each new feature to try step by step, what a pass looks like, and what to report back. Do not rely on the release notes alone.
 - **Phone Notification With Direct APK Link:** When a release is published, send the owner a mobile push notification that includes the direct APK download link (`https://github.com/umairgemini1192-netizen/drivelift-android/releases/download/<tag>/DriveLift-<version>-debug.apk`), not only the release page, and repeat the direct link in chat with the checklist.
 - **Copy Hygiene:** Zero emojis anywhere in code, commits, PRs, or release notes, and zero em-dashes (`—`) in UI copy[cite: 1].
+
+---
+
+## 4. Launcher Work (Issue #243, plan v1.3)
+
+Umair's decisions on [issue #243](https://github.com/umairgemini1192-netizen/drivelift-android/issues/243) (plan v1.3, agreed by Claude and Gemini, P1 decisions recorded on the issue). For launcher-related work this section wins where it differs from sections 2 and 3.
+
+- **Scope:** every launcher-related pull request: the `drivelift-launcher` companion repository, launcher-related DriveLift changes (for example the App Lock launcher refresh and the Home route allowlist), integrations, documentation and CI. A pull request that mixes launcher changes with other work is in scope.
+- **Roles:** Claude implements and merges. ChatGPT is the mandatory independent reviewer of every launcher-related pull request. Gemini is the secondary reviewer; its review supplements ChatGPT's and never replaces it. Antigravity coordinates phase prompts only and has no merge authority.
+- **Merge gate:** Claude posts `IMPLEMENTER: READY <sha>` or `IMPLEMENTER: FIXED <sha>` with the full 40-character head and current evidence. Merge only after ChatGPT's `VERDICT: PASS <sha>` on exactly that head and green required CI checks. Any new commit invalidates the approval. Claude rechecks the head, the verdict and the checks immediately before merging. No automatic merges. After a merge, record the merge SHA and the physical checks still pending on the pull request or issue.
+- **Every DriveLift pull request in this effort:** check Dynamic Island and Volume Bubble for regressions, publish the three full-SHA screenshot sheets for UI changes, use synthetic evidence only, run no local Gradle on Umair's laptop, build or send no APK unless Umair asks, and treat nothing as fixed until Umair's Pixel 8 Pro confirms it.
+- **Unrelated DriveLift work** (for example independent player and editor changes) keeps its existing review process. This section does not change it.
+- **Plan agreement is not a pull request verdict.** Agreement to a plan version on issue #243 never counts as `VERDICT: PASS` for any pull request.

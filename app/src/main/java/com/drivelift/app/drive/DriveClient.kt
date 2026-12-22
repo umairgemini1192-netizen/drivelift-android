@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -57,6 +58,7 @@ data class DriveFile(
     val thumbnailLink: String? = null,
     val durationMillis: Long = 0L,
     val modifiedTime: String? = null,
+    val parentId: String? = null,
 ) {
     val isFolder: Boolean get() = mimeType == DriveClient.FOLDER_MIME
 }
@@ -326,6 +328,7 @@ class DriveClient internal constructor(
         thumbnailLink = o.optString("thumbnailLink").ifEmpty { null },
         durationMillis = o.optJSONObject("videoMediaMetadata")?.optString("durationMillis")?.toLongOrNull() ?: 0L,
         modifiedTime = o.optString("modifiedTime").ifEmpty { null },
+        parentId = o.optJSONArray("parents")?.optString(0)?.ifEmpty { null },
     )
 
     private suspend fun getJson(url: HttpUrl): JSONObject =
@@ -530,14 +533,15 @@ class DriveClient internal constructor(
         onProgress: (Long, Long) -> Unit,
     ): File {
         val kind = classifyDriveFile(file)
-        val url = if (kind == DrivePreviewKind.WORKSPACE_PDF_EXPORT) {
-            "$API/files".toHttpUrl().newBuilder()
+        val url = when {
+            kind == DrivePreviewKind.WORKSPACE_PDF_EXPORT -> "$API/files".toHttpUrl().newBuilder()
                 .addPathSegment(file.id)
                 .addPathSegment("export")
                 .addQueryParameter("mimeType", "application/pdf")
                 .build()
-        } else {
-            "$API/files".toHttpUrl().newBuilder()
+            drivePlaybackSource(file.mimeType) == DrivePlaybackSource.VIDS_DOWNLOAD_OPERATION ->
+                vidsDownloadUri(file, requirePinnedAccount(prefs.accountEmail))
+            else -> "$API/files".toHttpUrl().newBuilder()
                 .addPathSegment(file.id)
                 .addQueryParameter("alt", "media")
                 .build()
@@ -570,7 +574,7 @@ class DriveClient internal constructor(
                 temp.delete()
             }
             return destination
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             temp.delete()
             throw e
         }
@@ -903,9 +907,9 @@ class DriveClient internal constructor(
     }
 
     /** Moves a file to the Drive trash (recoverable for 30 days), never a hard delete. */
-    suspend fun trashFile(fileId: String) {
+    suspend fun trashFile(fileId: String, account: String? = null) {
         val body = JSONObject().put("trashed", true).toString().toRequestBody(JSON)
-        execute({ Request.Builder().url("$API/files/$fileId").patch(body) }) { r ->
+        execute({ Request.Builder().url("$API/files/$fileId").patch(body) }, account = account) { r ->
             if (!r.isSuccessful && r.code != 404) fail(r)
         }
     }
@@ -913,6 +917,8 @@ class DriveClient internal constructor(
     /** Opens a resumable upload session and returns its session URI. */
     suspend fun startUpload(
         name: String, mime: String, parentId: String, size: Long, modifiedMs: Long, createdMs: Long,
+        /** When set, the session opens only as this account ([tokenFor]). */
+        account: String? = null,
     ): String {
         val meta = JSONObject().put("name", name).put("parents", JSONArray().put(parentId))
         if (modifiedMs > 0) meta.put("modifiedTime", Instant.ofEpochMilli(modifiedMs).toString())
@@ -926,18 +932,18 @@ class DriveClient internal constructor(
             Request.Builder().url(url).post(body)
                 .header("X-Upload-Content-Type", mime)
                 .header("X-Upload-Content-Length", size.toString())
-        }) { r ->
+        }, account = account) { r ->
             if (!r.isSuccessful) fail(r)
             r.header("Location") ?: throw IOException("Drive did not return an upload session")
         }
     }
 
     /** Asks Drive how much of an interrupted upload it already has. */
-    suspend fun querySession(sessionUri: String, total: Long): SessionState =
+    suspend fun querySession(sessionUri: String, total: Long, account: String? = null): SessionState =
         execute({
             Request.Builder().url(sessionUri).put(ByteArray(0).toRequestBody(null))
                 .header("Content-Range", "bytes */$total")
-        }) { r ->
+        }, account = account) { r ->
             when (r.code) {
                 308 -> SessionState.Offset(nextOffsetFromRange(r.header("Range")))
                 200, 201 -> SessionState.Done(parseFile(JSONObject(r.body!!.string())))
@@ -966,6 +972,62 @@ class DriveClient internal constructor(
             308 -> throw IOException("Drive received only part of the file, resuming")
             404, 410 -> throw SessionExpiredException()
             else -> fail(r)
+        }
+    }
+
+    /**
+     * Sends bytes [offset, total) into the session from a stream that [open] makes, already
+     * positioned at [offset]. A new stream is opened each time the body is written, so a replayed
+     * request sends the same bytes again. Used for vault files, which are decrypted as they are
+     * sent and never written out in plain.
+     */
+    suspend fun uploadStream(
+        sessionUri: String,
+        offset: Long,
+        total: Long,
+        mime: String,
+        open: () -> InputStream,
+        onProgress: (Long) -> Unit,
+        cancelled: () -> Boolean,
+        account: String? = null,
+    ): DriveFile = execute({
+        val builder = Request.Builder().url(sessionUri)
+            .put(StreamBody(open, offset, total, mime.toMediaTypeOrNull(), onProgress, cancelled))
+        if (total > 0) builder.header("Content-Range", "bytes $offset-${total - 1}/$total")
+        builder
+    }, account = account) { r ->
+        when (r.code) {
+            200, 201 -> parseFile(JSONObject(r.body!!.string()))
+            308 -> throw IOException("Drive received only part of the file, resuming")
+            404, 410 -> throw SessionExpiredException()
+            else -> fail(r)
+        }
+    }
+
+    private class StreamBody(
+        private val open: () -> InputStream,
+        private val offset: Long,
+        private val total: Long,
+        private val type: MediaType?,
+        private val onProgress: (Long) -> Unit,
+        private val cancelled: () -> Boolean,
+    ) : RequestBody() {
+        override fun contentType(): MediaType? = type
+        override fun contentLength(): Long = total - offset
+
+        override fun writeTo(sink: BufferedSink) {
+            open().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                var sent = offset
+                while (sent < total) {
+                    if (cancelled()) throw IOException("Cancelled")
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), total - sent).toInt())
+                    if (read < 0) throw IOException("The file ended before it was all sent")
+                    sink.write(buffer, 0, read)
+                    sent += read
+                    onProgress(sent)
+                }
+            }
         }
     }
 
@@ -1024,7 +1086,7 @@ class DriveClient internal constructor(
             .addQueryParameter("fields", "user(displayName,emailAddress),storageQuota(limit,usage)")
             .build()
         private const val FILE_FIELDS =
-            "id,name,mimeType,size,md5Checksum,modifiedTime,trashed,thumbnailLink,videoMediaMetadata(durationMillis)"
+            "id,name,mimeType,size,md5Checksum,modifiedTime,trashed,thumbnailLink,videoMediaMetadata(durationMillis),parents"
         private const val PAGE_SIZE = "1000"
         private const val MAX_CONCURRENT_THUMBNAILS = 4
         private const val MAX_REDIRECTS = 5

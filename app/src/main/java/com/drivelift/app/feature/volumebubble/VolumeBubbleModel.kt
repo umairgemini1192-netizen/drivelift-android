@@ -101,6 +101,25 @@ fun bubbleRingDescription(ring: BubbleRing): String = when (ring) {
 fun nextRingerMode(current: Int): Int =
     if (current == AudioManager.RINGER_MODE_VIBRATE) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
 
+/**
+ * The Silent button: silent (no sound and no vibration) from any other mode, and back to normal
+ * ring when silent is already on (owner request, 20 December 2026: "There's no silent mode, i
+ * want a mode where even vibration is off").
+ */
+fun silentTap(current: Int): Int =
+    if (current == AudioManager.RINGER_MODE_SILENT) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_SILENT
+
+/** What the panel says after the ringer changed to [now]. */
+fun ringerNotice(now: Int): String = when (now) {
+    AudioManager.RINGER_MODE_SILENT -> "Silent: no sound and no vibration"
+    AudioManager.RINGER_MODE_VIBRATE -> "Vibrate on"
+    else -> "Ringer on"
+}
+
+/** Shown when Silent is tapped before DriveLift has Do Not Disturb access, as Android's screen for it opens. */
+const val SILENT_NEEDS_ACCESS =
+    "Allow DriveLift under Do Not Disturb access. Android needs it before an app can turn off sound and vibration."
+
 /** The short message shown after a double or triple tap. */
 fun gestureToast(gesture: BubbleGesture, mutedNow: Boolean, ringerNow: Int): String = when (gesture) {
     BubbleGesture.TOGGLE_MEDIA_MUTE -> if (mutedNow) "Media muted" else "Media unmuted"

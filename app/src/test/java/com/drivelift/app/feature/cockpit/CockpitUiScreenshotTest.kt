@@ -853,11 +853,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.93 (build 85)",
+            "DriveLift 1.0.0-preview.101 (build 93)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.93 (build 85 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.101 (build 93 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -2597,6 +2597,7 @@ class CockpitUiScreenshotTest {
                     compose.onAllNodesWithText("1807", useUnmergedTree = true)[0].assertExists()
                     compose.onAllNodesWithText("Asr", useUnmergedTree = true)[0].assertExists()
                 }
+                compose.onAllNodesWithTag("cockpit-island-prayer-icon", useUnmergedTree = true)[0].assertExists()
                 compose.onAllNodesWithTag("cockpit-media-art", useUnmergedTree = true).assertCountEquals(0)
                 compose.onAllNodesWithTag("cockpit-media-bars", useUnmergedTree = true).assertCountEquals(0)
             },

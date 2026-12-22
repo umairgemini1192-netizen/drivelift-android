@@ -100,6 +100,14 @@ interface DownloadDao {
     )
     suspend fun markSaved(id: Long, savedUri: String, bytes: Long)
 
+    /** Saved rows whose file is in the phone's media store (Pictures/DriveLift or Movies/DriveLift). */
+    @Query("SELECT * FROM downloads WHERE status = 'SAVED' AND savedUri LIKE 'content://media/%' ORDER BY id DESC")
+    suspend fun savedInMediaStore(): List<DownloadEntity>
+
+    /** Points rows at a file's new place, for example the vault after the file was moved there. */
+    @Query("UPDATE downloads SET savedUri = :newUri WHERE savedUri = :oldUri")
+    suspend fun repointSaved(oldUri: String, newUri: String)
+
     @Query("UPDATE downloads SET status = :status, lastError = :error WHERE id = :id AND status != 'CANCELLED'")
     suspend fun setStatus(id: Long, status: String, error: String?)
 
