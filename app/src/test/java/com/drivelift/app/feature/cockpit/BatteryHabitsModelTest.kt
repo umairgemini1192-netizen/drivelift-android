@@ -74,10 +74,10 @@ class BatteryHabitsModelTest {
         assertNull(summary.extraDrainVsAutoPercentEst)
         assertNull(summary.habitScore)
         assertEquals("No data", BatteryHabitsModel.brightnessDurationText(summary.manualBrightnessMs, summary.hasBrightnessData))
-        assertEquals("No data", BatteryHabitsModel.extraDrainText(summary.extraDrainVsAutoPercentEst))
+        assertEquals("Collecting data", BatteryHabitsModel.extraDrainText(summary.extraDrainVsAutoPercentEst))
         assertEquals("No data", BatteryHabitsModel.above40CText(summary.above40CMs, summary.hasTemperatureData))
         assertEquals("No data", BatteryHabitsModel.nightsText(summary.nightsChargedTo100, summary.observedDays))
-        assertEquals("No data", BatteryHabitsModel.rateEstText(summary.mobileDrainPerHourEst))
+        assertEquals("Collecting data", BatteryHabitsModel.rateEstText(summary.mobileDrainPerHourEst))
         assertEquals(2, summary.tips.size)
         assertTrue(summary.tips.any { it.target == BatterySettingsTarget.DISPLAY_BRIGHTNESS })
         assertTrue(summary.tips.any { it.target == BatterySettingsTarget.BATTERY_SETTINGS })
@@ -265,5 +265,48 @@ class BatteryHabitsModelTest {
         )
         assertEquals(3, state.levels.size)
         assertNull(state.levels.last().network)
+    }
+
+    @Test
+    fun spikeReadingsAreIgnoredAndPersistedSpikesSanitized() {
+        // 40.4 W / 41.4 W spikes on a 24 W charger must be ignored while credible readings stay.
+        assertNull(BatteryHistoryModel.credibleChargeWatts(40.4, 24.0))
+        assertNull(BatteryHistoryModel.credibleChargeWatts(41.4, 24.0))
+        assertNull(BatteryHistoryModel.credibleChargeWatts(40.4, null))
+        assertEquals(24.3, BatteryHistoryModel.credibleChargeWatts(24.3, 24.0)!!, 0.001)
+        // Pixel PPS reporting 5 W while delivering 27.3 W stays intact under the 35 W ceiling.
+        assertEquals(27.3, BatteryHistoryModel.credibleChargeWatts(27.3, 5.0)!!, 0.001)
+
+        var state = BatteryHistoryState()
+        state = BatteryHistoryModel.onReading(state, base, reading(40, charging = true, milliAmps = 4_000, milliVolts = 4_200, chargerMa = 3_000, chargerMv = 8_000))
+        state = BatteryHistoryModel.onReading(state, base + 5 * minute, reading(44, charging = true, milliAmps = 9_600, milliVolts = 4_210, chargerMa = 3_000, chargerMv = 8_000))
+        assertEquals(16.8, state.open!!.peakWatts!!, 0.01)
+
+        val rawWithSpikes = """{"sessions":[{"s":$base,"e":${base + hour},"sp":20,"ep":90,"w":14.0,"pw":41.4,"cw":24.0}],"open":{"s":$base,"sp":30,"lp":45,"l":${base + minute},"ws":14.0,"wc":1,"pw":40.4,"cw":24.0},"drain":[],"levels":[]}"""
+        val decoded = BatteryHistoryModel.fromJson(rawWithSpikes)
+        assertNull(decoded.sessions.single().peakWatts)
+        assertNull(decoded.open!!.peakWatts)
+        assertEquals("24 W charger", BatteryHistoryModel.sessionChargerText(decoded.sessions.single()))
+    }
+
+    @Test
+    fun chargerCheckHeadlineOmitsRepeatedBadgeAndHabitsExposeWindowLabels() {
+        val check = ChargerCheckModel.check(
+            reading(85, charging = true, milliAmps = 800, chargerMa = 3_000, chargerMv = 8_000),
+            peakWatts = 18.0,
+        )!!
+        assertEquals("Optimal", ChargerCheckModel.badge(check.speed))
+        val headline = ChargerCheckModel.headlineWithoutBadge(check)
+        assertFalse(headline.startsWith("Optimal", ignoreCase = true))
+        assertTrue(headline.isNotBlank())
+
+        val dayOnlyLevels = listOf(
+            LevelSample(base - 2 * hour, 80, charging = false, screenOn = true),
+            LevelSample(base - hour, 72, charging = false, screenOn = false),
+            LevelSample(base, 71, charging = false, screenOn = false),
+        )
+        val summary = BatteryHabitsModel.summarize(BatteryHistoryState(levels = dayOnlyLevels), base, zone)
+        assertEquals("this week", summary.screenOnWindowLabel)
+        assertEquals("this week", summary.standbyWindowLabel)
     }
 }

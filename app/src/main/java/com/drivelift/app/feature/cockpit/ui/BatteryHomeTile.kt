@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +21,7 @@ import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
@@ -84,13 +87,29 @@ object BatteryTileModel {
 fun rememberBatteryTileText(): State<BatteryTileText?> {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val cockpit = remember(context) { runCatching { Graph.get(context).cockpit }.getOrNull() }
+    val sharedDetails by (cockpit?.liveBatteryDetails ?: remember { MutableStateFlow(BatteryDetails.Unknown) }).collectAsState()
     val state = remember(context) { mutableStateOf<BatteryTileText?>(null) }
-    LaunchedEffect(lifecycleOwner, context) {
+    LaunchedEffect(lifecycleOwner, context, cockpit) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                state.value = withContext(Dispatchers.Default) { readTile(context) }
+                val read = if (cockpit != null) {
+                    withContext(Dispatchers.Default) { cockpit.refreshLiveBattery() }
+                } else {
+                    withContext(Dispatchers.Default) { runCatching { BatteryDetailsReader.read(context) }.getOrNull() }
+                }
+                if (read != null && read != BatteryDetails.Unknown) {
+                    val peak = runCatching { cockpit?.batteryHistory?.state?.value?.open?.peakWatts }.getOrNull()
+                    state.value = BatteryTileModel.text(read, peak, System.currentTimeMillis())
+                }
                 delay(Tokens.Cockpit.BATTERY_REFRESH_MS)
             }
+        }
+    }
+    LaunchedEffect(sharedDetails) {
+        if (sharedDetails != BatteryDetails.Unknown) {
+            val peak = runCatching { cockpit?.batteryHistory?.state?.value?.open?.peakWatts }.getOrNull()
+            state.value = BatteryTileModel.text(sharedDetails, peak, System.currentTimeMillis())
         }
     }
     return state
@@ -101,22 +120,24 @@ fun rememberBatteryTileText(): State<BatteryTileText?> {
 fun rememberBatteryHomeDetails(): State<BatteryDetails?> {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val cockpit = remember(context) { runCatching { Graph.get(context).cockpit }.getOrNull() }
+    val sharedDetails by (cockpit?.liveBatteryDetails ?: remember { MutableStateFlow(BatteryDetails.Unknown) }).collectAsState()
     val state = remember(context) { mutableStateOf<BatteryDetails?>(null) }
-    LaunchedEffect(lifecycleOwner, context) {
+    LaunchedEffect(lifecycleOwner, context, cockpit) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                state.value = withContext(Dispatchers.Default) {
-                    runCatching { BatteryDetailsReader.read(context) }.getOrNull()
+                val read = if (cockpit != null) {
+                    withContext(Dispatchers.Default) { cockpit.refreshLiveBattery() }
+                } else {
+                    withContext(Dispatchers.Default) { runCatching { BatteryDetailsReader.read(context) }.getOrNull() }
                 }
+                if (read != null && read != BatteryDetails.Unknown) state.value = read
                 delay(Tokens.Cockpit.BATTERY_REFRESH_MS)
             }
         }
     }
+    LaunchedEffect(sharedDetails) {
+        if (sharedDetails != BatteryDetails.Unknown) state.value = sharedDetails
+    }
     return state
 }
-
-private fun readTile(context: Context): BatteryTileText? = runCatching {
-    val details = BatteryDetailsReader.read(context)
-    val peak = runCatching { Graph.get(context).cockpit.batteryHistory.state.value.open?.peakWatts }.getOrNull()
-    BatteryTileModel.text(details, peak, System.currentTimeMillis())
-}.getOrNull()

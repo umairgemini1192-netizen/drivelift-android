@@ -1,7 +1,9 @@
 package com.drivelift.app.feature.cockpit
 
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
+import com.drivelift.app.ui.Tokens
 import android.app.Application
 import android.content.Intent
 import android.os.Build
@@ -146,6 +148,7 @@ class CockpitModule(
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
+                    refreshLiveBattery(force = true)
                     if (CockpitGlanceWidget.hasBoundWidgets(app)) {
                         monitor.notifyDiscreteEvent(reason = "network_kind_full", fullRefresh = true)
                     }
@@ -211,7 +214,7 @@ class CockpitModule(
             scope = scope,
             flashController = ledFlashController,
             onBatteryBroadcast = {
-                batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app, includeHabitsContext = true))
+                refreshLiveBattery(force = true)
             },
         )
     }
@@ -222,8 +225,37 @@ class CockpitModule(
      */
     private fun recordScreenChange(screenOn: Boolean) {
         scope.launch(Dispatchers.Default) {
-            runCatching { batteryHistory.record(System.currentTimeMillis(), BatteryDetailsReader.read(app, includeHabitsContext = true), screenOn) }
+            runCatching { refreshLiveBattery(force = true, screenOn = screenOn) }
         }
+    }
+
+    private val batteryReadLock = Any()
+    @Volatile
+    private var lastBatteryReadMs: Long = 0L
+    private val _liveBatteryDetails = MutableStateFlow(BatteryDetails.Unknown)
+
+    /** One shared battery reading consumed by Battery screen, Phone tile, Charger check, and island. */
+    val liveBatteryDetails: StateFlow<BatteryDetails> = _liveBatteryDetails.asStateFlow()
+
+    fun refreshLiveBattery(
+        minIntervalMs: Long = Tokens.Cockpit.BATTERY_SHARED_MIN_INTERVAL_MS,
+        force: Boolean = false,
+        screenOn: Boolean? = null,
+    ): BatteryDetails = synchronized(batteryReadLock) {
+        val now = System.currentTimeMillis()
+        if (!force && lastBatteryReadMs > 0L && now - lastBatteryReadMs < minIntervalMs) {
+            return@synchronized _liveBatteryDetails.value
+        }
+        val read = runCatching { BatteryDetailsReader.read(app, includeHabitsContext = true) }
+            .getOrDefault(_liveBatteryDetails.value)
+        lastBatteryReadMs = now
+        _liveBatteryDetails.value = read
+        if (screenOn != null) {
+            runCatching { batteryHistory.record(now, read, screenOn) }
+        } else {
+            runCatching { batteryHistory.record(now, read) }
+        }
+        read
     }
 
     /** Charges and recent drain kept on the phone for the island and the Battery screen. */
