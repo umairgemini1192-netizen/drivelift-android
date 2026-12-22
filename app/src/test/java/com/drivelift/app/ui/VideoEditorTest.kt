@@ -528,7 +528,7 @@ class VideoEditorTest {
             // Person only sits beside it in the same AI tools group.
             tap("video-editor-panel-cancel")
             tap("video-editor-sub-person")
-            compose.onNodeWithTag("video-editor-person-remove", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("video-editor-person-scan", useUnmergedTree = true).assertExists()
         }
     }
 
