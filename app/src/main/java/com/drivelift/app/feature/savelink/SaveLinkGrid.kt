@@ -1,6 +1,8 @@
 package com.drivelift.app.feature.savelink
 
 import android.content.ClipboardManager
+import com.drivelift.app.ui.SegmentedGlowBar
+import com.drivelift.app.ui.DriveLiftLoader
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -659,7 +661,7 @@ private fun SaveTile(
                 if (tile.kind == TileKind.SAVING && fraction != null) {
                     CircularProgressIndicator(progress = { fraction }, modifier = ring, color = color)
                 } else if (tile.kind == TileKind.SAVING) {
-                    CircularProgressIndicator(modifier = ring, color = color)
+                    DriveLiftLoader(modifier = ring, color = color)
                 } else {
                     Text("Waiting", style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.align(Alignment.Center))
                 }
@@ -770,9 +772,9 @@ private fun BoxScope.DetailsCard(
                 val total = if (progress.id == item.id && progress.total > 0) progress.total else item.total
                 val bytes = if (progress.id == item.id) progress.bytes else item.bytes
                 if (total > 0) {
-                    LinearProgressIndicator(progress = { (bytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    SegmentedGlowBar(fraction = (bytes.toFloat() / total).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    SegmentedGlowBar(fraction = null, modifier = Modifier.fillMaxWidth())
                 }
             }
             Text(

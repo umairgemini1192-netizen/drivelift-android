@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.hibernation.ui
 
 import androidx.compose.foundation.background
+import com.drivelift.app.ui.DriveLiftLoader
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -293,7 +294,7 @@ fun SleepModeContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
                             ) {
-                                CircularProgressIndicator(
+                                DriveLiftLoader(
                                     color = GlassPalette.HudElectricCyan,
                                     modifier = Modifier.size(Tokens.Icon),
                                 )

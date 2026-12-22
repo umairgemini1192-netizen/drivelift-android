@@ -204,7 +204,7 @@ fun StorageScreen(
                 item(key = "lead") {
                     Column(Modifier.padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Small, bottom = Tokens.Small)) {
                         if (!loaded) {
-                            CircularProgressIndicator()
+                            DriveLiftLoader()
                         } else {
                             Text(formatBytes(context, breakdown.totalBytes), style = MaterialTheme.typography.displayLarge)
                         }
@@ -581,7 +581,7 @@ private fun QuotaPanel(
                 )
                 when {
                     conn == DriveConn.CONNECTING || conn == DriveConn.UNKNOWN ->
-                        CircularProgressIndicator(Modifier.padding(top = Tokens.Small).size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+                        DriveLiftLoader(Modifier.padding(top = Tokens.Small).size(Tokens.Icon), strokeWidth = Tokens.Stroke)
                     conn == DriveConn.CONNECTED ->
                         OutlinedButton(onClick = onRefresh, modifier = Modifier.padding(top = Tokens.Small)) { Text("Read quota") }
                     else -> Button(onClick = onConnect, modifier = Modifier.padding(top = Tokens.Small)) { Text("Connect") }
@@ -619,7 +619,7 @@ private fun QuotaPanel(
             }
             if (refreshing) {
                 Box(Modifier.size(Tokens.TouchTarget), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+                    DriveLiftLoader(Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
                 }
             } else {
                 IconButton(onClick = onRefresh) {

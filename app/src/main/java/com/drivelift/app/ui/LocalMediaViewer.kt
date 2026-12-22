@@ -305,7 +305,7 @@ private fun LocalVideoContent(
                     infoLine = infoLine,
                     menuItems = menuItems,
                 )
-            p == null -> CircularProgressIndicator()
+            p == null -> DriveLiftLoader()
             else -> ViewerNoticeCard(
                 title = "Could not play video",
                 // A local file never needs Google authorization, so every problem here is a failure.
@@ -374,7 +374,7 @@ private fun LocalImageContent(
             ) { currentBoxSize }
             LocalImageState.Loading -> GlassPanel(Modifier.padding(Tokens.Edge), shape = Tokens.PanelShape) {
                 Column(Modifier.padding(Tokens.Edge), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
+                    DriveLiftLoader()
                     Spacer(Modifier.height(Tokens.Medium))
                     Text("Opening photo", style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = onClose, modifier = Modifier.padding(top = Tokens.Tiny)) {

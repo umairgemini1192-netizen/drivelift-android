@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -369,7 +370,7 @@ fun PhoneScreen(
         if (!loaded) {
             item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(Tokens.EmptyState), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    DriveLiftLoader()
                 }
             }
         } else if (folders.isEmpty()) {
@@ -476,7 +477,10 @@ private fun PhoneCommandHeader(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Medium, bottom = Tokens.Small),
+            // Liquid chrome waves behind the header's lower half (shared motion kit). The title row
+            // stays clear of them, so it keeps its contrast.
+            .liquidWaves()
+            .padding(start = Tokens.Edge, end = Tokens.Small, top = Tokens.Medium, bottom = Tokens.Section),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         if (stacked) {
@@ -563,7 +567,7 @@ fun DriveStatusPill(
             horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
         ) {
             if (conn == DriveConn.CONNECTING || conn == DriveConn.UNKNOWN) {
-                CircularProgressIndicator(
+                DriveLiftLoader(
                     modifier = Modifier.size(Tokens.IconSmall),
                     strokeWidth = Tokens.Stroke,
                 )
@@ -1207,7 +1211,7 @@ fun DriveStatusRow(conn: DriveConn, label: String?, onConnect: () -> Unit, modif
 @Composable
 private fun ConnectAction(conn: DriveConn, onConnect: () -> Unit, modifier: Modifier = Modifier) {
     if (conn == DriveConn.CONNECTING || conn == DriveConn.UNKNOWN) {
-        CircularProgressIndicator(modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+        DriveLiftLoader(modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
     } else {
         Button(onClick = onConnect, modifier = modifier) { Text("Connect") }
     }
@@ -1827,11 +1831,14 @@ internal fun ThumbCell(
     // The picture fades and grows in when it arrives from disk; from the memory cache it just shows.
     var loaded by remember(model) { mutableStateOf(false) }
     var animateIn by remember(model) { mutableStateOf(true) }
+    // A picture that cannot be read ends on a still placeholder, never an endless shimmer.
+    var failed by remember(model) { mutableStateOf(false) }
     val pictureShape = RoundedCornerShape(if (selected) Tokens.SelectedCorner else Tokens.NoInset)
     Box(
         modifier
             .aspectRatio(1f)
             .background(GlassPalette.Thumb)
+            .shimmer(active = model != null && !loaded && !failed)
             .then(
                 if (selecting) {
                     Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { onTap() })
@@ -1855,11 +1862,20 @@ internal fun ThumbCell(
                     animateIn = state.result.dataSource != coil.decode.DataSource.MEMORY_CACHE
                     loaded = true
                 },
+                onError = { failed = true },
                 modifier = Modifier.fillMaxSize().padding(inset)
                     .selectionGlow(selected, pictureShape)
                     .clip(pictureShape)
                     .revealWhen(loaded, animateIn),
             )
+            if (failed) {
+                Icon(
+                    Icons.Outlined.BrokenImage,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center).size(Tokens.Icon),
+                )
+            }
         }
         overlay()
         if (selected) {

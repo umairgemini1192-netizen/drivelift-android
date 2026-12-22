@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.savelink
 
 import androidx.compose.foundation.layout.Arrangement
+import com.drivelift.app.ui.SegmentedGlowBar
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -161,9 +162,8 @@ private fun BatchRow(row: SaveBatchModel.Row, onCancel: () -> Unit, onRetry: () 
                     modifier = Modifier.testTag("save-link-progress-line-${row.id}"),
                 )
                 row.progress?.let { fraction ->
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        trackColor = GlassPalette.Dim,
+                    SegmentedGlowBar(
+                        fraction = fraction,
                         modifier = Modifier.fillMaxWidth().padding(top = Tokens.Snug),
                     )
                 }

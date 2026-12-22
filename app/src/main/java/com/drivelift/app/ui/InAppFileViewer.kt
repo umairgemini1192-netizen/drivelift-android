@@ -274,7 +274,7 @@ internal fun DriveInAppDocument(
                             modifier = Modifier.width(Tokens.ViewerProgressWidth),
                         )
                     } else {
-                        CircularProgressIndicator()
+                        DriveLiftLoader()
                     }
                     Spacer(Modifier.height(Tokens.Medium))
                     Text("Opening ${file.name}", style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -480,7 +480,7 @@ private fun LocalFileImage(
                 transform = transform,
                 onDismiss = onClose,
             ) { boxSize }
-            LocalPhotoState.Loading -> CircularProgressIndicator()
+            LocalPhotoState.Loading -> DriveLiftLoader()
             is LocalPhotoState.Error -> ViewerNoticeCard(
                 title = "Could not open photo",
                 body = s.message,
@@ -695,7 +695,7 @@ internal fun PdfDocumentView(
     }
 
     when (val s = state) {
-        PdfState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        PdfState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { DriveLiftLoader() }
         is PdfState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             ViewerNoticeCard(
                 title = "Could not open this PDF",
@@ -842,7 +842,7 @@ private fun PdfPage(pdf: OpenPdf, index: Int, pageCount: Int, renderWidth: Int, 
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            else -> CircularProgressIndicator(modifier = Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+            else -> DriveLiftLoader(modifier = Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
         }
     }
 }
@@ -874,7 +874,7 @@ internal fun TextDocumentView(key: Any, read: () -> TextPreview) {
         }
     }
     when (val s = state) {
-        TextState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        TextState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { DriveLiftLoader() }
         is TextState.Error -> TextNotice(s.message)
         is TextState.Ready -> {
             val preview = s.preview
@@ -964,7 +964,7 @@ private fun ZipContentsView(file: File, externalLabel: String, onOpenExternally:
     when (val s = state) {
         ZipState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator()
+                DriveLiftLoader()
                 Spacer(Modifier.height(Tokens.Medium))
                 Text("Reading the archive", style = MaterialTheme.typography.bodyMedium)
             }

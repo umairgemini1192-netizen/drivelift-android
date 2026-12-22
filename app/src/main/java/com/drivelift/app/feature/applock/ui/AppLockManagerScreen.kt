@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.applock.ui
 
 import android.content.Intent
+import com.drivelift.app.ui.DriveLiftLoader
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -291,7 +292,7 @@ fun AppLockManagerContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(Tokens.Icon))
+                                DriveLiftLoader(modifier = Modifier.size(Tokens.Icon))
                                 Text(
                                     text = "Loading installed apps...",
                                     style = MaterialTheme.typography.bodyMedium,

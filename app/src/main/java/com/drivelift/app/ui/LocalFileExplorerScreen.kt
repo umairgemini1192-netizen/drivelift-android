@@ -484,7 +484,7 @@ fun LocalFileExplorerScreen(
                     )
                     OutlinedButton(onClick = { reload++ }) { Text("Try again") }
                 }
-                list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                list == null -> DriveLiftLoader(Modifier.align(Alignment.Center))
                 list.isEmpty() && query.isNotBlank() && entries.orEmpty().isNotEmpty() -> NoSearchMatches(query)
                 list.isEmpty() -> Text(
                     when (selectedCategory) {
@@ -660,6 +660,7 @@ fun LocalFileExplorerScreen(
             onCancel = { deleteAsk = null },
         )
     }
+    val successTick = LocalSuccessTick.current
     moveAsk?.let { (paths, folder) ->
         MoveHereDialog(
             paths = paths,
@@ -673,6 +674,7 @@ fun LocalFileExplorerScreen(
                         LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
                     }
                     vm.messages.tryEmit(moveResultMessage(result))
+                    if (result.moved.isNotEmpty()) successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
                     heldForMove = emptyList()
                     reload++
                 }

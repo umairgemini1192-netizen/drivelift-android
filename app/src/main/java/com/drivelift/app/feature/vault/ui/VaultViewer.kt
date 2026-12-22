@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.vault.ui
 
 import android.graphics.ImageDecoder
+import com.drivelift.app.ui.DriveLiftLoader
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.system.Os
@@ -231,7 +232,7 @@ private fun VaultImage(store: VaultStore, entry: VaultEntry, chromeVisible: Bool
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }, contentAlignment = Alignment.Center) {
         when (val l = load) {
-            ImageLoad.Loading -> CircularProgressIndicator()
+            ImageLoad.Loading -> DriveLiftLoader()
             is ImageLoad.Failed -> VaultViewerNotice(l.message)
             is ImageLoad.Ready -> {
                 Box(Modifier.fillMaxSize().testTag("vault-image")) {

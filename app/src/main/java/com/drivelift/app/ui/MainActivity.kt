@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -340,8 +341,20 @@ fun AppRoot(vm: AppViewModel) {
     // Viewers draw through this root slot, outside the Scaffold's system-bar padding, so they fill
     // the whole screen (see FullScreenOverlay).
     val overlay = remember { FullScreenOverlayState() }
+    // The success tick after a move, a clean or an export (shared motion kit).
+    val successTick = remember { SuccessTickState() }
+    // A batch of moves to Drive that finishes with no new failure shows the tick once.
+    val failedNow = counts[TransferStatus.FAILED.name]?.count ?: 0
+    var lastInFlight by remember { mutableIntStateOf(inFlight) }
+    var failedAtBatchStart by remember { mutableIntStateOf(failedNow) }
+    LaunchedEffect(inFlight) {
+        if (lastInFlight == 0 && inFlight > 0) failedAtBatchStart = failedNow
+        if (lastInFlight > 0 && inFlight == 0 && failedNow <= failedAtBatchStart) successTick.show("Moved to Drive")
+        lastInFlight = inFlight
+    }
     CompositionLocalProvider(LocalFullScreenOverlay provides overlay) {
-        Box(Modifier.fillMaxSize()) {
+      SuccessTickHost(successTick) {
+        Box(Modifier.fillMaxSize().recordTapOrigin()) {
             Scaffold(
                 // Transparent, so the backdrop drawn at the root shows through the glass.
                 containerColor = Color.Transparent,
@@ -352,7 +365,14 @@ fun AppRoot(vm: AppViewModel) {
                 bottomBar = {
                     val onPhoneSubScreen = tab == AppViewModel.TAB_PHONE && currentPhoneRoute != null
                     if (!onPhoneSubScreen && !inCockpit && !inAppLock && !inSettings && !inFavorites && !pickingDestination && !viewingDriveFile) {
-                        NavigationBar(modifier = Modifier.glassBar(), containerColor = Color.Transparent) {
+                        // Glass bar with a light that glides to the selected tab (shared motion kit).
+                        val navIndex = when (tab) {
+                            AppViewModel.TAB_PHONE -> 0
+                            AppViewModel.TAB_DRIVE -> 1
+                            TAB_DESKTOP_DROP -> 2
+                            else -> 3
+                        }
+                        NavigationBar(modifier = Modifier.glassBar().navLight(navIndex, 4), containerColor = Color.Transparent) {
                             NavigationBarItem(
                                 selected = tab == AppViewModel.TAB_PHONE,
                                 onClick = { vm.tab.value = AppViewModel.TAB_PHONE },
@@ -576,6 +596,7 @@ fun AppRoot(vm: AppViewModel) {
                 )
             }
         }
+      }
     }
 
     if (showDestination && !pickingDestination && selection.isNotEmpty()) {
