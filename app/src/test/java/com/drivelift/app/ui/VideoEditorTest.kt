@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -186,20 +187,20 @@ class VideoEditorTest {
             openMore()
             // Speed: 0.50x doubles the 30 s clip to 60 s; +0.01x moves to 0.51x.
             tap("video-editor-speed-50")
-            assertEquals(50, session.selectedClip!!.speedHundredths)
+            assertEquals(50, session.activeClip!!.speedHundredths)
             assertEquals(60 * s, session.project.durationUs)
             tap("video-editor-speed-plus-1")
-            assertEquals(51, session.selectedClip!!.speedHundredths)
+            assertEquals(51, session.activeClip!!.speedHundredths)
             // Back to 1.00x and split at 15 s for a dissolve.
             tap("video-editor-speed-100")
             assertEquals(30 * s, session.project.durationUs)
             // Color: brighter, more contrast, reset.
             tap("video-editor-color-brighter")
             tap("video-editor-color-contrast-up")
-            assertEquals(0.1f, session.selectedClip!!.color.brightness, 1e-4f)
-            assertEquals(0.1f, session.selectedClip!!.color.contrast, 1e-4f)
+            assertEquals(0.1f, session.activeClip!!.color.brightness, 1e-4f)
+            assertEquals(0.1f, session.activeClip!!.color.contrast, 1e-4f)
             tap("video-editor-color-reset")
-            assertEquals(com.drivelift.app.feature.editor.ClipColor.NONE, session.selectedClip!!.color)
+            assertEquals(com.drivelift.app.feature.editor.ClipColor.NONE, session.activeClip!!.color)
             // Bilingual title (English + Urdu RTL), saved with default y/size.
             session = session.on(EditorAction.SaveTitle(null, "Lahore", "لاہور", 0.35f, 0.06f))
             pump()
@@ -255,7 +256,8 @@ class VideoEditorTest {
             openMore()
             compose.onNodeWithTag("video-editor-paste-insert").assertIsNotEnabled()
             tap("video-editor-copy")
-            compose.onNodeWithText("Copied 7s").assertExists()
+            // The message shows in the sheet and, behind it, under the picture.
+            compose.onNodeWithTag("video-editor-more-message").assertTextEquals("Copied 7s")
             // Scrub to 00:20 and paste insert.
             session = session.seek(20 * s)
             pump()
