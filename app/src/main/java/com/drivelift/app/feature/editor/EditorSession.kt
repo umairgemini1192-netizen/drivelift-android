@@ -432,6 +432,9 @@ data class EditorSession(
 
     // --- Edits -------------------------------------------------------------------------------
 
+    /** Public entry point for pure compound edits (such as AI tools) sharing the same undo stack. */
+    fun applyOutcome(outcome: EditOutcome): EditorSession = apply(outcome)
+
     private fun apply(outcome: EditOutcome): EditorSession {
         // A ramped clip keeps its in and out points (stage 5c): a trim or split inside it is refused.
         if (outcome is EditOutcome.Applied) {
@@ -1079,6 +1082,8 @@ enum class EditorBarCategory(val label: String, val tag: String) {
     TEXT("Text", "video-editor-tab-text"),
     TRANSITIONS("Transitions", "video-editor-tab-transitions"),
     LAYERS("Layers", "video-editor-tab-layers"),
+    /** On-device tools (captions, reframe, silences, and person only), last on the bar. */
+    AI("AI tools", "video-editor-tab-ai"),
 }
 
 /**

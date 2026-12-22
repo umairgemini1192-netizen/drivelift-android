@@ -497,6 +497,38 @@ class VideoEditorTest {
     }
 
     @Test
+    fun aiToolsOpenFromTheBottomBarNotASheet() {
+        val session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "drive.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onAction = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            // AI tools is the last Level 1 item; its tools open in the Level 3 panel under the
+            // timeline, and no More sheet exists.
+            compose.onNodeWithTag("video-editor-more").assertDoesNotExist()
+            openTab("video-editor-tab-ai")
+            tap("video-editor-sub-ai")
+            compose.onNodeWithTag("video-editor-level-3").assertExists()
+            compose.onNodeWithTag("video-editor-panel-ai", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
     fun largeTextFitsMainControlsWithinScreenBounds() {
         RuntimeEnvironment.setFontScale(1.5f)
         try {

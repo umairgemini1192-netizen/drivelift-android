@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.BookmarkRemove
@@ -339,6 +340,23 @@ internal fun EditorSession.on(
 /** Frames along a source, for the timeline's clips: (source time, picture), in time order. */
 internal typealias EditorThumbs = Map<String, List<Pair<Long, ImageBitmap>>>
 
+internal data class EditorAiUiState(
+    val busyTool: String? = null,
+    val progress: Float = 0f,
+    val captionLanguage: com.drivelift.app.feature.editor.CaptionLanguage = com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH,
+    val englishSupport: com.drivelift.app.feature.editor.CaptionSupport? = null,
+    val urduSupport: com.drivelift.app.feature.editor.CaptionSupport? = null,
+    val statusMessage: String? = null,
+)
+
+internal sealed interface EditorAiAction {
+    data class SelectCaptionLanguage(val language: com.drivelift.app.feature.editor.CaptionLanguage) : EditorAiAction
+    data object GenerateCaptions : EditorAiAction
+    data object AutoReframe : EditorAiAction
+    data object CutSilences : EditorAiAction
+    data object Cancel : EditorAiAction
+}
+
 @Composable
 internal fun VideoEditorWorkspace(
     session: EditorSession,
@@ -358,6 +376,8 @@ internal fun VideoEditorWorkspace(
     draftsList: List<EditorDraftSummary> = emptyList(),
     onOpenDraft: ((String) -> Unit)? = null,
     onDeleteDraft: ((String) -> Unit)? = null,
+    aiState: EditorAiUiState = EditorAiUiState(),
+    onAiAction: (EditorAiAction) -> Unit = {},
 ) {
     val project = session.project
     var localNav by remember { mutableStateOf(EditorUiNavState()) }
@@ -429,6 +449,8 @@ internal fun VideoEditorWorkspace(
                                 handleAction(EditorAction.CommitPreview(label))
                                 setNav(activeNav.back())
                             },
+                            aiState = aiState,
+                            onAiAction = onAiAction,
                         )
                     } else {
                         EditorBottomToolBar(
@@ -464,6 +486,8 @@ internal fun VideoEditorWorkspace(
                         handleAction(EditorAction.CommitPreview(label))
                         setNav(activeNav.back())
                     },
+                    aiState = aiState,
+                    onAiAction = onAiAction,
                 )
             } else {
                 EditorBottomToolBar(
@@ -712,6 +736,7 @@ private fun EditorBarCategory.icon(): ImageVector = when (this) {
     EditorBarCategory.TEXT -> Icons.Outlined.Title
     EditorBarCategory.TRANSITIONS -> Icons.Outlined.BlurOn
     EditorBarCategory.LAYERS -> Icons.Outlined.Layers
+    EditorBarCategory.AI -> Icons.Outlined.AutoAwesome
 }
 
 private data class EditorBarItemSpec(
@@ -938,6 +963,9 @@ private fun buildLevelTwoItems(
                 )
             }
         }
+        EditorBarCategory.AI -> listOf(
+            EditorBarItemSpec("AI tools", Icons.Outlined.AutoAwesome, "video-editor-sub-ai") { openSub("ai") },
+        )
     }
 }
 
@@ -954,6 +982,8 @@ private fun EditorLevelThreePanel(
     onAction: (EditorAction) -> Unit,
     onCancel: () -> Unit,
     onConfirm: (String) -> Unit,
+    aiState: EditorAiUiState = EditorAiUiState(),
+    onAiAction: (EditorAiAction) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val active = session.activeClip
@@ -965,6 +995,7 @@ private fun EditorLevelThreePanel(
         return if (p > 0) "+$p%" else "$p%"
     }
     val title = when (subToolId) {
+        "ai" -> "AI tools"
         "speed" -> "Speed"
         "ramp" -> "Speed ramp"
         "brightness" -> "Brightness"
@@ -1012,6 +1043,7 @@ private fun EditorLevelThreePanel(
             }
         }
         when (subToolId) {
+            "ai" -> EditorAiToolsPanel(session, aiState, onAiAction)
             "speed" -> {
                 val cur = active?.speedHundredths ?: 100
                 EditorSliderRow(
@@ -1202,6 +1234,8 @@ internal fun EditorDraftsSheet(
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
+    aiState: EditorAiUiState = EditorAiUiState(),
+    onAiAction: (EditorAiAction) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -1286,6 +1320,137 @@ internal fun EditorDraftsSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun captionSupportText(support: com.drivelift.app.feature.editor.CaptionSupport?): String = when (support) {
+    com.drivelift.app.feature.editor.CaptionSupport.AVAILABLE -> "Ready offline"
+    com.drivelift.app.feature.editor.CaptionSupport.DOWNLOADABLE_OFFLINE -> "Offline pack needed"
+    com.drivelift.app.feature.editor.CaptionSupport.REQUIRES_ANDROID_13 -> "Android 13+ required"
+    com.drivelift.app.feature.editor.CaptionSupport.UNSUPPORTED -> "Unavailable offline"
+    null -> "Checking..."
+}
+
+/** On-device AI tools panel (PR 7): zero uploads, zero paid services, single-Undo results. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorAiToolsPanel(
+    session: EditorSession,
+    aiState: EditorAiUiState,
+    onAiAction: (EditorAiAction) -> Unit,
+) {
+    val busy = aiState.busyTool != null
+    val hasClip = session.activeClip != null
+    val activeSupport = if (aiState.captionLanguage == com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH) {
+        aiState.englishSupport
+    } else {
+        aiState.urduSupport
+    }
+    Column(
+        Modifier.fillMaxWidth().testTag("video-editor-panel-ai"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        Text(
+            "Runs on this phone only. Nothing leaves your device.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("video-editor-ai-privacy"),
+        )
+        aiState.statusMessage?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = GlassPalette.PrimaryCyan,
+                modifier = Modifier.testTag("video-editor-ai-status"),
+            )
+        }
+        if (busy) {
+            val pct = (aiState.progress * 100f).roundToInt().coerceIn(0, 100)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                Text(
+                    "${aiState.busyTool}: $pct%",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorButton("Cancel", "video-editor-ai-cancel") { onAiAction(EditorAiAction.Cancel) }
+            }
+        }
+        // 1. Auto captions (on-device SpeechRecognizer, English default, Urdu pack check)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Auto captions", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Timed, editable subtitles. ${aiState.captionLanguage.label}: ${captionSupportText(activeSupport)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                for (lang in com.drivelift.app.feature.editor.CaptionLanguage.entries) {
+                    EditorChip(
+                        lang.label,
+                        "video-editor-ai-caption-lang-${lang.name.lowercase()}",
+                        selected = aiState.captionLanguage == lang,
+                    ) {
+                        onAiAction(EditorAiAction.SelectCaptionLanguage(lang))
+                    }
+                }
+                EditorButton("Generate captions", "video-editor-ai-captions", enabled = !busy && session.project.mainTrack.clips.isNotEmpty()) {
+                    onAiAction(EditorAiAction.GenerateCaptions)
+                }
+            }
+        }
+        // 2. Auto reframe (9:16 face-following via bundled ML Kit Face Detection)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Auto reframe (9:16)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Follows the main face in a wide clip as editable keyframes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EditorButton("Reframe 9:16", "video-editor-ai-reframe", enabled = !busy && hasClip) {
+                onAiAction(EditorAiAction.AutoReframe)
+            }
+        }
+        // 3. Cut silences (audio level only, no model)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Cut silences", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Removes pauses using audio levels only (no model needed).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EditorButton("Cut silences", "video-editor-ai-cut-silences", enabled = !busy && session.project.mainTrack.clips.isNotEmpty()) {
+                onAiAction(EditorAiAction.CutSilences)
             }
         }
     }
@@ -2474,6 +2639,119 @@ internal fun VideoEditorHost(
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
+    var aiState by remember { mutableStateOf(EditorAiUiState()) }
+    var aiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.LaunchedEffect(context) {
+        val en = com.drivelift.app.feature.editor.EditorAutoCaptions.checkOnDeviceLanguageSupport(
+            context,
+            com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH.localeTag,
+        )
+        val ur = com.drivelift.app.feature.editor.EditorAutoCaptions.checkOnDeviceLanguageSupport(
+            context,
+            com.drivelift.app.feature.editor.CaptionLanguage.URDU.localeTag,
+        )
+        aiState = aiState.copy(englishSupport = en, urduSupport = ur)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { aiJob?.cancel() }
+    }
+    fun handleAiAction(action: EditorAiAction) {
+        when (action) {
+            is EditorAiAction.SelectCaptionLanguage -> {
+                aiState = aiState.copy(captionLanguage = action.language, statusMessage = null)
+            }
+            EditorAiAction.Cancel -> {
+                aiJob?.cancel()
+                aiJob = null
+                aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = "Cancelled.")
+            }
+            EditorAiAction.GenerateCaptions -> {
+                aiJob?.cancel()
+                val snapshot = session.history.current
+                val lang = aiState.captionLanguage
+                aiState = aiState.copy(busyTool = "Auto captions", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val result = com.drivelift.app.feature.editor.EditorAutoCaptions.transcribeOnDevice(
+                        context = context,
+                        project = snapshot,
+                        localeTag = lang.localeTag,
+                        vaultMode = vaultMode,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    aiJob = null
+                    when (result) {
+                        is com.drivelift.app.feature.editor.CaptionResult.Ready -> {
+                            val outcome = com.drivelift.app.feature.editor.EditorAutoCaptions.applyCaptions(session.history.current, result.segments)
+                            session = session.applyOutcome(outcome)
+                            val msg = "Added ${result.segments.size} editable captions (Undo to revert)."
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                            say(msg)
+                        }
+                        is com.drivelift.app.feature.editor.CaptionResult.Unavailable -> {
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = result.reason)
+                        }
+                        is com.drivelift.app.feature.editor.CaptionResult.Failed -> {
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = result.reason)
+                        }
+                    }
+                }
+            }
+            EditorAiAction.AutoReframe -> {
+                val clip = session.activeClip
+                val media = clip?.let { session.history.current.mediaById(it.mediaId) }
+                if (clip == null || media == null) {
+                    aiState = aiState.copy(statusMessage = "Select a clip first.")
+                    return
+                }
+                aiJob?.cancel()
+                aiState = aiState.copy(busyTool = "Auto reframe", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val (dims, samples) = com.drivelift.app.feature.editor.EditorAutoReframe.detectFacesForClip(
+                        context = context,
+                        uri = media.uri,
+                        clip = clip,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    val keys = com.drivelift.app.feature.editor.EditorAutoReframe.computeReframeKeyframes(samples, dims.first, dims.second)
+                    val outcome = com.drivelift.app.feature.editor.EditorAutoReframe.applyReframe(session.history.current, clip.id, keys)
+                    session = session.applyOutcome(outcome)
+                    val msg = when (outcome) {
+                        is com.drivelift.app.feature.editor.EditOutcome.Applied ->
+                            "Reframed to 9:16 with ${keys.size} keyframes (Undo to revert)."
+                        is com.drivelift.app.feature.editor.EditOutcome.Refused -> outcome.reason
+                        com.drivelift.app.feature.editor.EditOutcome.NoChange -> "No framing change needed."
+                    }
+                    aiJob = null
+                    aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                }
+            }
+            EditorAiAction.CutSilences -> {
+                aiJob?.cancel()
+                val snapshot = session.history.current
+                aiState = aiState.copy(busyTool = "Cut silences", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val silences = com.drivelift.app.feature.editor.EditorSilenceCutter.analyzeSilences(
+                        context = context,
+                        project = snapshot,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    val outcome = com.drivelift.app.feature.editor.EditorSilenceCutter.removeSilentRanges(session.history.current, silences)
+                    session = session.applyOutcome(outcome)
+                    val msg = when (outcome) {
+                        is com.drivelift.app.feature.editor.EditOutcome.Applied ->
+                            "Cut ${silences.size} silent pauses (Undo to revert)."
+                        is com.drivelift.app.feature.editor.EditOutcome.Refused -> outcome.reason
+                        com.drivelift.app.feature.editor.EditOutcome.NoChange -> "No long silences found."
+                    }
+                    aiJob = null
+                    aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                }
+            }
+        }
+    }
     val committed = session.history.current
     val previewProject = session.project
     val activeMainColor = if (showingOriginal) ClipColor.NONE else {
@@ -3178,6 +3456,8 @@ internal fun VideoEditorHost(
         modifier = modifier,
         vaultMode = vaultMode,
         canCompare = !vaultMode && onCompare != null,
+        aiState = aiState,
+        onAiAction = ::handleAiAction,
         navState = navState,
         onNavStateChange = { navState = it },
         draftsList = draftsList,
