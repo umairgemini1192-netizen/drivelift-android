@@ -608,6 +608,38 @@ object Tokens {
         /** A panel the keys opened closes this long after the last key press, unless touched. */
         const val PANEL_CLOSE_AFTER_MS = 4_000L
     }
+
+    /** Shared dashboard components from Issue #254 (mock 01). */
+    object Dashboard {
+        val RingHero = 112.dp
+        val RingCompact = 84.dp
+        val RingStroke = 10.dp
+        val RingCompactStroke = 8.dp
+        val ChartHeight = 148.dp
+        val ChartCompactHeight = 96.dp
+        val ChartStroke = 2.5.dp
+        val ChartGlowStroke = 7.dp
+        val ChartDotRadius = 4.dp
+        val PillBarHeight = 112.dp
+        val PillBarCompactHeight = 52.dp
+        val PillBarWidth = 14.dp
+        val PillBarPairWidth = 10.dp
+        val PillRowTrackHeight = 8.dp
+        val PillRowTrackLargeHeight = 12.dp
+        val ArcWidth = 188.dp
+        val ArcHeight = 104.dp
+        val ArcStroke = 14.dp
+        val TreemapHeight = 168.dp
+        val TreemapGap = 8.dp
+        val CardPadding = 14.dp
+        val InnerCorner = 14.dp
+        val DividerThickness = 1.dp
+        val HighlightBorder = 1.5.dp
+        val SkeletonLineHeight = 12.dp
+        val SkeletonIconSize = 24.dp
+        val DashLength = 6.dp
+        val DashGap = 4.dp
+    }
 }
 
 /** User-selected thumbnail size / column density shared across Phone and Drive grids. */

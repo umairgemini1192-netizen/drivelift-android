@@ -194,6 +194,13 @@ object GlassPalette {
     val ChargeLiquidHotDeep = Color(0xE64A2A08)
     val ChargeBubble = Color(0x80FFFFFF)
     val ChargeTextShadow = Color(0x99000000)
+
+    // Shared dashboard surface, backing, warning, and empty/loading tokens (mock 01).
+    val ChartBacking = Color(0xCC060918)
+    val HighlightWash = Color(0x1F00D4FF)
+    val AmberBannerFill = Color(0x26FBBF24)
+    val SkeletonFill = Color(0x2E8985B5)
+    val TrackMuted = Color(0x388985B5)
 }
 
 /**
