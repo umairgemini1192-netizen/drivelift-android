@@ -657,7 +657,7 @@ class VideoEditorTest {
                 val row = "video-editor-level-2-${cat.name.lowercase()}"
                 val tags = compose.onAllNodes(androidx.compose.ui.test.hasParent(androidx.compose.ui.test.hasTestTag(row)), useUnmergedTree = true)
                     .fetchSemanticsNodes()
-                    .mapNotNull { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) }
+                    .mapNotNull { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null } }
                     .filter { it != "video-editor-bar-back" }
                 assertTrue("No buttons on $cat", tags.isNotEmpty())
                 for (tag in tags) {
