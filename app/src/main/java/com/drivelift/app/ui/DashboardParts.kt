@@ -729,7 +729,7 @@ fun DashboardHorizontalPillBar(
         ) {
             if (icon != null) {
                 if (state == DashboardPartState.LOADING) {
-                    Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(RoundedCornerShape(Tokens.TagShape)).background(GlassPalette.SkeletonFill))
+                    Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(Tokens.TagShape).background(GlassPalette.SkeletonFill))
                 } else {
                     Icon(icon, contentDescription = null, tint = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.outline else accent.color(), modifier = Modifier.size(Tokens.IconSmall))
                 }
@@ -1099,7 +1099,7 @@ fun DashboardStatTile(
                 verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
             ) {
                 if (state == DashboardPartState.LOADING) {
-                    Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(RoundedCornerShape(Tokens.TagShape)).background(GlassPalette.SkeletonFill))
+                    Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(Tokens.TagShape).background(GlassPalette.SkeletonFill))
                     Box(Modifier.width(Tokens.EmptyState).height(Tokens.Dashboard.SkeletonLineHeight).clip(Tokens.PillShape).background(GlassPalette.SkeletonFill))
                 } else {
                     if (icon != null) {
@@ -1124,7 +1124,7 @@ fun DashboardStatTile(
             ) {
                 if (icon != null) {
                     if (state == DashboardPartState.LOADING) {
-                        Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(RoundedCornerShape(Tokens.TagShape)).background(GlassPalette.SkeletonFill))
+                        Box(Modifier.size(Tokens.Dashboard.SkeletonIconSize).clip(Tokens.TagShape).background(GlassPalette.SkeletonFill))
                     } else {
                         Icon(icon, contentDescription = null, tint = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.outline else iconTint, modifier = Modifier.size(Tokens.Icon))
                     }
