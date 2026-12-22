@@ -568,7 +568,7 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
     Column(Modifier.padding(bottom = Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
         Text(
             "Pictures and videos are saved at the largest quality the link gives. " +
-                "Saves routed to your Vault appear only inside the Vault, never in this list.",
+                "Saves from X, Instagram and Facebook go into your Vault and show only there.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -598,7 +598,11 @@ private fun PasteFields(text: String, onTextChange: (String) -> Unit, onPaste: (
                     disabledContentColor = MaterialTheme.colorScheme.outline,
                 ),
                 modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-link-save"),
-            ) { Text("Save to phone") }
+            ) {
+                // X, Instagram and Facebook links save into the Vault, so the button says where.
+                val firstLink = text.trim().lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+                Text(if (SaveVaultRule.toVault(firstLink)) "Save to Vault" else "Save to phone")
+            }
         }
     }
 }
