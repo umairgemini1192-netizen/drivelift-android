@@ -82,6 +82,9 @@ class Graph(app: Application) {
     /** Where saved files are written. Replaced in tests, which have no media store. */
     var saveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.MediaStoreSaveSink(it.contentResolver) }
+    /** Where saves from X, Instagram and Facebook are written: the encrypted vault. Replaced in tests. */
+    var vaultSaveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
+        { com.drivelift.app.feature.savelink.VaultSaveSink(it) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */
@@ -212,6 +215,8 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // First, so nothing Auto Mode's connection library throws later can end the process.
+        com.drivelift.app.feature.automode.AutoModeCrashGuard.install(this)
         graph = Graph(this)
         // Restore widget monitoring when another component starts a new app process, including
         // an existing overlay service. The widget receiver may not run again after process death.
@@ -221,10 +226,11 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         Notifications.ensureChannels(this)
         com.drivelift.app.feature.automode.AdbPairingNotifier.ensureChannel(this)
         // If a previous Auto Mode run crashed mid-session, close the Wireless debugging port immediately.
-        com.drivelift.app.feature.automode.AdbSilentExecutor.recoverInterruptedSession(
+        val sessionCutShort = com.drivelift.app.feature.automode.AdbSilentExecutor.recoverInterruptedSession(
             preferences = com.drivelift.app.feature.automode.SharedPrefsAutoModePreferences(this),
             systemGateway = com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway(this),
         )
+        if (sessionCutShort) com.drivelift.app.feature.automode.AutoModeCrashGuard.noteInterruptedSession(this)
         // Pick up anything a reboot, crash or force-stop left unfinished.
         graph.transfers.recover()
         graph.saveLinks.recover()

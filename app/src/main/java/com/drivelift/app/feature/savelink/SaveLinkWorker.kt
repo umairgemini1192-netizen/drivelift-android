@@ -33,13 +33,20 @@ class PermanentSaveException(message: String) : Exception(message)
 class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val graph = Graph.get(applicationContext)
     private val dao = graph.db.downloads()
-    private val sink = graph.saveSink(applicationContext)
+    private val mediaSink = graph.saveSink(applicationContext)
+    private val vaultSink = graph.vaultSaveSink(applicationContext)
+
+    /** X, Instagram and Facebook saves go to the vault ([SaveVaultRule]); everything else to the media store. */
+    private fun sinkFor(item: DownloadEntity): SaveSink = if (SaveVaultRule.toVault(item.source)) vaultSink else mediaSink
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         Notifications.savingForeground(applicationContext, "Saving to DriveLift", "Tap to follow the saves.", -1)
 
     override suspend fun doWork(): Result {
         runCatching { setForeground(getForegroundInfo()) }
+        // Nothing is saving yet in this run, so any plain file left in the vault's incoming folder
+        // is from a save that stopped part way.
+        runCatching { vaultSink.clearLeftovers() }
         val backoff = Backoff()
         try {
             while (true) {
@@ -83,13 +90,13 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         SaveProgress.state.value = SaveProgress.State(
             id = item.id,
             name = item.name.ifBlank { SaveLinkModel.displayHost(item.source) },
-            reading = !item.source.startsWith("file:"),
+            reading = !SaveVaultRule.isSharedFileSource(item.source),
         )
-        if (item.source.startsWith("file:")) saveCachedFile(item) else saveLink(item)
+        if (SaveVaultRule.isSharedFileSource(item.source)) saveCachedFile(item) else saveLink(item)
     }
 
     private suspend fun saveCachedFile(item: DownloadEntity) {
-        val path = Uri.parse(item.source).path ?: throw PermanentSaveException("The shared file is gone.")
+        val path = SaveVaultRule.sharedFilePath(item.source) ?: throw PermanentSaveException("The shared file is gone.")
         val file = File(path)
         if (!file.exists()) throw PermanentSaveException("The shared file is gone.")
         val kind = SaveLinkModel.mediaKindOf(item.mime)
@@ -274,7 +281,8 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         input: InputStream,
     ) {
         dao.setDetails(item.id, mime, name, total)
-        val folder = SaveLinkSink.relativePath(kind)
+        val sink = sinkFor(item)
+        val folder = sink.folderLabel(kind)
         val target = sink.create(kind, name, mime)
             ?: throw PermanentSaveException("Android would not create the file in $folder. Check that the phone has free storage.")
         var written = 0L
@@ -287,12 +295,12 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         SaveProgress.state.value = SaveProgress.State(item.id, name, 0L, total, 0L, -1L, folder)
         try {
             val out = target.open() ?: throw IOException("Android would not open the new file.")
-            out.use { sink ->
+            out.use { stream ->
                 val buffer = ByteArray(BUFFER)
                 while (true) {
                     val read = withContext(Dispatchers.IO) { input.read(buffer) }
                     if (read < 0) break
-                    sink.write(buffer, 0, read)
+                    stream.write(buffer, 0, read)
                     written += read
                     val now = SystemClock.elapsedRealtime()
                     if (now - reportedAt >= REPORT_MS) {
@@ -318,7 +326,8 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (total > 0 && written != total) {
                 throw IOException("The download stopped after ${formatMb(written)} of ${formatMb(total)}.")
             }
-            target.finish()
+            // For the vault this encrypts the file and checks the encrypted copy, which can take a moment.
+            withContext(Dispatchers.IO) { target.finish() }
             dao.markSaved(item.id, target.uri, written)
         } catch (e: Throwable) {
             target.discard()

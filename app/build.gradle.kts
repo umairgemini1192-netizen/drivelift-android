@@ -15,8 +15,8 @@ android {
         applicationId = "com.drivelift.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 84
-        versionName = "1.0.0-preview.92"
+        versionCode = 94
+        versionName = "1.0.0-preview.102"
         buildConfigField(
             "String",
             "BUILD_STAMP",
@@ -74,6 +74,11 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "1536m"
+                // Robolectric's native graphics keep memory outside the heap that only a new test
+                // process gives back; one process for all 169 classes reached the large CI
+                // executor's 8 GB and was killed (exit 137). A fresh process every 40 classes keeps
+                // the peak well under it.
+                it.setForkEvery(40L)
                 // Each test is named in the CI log as it starts and ends, with full failures, so a
                 // test that stalls until the job times out (no report is uploaded then) can still
                 // be identified and a failed check explained.
@@ -158,8 +163,12 @@ dependencies {
 
     // Encrypted vault: streaming AES-256-GCM (pinned; new dependency for the vault).
     implementation("com.google.crypto.tink:tink-android:1.15.0")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
+    // The video player's media session: background audio, headset buttons, picture-in-picture.
+    implementation("androidx.media3:media3-session:1.8.0")
+    // Clips cut from a video on this phone (Pro > Editing > Save a clip).
+    implementation("androidx.media3:media3-transformer:1.8.0")
 
     implementation("io.ktor:ktor-server-core:3.0.3")
     implementation("io.ktor:ktor-server-cio:3.0.3")

@@ -1253,46 +1253,29 @@ fun FolderScreen(
             if (selection.isNotEmpty()) barSelection = selection
             val barBytes = remember(barSelection, items) { items.sumOf { if (it.id in barSelection) it.size else 0L } }
             RisingBar(visible = selection.isNotEmpty()) {
-                Box(Modifier.fillMaxWidth().glassBar()) {
-                    // The count and size sit on their own line above the actions (Clear, trash, move
-                    // to another folder, Move to Drive), so they are never squeezed at any size.
-                    val summary: @Composable () -> Unit = {
-                        Text("${barSelection.size} items", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            formatBytes(context, barBytes),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Edge, vertical = Tokens.Medium)) {
-                        // Rename sits with the count when exactly one file is selected, so the
-                        // action row below keeps its width at every text size.
-                        SummaryWithRename(
-                            showRename = barSelection.size == 1,
-                            onRename = { renaming = barSelection.first() },
-                        ) { summary() }
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = Tokens.Small),
-                            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                            verticalAlignment = Alignment.CenterVertically,
+                SelectionActionBar(
+                    count = barSelection.size,
+                    bytes = barBytes,
+                    onClear = vm::clearSelection,
+                    onMoveToDrive = onMove,
+                    onDelete = { deleting = items.filter { it.id in barSelection }.map { it.id }.toLongArray() },
+                    onRename = { renaming = barSelection.first() },
+                    tools = {
+                        IconButton(
+                            onClick = {
+                                vm.holdPhoneForMove(barSelection, bucketId, title)
+                                vm.clearSelection()
+                            },
+                            enabled = !phoneMoving,
+                            modifier = Modifier.size(Tokens.TouchTarget),
                         ) {
-                            OutlinedButton(onClick = vm::clearSelection) { Text("Clear") }
-                            DeleteSelectedButton { deleting = items.filter { it.id in barSelection }.map { it.id }.toLongArray() }
-                            IconButton(
-                                onClick = {
-                                    vm.holdPhoneForMove(barSelection, bucketId, title)
-                                    vm.clearSelection()
-                                },
-                                enabled = !phoneMoving,
-                                modifier = Modifier.size(Tokens.TouchTarget),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.DriveFileMove,
-                                    contentDescription = "Move selected to another folder on this phone",
-                                )
-                            }
-                            Button(onClick = onMove, modifier = Modifier.weight(1f)) { Text("Move to Drive") }
+                            Icon(
+                                Icons.AutoMirrored.Outlined.DriveFileMove,
+                                contentDescription = "Move selected to another folder on this phone",
+                            )
                         }
+                    },
+                    extras = {
                         OutlinedButton(
                             onClick = { onSendWhatsApp(items.filter { it.id in barSelection }, title) },
                             modifier = Modifier
@@ -1338,8 +1321,8 @@ fun FolderScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = Tokens.Tiny).testTag("folder-move-to-vault-note"),
                         )
-                    }
-                }
+                    },
+                )
             }
 
             PhoneMovePillBar(
@@ -1385,17 +1368,6 @@ fun FolderScreen(
 private const val NOT_VIEWING = -1L
 
 /** Moves the selected files to the phone's trash, after confirmation (issue #36). */
-@Composable
-private fun DeleteSelectedButton(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(Tokens.TouchTarget)) {
-        Icon(
-            Icons.Outlined.DeleteOutline,
-            contentDescription = "Move selected to this phone's trash",
-            tint = MaterialTheme.colorScheme.error,
-        )
-    }
-}
-
 /** Remembers which cell a long press selected during the current touch. */
 internal class LongPressGuard {
     var id: Long? = null

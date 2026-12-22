@@ -86,6 +86,9 @@ class CockpitPreferencesRepository(
     )
     val state: StateFlow<CockpitPrefsState> = _state.asStateFlow()
 
+    // Guards explicitMasterWrite and the published master flag together (see the loader below).
+    private val masterLock = Any()
+
     init {
         scope.launch {
             dataStore.data
@@ -95,10 +98,13 @@ class CockpitPreferencesRepository(
                 }
                 .map(::fromPreferences)
                 .collect { loaded ->
-                    val override = explicitMasterWrite
-                    val resolvedMaster = override ?: loaded.masterEnabled
-                    mirrorPrefs.edit().putBoolean(KEY_MIRROR_MASTER_ENABLED, resolvedMaster).apply()
-                    _state.value = loaded.copy(masterEnabled = resolvedMaster)
+                    // Read the explicit write and publish in one step, so a store read that began
+                    // before a newer setMasterEnabled never puts the older value back.
+                    synchronized(masterLock) {
+                        val resolvedMaster = explicitMasterWrite ?: loaded.masterEnabled
+                        mirrorPrefs.edit().putBoolean(KEY_MIRROR_MASTER_ENABLED, resolvedMaster).apply()
+                        _state.value = loaded.copy(masterEnabled = resolvedMaster)
+                    }
                 }
         }
     }
@@ -123,16 +129,20 @@ class CockpitPreferencesRepository(
         explicitMasterWrite ?: mirrorPrefs.getBoolean(KEY_MIRROR_MASTER_ENABLED, _state.value.masterEnabled)
 
     suspend fun setMasterEnabled(enabled: Boolean) {
-        explicitMasterWrite = enabled
+        synchronized(masterLock) {
+            explicitMasterWrite = enabled
+            _state.value = _state.value.copy(masterEnabled = enabled)
+        }
         mirrorPrefs.edit().putBoolean(KEY_MIRROR_MASTER_ENABLED, enabled).commit()
-        _state.value = _state.value.copy(masterEnabled = enabled)
         dataStore.edit { prefs -> prefs[KEY_MASTER_ENABLED] = enabled }
     }
 
     fun setMasterEnabledAsync(enabled: Boolean) {
-        explicitMasterWrite = enabled
+        synchronized(masterLock) {
+            explicitMasterWrite = enabled
+            _state.value = _state.value.copy(masterEnabled = enabled)
+        }
         mirrorPrefs.edit().putBoolean(KEY_MIRROR_MASTER_ENABLED, enabled).apply()
-        _state.value = _state.value.copy(masterEnabled = enabled)
         scope.launch {
             dataStore.edit { prefs -> prefs[KEY_MASTER_ENABLED] = enabled }
         }

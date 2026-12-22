@@ -46,7 +46,8 @@ class SaveBatchModelTest {
         assertEquals(11, summary.rows.size)
         val first = summary.rows.first()
         assertEquals(1L, first.id)
-        assertEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Movies/DriveLift", first.line)
+        // These rows are X posts, which save into the vault (owner's request, 19 December 2026).
+        assertEquals("Saving  ·  1.3 GB of 2.8 GB  ·  1.3 MB/s  ·  19m left  ·  Vault", first.line)
         assertEquals(1_300f / 2_800f, first.progress!!, 0.001f)
         assertEquals("Waiting  ·  size not known yet", summary.rows[1].line)
         // The gauge's inner arc follows the video, and it moves while bytes arrive.
@@ -108,7 +109,7 @@ class SaveBatchModelTest {
         val summary = SaveBatchModel.summary(listOf(retrying), SaveProgress.State())!!
         assertEquals("Waiting to try again. This resumes on its own.", summary.status)
         assertEquals("0 B of 4.2 MB", summary.detail)
-        assertEquals("Trying again soon  ·  4.2 MB  ·  Pictures/DriveLift", summary.rows[0].line)
+        assertEquals("Trying again soon  ·  4.2 MB  ·  Vault", summary.rows[0].line)
         assertEquals("No connection to the site.", summary.rows[0].problem)
     }
 }

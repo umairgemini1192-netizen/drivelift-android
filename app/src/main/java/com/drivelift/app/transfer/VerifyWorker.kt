@@ -13,6 +13,8 @@ import com.drivelift.app.data.MediaAccess
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.drive.AuthRequiredException
+import com.drivelift.app.feature.vault.VaultModule
+import com.drivelift.app.feature.vault.VaultMoves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,11 +44,16 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         runCatching { setForeground(getForegroundInfo()) }
         val backoff = Backoff()
         var requeued = false
+        // Vault files checked in an earlier run that are still in the vault (the run stopped, or
+        // the vault list could not be written): checked again and finished now.
+        vaultLater = false
+        finishEarlierVaultMoves()
         try {
             while (true) {
                 val item = dao.byStatus(TransferStatus.UPLOADED.name, 1).firstOrNull() ?: break
                 try {
                     if (verify(item)) requeued = true
+                    else if (VaultMoves.isVault(item.mediaUri)) finishVaultMove(item.id)
                     backoff.reset()
                 } catch (e: CancellationException) {
                     throw e
@@ -67,7 +74,11 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         if (requeued) {
             graph.transfers.kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
-        } else {
+        }
+        // A vault file checked but not yet out of the vault (Drive out of reach, the vault list not
+        // writable): the work is retried with WorkManager's backoff until it is finished.
+        if (vaultLater) return Result.retry()
+        if (!requeued) {
             val verified = dao.count(listOf(TransferStatus.VERIFIED.name))
             if (verified > 0) Notifications.verified(applicationContext, verified)
         }
@@ -86,12 +97,82 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             override suspend fun trashFile(fileId: String) = drive.trashFile(fileId)
         },
         readLocal = { item ->
-            MediaAccess.open(applicationContext, Uri.parse(item.mediaUri)).use { pfd ->
-                LocalCopy(size = pfd.statSize, md5 = md5(pfd, item))
+            if (VaultMoves.isVault(item.mediaUri)) {
+                readVaultCopy(item).also { vaultChecked[item.id] = it }
+            } else {
+                MediaAccess.open(applicationContext, Uri.parse(item.mediaUri)).use { pfd ->
+                    LocalCopy(size = pfd.statSize, md5 = md5(pfd, item))
+                }
             }
         },
         fence = graph.driveCopyFence,
     )
+
+    /** The vault copy each vault row was just checked against, so its move can finish without a second read. */
+    private val vaultChecked = HashMap<Long, LocalCopy>()
+
+    private val vaultStore by lazy { VaultModule.store(applicationContext) }
+
+    private suspend fun readVaultCopy(item: TransferEntity): LocalCopy = withContext(Dispatchers.IO) {
+        val entry = VaultMoves.entryFor(vaultStore, item.mediaUri)
+        var lastUi = 0L
+        VaultMoves.readCopy(vaultStore, entry) { read ->
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUi > 250) {
+                lastUi = now
+                LiveProgress.state.value = LiveProgress.State(
+                    phase = LiveProgress.Phase.VERIFYING, itemId = item.id, name = item.name,
+                    sent = read, total = entry.size,
+                )
+            }
+        }
+    }
+
+    /**
+     * A vault file whose Drive copy was just checked (VERIFIED) leaves the vault now. That is what
+     * Move to Drive in the vault asked for; nothing leaves the vault before this check.
+     */
+    /** Set when a checked vault file could not leave the vault yet; the work then retries. */
+    private var vaultLater = false
+
+    private suspend fun finishVaultMove(id: Long) {
+        val checked = vaultChecked.remove(id)
+        val row = dao.get(id) ?: return
+        if (row.status != TransferStatus.VERIFIED.name) return
+        val result = try {
+            VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) }, checked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            VaultMoves.Finish.LATER
+        }
+        if (result == VaultMoves.Finish.LATER) vaultLater = true
+    }
+
+    private suspend fun finishEarlierVaultMoves() {
+        // Mismatched Drive copies left by the former vault-only sender go to Drive's trash first,
+        // each as the account that made it; their vault files wait until then.
+        val legacyLeft = VaultMoves.cleanLegacyBadCopies(vaultStore) { fileId, account -> drive.trashFile(fileId, account) }
+        if (legacyLeft > 0) vaultLater = true
+        val rows = try {
+            VaultMoves.verifiedRows(dao)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            vaultLater = true
+            return
+        }
+        for (row in rows) {
+            val result = try {
+                VaultMoves.finish(row, vaultStore, dao, graph.driveCopyFence, { drive.getFile(it) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                VaultMoves.Finish.LATER
+            }
+            if (result == VaultMoves.Finish.LATER) vaultLater = true
+        }
+    }
 
     /** Returns true when the file had to be sent back to the upload queue. */
     private suspend fun verify(item: TransferEntity): Boolean = verifier.verify(item)

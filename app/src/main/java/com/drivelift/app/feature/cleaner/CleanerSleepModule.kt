@@ -5,9 +5,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.util.Log
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.automode.AdbPairingNotifier
 import com.drivelift.app.feature.automode.AdbSilentExecutor
+import com.drivelift.app.feature.automode.AutoModeCrashGuard
 import com.drivelift.app.feature.automode.AdbTransport
 import com.drivelift.app.feature.automode.AndroidAutoModeSystemGateway
 import com.drivelift.app.feature.automode.AndroidKeystoreAdbKeyStorage
@@ -20,8 +22,17 @@ import com.drivelift.app.feature.automode.AutoSessionOutcome
 import com.drivelift.app.feature.automode.LibAdbTransport
 import com.drivelift.app.feature.automode.NotificationAccessState
 import com.drivelift.app.feature.automode.SharedPrefsAutoModePreferences
+import com.drivelift.app.feature.cleaner.cache.GuidedPillState
 import com.drivelift.app.feature.cleaner.cache.AndroidAppStorageStatsSource
+import com.drivelift.app.feature.cleaner.cache.AndroidCacheMeter
+import com.drivelift.app.feature.cleaner.cache.AutoCacheClearNotice
+import com.drivelift.app.feature.cleaner.cache.AutoCacheClearRunner
+import com.drivelift.app.feature.cleaner.cache.CacheMeter
 import com.drivelift.app.feature.cleaner.cache.GuidedCleanTarget
+import com.drivelift.app.feature.cleaner.cache.autoClearSummary
+import com.drivelift.app.feature.cleaner.cache.evaluateTrimResult
+import com.drivelift.app.feature.cleaner.cache.trimSummaryText
+import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
 import com.drivelift.app.feature.cleaner.cache.GuidedSessionController
 import com.drivelift.app.feature.cleaner.engine.AppCacheAndUsageAggregator
 import com.drivelift.app.feature.cleaner.engine.CleanerCategory
@@ -123,15 +134,25 @@ class CleanerSleepModule(
     var autoModeSetupOpen: Boolean = false
     private val autoSleepCancelRequested = AtomicBoolean(false)
 
-    init {
-        adbSilentExecutor.recoverInterruptedSessionIfNeeded()
+    // Step 3 running now (from Finish or the pairing notification). While it runs, a status refresh
+    // must not finish setup from the grant itself: that would turn Wireless debugging off under
+    // the live connection.
+    private val bootstrapRunning = java.util.concurrent.atomic.AtomicInteger(0)
+
+    // Set before the wizard state below is first worked out, so a launch after setup was cut
+    // short opens on the right step and says what happened.
+    private val interruptedSetupMessage: String? = run {
+        if (adbSilentExecutor.recoverInterruptedSessionIfNeeded()) AutoModeCrashGuard.noteInterruptedSession(app)
+        val interrupted = AutoModeCrashGuard.takeInterruptedSetup(app)
+        // The grant may have gone through before DriveLift closed: finish from here if so.
+        if (adbSilentExecutor.completeBootstrapIfGranted()) null else interrupted
     }
 
     private val _autoModeWizardState = MutableStateFlow(
         autoModeWizardMachine.onEnvironmentUpdated(
             AutoModeWizardState(),
             adbSilentExecutor.environmentSnapshot(),
-        ),
+        ).let { state -> interruptedSetupMessage?.let { autoModeWizardMachine.onBootstrapFailed(state, it) } ?: state },
     )
     val autoModeWizardState: StateFlow<AutoModeWizardState> = _autoModeWizardState.asStateFlow()
 
@@ -157,18 +178,18 @@ class CleanerSleepModule(
         }
     }
 
-    fun runFullCleanerScan() {
+    fun runFullCleanerScan(keepCelebration: Boolean = false) {
         scope.launch {
             val status = adbSilentExecutor.inspectStatus()
             val hasUsage = statsSource.hasUsageStatsAccess()
             _cleanerState.update {
                 it.copy(
-                    isLoading = true,
+                    isLoading = !keepCelebration,
                     errorMessage = null,
                     needsUsageAccess = !hasUsage,
                     autoModeStatus = status,
-                    celebrationReclaimedBytes = null,
-                    celebrationWirelessDebuggingTurnedOff = false,
+                    celebrationReclaimedBytes = if (keepCelebration) it.celebrationReclaimedBytes else null,
+                    celebrationWirelessDebuggingTurnedOff = if (keepCelebration) it.celebrationWirelessDebuggingTurnedOff else false,
                 )
             }
 
@@ -201,7 +222,7 @@ class CleanerSleepModule(
                         isLoading = false,
                         needsUsageAccess = !hasUsage,
                         groups = allGroups,
-                        selectedItemIds = defaultSelectedIds,
+                        selectedItemIds = if (keepCelebration) it.selectedItemIds else defaultSelectedIds,
                         breakdown = breakdown,
                         deepCleanCards = deepCards,
                         scannedFileCount = junkResult.scannedFileCount,
@@ -299,18 +320,33 @@ class CleanerSleepModule(
 
             var totalReclaimed = fileResult?.reclaimedBytes ?: 0L
             var totalDeleted = fileResult?.deletedPaths?.size ?: 0
+            val clearedPackages = linkedSetOf<String>()
             var wirelessDebuggingTurnedOff = false
+            var autoClearSummary: String? = null
 
             val status = adbSilentExecutor.inspectStatus()
             val guidedTargets = mutableListOf<GuidedCleanTarget>()
             var fallbackReason: String? = null
+            var autoModeSkipNote: String? = null
+            var trimNote: String? = null
 
             try {
                 if (cacheItems.isNotEmpty()) {
-                    if (status.effectiveMode == HibernationMode.AUTO_SILENT) {
+                    val cacheTargets = cacheItems
+                        .mapNotNull { item -> item.packageName?.let { GuidedCleanTarget(it, item.name, item.sizeBytes) } }
+                        .distinctBy { it.packageName }
+                    val cachePackages = cacheTargets.map { it.packageName }
+                    // DriveLift closed during the last Auto Mode session (owner report on preview.96:
+                    // Clean now closed the app and the island). This clean skips the Auto Mode
+                    // connection once and uses the one-tap steps, so a fault there cannot close the
+                    // app twice in a row, and says why. The mark stays on disk until a clean uses it.
+                    val skipNote = AutoModeCrashGuard.takeInterruptedSession(app)
+                    autoModeSkipNote = skipNote
+                    if (status.effectiveMode == HibernationMode.AUTO_SILENT && skipNote == null) {
+                        val before = cachePackages.associateWith { cacheMeter.cacheBytes(it) }
                         _cleanerState.update {
                             it.copy(
-                                autoProgressMessage = "Auto Mode: trimming caches for ${cacheItems.size} apps...",
+                                autoProgressMessage = "Auto Mode: trimming caches for ${cacheTargets.size} apps...",
                                 autoModeStatus = status,
                             )
                         }
@@ -318,51 +354,100 @@ class CleanerSleepModule(
                             is AutoSessionOutcome.Completed -> {
                                 wirelessDebuggingTurnedOff = adbSilentExecutor.lastSessionTurnedOffWirelessDebugging
                                 if (outcome.value.isSuccess) {
-                                    totalReclaimed += cacheItems.sumOf { it.sizeBytes }
-                                    totalDeleted += cacheItems.size
+                                    // Measured: count only apps whose cacheBytes actually dropped,
+                                    // log before/after sizes, and hand remaining apps to the
+                                    // accessibility runner when trim freed under 10% of what was found.
+                                    val after = cachePackages.associateWith { cacheMeter.cacheBytes(it) }
+                                    val trimEval = evaluateTrimResult(
+                                        targets = cacheTargets,
+                                        before = before,
+                                        after = after,
+                                        log = { msg -> Log.d(CLEANER_LOG_TAG, msg) },
+                                    )
+                                    totalReclaimed += trimEval.freedBytes
+                                    clearedPackages += trimEval.clearedPackages
+                                    trimNote = trimSummaryText(trimEval)
+                                    autoClearSummary = trimNote
+                                    if (trimEval.needsAccessibilityFallback) {
+                                        guidedTargets.addAll(trimEval.remainingTargets)
+                                        fallbackReason = trimNote
+                                    }
                                 } else {
                                     fallbackReason = outcome.value.exceptionOrNull()?.message
                                         ?: "Could not trim caches automatically - using guided steps this time"
-                                    for (cacheItem in cacheItems) {
-                                        val pkg = cacheItem.packageName ?: continue
-                                        guidedTargets.add(GuidedCleanTarget(pkg, cacheItem.name, cacheItem.sizeBytes))
-                                    }
+                                    guidedTargets.addAll(cacheTargets)
                                 }
                             }
                             is AutoSessionOutcome.FallbackToGuided -> {
                                 fallbackReason = outcome.reason
-                                for (cacheItem in cacheItems) {
-                                    val pkg = cacheItem.packageName ?: continue
-                                    guidedTargets.add(GuidedCleanTarget(pkg, cacheItem.name, cacheItem.sizeBytes))
-                                }
+                                guidedTargets.addAll(cacheTargets)
                             }
                         }
                         _cleanerState.update { it.copy(autoProgressMessage = null) }
                     } else {
-                        if (status.isConfigured && status.availability == AutoModeAvailability.NEEDS_WIFI) {
+                        if (skipNote != null) {
+                            fallbackReason = skipNote
+                        } else if (status.isConfigured && status.availability == AutoModeAvailability.NEEDS_WIFI) {
                             fallbackReason = AdbSilentExecutor.FALLBACK_REASON_NO_WIFI
                         }
-                        for (cacheItem in cacheItems) {
-                            val pkg = cacheItem.packageName ?: continue
-                            guidedTargets.add(GuidedCleanTarget(pkg, cacheItem.name, cacheItem.sizeBytes))
+                        guidedTargets.addAll(cacheTargets)
+                    }
+                    // No Auto Mode run, or it fell back: DriveLift's own accessibility service taps
+                    // Clear cache for each app. Only the apps it could not do go to the guided steps.
+                    val screen = CockpitAccessibilityService.settingsScreen(app)
+                    if (guidedTargets.isNotEmpty() && screen != null) {
+                        val targets = guidedTargets.distinctBy { it.packageName }
+                        guidedTargets.clear()
+                        AutoCacheClearNotice.stop.set(false)
+                        val result = withContext(Dispatchers.Main) {
+                            AutoCacheClearRunner(
+                                screen = screen,
+                                meter = cacheMeter,
+                                log = { msg -> Log.d(CLEANER_LOG_TAG, msg) },
+                            ).run(
+                                targets = targets,
+                                stopRequested = { AutoCacheClearNotice.stop.get() },
+                                onProgress = { progress ->
+                                    _cleanerState.update { it.copy(autoClear = progress) }
+                                    AutoCacheClearNotice.show(app, progress)
+                                },
+                            )
                         }
+                        AutoCacheClearNotice.clear(app)
+                        totalReclaimed += result.freedBytes
+                        clearedPackages += result.clearedPackages
+                        autoClearSummary = listOfNotNull(autoModeSkipNote, trimNote, autoClearSummary(result)).joinToString(" ")
+                        if (!result.stopped) {
+                            guidedTargets.addAll(result.skipped)
+                            if (guidedTargets.isNotEmpty()) {
+                                fallbackReason = "DriveLift could not reach Clear cache for these apps; tap through them here"
+                            }
+                        }
+                        _cleanerState.update { it.copy(autoClear = null) }
                     }
                 }
             } catch (ce: CancellationException) {
+                AutoCacheClearNotice.clear(app)
                 withContext(NonCancellable) {
                     val refreshed = adbSilentExecutor.inspectStatus()
                     _cleanerState.update {
                         it.copy(
                             autoModeStatus = refreshed,
                             autoProgressMessage = null,
+                            autoClear = null,
                         )
                     }
                 }
                 throw ce
             }
 
+            val cleanedCount = totalDeleted + clearedPackages.size
             val refreshedStatus = adbSilentExecutor.inspectStatus()
             if (guidedTargets.isNotEmpty()) {
+                // What the automatic pass and file cleanup already did is kept for the end result.
+                carriedReclaimed = totalReclaimed
+                carriedCount = cleanedCount
+                carriedSummary = autoClearSummary
                 val pill = guidedCleanController.startGuidedClean(
                     targets = guidedTargets,
                     fallbackReason = fallbackReason,
@@ -378,13 +463,15 @@ class CleanerSleepModule(
                 _cleanerState.update {
                     it.copy(
                         celebrationReclaimedBytes = totalReclaimed,
-                        celebrationDeletedCount = totalDeleted,
+                        celebrationDeletedCount = cleanedCount,
                         celebrationWirelessDebuggingTurnedOff = wirelessDebuggingTurnedOff,
+                        autoClearSummary = autoClearSummary,
                         selectedItemIds = emptySet(),
                         autoModeStatus = refreshedStatus,
                         autoProgressMessage = null,
                     )
                 }
+                runFullCleanerScan(keepCelebration = true)
             }
         }
     }
@@ -394,30 +481,66 @@ class CleanerSleepModule(
         activeAutoCleanJob = null
     }
 
+    /** Stops a one-tap clean after the app it is on; what was cleared stays cleared. */
+    fun stopAutoClear() {
+        AutoCacheClearNotice.stop.set(true)
+    }
+
+    private val cacheMeter: CacheMeter by lazy { AndroidCacheMeter(app) }
+
+    // Results of the automatic pass while guided steps finish the apps it could not reach.
+    @Volatile private var carriedReclaimed = 0L
+    @Volatile private var carriedCount = 0
+    @Volatile private var carriedSummary: String? = null
+
     fun confirmGuidedCleanStep() {
         val nextPill = guidedCleanController.confirmCurrentStep()
-        if (nextPill == null) {
-            val prev = _cleanerState.value.guidedPill
-            _cleanerState.update {
-                it.copy(
-                    guidedPill = null,
-                    celebrationReclaimedBytes = (prev?.reclaimedBytes ?: 0L),
-                    celebrationDeletedCount = (prev?.completedCount ?: 0) + 1,
-                )
-            }
-        } else {
-            _cleanerState.update { it.copy(guidedPill = nextPill) }
-        }
+        if (nextPill == null) endGuidedClean(confirmedLast = true) else _cleanerState.update { it.copy(guidedPill = nextPill) }
     }
 
     fun skipGuidedCleanStep() {
         val nextPill = guidedCleanController.skipCurrentStep()
-        _cleanerState.update { it.copy(guidedPill = nextPill) }
+        // Skipping the last guided app still shows what the automatic pass and the earlier
+        // steps freed; the skipped app itself is not counted.
+        if (nextPill == null) endGuidedClean(confirmedLast = false) else _cleanerState.update { it.copy(guidedPill = nextPill) }
+    }
+
+    private fun endGuidedClean(confirmedLast: Boolean) {
+        val end = guidedCleanEnd(_cleanerState.value.guidedPill, confirmedLast, carriedReclaimed, carriedCount)
+        val summary = carriedSummary
+        clearCarried()
+        _cleanerState.update {
+            if (end != null) {
+                it.copy(guidedPill = null, celebrationReclaimedBytes = end.reclaimedBytes, celebrationDeletedCount = end.count, autoClearSummary = summary)
+            } else {
+                it.copy(guidedPill = null)
+            }
+        }
+        runFullCleanerScan(keepCelebration = end != null)
     }
 
     fun cancelGuidedCleanSession() {
         guidedCleanController.cancelActiveSession()
-        _cleanerState.update { it.copy(guidedPill = null) }
+        // Stopping the guided steps keeps what the automatic pass already freed on screen.
+        val reclaimed = carriedReclaimed
+        val count = carriedCount
+        val summary = carriedSummary
+        clearCarried()
+        val keepCelebration = count > 0 || reclaimed > 0L
+        _cleanerState.update {
+            if (keepCelebration) {
+                it.copy(guidedPill = null, celebrationReclaimedBytes = reclaimed, celebrationDeletedCount = count, autoClearSummary = summary)
+            } else {
+                it.copy(guidedPill = null)
+            }
+        }
+        runFullCleanerScan(keepCelebration = keepCelebration)
+    }
+
+    private fun clearCarried() {
+        carriedReclaimed = 0L
+        carriedCount = 0
+        carriedSummary = null
     }
 
     // -------------------------------------------------------------------------
@@ -425,6 +548,7 @@ class CleanerSleepModule(
     // -------------------------------------------------------------------------
 
     fun refreshAutoModeStatus(): AutoModeStatusSnapshot {
+        if (bootstrapRunning.get() == 0) adbSilentExecutor.completeBootstrapIfGranted()
         val status = adbSilentExecutor.inspectStatus()
         val env = adbSilentExecutor.environmentSnapshot()
         val previousStep = _autoModeWizardState.value.step
@@ -631,7 +755,7 @@ class CleanerSleepModule(
             AdbPairingNotifier.showProgress(app, "Paired. Finishing one-time permission setup...")
         }
 
-        val bootstrapResult = adbSilentExecutor.runOneTimeBootstrap()
+        val bootstrapResult = guardedBootstrap()
         if (bootstrapResult.isSuccess) {
             _autoModeWizardState.update { autoModeWizardMachine.onBootstrapSucceeded(it) }
             refreshAutoModeStatus()
@@ -650,10 +774,29 @@ class CleanerSleepModule(
         }
     }
 
+    /**
+     * Step 3 with the crash guard's mark around it, so a launch after DriveLift was closed mid-way
+     * can say so. Any exception becomes a reported failure instead of ending the app.
+     */
+    private suspend fun guardedBootstrap(): Result<Unit> {
+        bootstrapRunning.incrementAndGet()
+        AutoModeCrashGuard.beginSetup(app)
+        return try {
+            adbSilentExecutor.runOneTimeBootstrap()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            AutoModeCrashGuard.endSetup(app)
+            bootstrapRunning.decrementAndGet()
+        }
+    }
+
     fun retryOneTimeBootstrap() {
         scope.launch {
             _autoModeWizardState.update { autoModeWizardMachine.onBootstrapStarted(it) }
-            val result = adbSilentExecutor.runOneTimeBootstrap()
+            val result = guardedBootstrap()
             if (result.isSuccess) {
                 _autoModeWizardState.update { autoModeWizardMachine.onBootstrapSucceeded(it) }
                 AdbPairingNotifier.dismiss(app)
@@ -1081,8 +1224,25 @@ class CleanerSleepModule(
     }
 }
 
+/** Tag for before/after cache size diagnostics on a phone (`adb logcat -s DriveLiftCleaner`). */
+private const val CLEANER_LOG_TAG = "DriveLiftCleaner"
+
 /** Pause between looks for Android's pairing service while step 2 is open. */
 private const val PAIRING_WATCH_INTERVAL_MS = 1_500L
 
 /** Short re-check that the pairing dialog found earlier is still open. */
 private const val PAIRING_WATCH_RECHECK_TIMEOUT_MS = 4_000L
+
+/** What the celebration shows when the guided clean ends. */
+internal data class GuidedCleanEnd(val reclaimedBytes: Long, val count: Int)
+
+/**
+ * The guided steps' own results ([last] is the pill before the end, counting the steps already
+ * confirmed), plus the app confirmed just now when [confirmedLast], plus what the automatic pass
+ * freed before them. Null when nothing at all was cleared, so no celebration shows.
+ */
+internal fun guidedCleanEnd(last: GuidedPillState?, confirmedLast: Boolean, carriedReclaimed: Long, carriedCount: Int): GuidedCleanEnd? {
+    val count = (last?.completedCount ?: 0) + (if (confirmedLast) 1 else 0) + carriedCount
+    val bytes = (last?.reclaimedBytes ?: 0L) + carriedReclaimed
+    return if (count > 0 || bytes > 0L) GuidedCleanEnd(bytes, count) else null
+}

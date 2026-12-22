@@ -50,7 +50,10 @@ class VaultStore(
         mime: String,
         expectedSize: Long,
         thumbnail: ByteArray? = null,
+        isCancelled: () -> Boolean = { false },
+        beforeCommit: () -> Boolean = { true },
     ): VaultImportResult {
+        if (isCancelled()) return VaultImportResult.Failed("cancelled")
         val aead = keys.streamingAead()
         // Read the index first: an index that cannot be read is never overwritten.
         synchronized(indexLock) { readIndex() }
@@ -66,6 +69,7 @@ class VaultStore(
             aead.newEncryptingStream(SyncOnClose(FileOutputStream(part)), aad(DATA_ROLE, id)).use { out ->
                 val buffer = ByteArray(BUFFER_BYTES)
                 while (true) {
+                    if (isCancelled()) return VaultImportResult.Failed("cancelled")
                     val n = source.read(buffer)
                     if (n < 0) break
                     if (n == 0) continue
@@ -74,6 +78,7 @@ class VaultStore(
                     written += n
                 }
             }
+            if (isCancelled()) return VaultImportResult.Failed("cancelled")
             val sourceSha = digest.digest().toHex()
             if (expectedSize >= 0 && expectedSize != written) {
                 return VaultImportResult.Failed("only $written of $expectedSize bytes could be read")
@@ -96,6 +101,7 @@ class VaultStore(
                 hasThumbnail = hasThumb,
             )
             synchronized(indexLock) {
+                if (isCancelled() || !beforeCommit()) return VaultImportResult.Failed("cancelled")
                 writeIndex(aead, readIndex() + entry)
                 indexed = readIndex().any { it.id == id && it.sha256 == sourceSha }
             }
@@ -188,6 +194,44 @@ class VaultStore(
         return true
     }
 
+    /**
+     * Ends the waits left by the former vault-only Send to Drive (preview.94): vault files now go
+     * to Drive through Move to Drive and the app's Transfers queue. Returns how many were waiting,
+     * so the owner can be told to move them again. Nothing is uploaded or removed here.
+     */
+    fun clearLegacyDriveQueue(): Int {
+        val aead = keys.streamingAead()
+        synchronized(indexLock) {
+            val current = readIndex()
+            val waiting = current.count { it.waitingForDrive }
+            if (waiting == 0) return 0
+            writeIndex(
+                aead,
+                current.map {
+                    when {
+                        !it.waitingForDrive -> it
+                        // A mismatched Drive copy still to be trashed keeps its account, so the
+                        // cleanup (VaultMoves.cleanLegacyBadCopies) can still reach it.
+                        it.driveBadFileId != null -> it.copy(driveQueuedAtMs = 0L, driveSession = null)
+                        else -> it.copy(driveQueuedAtMs = 0L, driveSession = null, driveAccount = null)
+                    }
+                },
+            )
+            return waiting
+        }
+    }
+
+    /** Forgets [id]'s mismatched Drive copy once it is in Drive's trash. False if nothing was written. */
+    fun forgetDriveBadFile(id: String): Boolean {
+        val aead = keys.streamingAead()
+        synchronized(indexLock) {
+            val current = readIndex()
+            if (current.none { it.id == id }) return false
+            writeIndex(aead, current.map { if (it.id == id) it.copy(driveBadFileId = null, driveAccount = null) else it })
+            return readIndex().any { it.id == id && it.driveBadFileId == null }
+        }
+    }
+
     private fun dataFile(id: String): File {
         require(ID_PATTERN.matches(id)) { "not a vault id" }
         return File(itemsDir, "$id$DATA_SUFFIX")
@@ -241,6 +285,12 @@ class VaultStore(
                     sha256 = o.getString("sha256"),
                     addedAtMs = o.getLong("addedAt"),
                     hasThumbnail = o.optBoolean("thumb", false),
+                    driveFileId = o.optString("drive", "").ifBlank { null },
+                    sentToDriveAtMs = o.optLong("driveAt", 0L),
+                    driveQueuedAtMs = o.optLong("driveQueued", 0L),
+                    driveSession = o.optString("driveSession", "").ifBlank { null },
+                    driveBadFileId = o.optString("driveBad", "").ifBlank { null },
+                    driveAccount = o.optString("driveAccount", "").ifBlank { null },
                 )
             }
         } catch (e: Exception) {
@@ -261,7 +311,15 @@ class VaultStore(
                     .put("size", e.size)
                     .put("sha256", e.sha256)
                     .put("addedAt", e.addedAtMs)
-                    .put("thumb", e.hasThumbnail),
+                    .put("thumb", e.hasThumbnail)
+                    .apply {
+                        e.driveFileId?.let { put("drive", it) }
+                        if (e.sentToDriveAtMs > 0) put("driveAt", e.sentToDriveAtMs)
+                        if (e.driveQueuedAtMs > 0) put("driveQueued", e.driveQueuedAtMs)
+                        e.driveSession?.let { put("driveSession", it) }
+                        e.driveBadFileId?.let { put("driveBad", it) }
+                        e.driveAccount?.let { put("driveAccount", it) }
+                    },
             )
         }
         val bytes = JSONObject().put("version", INDEX_VERSION).put("items", items).toString().toByteArray(Charsets.UTF_8)

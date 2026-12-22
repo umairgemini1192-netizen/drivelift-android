@@ -14,6 +14,7 @@ import com.drivelift.app.data.MediaRepository
 import com.drivelift.app.data.Prefs
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
+import com.drivelift.app.feature.vault.VaultMoves
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,19 +56,28 @@ class TransferRepository(
      * Queues files and starts the pipeline. Returns how many were newly added. A file that is
      * being moved to the phone's trash (its request is open) is not queued ([PhoneFileFence]).
      */
-    suspend fun enqueue(items: List<MediaItem>, dest: Destination): Int = phoneFence.whileEnqueueing { blocked ->
+    suspend fun enqueue(items: List<MediaItem>, dest: Destination): Int = enqueueRows(
+        items.map { m ->
+            TransferEntity(
+                mediaUri = m.uri.toString(), name = m.name, mime = m.mime, size = m.size,
+                dateModifiedMs = m.dateModifiedMs, dateTakenMs = m.dateTakenMs,
+                bucketName = m.bucketName, destFolderId = dest.folderId, destLabel = dest.label,
+            )
+        },
+    )
+
+    /**
+     * Queues prepared rows and starts the pipeline: the one way into the upload queue, used for
+     * phone files ([enqueue]) and for vault files (Move to Drive in the vault). Returns how many
+     * were newly added.
+     */
+    suspend fun enqueueRows(rows: List<TransferEntity>): Int = phoneFence.whileEnqueueing { blocked ->
         // A fresh batch starts with a clean ledger; anything still in flight stays.
         if (dao.count(PENDING) == 0) dao.clearFinished()
         var added = 0
-        items.filter { it.uri.toString() !in blocked }.chunked(400).forEach { chunk ->
-            dao.purgeFinished(chunk.map { it.uri.toString() })
-            added += dao.insertAll(chunk.map { m ->
-                TransferEntity(
-                    mediaUri = m.uri.toString(), name = m.name, mime = m.mime, size = m.size,
-                    dateModifiedMs = m.dateModifiedMs, dateTakenMs = m.dateTakenMs,
-                    bucketName = m.bucketName, destFolderId = dest.folderId, destLabel = dest.label,
-                )
-            }).count { it != -1L }
+        rows.filter { it.mediaUri !in blocked }.chunked(400).forEach { chunk ->
+            dao.purgeFinished(chunk.map { it.mediaUri })
+            added += dao.insertAll(chunk).count { it != -1L }
         }
         prefs.setPaused(false)
         kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
@@ -94,7 +104,13 @@ class TransferRepository(
     fun recover() {
         scope.launch {
             if (dao.count(PENDING) > 0) kickUpload()
-            if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0) kickVerify(ExistingWorkPolicy.KEEP)
+            // A vault file checked before the app stopped still has to leave the vault (VaultMoves).
+            if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0 ||
+                VaultMoves.verifiedRows(dao).isNotEmpty() ||
+                VaultMoves.hasLegacyBadCopies(com.drivelift.app.feature.vault.VaultModule.store(context))
+            ) {
+                kickVerify(ExistingWorkPolicy.KEEP)
+            }
         }
     }
 
@@ -197,7 +213,10 @@ class TransferRepository(
         // Rows that could not be checked on an earlier pass go last, so one unreadable or unreachable
         // file cannot hold back every newer verified file from each bounded pass.
         val deferredNow = synchronized(deferredRows) { deferredRows.toSet() }
-        val rows = dao.byStatus(TransferStatus.VERIFIED.name, limit + deferredNow.size.coerceAtMost(2_000))
+        // Vault files leave the vault on their own path once checked (VaultMoves), never through
+        // Android's removal prompt, which only knows phone files. They are left out in the query,
+        // before the limit, so verified vault rows can never hold back newer phone files.
+        val rows = dao.byStatusWithoutPrefix(TransferStatus.VERIFIED.name, VaultMoves.PREFIX, limit + deferredNow.size.coerceAtMost(2_000))
             .sortedBy { it.id in deferredNow }
             .take(limit)
         val visibility = if (media.lastScanComplete) MediaAccess.visibility(context) else MediaVisibility.PARTIAL

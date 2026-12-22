@@ -64,7 +64,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -1373,14 +1372,15 @@ private fun DropTransferRow(transfer: DropTransferProgress, onOpen: () -> Unit =
                 modifier = Modifier.padding(top = Tokens.Tiny),
             )
             if (transfer.status == DropTransferStatus.ACTIVE || transfer.status == DropTransferStatus.PAUSED) {
-                LinearProgressIndicator(
-                    progress = { transfer.fraction },
+                val fraction = transfer.fraction.coerceIn(0f, 1f)
+                com.drivelift.app.ui.DotArcGauge(
+                    fraction = fraction,
+                    label = "${(fraction * 100).toInt()}%",
+                    active = transfer.status == DropTransferStatus.ACTIVE,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally)
                         .padding(top = Tokens.Small)
-                        .height(Tokens.ProgressHeight),
-                    color = MaterialTheme.colorScheme.tertiary,
-                    trackColor = GlassPalette.Dim,
+                        .testTag("dd-transfer-gauge-${transfer.transferId}"),
                 )
             }
         }

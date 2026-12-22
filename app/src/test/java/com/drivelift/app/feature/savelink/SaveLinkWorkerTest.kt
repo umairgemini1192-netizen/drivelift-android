@@ -66,6 +66,9 @@ class SaveLinkWorkerTest {
         server = MockWebServer().apply { start() }
         sink = MemorySink()
         graph.saveSink = { sink }
+        // X, Instagram and Facebook saves go to the vault sink; most tests here only look at what
+        // was written, so both point at the same memory sink unless a test separates them.
+        graph.vaultSaveSink = { sink }
         graph.xEmbedBase = server.url("/").toString().trimEnd('/')
         runBlocking { graph.db.downloads().clearFinished() }
     }
@@ -277,6 +280,54 @@ class SaveLinkWorkerTest {
     }
 
     private val postLink = "https://x.com/someone/status/1234567890123"
+
+    @Test
+    fun anXPostGoesToTheVaultAndAPlainLinkToThePhoneFolder() {
+        val vault = MemorySink()
+        graph.vaultSaveSink = { vault }
+        val pic = ByteArray(1_200) { 5 }
+        val json = """{"id_str":"1234567890123","mediaDetails":[{"type":"photo","media_url_https":"${server.url("/p/x.jpg")}"}]}"""
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(json))
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(pic)))
+        val plain = ByteArray(900) { 6 }
+        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(body(plain)))
+        val post = add(postLink)
+        val other = add(server.url("/photos/other.jpg").toString())
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(post).status)
+        assertEquals(DownloadStatus.SAVED.name, row(other).status)
+        assertArrayEquals("the X picture is written to the vault", pic, vault.created.single().bytes.toByteArray())
+        assertEquals(vault.created.single().uri, row(post).savedUri)
+        assertArrayEquals("a plain link still goes to the phone folder", plain, sink.created.single().bytes.toByteArray())
+    }
+
+    @Test
+    fun aSharedFileMarkedForTheVaultIsSavedThroughTheVaultSinkAndRemovedFromCache() {
+        val vault = MemorySink()
+        graph.vaultSaveSink = { vault }
+        val file = File(context.cacheDir, "save-link-vault-test.jpg").apply { writeBytes(ByteArray(3_000) { 7 }) }
+        val row = DownloadEntity(
+            source = SaveVaultRule.sharedVaultSource(file),
+            name = "shared-vault.jpg",
+            mime = "image/jpeg",
+            total = file.length(),
+        )
+        val id = runBlocking {
+            dao.insertAll(listOf(row))
+            dao.bySource(row.source)!!.id
+        }
+
+        run()
+
+        assertEquals(DownloadStatus.SAVED.name, row(id).status)
+        assertTrue(sink.created.isEmpty())
+        assertEquals("shared-vault.jpg", vault.created.single().name)
+        assertEquals(3_000, vault.created.single().bytes.size())
+        assertEquals(vault.created.single().uri, row(id).savedUri)
+        assertTrue(!file.exists())
+    }
 
     @Test
     fun anXVideoPostSavesTheHighestBitrateMp4() {

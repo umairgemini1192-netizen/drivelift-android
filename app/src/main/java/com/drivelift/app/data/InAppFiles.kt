@@ -76,10 +76,13 @@ data class TextPreview(
 )
 
 /** Reads the start of [file] for the text viewer. See [textPreviewOf]. */
-fun readTextPreview(file: File, maxBytes: Int = TEXT_VIEWER_MAX_BYTES): TextPreview {
-    val total = file.length().coerceAtLeast(0L)
-    val bytes = FileInputStream(file).use { readUpTo(it, maxBytes) }
-    return textPreviewOf(bytes, total)
+fun readTextPreview(file: File, maxBytes: Int = TEXT_VIEWER_MAX_BYTES): TextPreview =
+    readTextPreview(FileInputStream(file), file.length().coerceAtLeast(0L), maxBytes)
+
+/** Reads the start of [input] (closed here), a file of [totalBytes], for the text viewer. */
+fun readTextPreview(input: InputStream, totalBytes: Long, maxBytes: Int = TEXT_VIEWER_MAX_BYTES): TextPreview {
+    val bytes = input.use { readUpTo(it, maxBytes) }
+    return textPreviewOf(bytes, totalBytes)
 }
 
 /**

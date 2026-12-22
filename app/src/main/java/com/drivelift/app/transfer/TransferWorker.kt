@@ -13,8 +13,11 @@ import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.drive.AuthRequiredException
 import com.drivelift.app.drive.DriveClient
+import com.drivelift.app.drive.DriveFile
 import com.drivelift.app.drive.SessionExpiredException
 import com.drivelift.app.drive.SessionState
+import com.drivelift.app.feature.vault.VaultModule
+import com.drivelift.app.feature.vault.VaultMoves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -93,11 +96,60 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return id
     }
 
+    /**
+     * One file to upload: a phone file (read through its content address) or a vault file (read
+     * from the encrypted vault as it is sent; see [VaultMoves]). Both go through the same session,
+     * resume and progress code below.
+     */
+    private interface Source : java.io.Closeable {
+        val total: Long
+        val name: String
+        val mime: String
+        val modifiedMs: Long
+        val createdMs: Long
+
+        suspend fun send(session: String, offset: Long, onProgress: (Long) -> Unit, cancelled: () -> Boolean): DriveFile
+    }
+
+    private fun sourceFor(item: TransferEntity): Source {
+        val context = applicationContext
+        if (VaultMoves.isVault(item.mediaUri)) {
+            val store = VaultModule.store(context)
+            val entry = VaultMoves.entryFor(store, item.mediaUri)
+            return object : Source {
+                override val total = entry.size
+                // The real name is read from the vault here and goes only to Drive.
+                override val name = entry.name
+                override val mime = entry.mime
+                override val modifiedMs = entry.addedAtMs
+                override val createdMs = entry.addedAtMs
+
+                override suspend fun send(session: String, offset: Long, onProgress: (Long) -> Unit, cancelled: () -> Boolean) =
+                    drive.uploadStream(session, offset, total, mime, { VaultMoves.openAt(store, entry, offset) }, onProgress, cancelled)
+
+                override fun close() = Unit
+            }
+        }
+        val pfd = MediaAccess.open(context, Uri.parse(item.mediaUri))
+        return object : Source {
+            override val total = pfd.statSize.coerceAtLeast(0)
+            override val name = item.name
+            override val mime = item.mime
+            override val modifiedMs = item.dateModifiedMs
+            override val createdMs = item.dateTakenMs
+
+            override suspend fun send(session: String, offset: Long, onProgress: (Long) -> Unit, cancelled: () -> Boolean) =
+                drive.uploadFrom(session, pfd, offset, total, mime, onProgress, cancelled)
+
+            override fun close() = pfd.close()
+        }
+    }
+
     private suspend fun upload(item: TransferEntity) {
         val context = applicationContext
         val parent = destinationFor(item)
-        MediaAccess.open(context, Uri.parse(item.mediaUri)).use { pfd ->
-            val total = pfd.statSize.coerceAtLeast(0)
+        sourceFor(item).use { source ->
+            val total = source.total
             if (total != item.size) dao.setSize(item.id, total)
 
             var offset = 0L
@@ -116,7 +168,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             if (session == null) {
                 session = drive.startUpload(
-                    item.name, item.mime, parent, total, item.dateModifiedMs, item.dateTakenMs,
+                    source.name, source.mime, parent, total, source.modifiedMs, source.createdMs,
                 )
                 dao.setSession(item.id, session)
                 offset = 0
@@ -151,8 +203,8 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             publish(offset, force = true)
 
             val file = try {
-                drive.uploadFrom(
-                    session, pfd, offset, total, item.mime,
+                source.send(
+                    session, offset,
                     onProgress = { publish(it) },
                     cancelled = { LiveProgress.cancelItemId == item.id },
                 )

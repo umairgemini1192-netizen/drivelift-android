@@ -2451,6 +2451,73 @@ class ScreenshotTest {
         }
     }
 
+    /**
+     * The redesigned video editor: simple main screen with Play, Split, Delete, More, Undo,
+     * Export, and Start here / End here range controls over the timeline.
+     */
+    @Test
+    fun videoEditor() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        var session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        session = session.seek(10 * second)
+            .split()
+            .seek(5 * second)
+            .setRangeStartHere()
+            .seek(12 * second)
+            .setRangeEndHere()
+        val colors = listOf(0xFF2B5876.toInt(), 0xFF4E4376.toInt(), 0xFF1D976C.toInt(), 0xFFB24592.toInt())
+        val frames = colors.mapIndexed { i, c ->
+            (i * 8 * second) to android.graphics.Bitmap.createBitmap(32, 18, android.graphics.Bitmap.Config.ARGB_8888)
+                .apply { eraseColor(c) }
+                .let(::editorFrame)
+        }
+        eachVariant("video-editor", expect = "Range 00:05 to 00:12 · 7s") { _ ->
+            VideoEditorWorkspace(
+                session = session,
+                title = "VID_0003.mp4",
+                saved = true,
+                playing = false,
+                landscape = false,
+                thumbs = mapOf("m1" to frames),
+                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                onAction = {},
+            )
+        }
+    }
+
+    /** The editor's single More tools sheet holding every moved secondary tool. */
+    @Test
+    fun videoEditorMoreSheet() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        eachVariant(
+            "video-editor-more",
+            expect = "More tools",
+            overlay = true,
+            act = {
+                waitFor("More")
+                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
+            },
+        ) { _ ->
+            VideoEditorWorkspace(
+                session = session,
+                title = "VID_0003.mp4",
+                saved = true,
+                playing = false,
+                landscape = false,
+                thumbs = emptyMap(),
+                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                onAction = {},
+            )
+        }
+    }
+
     @Test
     fun videoControls() {
         eachVariant("video-controls", expect = "Original  ·  3840x2160  ·  60 fps") { _ ->
@@ -3077,7 +3144,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.92 (build 84)",
+            "build-id", expect = "DriveLift 1.0.0-preview.102 (build 94)",
             capture = false,
             act = {
                 openSettingsFromMain()
