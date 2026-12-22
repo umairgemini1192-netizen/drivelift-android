@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -790,16 +791,18 @@ private fun EditorBarIconItem(
         else -> MaterialTheme.colorScheme.onSurface
     }
     Column(
+        // The whole 48 dp target is the button: padding sits inside the touch area, not around it.
         modifier = Modifier
-            .heightIn(min = Tokens.TouchTarget)
-            .padding(horizontal = Tokens.Snug, vertical = Tokens.Tiny)
             .clip(Tokens.PanelShape)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
             .semantics {
                 this.selected = selected
                 contentDescription = label
-            },
+            }
+            .heightIn(min = Tokens.TouchTarget)
+            .widthIn(min = Tokens.TouchTarget)
+            .padding(horizontal = Tokens.Snug, vertical = Tokens.Tiny),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Tokens.Hairline, Alignment.CenterVertically),
     ) {
