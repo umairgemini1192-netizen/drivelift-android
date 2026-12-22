@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +98,9 @@ import com.drivelift.app.feature.editor.ClipColor
 import com.drivelift.app.feature.editor.ClipTransform
 import com.drivelift.app.feature.editor.EditorClip
 import com.drivelift.app.feature.editor.EditorDraftStore
+import com.drivelift.app.feature.editor.EditorExportSpec
+import com.drivelift.app.feature.editor.ExportOptions
+import com.drivelift.app.feature.editor.ExportResolution
 import com.drivelift.app.feature.editor.EditorHandle
 import com.drivelift.app.feature.editor.EditorLookRender
 import com.drivelift.app.feature.editor.EditorLooks
@@ -1644,6 +1648,151 @@ internal fun EditorExportDialog(
     )
 }
 
+/**
+ * CapCut-style Export sheet (PR 6): resolution (720p, 1080p, 4K only for 4K source), frame rate
+ * (30, 60 only for 60 fps source), estimated size before export, and Phone / Vault / Drive save
+ * destination chosen through the shared [MoveDestinationSheet].
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorExportSheet(
+    wholeUs: Long,
+    selectionUs: Long?,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    sourceFps: Float,
+    exporting: Boolean,
+    progress: Int?,
+    destinationLabel: String,
+    onPickDestination: () -> Unit,
+    onExport: (selectionOnly: Boolean, options: ExportOptions) -> Unit,
+    onDismiss: () -> Unit,
+    onCancelExport: () -> Unit,
+) {
+    val resolutions = remember(sourceWidth, sourceHeight) {
+        EditorExportSpec.availableResolutions(sourceWidth, sourceHeight)
+    }
+    val frameRates = remember(sourceFps) {
+        EditorExportSpec.availableFrameRates(sourceFps)
+    }
+    var selectionOnly by remember { mutableStateOf(false) }
+    var resolution by remember(resolutions) {
+        mutableStateOf(resolutions.firstOrNull { it == ExportResolution.P1080 } ?: resolutions.first())
+    }
+    var fps by remember(frameRates) { mutableStateOf(frameRates.first()) }
+    val targetUs = if (selectionOnly && selectionUs != null) selectionUs else wholeUs
+    val estBytes = remember(targetUs, resolution, fps) {
+        EditorExportSpec.estimatedSizeBytes(targetUs, resolution, fps)
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Edge)
+                .padding(bottom = Tokens.Edge)
+                .navigationBarsPadding()
+                .testTag("video-editor-export-sheet"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Export video", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(
+                    EditorExportSpec.formatEstimatedSize(estBytes),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = GlassPalette.PrimaryCyan,
+                    modifier = Modifier.testTag("video-editor-export-estimate"),
+                )
+            }
+            // Scope toggle (whole video vs selection).
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                EditorChip("Whole (${EditorTime.formatDuration(wholeUs)})", "video-editor-export-whole", selected = !selectionOnly) {
+                    selectionOnly = false
+                }
+                if (selectionUs != null) {
+                    EditorChip("Part (${EditorTime.formatDuration(selectionUs)})", "video-editor-export-selection", selected = selectionOnly) {
+                        selectionOnly = true
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                Text("Resolution", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    resolutions.forEach { res ->
+                        EditorChip(res.label, "video-editor-export-res-${res.label.lowercase()}", selected = resolution == res) {
+                            resolution = res
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                Text("Frame rate", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    frameRates.forEach { rate ->
+                        EditorChip("$rate fps", "video-editor-export-fps-$rate", selected = fps == rate) {
+                            fps = rate
+                        }
+                    }
+                }
+            }
+            // Shared destination picker row (Phone, Vault, or Drive).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .clip(Tokens.PanelShape)
+                    .background(GlassPalette.Well, Tokens.PanelShape)
+                    .border(Tokens.Hairline, MaterialTheme.colorScheme.outlineVariant, Tokens.PanelShape)
+                    .clickable(enabled = !exporting, onClick = onPickDestination)
+                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
+                    .testTag("video-editor-export-destination"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Save to", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(destinationLabel, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = GlassPalette.PrimaryCyan)
+            }
+            if (exporting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        if (progress != null) "Exporting in background ($progress%)" else "Starting export...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onCancelExport, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                        Text("Stop")
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-hide"),
+                ) { Text(if (exporting) "Hide" else "Cancel") }
+                FilledTonalButton(
+                    onClick = { onExport(selectionOnly, ExportOptions(resolution, fps)) },
+                    enabled = !exporting,
+                    modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-start"),
+                ) { Text("Export") }
+            }
+        }
+    }
+}
+
 /** The picture: the shared player's surface, or the test stand-in. */
 @Composable
 internal fun EditorMonitor(aspect: Float, onTexture: (TextureView) -> Unit, modifier: Modifier = Modifier) {
@@ -1776,6 +1925,7 @@ internal fun VideoEditorHost(
     exportTempRoot: java.io.File? = null,
     publishExport: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
     onCompare: (() -> Unit)? = null,
+    vm: AppViewModel? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1790,9 +1940,29 @@ internal fun VideoEditorHost(
     var titleDialogOpen by remember { mutableStateOf(false) }
     var editingTitle by remember { mutableStateOf<EditorTitle?>(null) }
     var exportOpen by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Int?>(null) }
-    var savedExport by remember { mutableStateOf<ClipResult.Saved?>(null) }
+    var destinationSheetOpen by remember { mutableStateOf(false) }
+    var pickingDriveFolder by remember { mutableStateOf(false) }
+    var chosenDestination by remember(vaultMode) {
+        mutableStateOf<MoveDestinationTarget>(
+            if (vaultMode) MoveDestinationTarget.Vault
+            else MoveDestinationTarget.PhoneFolder("Movies/DriveLift", "Movies/DriveLift", "external_primary"),
+        )
+    }
+    var localExporting by remember { mutableStateOf(false) }
+    val exportManager = remember(context) {
+        runCatching { com.drivelift.app.Graph.get(context).editorExportManager }.getOrNull()
+    }
+    val emptyExportFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.drivelift.app.feature.editor.ActiveEditorExport?>(null)
+    }
+    val activeBgExport by (exportManager?.active ?: emptyExportFlow).collectAsState()
+    var localProgress by remember { mutableStateOf<Int?>(null) }
+    val exporting = localExporting || (activeBgExport?.state == com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferState.ACTIVE)
+    val progress = if (localExporting) localProgress else activeBgExport?.percent
+    var isMounted by remember { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { isMounted = false }
+    }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
@@ -2008,9 +2178,9 @@ internal fun VideoEditorHost(
         val right = decodeSourceFrame(context, android.net.Uri.parse(dissolveRightUri), dissolveRightSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
         dissolveFrames = dissolveKey to (left to right)
     }
-    androidx.compose.runtime.LaunchedEffect(exporting) {
-        while (exporting) {
-            progress = exporter.progress()
+    androidx.compose.runtime.LaunchedEffect(localExporting) {
+        while (localExporting) {
+            localProgress = exporter.progress()
             kotlinx.coroutines.delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
         }
     }
@@ -2053,13 +2223,12 @@ internal fun VideoEditorHost(
         seekPlayer(session.project.playheadUs)
     }
 
-    fun export(selectionOnly: Boolean) {
+    fun export(selectionOnly: Boolean, options: ExportOptions = ExportOptions()) {
         val pieces = session.exportPieces(selectionOnly)
         if (pieces == null) {
             session = session.copy(message = "Set a range or tap a clip to export a part.")
             return
         }
-        // Picture layers and picture settings render on a whole-video export (stage 4).
         val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
         val expectedMs = maxOf(pieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
         val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
@@ -2073,43 +2242,133 @@ internal fun VideoEditorHost(
             return
         }
         val name = editorExportName(session.project.name, selectionOnly, System.currentTimeMillis())
-        player.pause()
-        exporting = true
-        progress = null
-        exporter.startPieces(
-            pieces = pieces,
-            name = name,
-            layers = layers,
-            dataSourceFactory = if (vaultMode) dataSourceFactory else null,
-            openMediaDataSource = if (vaultMode) openMediaDataSource else null,
-            tempRoot = tempRoot,
-            publishTo = if (vaultMode) publishExport else null,
-        ) { result ->
-            exporting = false
-            val canMoveBack = result is ClipResult.Saved &&
-                result.uri != null &&
-                driveSourceFolder != null &&
-                onMoveExportedToDrive != null
-            if (canMoveBack) {
-                savedExport = result as ClipResult.Saved
-                exportOpen = true
+        val estBytes = EditorExportSpec.estimatedSizeBytes(expectedMs * 1000L, options.resolution, options.fps)
+        val target = chosenDestination
+        val exportToVault = vaultMode || target == MoveDestinationTarget.Vault
+        val vaultPublisher = publishExport ?: if (target == MoveDestinationTarget.Vault) {
+            { file: java.io.File, outName: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean ->
+                if (isCancelled() || !beforeCommit()) {
+                    ClipPublishOutcome.Failed("cancelled")
+                } else {
+                    var targetSink: com.drivelift.app.feature.savelink.SaveTarget? = null
+                    runCatching {
+                        val sink = com.drivelift.app.Graph.get(context).vaultSaveSink(context)
+                        val created = sink.create(com.drivelift.app.feature.savelink.MediaKind.VIDEO, outName, "video/mp4")
+                            ?: return@runCatching ClipPublishOutcome.Failed("Vault save failed")
+                        targetSink = created
+                        val outStream = created.open()
+                            ?: run {
+                                created.discard()
+                                return@runCatching ClipPublishOutcome.Failed("Vault save failed")
+                            }
+                        outStream.use { dest -> file.inputStream().use { src -> src.copyTo(dest) } }
+                        if (isCancelled()) {
+                            created.discard()
+                            return@runCatching ClipPublishOutcome.Failed("cancelled")
+                        }
+                        created.finish()
+                        ClipPublishOutcome.Saved(uri = null, sizeBytes = file.length())
+                    }.getOrElse { e ->
+                        runCatching { targetSink?.discard() }
+                        ClipPublishOutcome.Failed(e.message ?: "Vault save failed")
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        val phonePublisher: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? =
+            if (!exportToVault && target is MoveDestinationTarget.PhoneFolder && target.path != "Movies/DriveLift") {
+                { file: java.io.File, outName: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean ->
+                    if (isCancelled() || !beforeCommit()) {
+                        ClipPublishOutcome.Failed("cancelled")
+                    } else {
+                        val resolver = context.contentResolver
+                        var pendingUri: android.net.Uri? = null
+                        runCatching {
+                            val uri = com.drivelift.app.feature.savelink.SaveLinkSink.create(
+                                resolver = resolver,
+                                kind = com.drivelift.app.feature.savelink.MediaKind.VIDEO,
+                                name = outName,
+                                mime = "video/mp4",
+                                relativePath = target.path,
+                            ) ?: return@runCatching ClipPublishOutcome.Failed("Could not create file in ${target.name}")
+                            pendingUri = uri
+                            val outStream = resolver.openOutputStream(uri)
+                                ?: run {
+                                    com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, uri)
+                                    return@runCatching ClipPublishOutcome.Failed("Could not write to ${target.name}")
+                                }
+                            outStream.use { dest -> file.inputStream().use { src -> src.copyTo(dest) } }
+                            if (isCancelled()) {
+                                com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, uri)
+                                return@runCatching ClipPublishOutcome.Failed("cancelled")
+                            }
+                            com.drivelift.app.feature.savelink.SaveLinkSink.finish(resolver, uri)
+                            ClipPublishOutcome.Saved(uri = uri, sizeBytes = file.length())
+                        }.getOrElse { e ->
+                            pendingUri?.let { com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, it) }
+                            ClipPublishOutcome.Failed(e.message ?: "Could not save to ${target.name}")
+                        }
+                    }
+                }
             } else {
-                savedExport = null
-                exportOpen = false
+                null
+            }
+        val chosenPublisher = if (exportToVault) vaultPublisher else phonePublisher
+        val onDone: (ClipResult) -> Unit = { result ->
+            localExporting = false
+            if (result is ClipResult.Saved && result.uri != null && target is MoveDestinationTarget.DriveFolder && onMoveExportedToDrive != null) {
+                onMoveExportedToDrive(result.uri, result.name, result.sizeBytes, target.destination)
             }
             val text = when (result) {
-                is ClipResult.Saved -> if (vaultMode) {
-                    "Saved to the vault as ${result.name}." + (result.note?.let { " $it" } ?: "")
-                } else {
-                    "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                is ClipResult.Saved -> when {
+                    exportToVault -> "Saved to the vault as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                    target is MoveDestinationTarget.DriveFolder -> "Exported ${result.name}; uploading to ${target.destination.label}."
+                    target is MoveDestinationTarget.PhoneFolder -> "Saved to ${target.path} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                    else -> "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
                 }
                 is ClipResult.Failed -> "The video was not saved: ${result.reason}."
                 ClipResult.Cancelled -> null
             }
             if (text != null) {
-                session = session.copy(message = text)
+                if (isMounted) session = session.copy(message = text)
                 say(text)
             }
+        }
+        player.pause()
+        // Close sheet so export runs seamlessly in background with live island pill progress.
+        exportOpen = false
+        val startedInAppScope = exportManager?.startExport(
+            pieces = pieces,
+            name = name,
+            estimatedBytes = estBytes,
+            layers = layers,
+            dataSourceFactory = if (vaultMode) dataSourceFactory else null,
+            openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+            tempRoot = tempRoot,
+            publishTo = chosenPublisher,
+            exportOptions = options,
+            onComplete = onDone,
+        ) == true
+        if (!startedInAppScope) {
+            if (exportManager?.active?.value?.state == com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferState.ACTIVE) {
+                session = session.copy(message = "Another export is already running.")
+                return
+            }
+            localExporting = true
+            localProgress = null
+            exporter.startPieces(
+                pieces = pieces,
+                name = name,
+                layers = layers,
+                dataSourceFactory = if (vaultMode) dataSourceFactory else null,
+                openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                tempRoot = tempRoot,
+                publishTo = chosenPublisher,
+                exportOptions = options,
+                onDone = onDone,
+            )
         }
     }
 
@@ -2326,45 +2585,87 @@ internal fun VideoEditorHost(
     }
     if (exportOpen) {
         val selection = session.exportPieces(selectionOnly = true)?.sumOf { it.durationUs }
-        EditorExportDialog(
+        val fmt = player.videoFormat
+        val srcW = fmt?.width?.takeIf { it > 0 } ?: 1920
+        val srcH = fmt?.height?.takeIf { it > 0 } ?: 1080
+        val srcFps = fmt?.frameRate?.takeIf { it > 0f } ?: 30f
+        val destLabel = when (val d = chosenDestination) {
+            is MoveDestinationTarget.PhoneFolder -> "Phone · ${d.name}"
+            MoveDestinationTarget.Vault -> "Vault (encrypted)"
+            is MoveDestinationTarget.DriveFolder -> "Drive · ${d.destination.label}"
+        }
+        EditorExportSheet(
             wholeUs = session.project.durationUs,
             selectionUs = selection,
+            sourceWidth = srcW,
+            sourceHeight = srcH,
+            sourceFps = srcFps,
             exporting = exporting,
             progress = progress,
+            destinationLabel = destLabel,
+            onPickDestination = { destinationSheetOpen = true },
             onExport = ::export,
-            onCancel = {
+            onDismiss = { exportOpen = false },
+            onCancelExport = {
                 if (exporting) {
-                    val stopped = exporter.cancel()
-                    exporting = false
+                    val stopped = if (localExporting) {
+                        localExporting = false
+                        exporter.cancel()
+                    } else {
+                        exportManager?.cancelExport() ?: true
+                    }
                     session = session.copy(
-                        message = if (stopped) {
-                            "Export stopped. Nothing was saved."
-                        } else if (vaultMode) {
-                            "Saving to the vault is finishing."
-                        } else {
-                            "Saving the video is finishing."
-                        },
+                        message = if (stopped) "Export stopped. Nothing was saved." else "Saving the video is finishing.",
                     )
                 }
-                savedExport = null
                 exportOpen = false
             },
-            moveToDriveFolder = driveSourceFolder?.label,
-            savedResult = savedExport,
-            onMoveToDrive = if (driveSourceFolder != null && onMoveExportedToDrive != null) {
-                {
-                    val saved = savedExport
-                    val uri = saved?.uri
-                    savedExport = null
-                    exportOpen = false
-                    if (saved != null && uri != null) {
-                        onMoveExportedToDrive(uri, saved.name, saved.sizeBytes, driveSourceFolder)
-                    }
-                }
-            } else {
-                null
+        )
+    }
+    if (destinationSheetOpen && !pickingDriveFolder) {
+        val autoDriveOpt = driveSourceFolder?.let {
+            MoveDriveOption("source", it.label, it, subtitle = it.label)
+        }
+        if (vm != null) {
+            UnifiedMoveSheet(
+                vm = vm,
+                title = "Save export to",
+                autoDriveOption = autoDriveOpt,
+                confirmLabel = "Use destination",
+                showVaultOption = true,
+                onDismiss = { destinationSheetOpen = false },
+                onBrowseDrive = { pickingDriveFolder = true },
+                onConfirm = { target ->
+                    chosenDestination = target
+                    destinationSheetOpen = false
+                },
+            )
+        } else {
+            MoveDestinationSheet(
+                title = "Save export to",
+                phoneFolders = listOf(
+                    MovePhoneFolderItem("movies", "Movies/DriveLift", "Movies/DriveLift", "external_primary", subtitle = "Gallery Movies folder"),
+                ),
+                driveOptions = listOfNotNull(autoDriveOpt),
+                selectedTarget = chosenDestination,
+                onSelectTarget = { chosenDestination = it },
+                onConfirm = { destinationSheetOpen = false },
+                onDismiss = { destinationSheetOpen = false },
+                confirmLabel = "Use destination",
+                showVaultOption = true,
+            )
+        }
+    }
+    if (pickingDriveFolder && vm != null) {
+        DriveBrowser(
+            vm = vm,
+            pickMode = true,
+            onClose = { pickingDriveFolder = false },
+            onPick = { dest, _ ->
+                chosenDestination = MoveDestinationTarget.DriveFolder(dest)
+                pickingDriveFolder = false
+                destinationSheetOpen = false
             },
-            vaultMode = vaultMode,
         )
     }
 }

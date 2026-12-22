@@ -158,6 +158,13 @@ class Graph(app: Application) {
     }
     val cockpit: com.drivelift.app.feature.cockpit.CockpitModule by cockpitLazy
 
+    /** Application-scoped background video export tracker publishing onto the Dynamic Island pill. */
+    val editorExportManager: com.drivelift.app.feature.editor.EditorExportManager by lazy {
+        com.drivelift.app.feature.editor.EditorExportManager(app) {
+            if (cockpitLazy.isInitialized()) cockpit.coordinator else null
+        }
+    }
+
     /** Self-contained Storage Cleaner, Built-in Auto Mode, and Sleep Mode module. */
     val cleanerAndSleep: com.drivelift.app.feature.cleaner.CleanerSleepModule by lazy {
         com.drivelift.app.feature.cleaner.CleanerSleepModule(app, this)
