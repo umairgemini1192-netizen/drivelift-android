@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -571,11 +573,20 @@ internal fun VideoControls(
                     fileInfo,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(top = Tokens.Tiny).testTag("video-quality"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = Tokens.Tiny, bottom = Tokens.Small)
+                        .testTag("video-quality"),
                 )
+                HorizontalDivider(thickness = Tokens.Hairline, color = GlassPalette.WellEdge)
+                Spacer(Modifier.height(Tokens.Small))
             }
             // Elapsed, the I playhead on a track marked every five seconds, and remaining, on one row.
-            if (!floating) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!floating) Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
                 Text(
                     formatPlaybackTime(shown),
                     style = MaterialTheme.typography.labelLarge,

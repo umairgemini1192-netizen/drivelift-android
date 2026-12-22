@@ -389,7 +389,7 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("selection-move-to-drive").performClick()
                 // PR #249's separate vault phone-folder button is removed in favor of the unified move sheet.
                 assertEquals(0, compose.onAllNodesWithTagCount("vault-move-to-phone"))
-                compose.onNodeWithTag("vault-filter-chips").assertExists()
+                compose.onNodeWithTag("vault-filter-control").assertExists()
                 compose.onNodeWithTag("vault-sort-control").assertExists()
                 compose.onNodeWithTag("vault-grid-density").assertExists()
             },
@@ -549,5 +549,46 @@ class VaultUiScreenshotTest {
             },
         )
         assertEquals(Variant.entries.size, moved)
+    }
+
+    @Test
+    fun vaultCompactFilterDropdownPixel8Pro() {
+        val p8pVariants = listOf(
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1f to "pixel8pro-standard",
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1.5f to "pixel8pro-large_font",
+        )
+        if (record) File("build/outputs/screenshots/v3").mkdirs()
+        for ((spec, suffix) in p8pVariants) {
+            val (qualifiers, fontScale) = spec
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            RuntimeEnvironment.setFontScale(fontScale)
+            compose.mainClock.autoAdvance = false
+            pump(4)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VaultScreen(
+                                VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries),
+                                VaultActions(),
+                                loadThumbnail = thumbs,
+                            )
+                        }
+                    }
+                }
+                pump(10)
+                compose.onNodeWithTag("vault-filter-control").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("vault-sort-control").assertIsDisplayed()
+                compose.onNodeWithText("Filter").assertIsDisplayed()
+                compose.onNodeWithTag("vault-filter-control").performClick()
+                pump(6)
+                compose.onNodeWithText("Photos").assertIsDisplayed().performClick()
+                pump(6)
+                compose.onNodeWithText("Filter (1)").assertIsDisplayed()
+                if (record) captureScreenRoboImage("build/outputs/screenshots/v3/vault-filter-p8p-$suffix.png")
+            }
+        }
     }
 }

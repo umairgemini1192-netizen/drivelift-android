@@ -176,13 +176,21 @@ class ScreenshotTest {
     private val app: DriveLiftApp get() = ApplicationProvider.getApplicationContext()
     private val record = System.getProperty("roborazzi.test.record") == "true"
 
-    private enum class Variant(val qualifiers: String, val fontScale: Float) {
-        STANDARD("w360dp-h780dp-xhdpi", 1f),
-        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
-        COMPACT("w320dp-h640dp-xhdpi", 1f),
+    private enum class Variant(
+        val qualifiers: String,
+        val fontScale: Float,
+        val fileSuffix: String = "",
+    ) {
+        STANDARD("w360dp-h780dp-xhdpi", 1f, "standard"),
+        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f, "large_font"),
+        COMPACT("w320dp-h640dp-xhdpi", 1f, "compact"),
 
         /** Not part of the default set: only scenarios that ask for it are captured in landscape. */
-        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f),
+        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f, "landscape"),
+
+        /** Pixel 8 Pro from Android sdklib nexus.xml (1344x2992, xxhdpi 480dpi). */
+        PIXEL8PRO_STANDARD("w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav", 1f, "pixel8pro-standard"),
+        PIXEL8PRO_LARGE_FONT("w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav", 1.5f, "pixel8pro-large_font"),
     }
 
     private val imagesStarted = AtomicInteger()
@@ -3687,6 +3695,75 @@ class ScreenshotTest {
         ) { vm -> AppRoot(vm) }
     }
 
+    @Test
+    fun storagePixel8Pro() {
+        grantMedia()
+        eachVariant(
+            "storage-whatsapp-p8p",
+            expect = "Phone folders",
+            connected = true,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                currentVm!!.accountReadAt.value = FIXED_NOW
+                openStorage()
+                scrollStorageTo(hasText("Phone folders"))
+                compose.onNodeWithTag("storage-folder-row-300").assertExists()
+                compose.onAllNodesWithText("WhatsApp Images").onFirst().assertExists()
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    @Test
+    fun phoneDrivePillPixel8Pro() {
+        grantMedia()
+        eachVariant(
+            "phone-drive-pill-p8p",
+            expect = "Storage",
+            connected = true,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                settle { compose.onAllNodesWithText("free", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("phone-drive-status-pill").assertExists()
+                compose.onAllNodesWithText("Drive ·", substring = true).onFirst().assertExists()
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    @Test
+    fun videoControlsPixel8Pro() {
+        val longName = "Class_recording_section_4_notes.mp4"
+        eachVariant(
+            "video-controls-p8p",
+            expect = null,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                val info = compose.onNodeWithTag("video-quality").fetchSemanticsNode().boundsInRoot
+                val scrub = compose.onNodeWithTag("video-scrubber").fetchSemanticsNode().boundsInRoot
+                assertTrue("File info ($info) must stay above seek strip ($scrub)", info.bottom <= scrub.top + 1f)
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true,
+                        position = 42_000,
+                        duration = 215_000,
+                        speed = 1f,
+                        quality = qualityLabel(1080, 1350, 30f),
+                    ),
+                    infoLine = "$longName  ·  84 MB",
+                    onPlayPause = {},
+                    onSeek = {},
+                    onSpeed = {},
+                    onCapture = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ Drive folder details (issue #42)
 
     private fun waitForPart(text: String) =
@@ -4897,8 +4974,8 @@ class ScreenshotTest {
         drive: DriveFolders = FakeDrive(),
         /** False for a scenario that only checks behaviour and writes no image. */
         capture: Boolean = true,
-        /** The conditions to capture. The default is the usual three, never landscape. */
-        variants: List<Variant> = Variant.entries.filter { it != Variant.LANDSCAPE },
+        /** The conditions to capture. The default is the usual three, never landscape or Pixel 8 Pro. */
+        variants: List<Variant> = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.COMPACT),
         /** Runs before the view model is made, as before an app launch: for state saved on the phone. */
         beforeLaunch: (() -> Unit)? = null,
         act: (() -> Unit)? = null,
@@ -4949,7 +5026,7 @@ class ScreenshotTest {
                 // Lets a sheet finish sliding in before it is captured.
                 if (overlay) pump(40)
                 if (record && capture) {
-                    val path = "build/outputs/screenshots/$name-${variant.name.lowercase()}.png"
+                    val path = "build/outputs/screenshots/$name-${variant.fileSuffix}.png"
                     when {
                         ownWindow -> compose.onNode(isRoot() and hasAnyDescendant(hasText(expect!!))).captureRoboImage(path)
                         overlay -> captureScreen(path)
