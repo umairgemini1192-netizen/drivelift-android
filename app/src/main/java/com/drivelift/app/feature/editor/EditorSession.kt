@@ -427,6 +427,9 @@ data class EditorSession(
     /** The drag was cancelled: back to how it was. */
     fun cancelTrim(): EditorSession = copy(pending = null)
 
+    /** Discards an uncommitted live slider/dial preview without changing history. */
+    fun cancelPreview(): EditorSession = copy(pending = null, message = null)
+
     // --- Edits -------------------------------------------------------------------------------
 
     private fun apply(outcome: EditOutcome): EditorSession {
@@ -1044,4 +1047,44 @@ data class ExportPiece(
 
     /** A stretch of black with silence (a gap on the timeline); [uri] is null. */
     val isGap: Boolean get() = uri == null
+}
+
+/** Top-level categories in the CapCut-style single bottom icon bar, in exact order. */
+enum class EditorBarCategory(val label: String, val tag: String) {
+    ADVANCED("Advanced", "video-editor-tab-advanced"),
+    SPEED("Speed", "video-editor-tab-speed"),
+    COLOR("Color", "video-editor-tab-color"),
+    TEXT("Text", "video-editor-tab-text"),
+    TRANSITIONS("Transitions", "video-editor-tab-transitions"),
+    LAYERS("Layers", "video-editor-tab-layers"),
+}
+
+/**
+ * Navigation state of the 3-level CapCut-style editor bar:
+ * level 1 = top categories, level 2 = category sub-tools with back arrow,
+ * level 3 = compact quarter-screen adjustment panel with Tick save / X cancel.
+ */
+data class EditorUiNavState(
+    val level: Int = 1,
+    val category: EditorBarCategory? = null,
+    val subToolId: String? = null,
+) {
+    fun enterCategory(cat: EditorBarCategory): EditorUiNavState =
+        EditorUiNavState(level = 2, category = cat, subToolId = null)
+
+    fun enterSubTool(cat: EditorBarCategory, id: String): EditorUiNavState =
+        EditorUiNavState(level = 3, category = cat, subToolId = id)
+
+    fun back(): EditorUiNavState = when {
+        level >= 3 && category != null -> EditorUiNavState(level = 2, category = category, subToolId = null)
+        level == 2 -> EditorUiNavState(level = 1, category = null, subToolId = null)
+        else -> this
+    }
+
+    /** Tapping a clip jumps from level 1 straight into contextual level 2 tools. */
+    fun onClipSelected(hasSelection: Boolean): EditorUiNavState = when {
+        hasSelection && level == 1 -> enterCategory(EditorBarCategory.LAYERS)
+        !hasSelection && level > 1 && category == EditorBarCategory.LAYERS -> EditorUiNavState()
+        else -> this
+    }
 }

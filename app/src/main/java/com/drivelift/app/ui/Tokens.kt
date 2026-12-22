@@ -189,6 +189,12 @@ object Tokens {
     /** Stage 4: a picture layer's row above the main strip, and the space inside it. */
     val EditorLayerRow = 14.dp
     val EditorLayerGap = 1.dp
+    /** CapCut-style single bottom bar and quarter-screen adjustment panel. */
+    val EditorBarHeight = 64.dp
+    val EditorBarItemMinWidth = 60.dp
+    val EditorBarIconSize = 20.dp
+    val EditorPanelMaxHeight = 220.dp
+    val EditorTransportHeight = 48.dp
     /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
     const val EDITOR_PX_PER_SECOND = 48f
     const val EDITOR_MIN_PX_PER_SECOND = 4f

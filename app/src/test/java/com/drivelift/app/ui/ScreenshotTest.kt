@@ -2502,7 +2502,7 @@ class ScreenshotTest {
         }
     }
 
-    /** The editor's single More tools sheet holding every moved secondary tool. */
+    /** CapCut-style Level 1 bottom bar with always-visible top preview. */
     @Test
     fun videoEditorMoreSheet() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
@@ -2512,12 +2512,7 @@ class ScreenshotTest {
         )
         eachVariant(
             "video-editor-more",
-            expect = "More tools",
-            overlay = true,
-            act = {
-                waitFor("More")
-                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
-            },
+            expect = "Layers",
         ) { _ ->
             VideoEditorWorkspace(
                 session = session,
@@ -2672,7 +2667,7 @@ class ScreenshotTest {
         }
     }
 
-    /** Each of the More sheet's other five tabs, so every panel is seen at every size. */
+    /** Each Level 2 category bar in the CapCut-style layout, so every sub-tool bar is seen at every size. */
     private fun videoEditorMoreTab(name: String, tabTag: String, expect: String, split: Boolean = false) {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
@@ -2683,11 +2678,8 @@ class ScreenshotTest {
         eachVariant(
             name,
             expect = expect,
-            overlay = true,
             act = {
-                waitFor("More")
-                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
-                waitFor("More tools")
+                waitFor("Layers")
                 compose.onNodeWithTag(tabTag).performSemanticsAction(SemanticsActions.OnClick)
             },
         ) { _ ->
@@ -2705,20 +2697,107 @@ class ScreenshotTest {
     }
 
     @Test
-    fun videoEditorMoreSpeedTab() = videoEditorMoreTab("video-editor-more-speed", "video-editor-tab-speed", "Smooth slow motion")
+    fun videoEditorMoreSpeedTab() = videoEditorMoreTab("video-editor-more-speed", "video-editor-tab-speed", "Smooth")
 
     @Test
-    fun videoEditorMoreColorTab() = videoEditorMoreTab("video-editor-more-color", "video-editor-tab-color", "Reset color")
+    fun videoEditorMoreColorTab() = videoEditorMoreTab("video-editor-more-color", "video-editor-tab-color", "Brightness")
 
     @Test
     fun videoEditorMoreTextTab() = videoEditorMoreTab("video-editor-more-text", "video-editor-tab-text", "Add title")
 
     @Test
     fun videoEditorMoreTransitionsTab() =
-        videoEditorMoreTab("video-editor-more-transitions", "video-editor-tab-transitions", "Remove dissolve", split = true)
+        videoEditorMoreTab("video-editor-more-transitions", "video-editor-tab-transitions", "Dissolve", split = true)
 
     @Test
-    fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Add keyframe")
+    fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Main video")
+
+    @Test
+    fun videoEditorCapCutLayoutPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        val drafts = listOf(
+            com.drivelift.app.feature.editor.EditorDraftSummary("d1", "Lecture 4.mp4", 95 * second, 3, 1_797_508_800_000L),
+            com.drivelift.app.feature.editor.EditorDraftSummary("d2", "Class demo.mp4", 42 * second, 2, 1_797_500_000_000L),
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val states = listOf(
+            "video-editor-level1-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(),
+            "video-editor-level2-layers-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(
+                level = 2,
+                category = com.drivelift.app.feature.editor.EditorBarCategory.LAYERS,
+            ),
+            "video-editor-level3-color-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(
+                level = 3,
+                category = com.drivelift.app.feature.editor.EditorBarCategory.COLOR,
+                subToolId = "brightness",
+            ),
+        )
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            for ((name, nav) in states) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                VideoEditorWorkspace(
+                                    session = session,
+                                    title = "VID_0003.mp4",
+                                    saved = true,
+                                    playing = false,
+                                    landscape = false,
+                                    thumbs = emptyMap(),
+                                    monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                                    onAction = {},
+                                    navState = nav,
+                                    draftsList = drafts,
+                                    onOpenDraft = {},
+                                    onDeleteDraft = {},
+                                )
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/$name-$suffix.png")
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorDraftsSheet(
+                                drafts = drafts,
+                                currentProjectId = "d1",
+                                onOpen = {},
+                                onDelete = {},
+                                onDismiss = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                if (record) {
+                    compose.onNode(
+                        androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Drafts")),
+                    ).captureRoboImage("build/outputs/screenshots/video-editor-drafts-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
 
     @Test
     fun videoControls() {

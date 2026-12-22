@@ -157,6 +157,15 @@ object EditorDraftCodec {
     )
 }
 
+/** Lightweight summary of one saved editor draft for the Drafts list sheet. */
+data class EditorDraftSummary(
+    val id: String,
+    val name: String,
+    val durationUs: Long,
+    val clipCount: Int,
+    val modifiedMs: Long,
+)
+
 /** Where drafts live: the app's own files, one per source video. */
 class EditorDraftStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, "editor-drafts")
@@ -194,6 +203,25 @@ class EditorDraftStore(context: Context) {
         }
 
     fun has(projectId: String): Boolean = load(projectId) != null
+
+    /** Lists all readable saved drafts (ignoring backups/temp files), newest modified first. */
+    fun listAll(): List<EditorDraftSummary> {
+        val entries = dir.listFiles() ?: return emptyList()
+        return entries
+            .filter { it.isFile && it.name.endsWith(".json") && !it.name.endsWith(".prev.json") }
+            .mapNotNull { f ->
+                val project = runCatching { f.readText().let(EditorDraftCodec::decode) }.getOrNull()
+                    ?: return@mapNotNull null
+                EditorDraftSummary(
+                    id = project.id,
+                    name = project.name,
+                    durationUs = project.durationUs,
+                    clipCount = project.tracks.sumOf { it.clips.size },
+                    modifiedMs = f.lastModified(),
+                )
+            }
+            .sortedByDescending { it.modifiedMs }
+    }
 
     /** Removes the draft only; the source video and any exported video stay. */
     fun delete(projectId: String): Unit = synchronized(lockFor(projectId)) {
