@@ -2,6 +2,7 @@ package com.drivelift.app.feature.vault.ui
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +10,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -34,8 +38,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.SelectAll
@@ -54,6 +61,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -105,8 +113,6 @@ import com.drivelift.app.feature.vault.engine.VaultMediaFilter
 import com.drivelift.app.feature.vault.engine.VaultOriginalsPlan
 import com.drivelift.app.feature.vault.engine.VaultSortOrder
 import com.drivelift.app.feature.vault.engine.VaultStore
-import com.drivelift.app.ui.DashboardFilterChips
-import com.drivelift.app.ui.DashboardFilterOption
 import com.drivelift.app.ui.DashboardSortControl
 import com.drivelift.app.ui.DashboardSortOption
 import com.drivelift.app.ui.GlassBackdrop
@@ -374,6 +380,7 @@ private fun VaultGateCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VaultOpen(
     state: VaultUiState,
@@ -382,8 +389,7 @@ private fun VaultOpen(
 ) {
     var filterState by remember { mutableStateOf(VaultFilterState()) }
     var gridDensity by rememberSaveable { mutableStateOf(GridDensity.MEDIUM) }
-    var showSourceMenu by remember { mutableStateOf(false) }
-    var showDateMenu by remember { mutableStateOf(false) }
+    var showFilterMenu by remember { mutableStateOf(false) }
     val availableSources = remember(state.entries) { VaultFilterModel.availableSources(state.entries) }
     val filteredEntries = remember(state.entries, filterState) { VaultFilterModel.apply(state.entries, filterState) }
 
@@ -419,100 +425,128 @@ private fun VaultOpen(
                     action = "Add files" to actions.onAdd,
                 )
             } else {
-                Column(
+                val activeCount = filterState.activeFilterCount
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Tokens.Medium, vertical = Tokens.Small),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
                 ) {
-                    Box {
-                        DashboardFilterChips(
-                            options = listOf(
-                                DashboardFilterOption(
-                                    id = "photos",
-                                    label = "Photos",
-                                    icon = Icons.Outlined.Image,
-                                    selected = filterState.media == VaultMediaFilter.PHOTOS,
-                                ),
-                                DashboardFilterOption(
-                                    id = "videos",
-                                    label = "Videos",
-                                    icon = Icons.Outlined.Videocam,
-                                    selected = filterState.media == VaultMediaFilter.VIDEOS,
-                                ),
-                                DashboardFilterOption(
-                                    id = "source",
-                                    label = filterState.sourceApp ?: "Source app",
-                                    icon = Icons.Outlined.Apps,
-                                    selected = filterState.sourceApp != null,
-                                    hasDropdown = true,
-                                ),
-                                DashboardFilterOption(
-                                    id = "date",
-                                    label = filterState.date.label,
-                                    icon = Icons.Outlined.CalendarToday,
-                                    selected = filterState.date != VaultDateFilter.ALL,
-                                    hasDropdown = true,
-                                ),
-                            ),
-                            columns = 2,
-                            modifier = Modifier.testTag("vault-filter-chips"),
-                            onToggle = { id ->
-                                when (id) {
-                                    "photos" -> filterState = filterState.copy(
-                                        media = if (filterState.media == VaultMediaFilter.PHOTOS) VaultMediaFilter.ALL else VaultMediaFilter.PHOTOS,
-                                    )
-                                    "videos" -> filterState = filterState.copy(
-                                        media = if (filterState.media == VaultMediaFilter.VIDEOS) VaultMediaFilter.ALL else VaultMediaFilter.VIDEOS,
-                                    )
-                                    "source" -> showSourceMenu = true
-                                    "date" -> showDateMenu = true
-                                }
-                            },
-                        )
-                        DropdownMenu(
-                            expanded = showSourceMenu,
-                            onDismissRequest = { showSourceMenu = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("All sources") },
-                                onClick = {
-                                    showSourceMenu = false
-                                    filterState = filterState.copy(sourceApp = null)
-                                },
-                            )
-                            availableSources.forEach { source ->
-                                DropdownMenuItem(
-                                    text = { Text(source) },
-                                    onClick = {
-                                        showSourceMenu = false
-                                        filterState = filterState.copy(sourceApp = source)
-                                    },
-                                )
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showDateMenu,
-                            onDismissRequest = { showDateMenu = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            VaultDateFilter.entries.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(if (option == VaultDateFilter.ALL) "Any date" else option.label) },
-                                    onClick = {
-                                        showDateMenu = false
-                                        filterState = filterState.copy(date = option)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
                     ) {
+                        Box {
+                            OutlinedButton(
+                                onClick = { showFilterMenu = true },
+                                shape = Tokens.PillShape,
+                                border = BorderStroke(
+                                    if (activeCount > 0) Tokens.Dashboard.HighlightBorder else Tokens.Hairline,
+                                    if (activeCount > 0) GlassPalette.PrimaryCyan else GlassPalette.WellEdge,
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (activeCount > 0) GlassPalette.HighlightWash else GlassPalette.Well,
+                                    contentColor = if (activeCount > 0) GlassPalette.PrimaryCyan else MaterialTheme.colorScheme.onSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                                modifier = Modifier
+                                    .heightIn(min = Tokens.TouchTarget)
+                                    .testTag("vault-filter-control"),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.FilterList,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(Tokens.IconSmall),
+                                )
+                                Spacer(Modifier.width(Tokens.Tiny))
+                                Text(
+                                    text = if (activeCount > 0) "Filter ($activeCount)" else "Filter",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.width(Tokens.Tiny))
+                                Icon(
+                                    Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(Tokens.IconSmall),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showFilterMenu,
+                                onDismissRequest = { showFilterMenu = false },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                val mediaItems = listOf(
+                                    VaultMediaFilter.ALL to "All media",
+                                    VaultMediaFilter.PHOTOS to "Photos",
+                                    VaultMediaFilter.VIDEOS to "Videos",
+                                )
+                                mediaItems.forEach { (kind, label) ->
+                                    val isOn = filterState.media == kind
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        trailingIcon = {
+                                            if (isOn) Icon(Icons.Outlined.Check, contentDescription = null, tint = GlassPalette.PrimaryCyan)
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            filterState = filterState.copy(media = kind)
+                                        },
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                DropdownMenuItem(
+                                    text = { Text("All sources") },
+                                    trailingIcon = {
+                                        if (filterState.sourceApp == null) Icon(Icons.Outlined.Check, contentDescription = null, tint = GlassPalette.PrimaryCyan)
+                                    },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        filterState = filterState.copy(sourceApp = null)
+                                    },
+                                )
+                                availableSources.forEach { source ->
+                                    val isOn = filterState.sourceApp == source
+                                    DropdownMenuItem(
+                                        text = { Text(source) },
+                                        trailingIcon = {
+                                            if (isOn) Icon(Icons.Outlined.Check, contentDescription = null, tint = GlassPalette.PrimaryCyan)
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            filterState = filterState.copy(sourceApp = source)
+                                        },
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                VaultDateFilter.entries.forEach { option ->
+                                    val isOn = filterState.date == option
+                                    DropdownMenuItem(
+                                        text = { Text(if (option == VaultDateFilter.ALL) "Any date" else option.label) },
+                                        trailingIcon = {
+                                            if (isOn) Icon(Icons.Outlined.Check, contentDescription = null, tint = GlassPalette.PrimaryCyan)
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            filterState = filterState.copy(date = option)
+                                        },
+                                    )
+                                }
+                                if (activeCount > 0) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    DropdownMenuItem(
+                                        text = { Text("Clear filters", color = GlassPalette.PrimaryCyan) },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            filterState = VaultFilterState(sort = filterState.sort)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         DashboardSortControl(
                             options = VaultSortOrder.entries.map { DashboardSortOption(it.id, it.label) },
                             selectedId = filterState.sort.id,
@@ -523,15 +557,15 @@ private fun VaultOpen(
                             },
                             modifier = Modifier.testTag("vault-sort-control"),
                         )
-                        IconButton(
-                            onClick = { gridDensity = gridDensity.nextAccessible() },
-                            modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-grid-density"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.PhotoSizeSelectLarge,
-                                contentDescription = "Thumbnail size: ${gridDensity.label}",
-                            )
-                        }
+                    }
+                    IconButton(
+                        onClick = { gridDensity = gridDensity.nextAccessible() },
+                        modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-grid-density"),
+                    ) {
+                        Icon(
+                            Icons.Outlined.PhotoSizeSelectLarge,
+                            contentDescription = "Thumbnail size: ${gridDensity.label}",
+                        )
                     }
                 }
                 if (filteredEntries.isEmpty()) {

@@ -214,7 +214,6 @@ fun AppRoot(vm: AppViewModel) {
     val tab by vm.tab.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
-    var openBucket by rememberSaveable { mutableLongStateOf(NO_BUCKET) }
     var showDestination by rememberSaveable { mutableStateOf(false) }
     var pickingDestination by rememberSaveable { mutableStateOf(false) }
     var savedSelectionIds by rememberSaveable { mutableStateOf(LongArray(0)) }
@@ -225,26 +224,20 @@ fun AppRoot(vm: AppViewModel) {
     var showAppLock by rememberSaveable { mutableStateOf(false) }
     // Favorites opens over the Phone or Drive tab; Back returns there (issues #36 and #42).
     var showFavorites by rememberSaveable { mutableStateOf(false) }
-    var showStorage by rememberSaveable { mutableStateOf(false) }
-    var showStorageIntelligence by rememberSaveable { mutableStateOf(false) }
-    var showCleaner by rememberSaveable { mutableStateOf(false) }
-    // The Battery screen opens straight from its tile on the main screen (owner request, 17 December 2026).
-    var showBattery by rememberSaveable { mutableStateOf(false) }
-    var showSleepMode by rememberSaveable { mutableStateOf(false) }
-    var showAutoMode by rememberSaveable { mutableStateOf(false) }
-    var showWhatsAppQuickSender by rememberSaveable { mutableStateOf(false) }
-    var showSaveLink by rememberSaveable { mutableStateOf(false) }
+    var phoneStackEncoded by rememberSaveable { mutableStateOf("") }
+    val phoneStack = remember(phoneStackEncoded) { PhoneBackStack.decode(phoneStackEncoded) }
+    fun setPhoneStack(next: List<String>) {
+        phoneStackEncoded = PhoneBackStack.encode(next)
+    }
+    fun pushPhoneRoute(route: String) = setPhoneStack(PhoneBackStack.push(phoneStack, route))
+    fun popPhoneRoute() = setPhoneStack(PhoneBackStack.pop(phoneStack))
     var whatsAppPayload by remember { mutableStateOf<com.drivelift.app.feature.whatsappsender.model.WhatsAppSendPayload?>(null) }
-    // On-Device Intelligence & Automation opens over the Phone tab; Back returns to the folder list.
-    var showIntelligence by rememberSaveable { mutableStateOf(false) }
-    // All-Files Local Explorer opens over the Phone tab (null when closed, otherwise category name).
-    var explorerCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
     val openSavePending by remember(context) { Graph.get(context).saveLinks.openPending }.collectAsStateWithLifecycle()
     LaunchedEffect(openSavePending) {
         // A save notification was tapped: show Save to DriveLift over the Phone tab.
         if (openSavePending) {
             vm.tab.value = AppViewModel.TAB_PHONE
-            showSaveLink = true
+            pushPhoneRoute(PhoneBackStack.SAVE_LINK)
             Graph.get(context).saveLinks.consumeOpen()
         }
     }
@@ -264,18 +257,11 @@ fun AppRoot(vm: AppViewModel) {
             showSettings = false
             // Every screen drawn ahead of Auto Mode closes, so the setup is what shows.
             showFavorites = false
-            explorerCategoryName = null
-            showSaveLink = false
-            showWhatsAppQuickSender = false
-            showStorageIntelligence = false
-            showIntelligence = false
-            showBattery = false
             // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
             pickingDestination = false
             showDestination = false
-            openBucket = NO_BUCKET
             vm.tab.value = AppViewModel.TAB_PHONE
-            showAutoMode = true
+            setPhoneStack(listOf(PhoneBackStack.AUTO_MODE))
             Graph.get(context).cockpit.consumeOpenAutoModeRequest()
         }
     }
@@ -286,26 +272,16 @@ fun AppRoot(vm: AppViewModel) {
             Graph.get(context).appLock.consumeOpenManagerRequest()
         }
     }
-    val inFolder = tab == AppViewModel.TAB_PHONE && openBucket != NO_BUCKET
+    val currentPhoneRoute = if (tab == AppViewModel.TAB_PHONE) phoneStack.lastOrNull() else null
+    val activeBucketId = PhoneBackStack.bucketOf(currentPhoneRoute)
+    val inFolder = tab == AppViewModel.TAB_PHONE && activeBucketId != null && hasPermission
     val inCockpit = showCockpit
     val inAppLock = showAppLock && !inCockpit
     // Settings opens from the gear on the main (Phone) page, over whichever tab is showing.
     val inSettings = showSettings && !inCockpit && !inAppLock
     val inFavorites = showFavorites && (tab == AppViewModel.TAB_PHONE || tab == AppViewModel.TAB_DRIVE)
-    // Storage insights (issue #42) opens over the Phone tab; Back returns to the folder list.
-    val inStorage = tab == AppViewModel.TAB_PHONE && showStorage && openBucket == NO_BUCKET && hasPermission
-    val inStorageIntelligence = tab == AppViewModel.TAB_PHONE && showStorageIntelligence && openBucket == NO_BUCKET && hasPermission
-    val inCleaner = tab == AppViewModel.TAB_PHONE && showCleaner && openBucket == NO_BUCKET && hasPermission
-    // Like Auto Mode, the Battery screen needs no photo access.
-    val inBattery = tab == AppViewModel.TAB_PHONE && showBattery && openBucket == NO_BUCKET
-    val inSleepMode = tab == AppViewModel.TAB_PHONE && showSleepMode && openBucket == NO_BUCKET && hasPermission
-    // Auto Mode needs no photo access: the island's Private DNS tile sends people here for setup, and
-    // that must work even when media access was revoked.
-    val inAutoMode = tab == AppViewModel.TAB_PHONE && showAutoMode && openBucket == NO_BUCKET
-    val inWhatsAppQuickSender = tab == AppViewModel.TAB_PHONE && showWhatsAppQuickSender && openBucket == NO_BUCKET && hasPermission
-    val inSaveLink = tab == AppViewModel.TAB_PHONE && showSaveLink && openBucket == NO_BUCKET && hasPermission
-    val inIntelligence = tab == AppViewModel.TAB_PHONE && showIntelligence && openBucket == NO_BUCKET && hasPermission
-    val inExplorer = tab == AppViewModel.TAB_PHONE && explorerCategoryName != null && openBucket == NO_BUCKET && hasPermission
+    val inBattery = currentPhoneRoute == PhoneBackStack.BATTERY
+    val inAutoMode = currentPhoneRoute == PhoneBackStack.AUTO_MODE
     val dropRunning by remember(context) { Graph.get(context).desktopDrop.controller.isServerRunning }.collectAsStateWithLifecycle()
     val autoModeWizard by remember(context) { Graph.get(context).cleanerAndSleep.autoModeWizardState }.collectAsStateWithLifecycle()
 
@@ -329,25 +305,17 @@ fun AppRoot(vm: AppViewModel) {
         if (tab == AppViewModel.TAB_TRANSFERS || tab == TAB_DESKTOP_DROP) showFavorites = false
     }
 
-    // A step up one level: Settings back to Transfers, Storage or a folder back to the folder
-    // list. The predictive back gesture previews it (BackPreview.kt).
+    // A step up one level: always pops strictly one screen back to the screen you came from.
+    // The predictive back gesture previews it (BackPreview.kt).
+    val canPopPhone = tab == AppViewModel.TAB_PHONE && currentPhoneRoute != null && (hasPermission || inBattery || inAutoMode) && (!inFolder || selection.isEmpty())
     val upBack = rememberUpBack(
-        enabled = !pickingDestination && (inCockpit || inAppLock || inSettings || inExplorer || inStorage || inStorageIntelligence || inAutoMode || inCleaner || inSleepMode || inIntelligence || inWhatsAppQuickSender || inSaveLink || (inFolder && selection.isEmpty())),
+        enabled = !pickingDestination && (inCockpit || inAppLock || inSettings || canPopPhone),
     ) {
         when {
             inCockpit -> showCockpit = false
             inAppLock -> showAppLock = false
             inSettings -> showSettings = false
-            inExplorer -> explorerCategoryName = null
-            inAutoMode -> showAutoMode = false
-            inSleepMode -> showSleepMode = false
-            inCleaner -> showCleaner = false
-            inStorageIntelligence -> showStorageIntelligence = false
-            inIntelligence -> showIntelligence = false
-            inWhatsAppQuickSender -> showWhatsAppQuickSender = false
-            inSaveLink -> showSaveLink = false
-            inStorage -> showStorage = false
-            inFolder -> openBucket = NO_BUCKET
+            canPopPhone -> popPhoneRoute()
         }
     }
     // Back while selecting in a folder clears the selection; it is not a step up, so no preview.
@@ -355,8 +323,9 @@ fun AppRoot(vm: AppViewModel) {
 
     // The level shown now and how it arrived: a step down into a folder or a screen opened over
     // a tab, a step back up, or a move across to another tab (Motion.kt).
-    val level = listOf(tab, openBucket, inBattery, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination, hasPermission)
-    val depth = listOf(inFolder, inBattery, inCockpit, inAppLock, inSettings, inExplorer, inStorage, inStorageIntelligence, inAutoMode, inCleaner, inSleepMode, inIntelligence, inWhatsAppQuickSender, inSaveLink, inFavorites, pickingDestination).count { it }
+    val level = listOf(tab, currentPhoneRoute, phoneStack.size, inCockpit, inAppLock, inSettings, inFavorites, pickingDestination, hasPermission)
+    val depth = listOf(inCockpit, inAppLock, inSettings, inFavorites, pickingDestination).count { it } +
+        if (tab == AppViewModel.TAB_PHONE) phoneStack.size else 0
     var lastLevel by remember { mutableStateOf(Pair(tab, depth)) }
     val levelStep = when {
         tab != lastLevel.first -> NavStep.ACROSS
@@ -381,7 +350,8 @@ fun AppRoot(vm: AppViewModel) {
                 // While a viewer fills the screen, messages show above it instead (below).
                 snackbarHost = { if (overlay.content == null) SnackbarHost(snackbar) },
                 bottomBar = {
-                    if (!inFolder && !inBattery && !inCockpit && !inAppLock && !inSettings && !inExplorer && !inFavorites && !inStorage && !inStorageIntelligence && !inAutoMode && !inCleaner && !inSleepMode && !inIntelligence && !inWhatsAppQuickSender && !inSaveLink && !pickingDestination && !viewingDriveFile) {
+                    val onPhoneSubScreen = tab == AppViewModel.TAB_PHONE && currentPhoneRoute != null
+                    if (!onPhoneSubScreen && !inCockpit && !inAppLock && !inSettings && !inFavorites && !pickingDestination && !viewingDriveFile) {
                         NavigationBar(modifier = Modifier.glassBar(), containerColor = Color.Transparent) {
                             NavigationBarItem(
                                 selected = tab == AppViewModel.TAB_PHONE,
@@ -437,7 +407,7 @@ fun AppRoot(vm: AppViewModel) {
                                 }
                                 pickingDestination = false
                                 showDestination = false
-                                openBucket = NO_BUCKET
+                                setPhoneStack(PhoneBackStack.clearFolders(phoneStack))
                                 vm.startTransfer(dest)
                             },
                         )
@@ -457,7 +427,7 @@ fun AppRoot(vm: AppViewModel) {
                             onOpenPhoneFolder = { bucketId ->
                                 showFavorites = false
                                 vm.tab.value = AppViewModel.TAB_PHONE
-                                openBucket = bucketId
+                                pushPhoneRoute(PhoneBackStack.folder(bucketId))
                             },
                             onOpenDriveFolder = { file ->
                                 showFavorites = false
@@ -465,24 +435,24 @@ fun AppRoot(vm: AppViewModel) {
                             },
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
-                            // Its own Back handler closes it.
                             inBattery -> com.drivelift.app.feature.cockpit.ui.BatteryDetailsScreen(
-                                onBack = { showBattery = false },
+                                onBack = { popPhoneRoute() },
+                                handleBack = false,
                             )
                             // Without media access only Auto Mode shows; it needs none.
                             inAutoMode && !hasPermission -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
-                                onBack = { showAutoMode = false },
+                                onBack = { popPhoneRoute() },
                             )
                             !hasPermission -> PermissionGate(
                                 onGrant = { permissionLauncher.launch(MediaAccess.runtimePermissions()) },
                                 onOpenSettings = { showSettings = true },
                             )
-                            inFolder -> FolderScreen(
+                            activeBucketId != null -> FolderScreen(
                                 vm = vm,
-                                bucketId = openBucket,
+                                bucketId = activeBucketId,
                                 onBack = {
                                     vm.clearSelection()
-                                    openBucket = NO_BUCKET
+                                    popPhoneRoute()
                                 },
                                 onMove = { showDestination = true },
                                 onSendWhatsApp = { selectedItems, folderTitle ->
@@ -490,85 +460,86 @@ fun AppRoot(vm: AppViewModel) {
                                         title = folderTitle,
                                         items = com.drivelift.app.feature.whatsappsender.data.LocalMediaAdapter.fromMediaItems(selectedItems),
                                         isFolderSource = false,
-                                        sourceBucketId = openBucket,
+                                        sourceBucketId = activeBucketId,
                                         mediaItemIds = selectedItems.map { it.id },
                                     )
                                 },
                             )
-                            inExplorer -> LocalFileExplorerScreen(
+                            PhoneBackStack.explorerOf(currentPhoneRoute) != null -> LocalFileExplorerScreen(
                                 vm = vm,
                                 initialCategory = com.drivelift.app.data.LocalFileCategory.entries
-                                    .firstOrNull { it.name == explorerCategoryName }
+                                    .firstOrNull { it.name == PhoneBackStack.explorerOf(currentPhoneRoute) }
                                     ?: com.drivelift.app.data.LocalFileCategory.ALL,
-                                onBack = { explorerCategoryName = null },
+                                onBack = { popPhoneRoute() },
                             )
-                            inSaveLink -> com.drivelift.app.feature.savelink.SaveLinkScreen(
-                                onBack = { showSaveLink = false },
+                            currentPhoneRoute == PhoneBackStack.SAVE_LINK -> com.drivelift.app.feature.savelink.SaveLinkScreen(
+                                onBack = { popPhoneRoute() },
                                 appVm = vm,
                             )
-                            inWhatsAppQuickSender -> com.drivelift.app.feature.whatsappsender.ui.WhatsAppQuickSenderScreen(
+                            currentPhoneRoute == PhoneBackStack.WHATSAPP -> com.drivelift.app.feature.whatsappsender.ui.WhatsAppQuickSenderScreen(
                                 vm = vm,
-                                onBack = { showWhatsAppQuickSender = false },
+                                onBack = { popPhoneRoute() },
                                 onOpenPayload = { whatsAppPayload = it },
                             )
-                            inStorageIntelligence -> com.drivelift.app.feature.storageintelligence.ui.StorageIntelligenceHubScreen(
+                            currentPhoneRoute == PhoneBackStack.STORAGE_INTELLIGENCE -> com.drivelift.app.feature.storageintelligence.ui.StorageIntelligenceHubScreen(
                                 appViewModel = vm,
-                                onBack = { showStorageIntelligence = false },
-                                onRevealLocalFolder = { bucketId ->
-                                    showStorageIntelligence = false
-                                    showStorage = false
-                                    openBucket = bucketId
-                                },
+                                onBack = { popPhoneRoute() },
+                                onRevealLocalFolder = { bucketId -> pushPhoneRoute(PhoneBackStack.folder(bucketId)) },
                                 onRevealDriveFolder = { file ->
-                                    showStorageIntelligence = false
-                                    showStorage = false
+                                    setPhoneStack(
+                                        PhoneBackStack.remove(
+                                            PhoneBackStack.remove(phoneStack, PhoneBackStack.STORAGE_INTELLIGENCE),
+                                            PhoneBackStack.STORAGE,
+                                        ),
+                                    )
                                     vm.openDriveFolder(file)
                                 },
                             )
-                            inIntelligence -> com.drivelift.app.feature.intelligence.ui.IntelligenceHubScreen(
+                            currentPhoneRoute == PhoneBackStack.INTELLIGENCE -> com.drivelift.app.feature.intelligence.ui.IntelligenceHubScreen(
                                 appViewModel = vm,
-                                onBack = { showIntelligence = false },
+                                onBack = { popPhoneRoute() },
                             )
                             inAutoMode -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
-                                onBack = { showAutoMode = false },
+                                onBack = { popPhoneRoute() },
                             )
-                            inSleepMode -> com.drivelift.app.feature.hibernation.ui.SleepModeScreen(
-                                onBack = { showSleepMode = false },
-                                onOpenAutoMode = { showAutoMode = true },
+                            currentPhoneRoute == PhoneBackStack.SLEEP_MODE -> com.drivelift.app.feature.hibernation.ui.SleepModeScreen(
+                                onBack = { popPhoneRoute() },
+                                onOpenAutoMode = { pushPhoneRoute(PhoneBackStack.AUTO_MODE) },
                             )
-                            inCleaner -> com.drivelift.app.feature.cleaner.ui.CleanerDashboardScreen(
-                                onBack = { showCleaner = false },
-                                onOpenSleepMode = { showSleepMode = true },
-                                onOpenAutoMode = { showAutoMode = true },
+                            currentPhoneRoute == PhoneBackStack.CLEANER -> com.drivelift.app.feature.cleaner.ui.CleanerDashboardScreen(
+                                onBack = { popPhoneRoute() },
+                                onOpenSleepMode = { pushPhoneRoute(PhoneBackStack.SLEEP_MODE) },
+                                onOpenAutoMode = { pushPhoneRoute(PhoneBackStack.AUTO_MODE) },
                             )
-                            inStorage -> StorageScreen(
+                            currentPhoneRoute == PhoneBackStack.STORAGE -> StorageScreen(
                                 vm = vm,
-                                onBack = { showStorage = false },
-                                onOpenIntelligence = { showStorageIntelligence = true },
-                                onOpenWhatsAppQuickSender = { showWhatsAppQuickSender = true },
-                                onOpenCleaner = { showCleaner = true },
+                                onBack = { popPhoneRoute() },
+                                onOpenIntelligence = { pushPhoneRoute(PhoneBackStack.STORAGE_INTELLIGENCE) },
+                                onOpenWhatsAppQuickSender = { pushPhoneRoute(PhoneBackStack.WHATSAPP) },
+                                onOpenCleaner = { pushPhoneRoute(PhoneBackStack.CLEANER) },
+                                onOpenPhoneFolder = { bucketId -> pushPhoneRoute(PhoneBackStack.folder(bucketId)) },
                             )
                             else -> PhoneScreen(
                                 vm = vm,
                                 onOpenFavorites = { showFavorites = true },
-                                onOpen = { openBucket = it },
-                                onOpenStorage = { showStorage = true },
+                                onOpen = { pushPhoneRoute(PhoneBackStack.folder(it)) },
+                                onOpenStorage = { pushPhoneRoute(PhoneBackStack.STORAGE) },
                                 onOpenAppLock = { showAppLock = true },
                                 onOpenCockpit = { showCockpit = true },
-                                onOpenCleaner = { showCleaner = true },
-                                onOpenAutoMode = { showAutoMode = true },
+                                onOpenCleaner = { pushPhoneRoute(PhoneBackStack.CLEANER) },
+                                onOpenAutoMode = { pushPhoneRoute(PhoneBackStack.AUTO_MODE) },
                                 autoModeOn = autoModeWizard.isReady,
-                                onOpenExplorer = { category -> explorerCategoryName = category.name },
+                                onOpenExplorer = { category -> pushPhoneRoute(PhoneBackStack.explorer(category.name)) },
                                 onOpenDrive = { vm.tab.value = AppViewModel.TAB_DRIVE },
-                                onOpenIntelligence = { showIntelligence = true },
+                                onOpenIntelligence = { pushPhoneRoute(PhoneBackStack.INTELLIGENCE) },
                                 onMoveFolder = {
                                     vm.selectFolder(it)
                                     showDestination = true
                                 },
-                                onOpenWhatsAppQuickSender = { showWhatsAppQuickSender = true },
-                                onOpenSaveLink = { showSaveLink = true },
+                                onOpenWhatsAppQuickSender = { pushPhoneRoute(PhoneBackStack.WHATSAPP) },
+                                onOpenSaveLink = { pushPhoneRoute(PhoneBackStack.SAVE_LINK) },
                                 onOpenSettings = { showSettings = true },
-                                onOpenBattery = { showBattery = true },
+                                onOpenBattery = { pushPhoneRoute(PhoneBackStack.BATTERY) },
                                 onSendFolderToWhatsApp = { bucketId ->
                                     val folder = vm.folders.value.firstOrNull { it.bucketId == bucketId }
                                     if (folder != null) {
@@ -621,7 +592,7 @@ fun AppRoot(vm: AppViewModel) {
             },
             onChosen = { dest ->
                 showDestination = false
-                openBucket = NO_BUCKET
+                setPhoneStack(PhoneBackStack.clearFolders(phoneStack))
                 vm.startTransfer(dest)
             },
         )
@@ -638,7 +609,7 @@ fun AppRoot(vm: AppViewModel) {
             },
             onHandoffToDrive = { mediaIds ->
                 whatsAppPayload = null
-                showWhatsAppQuickSender = false
+                setPhoneStack(PhoneBackStack.remove(phoneStack, PhoneBackStack.WHATSAPP))
                 vm.clearSelection()
                 vm.setSelected(mediaIds, true)
                 showDestination = true
@@ -658,8 +629,7 @@ fun AppRoot(vm: AppViewModel) {
                 }
                 Graph.get(context).desktopDrop.controller.addSharedMediaFiles(dropItems)
                 whatsAppPayload = null
-                showWhatsAppQuickSender = false
-                openBucket = NO_BUCKET
+                setPhoneStack(PhoneBackStack.clearFolders(PhoneBackStack.remove(phoneStack, PhoneBackStack.WHATSAPP)))
                 vm.clearSelection()
                 vm.tab.value = TAB_DESKTOP_DROP
                 vm.messages.tryEmit(
@@ -671,8 +641,44 @@ fun AppRoot(vm: AppViewModel) {
     }
 }
 
-private const val NO_BUCKET = Long.MIN_VALUE
 private const val TAB_DESKTOP_DROP = 3
+
+/** Pure LIFO back stack for Phone-tab pages so edge back always returns strictly one step. */
+internal object PhoneBackStack {
+    const val BATTERY = "battery"
+    const val STORAGE = "storage"
+    const val STORAGE_INTELLIGENCE = "storage-intelligence"
+    const val CLEANER = "cleaner"
+    const val SLEEP_MODE = "sleep-mode"
+    const val AUTO_MODE = "auto-mode"
+    const val WHATSAPP = "whatsapp"
+    const val SAVE_LINK = "save-link"
+    const val INTELLIGENCE = "intelligence"
+
+    fun folder(bucketId: Long): String = "folder:$bucketId"
+    fun explorer(categoryName: String): String = "explorer:$categoryName"
+
+    fun bucketOf(route: String?): Long? =
+        route?.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")?.toLongOrNull()
+
+    fun explorerOf(route: String?): String? =
+        route?.takeIf { it.startsWith("explorer:") }?.removePrefix("explorer:")
+
+    fun decode(encoded: String): List<String> =
+        if (encoded.isBlank()) emptyList() else encoded.split('\n').filter { it.isNotBlank() }
+
+    fun encode(stack: List<String>): String = stack.joinToString("\n")
+
+    fun push(stack: List<String>, route: String): List<String> =
+        if (stack.lastOrNull() == route) stack else stack.filterNot { it == route } + route
+
+    fun pop(stack: List<String>): List<String> =
+        if (stack.isEmpty()) emptyList() else stack.dropLast(1)
+
+    fun remove(stack: List<String>, route: String): List<String> = stack.filterNot { it == route }
+
+    fun clearFolders(stack: List<String>): List<String> = stack.filterNot { it.startsWith("folder:") }
+}
 
 @Composable
 private fun PermissionGate(onGrant: () -> Unit, onOpenSettings: () -> Unit = {}) {

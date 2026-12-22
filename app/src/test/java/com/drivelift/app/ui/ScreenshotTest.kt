@@ -177,13 +177,21 @@ class ScreenshotTest {
     private val app: DriveLiftApp get() = ApplicationProvider.getApplicationContext()
     private val record = System.getProperty("roborazzi.test.record") == "true"
 
-    private enum class Variant(val qualifiers: String, val fontScale: Float) {
-        STANDARD("w360dp-h780dp-xhdpi", 1f),
-        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f),
-        COMPACT("w320dp-h640dp-xhdpi", 1f),
+    private enum class Variant(
+        val qualifiers: String,
+        val fontScale: Float,
+        val fileSuffix: String = "",
+    ) {
+        STANDARD("w360dp-h780dp-xhdpi", 1f, "standard"),
+        LARGE_FONT("w360dp-h780dp-xhdpi", 1.5f, "large_font"),
+        COMPACT("w320dp-h640dp-xhdpi", 1f, "compact"),
 
         /** Not part of the default set: only scenarios that ask for it are captured in landscape. */
-        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f),
+        LANDSCAPE("w780dp-h360dp-land-xhdpi", 1f, "landscape"),
+
+        /** Pixel 8 Pro from Android sdklib nexus.xml (1344x2992, xxhdpi 480dpi). */
+        PIXEL8PRO_STANDARD("w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav", 1f, "pixel8pro-standard"),
+        PIXEL8PRO_LARGE_FONT("w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav", 1.5f, "pixel8pro-large_font"),
     }
 
     private val imagesStarted = AtomicInteger()
@@ -2495,7 +2503,7 @@ class ScreenshotTest {
         }
     }
 
-    /** The editor's single More tools sheet holding every moved secondary tool. */
+    /** CapCut-style Level 1 bottom bar with always-visible top preview. */
     @Test
     fun videoEditorMoreSheet() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
@@ -2505,12 +2513,7 @@ class ScreenshotTest {
         )
         eachVariant(
             "video-editor-more",
-            expect = "More tools",
-            overlay = true,
-            act = {
-                waitFor("More")
-                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
-            },
+            expect = "Layers",
         ) { _ ->
             VideoEditorWorkspace(
                 session = session,
@@ -2665,7 +2668,7 @@ class ScreenshotTest {
         }
     }
 
-    /** Each of the More sheet's other five tabs, so every panel is seen at every size. */
+    /** Each Level 2 category bar in the CapCut-style layout, so every sub-tool bar is seen at every size. */
     private fun videoEditorMoreTab(name: String, tabTag: String, expect: String, split: Boolean = false) {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
@@ -2676,11 +2679,8 @@ class ScreenshotTest {
         eachVariant(
             name,
             expect = expect,
-            overlay = true,
             act = {
-                waitFor("More")
-                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
-                waitFor("More tools")
+                waitFor("Layers")
                 compose.onNodeWithTag(tabTag).performSemanticsAction(SemanticsActions.OnClick)
             },
         ) { _ ->
@@ -2698,20 +2698,107 @@ class ScreenshotTest {
     }
 
     @Test
-    fun videoEditorMoreSpeedTab() = videoEditorMoreTab("video-editor-more-speed", "video-editor-tab-speed", "Smooth slow motion")
+    fun videoEditorMoreSpeedTab() = videoEditorMoreTab("video-editor-more-speed", "video-editor-tab-speed", "Smooth")
 
     @Test
-    fun videoEditorMoreColorTab() = videoEditorMoreTab("video-editor-more-color", "video-editor-tab-color", "Reset color")
+    fun videoEditorMoreColorTab() = videoEditorMoreTab("video-editor-more-color", "video-editor-tab-color", "Brightness")
 
     @Test
     fun videoEditorMoreTextTab() = videoEditorMoreTab("video-editor-more-text", "video-editor-tab-text", "Add title")
 
     @Test
     fun videoEditorMoreTransitionsTab() =
-        videoEditorMoreTab("video-editor-more-transitions", "video-editor-tab-transitions", "Remove dissolve", split = true)
+        videoEditorMoreTab("video-editor-more-transitions", "video-editor-tab-transitions", "Dissolve", split = true)
 
     @Test
-    fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Add keyframe")
+    fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Main video")
+
+    @Test
+    fun videoEditorCapCutLayoutPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        val drafts = listOf(
+            com.drivelift.app.feature.editor.EditorDraftSummary("d1", "Lecture 4.mp4", 95 * second, 3, 1_797_508_800_000L),
+            com.drivelift.app.feature.editor.EditorDraftSummary("d2", "Class demo.mp4", 42 * second, 2, 1_797_500_000_000L),
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val states = listOf(
+            "video-editor-level1-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(),
+            "video-editor-level2-layers-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(
+                level = 2,
+                category = com.drivelift.app.feature.editor.EditorBarCategory.LAYERS,
+            ),
+            "video-editor-level3-color-pixel8pro" to com.drivelift.app.feature.editor.EditorUiNavState(
+                level = 3,
+                category = com.drivelift.app.feature.editor.EditorBarCategory.COLOR,
+                subToolId = "brightness",
+            ),
+        )
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            for ((name, nav) in states) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                VideoEditorWorkspace(
+                                    session = session,
+                                    title = "VID_0003.mp4",
+                                    saved = true,
+                                    playing = false,
+                                    landscape = false,
+                                    thumbs = emptyMap(),
+                                    monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                                    onAction = {},
+                                    navState = nav,
+                                    draftsList = drafts,
+                                    onOpenDraft = {},
+                                    onDeleteDraft = {},
+                                )
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/$name-$suffix.png")
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorDraftsSheet(
+                                drafts = drafts,
+                                currentProjectId = "d1",
+                                onOpen = {},
+                                onDelete = {},
+                                onDismiss = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                if (record) {
+                    compose.onNode(
+                        androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Drafts")),
+                    ).captureRoboImage("build/outputs/screenshots/video-editor-drafts-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
 
     @Test
     fun videoEditorTimelinePixel8Pro() {
@@ -3664,6 +3751,75 @@ class ScreenshotTest {
                 compose.onNodeWithText("Listed at", substring = true).assertExists()
             },
         ) { vm -> AppRoot(vm) }
+    }
+
+    @Test
+    fun storagePixel8Pro() {
+        grantMedia()
+        eachVariant(
+            "storage-whatsapp-p8p",
+            expect = "Phone folders",
+            connected = true,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                currentVm!!.accountReadAt.value = FIXED_NOW
+                openStorage()
+                scrollStorageTo(hasText("Phone folders"))
+                compose.onNodeWithTag("storage-folder-row-300").assertExists()
+                compose.onAllNodesWithText("WhatsApp Images").onFirst().assertExists()
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    @Test
+    fun phoneDrivePillPixel8Pro() {
+        grantMedia()
+        eachVariant(
+            "phone-drive-pill-p8p",
+            expect = "Storage",
+            connected = true,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                settle { compose.onAllNodesWithText("free", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("phone-drive-status-pill").assertExists()
+                compose.onAllNodesWithText("Drive ·", substring = true).onFirst().assertExists()
+            },
+        ) { vm -> AppRoot(vm) }
+    }
+
+    @Test
+    fun videoControlsPixel8Pro() {
+        val longName = "Class_recording_section_4_notes.mp4"
+        eachVariant(
+            "video-controls-p8p",
+            expect = null,
+            variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT),
+            act = {
+                val info = compose.onNodeWithTag("video-quality").fetchSemanticsNode().boundsInRoot
+                val scrub = compose.onNodeWithTag("video-scrubber").fetchSemanticsNode().boundsInRoot
+                assertTrue("File info ($info) must stay above seek strip ($scrub)", info.bottom <= scrub.top + 1f)
+            },
+        ) { _ ->
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                VideoControls(
+                    state = VideoUiState(
+                        playing = true,
+                        position = 42_000,
+                        duration = 215_000,
+                        speed = 1f,
+                        quality = qualityLabel(1080, 1350, 30f),
+                    ),
+                    infoLine = "$longName  ·  84 MB",
+                    onPlayPause = {},
+                    onSeek = {},
+                    onSpeed = {},
+                    onCapture = {},
+                    modifier = androidx.compose.ui.Modifier
+                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                        .padding(Tokens.Edge),
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ Drive folder details (issue #42)
@@ -4876,8 +5032,8 @@ class ScreenshotTest {
         drive: DriveFolders = FakeDrive(),
         /** False for a scenario that only checks behaviour and writes no image. */
         capture: Boolean = true,
-        /** The conditions to capture. The default is the usual three, never landscape. */
-        variants: List<Variant> = Variant.entries.filter { it != Variant.LANDSCAPE },
+        /** The conditions to capture. The default is the usual three, never landscape or Pixel 8 Pro. */
+        variants: List<Variant> = listOf(Variant.STANDARD, Variant.LARGE_FONT, Variant.COMPACT),
         /** Runs before the view model is made, as before an app launch: for state saved on the phone. */
         beforeLaunch: (() -> Unit)? = null,
         act: (() -> Unit)? = null,
@@ -4928,7 +5084,7 @@ class ScreenshotTest {
                 // Lets a sheet finish sliding in before it is captured.
                 if (overlay) pump(40)
                 if (record && capture) {
-                    val path = "build/outputs/screenshots/$name-${variant.name.lowercase()}.png"
+                    val path = "build/outputs/screenshots/$name-${variant.fileSuffix}.png"
                     when {
                         ownWindow -> compose.onNode(isRoot() and hasAnyDescendant(hasText(expect!!))).captureRoboImage(path)
                         overlay -> captureScreen(path)

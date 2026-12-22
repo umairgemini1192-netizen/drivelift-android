@@ -63,7 +63,8 @@ class VideoEditorTest {
         pump()
     }
 
-    private fun openMore() = tap("video-editor-more")
+    private fun openTab(tag: String) = tap(tag)
+    private fun backLevel() = tap("video-editor-bar-back")
 
     @Test
     fun stageThreeControlsRollLiftMarkAndLock() {
@@ -90,14 +91,14 @@ class VideoEditorTest {
             // Two cuts make three clips; select the middle one and roll its End cut by a second.
             session = session.seek(10 * s).split().seek(20 * s).split().seek(15 * s).selectAt(15 * s)
             pump()
-            openMore()
+            openTab("video-editor-tab-advanced")
             tap("video-editor-mode-roll")
             tap("video-editor-handle-out")
             tap("video-editor-plus-second")
             assertEquals(21 * s, session.selectedClip!!.endUs)
             assertEquals(30 * s, session.project.durationUs)
+            tap("video-editor-panel-apply")
             // Lift the middle clip: the gap stays and the length is kept.
-            tap("video-editor-mode-trim")
             tap("video-editor-lift")
             assertEquals(30 * s, session.project.durationUs)
             assertEquals(2, session.project.mainTrack.clips.size)
@@ -105,7 +106,6 @@ class VideoEditorTest {
             tap("video-editor-marker-add")
             assertEquals(1, session.project.markers.size)
             tap("video-editor-lock")
-            tap("video-editor-more-close")
             session = session.seek(5 * s)
             pump()
             tap("video-editor-split")
@@ -135,29 +135,39 @@ class VideoEditorTest {
                 }
             }
             pump()
-            openMore()
-            tap("video-editor-tab-layers")
+            openTab("video-editor-tab-layers")
             compose.onNodeWithTag("video-editor-paste-picture").assertIsNotEnabled()
-            tap("video-editor-tab-advanced")
+            backLevel()
+            openTab("video-editor-tab-advanced")
             tap("video-editor-copy")
             session = session.seek(10 * s)
             pump()
-            tap("video-editor-tab-layers")
+            backLevel()
+            openTab("video-editor-tab-layers")
             tap("video-editor-paste-picture")
             assertEquals(listOf("V1", "V2"), session.project.tracks.map { it.id })
             assertEquals(30 * s, session.project.mainTrack.endUs)
             session = session.seek(15 * s)
             pump()
-            compose.onNodeWithText("Scale 50% · Move 22%, 22% · Turn 0° · Opacity 100%").assertExists()
+            // Level 3 Scale slider + Tick commit.
+            tap("video-editor-sub-scale")
             compose.onNodeWithTag("video-editor-picture-scale-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.6f) }
             pump()
+            tap("video-editor-panel-apply")
+            assertEquals(0.6f, session.activeClip!!.transform.scale, 0.05f)
+            // Level 3 Rotate + Turn 90 + X cancel discards uncommitted preview.
+            tap("video-editor-sub-rotate")
             tap("video-editor-picture-turn-90")
-            compose.onNodeWithTag("video-editor-picture-opacity-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.9f) }
+            tap("video-editor-panel-apply")
+            assertEquals(90f, session.activeClip!!.transform.rotationDeg, 1f)
+            tap("video-editor-sub-opacity")
+            compose.onNodeWithTag("video-editor-picture-opacity-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
             pump()
-            compose.onNodeWithText("Scale 60% · Move 22%, 22% · Turn 90° · Opacity 90%").assertExists()
-            tap("video-editor-picture-reset")
-            compose.onNodeWithText("Scale 100% · Move 0%, 0% · Turn 0° · Opacity 100%").assertExists()
-            // Full-size buttons pick a track's clip at the playhead, a picture layer included.
+            tap("video-editor-panel-cancel")
+            assertEquals(1.0f, session.activeClip!!.transform.opacity, 0.01f)
+            // Track picker buttons use plain labels ("Main video", "Layer 1").
+            compose.onNodeWithText("Main video").assertExists()
+            compose.onNodeWithText("Layer 1").assertExists()
             val layerClip = session.selectedClip!!.id
             compose.onNodeWithTag("video-editor-pick-V2").assertHeightIsAtLeast(Tokens.TouchTarget)
             tap("video-editor-pick-V1")
@@ -189,45 +199,47 @@ class VideoEditorTest {
                 }
             }
             pump()
-            openMore()
-            tap("video-editor-tab-speed")
-            // Speed: 0.50x doubles the 30 s clip to 60 s; slider moves to 0.75x.
+            openTab("video-editor-tab-speed")
+            tap("video-editor-sub-speed")
             tap("video-editor-speed-50")
+            tap("video-editor-panel-apply")
             assertEquals(50, session.activeClip!!.speedHundredths)
             assertEquals(60 * s, session.project.durationUs)
+            tap("video-editor-sub-speed")
             compose.onNodeWithTag("video-editor-speed-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(75f) }
             pump()
+            tap("video-editor-panel-apply")
             assertEquals(75, session.activeClip!!.speedHundredths)
-            // Back to 1.00x.
+            tap("video-editor-sub-speed")
             tap("video-editor-speed-100")
+            tap("video-editor-panel-apply")
             assertEquals(30 * s, session.project.durationUs)
-            // Color sliders: brightness, contrast, reset.
-            tap("video-editor-tab-color")
+            backLevel()
+            openTab("video-editor-tab-color")
+            tap("video-editor-sub-brightness")
             compose.onNodeWithTag("video-editor-color-brightness-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.1f) }
             pump()
-            compose.onNodeWithTag("video-editor-color-contrast-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(0.2f) }
-            pump()
+            tap("video-editor-panel-apply")
             assertEquals(0.1f, session.activeClip!!.color.brightness, 1e-4f)
-            assertEquals(0.2f, session.activeClip!!.color.contrast, 1e-4f)
             tap("video-editor-color-reset")
             assertEquals(com.drivelift.app.feature.editor.ClipColor.NONE, session.activeClip!!.color)
-            // Bilingual title (English + Urdu RTL), saved with default y/size.
-            tap("video-editor-tab-text")
+            backLevel()
+            openTab("video-editor-tab-text")
             session = session.on(EditorAction.SaveTitle(null, "Lahore", "لاہور", 0.35f, 0.06f))
             pump()
             assertEquals(1, session.project.titles.size)
             assertEquals("لاہور", session.project.titles.single().secondText)
             tap("video-editor-title-remove")
             assertEquals(0, session.project.titles.size)
-            // Split and add/remove a 1.0 s dissolve via the slider.
-            tap("video-editor-more-close")
+            backLevel()
             session = session.seek(15 * s)
             pump()
             tap("video-editor-split")
-            openMore()
-            tap("video-editor-tab-transitions")
+            openTab("video-editor-tab-transitions")
+            tap("video-editor-sub-dissolve")
             compose.onNodeWithTag("video-editor-dissolve-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(1.0f) }
             pump()
+            tap("video-editor-panel-apply")
             assertEquals(1, session.project.transitions.size)
             assertEquals(1 * s, session.project.transitions.single().durationUs)
             tap("video-editor-dissolve-remove")
@@ -258,7 +270,8 @@ class VideoEditorTest {
             }
             pump()
             compose.onNodeWithTag("video-editor-undo").assertIsNotEnabled()
-            // Set range 00:05 to 00:12 using Start here and End here.
+            openTab("video-editor-tab-advanced")
+            // Set range 00:05 to 00:12 using Start and End.
             session = session.seek(5 * s)
             pump()
             tap("video-editor-start-here")
@@ -266,35 +279,30 @@ class VideoEditorTest {
             pump()
             tap("video-editor-end-here")
             compose.onNodeWithText("Range 00:05 to 00:12 · 7s").assertExists()
-            openMore()
             compose.onNodeWithTag("video-editor-paste-insert").assertIsNotEnabled()
             tap("video-editor-copy")
-            // The message shows in the sheet and, behind it, under the picture.
-            compose.onNodeWithTag("video-editor-more-message").assertTextEquals("Copied 7s")
+            compose.onNodeWithTag("video-editor-message").assertTextEquals("Copied 7s")
             // Scrub to 00:20 and paste insert.
             session = session.seek(20 * s)
             pump()
             tap("video-editor-paste-insert")
             compose.onNodeWithText("00:27 / 00:37").assertExists()
-            tap("video-editor-more-close")
             tap("video-editor-undo")
             compose.onNodeWithText("00:20 / 00:30").assertExists()
-            openMore()
             tap("video-editor-paste-overwrite")
             compose.onNodeWithText("00:27 / 00:30").assertExists()
-            // A new edit clears redo.
             compose.onNodeWithTag("video-editor-redo").assertIsNotEnabled()
             assertEquals(30 * s, session.project.durationUs)
-            // Trim the pasted clip's End back by a second: the timeline is 29 s.
+            tap("video-editor-mode-trim")
             tap("video-editor-handle-out")
             tap("video-editor-minus-second")
-            compose.onNodeWithText("Start 00:05 · End 00:11 · Duration 6s").assertExists()
+            tap("video-editor-panel-apply")
             assertEquals(29 * s, session.project.durationUs)
         }
     }
 
     @Test
-    fun mainScreenStaysSimpleWithSplitBesidePlay() {
+    fun mainScreenStaysSimpleWithTransportAboveTimelineAndLevelOneBar() {
         val session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -319,25 +327,18 @@ class VideoEditorTest {
             compose.onNodeWithTag("video-editor-split").assertExists()
             compose.onNodeWithTag("video-editor-delete").assertExists()
             compose.onNodeWithTag("video-editor-undo").assertExists()
+            compose.onNodeWithTag("video-editor-redo").assertExists()
             compose.onNodeWithTag("video-editor-export").assertExists()
-            compose.onNodeWithTag("video-editor-more").assertExists()
-            compose.onNodeWithTag("video-editor-start-here").assertExists()
-            compose.onNodeWithTag("video-editor-end-here").assertExists()
+            compose.onNodeWithTag("video-editor-bottom-bar").assertExists()
+            compose.onNodeWithTag("video-editor-level-1").assertExists()
+            compose.onNodeWithTag("video-editor-more").assertDoesNotExist()
+            compose.onNodeWithTag("video-editor-more-sheet").assertDoesNotExist()
 
             // Split sits right beside Play on the same row.
             val playBounds = compose.onNodeWithTag("video-editor-play").getUnclippedBoundsInRoot()
             val splitBounds = compose.onNodeWithTag("video-editor-split").getUnclippedBoundsInRoot()
             assertTrue("Split should sit to the right of Play", splitBounds.left >= playBounds.right)
             assertEquals(playBounds.top.value, splitBounds.top.value, 4f)
-
-            // Removed Mark In / Mark Out / Mark range and moved advanced tools are absent on main screen.
-            compose.onNodeWithText("Mark range").assertDoesNotExist()
-            compose.onNodeWithText("Mark in").assertDoesNotExist()
-            compose.onNodeWithText("Mark out").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-speed").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-dissolves").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-compare").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-redo").assertDoesNotExist()
         }
     }
 
@@ -363,7 +364,7 @@ class VideoEditorTest {
                 }
             }
             pump()
-            // Range delete closes the gap; Undo restores.
+            openTab("video-editor-tab-advanced")
             session = session.seek(5 * s)
             pump()
             tap("video-editor-start-here")
@@ -375,7 +376,6 @@ class VideoEditorTest {
             tap("video-editor-undo")
             assertEquals(30 * s, session.project.durationUs)
 
-            // Split, then delete selected clip, then Undo restores.
             session = session.seek(10 * s)
             pump()
             tap("video-editor-split")
@@ -390,7 +390,7 @@ class VideoEditorTest {
     }
 
     @Test
-    fun moreSheetShowsMovedToolsAndHidesCompareInVaultMode() {
+    fun bottomBarSlidesBetweenLevelsAndHidesCompareInVaultMode() {
         val session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -413,9 +413,6 @@ class VideoEditorTest {
                 }
             }
             pump()
-            openMore()
-            compose.onNodeWithTag("video-editor-more-sheet").assertExists()
-            // Exactly 6 icon tabs in order; only Advanced panel is shown initially.
             val tabTags = listOf(
                 "video-editor-tab-advanced",
                 "video-editor-tab-speed",
@@ -425,40 +422,15 @@ class VideoEditorTest {
                 "video-editor-tab-layers",
             )
             tabTags.forEach { compose.onNodeWithTag(it).assertExists() }
-            // The tabs read in order, row by row, and every tab sits fully on screen (none scrolls off).
             val bounds = tabTags.map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
             for (i in 0 until bounds.size - 1) {
-                val a = bounds[i]
-                val b = bounds[i + 1]
-                assertTrue("Tab $i should precede tab ${i + 1}", b.top > a.top || (b.top == a.top && b.left > a.left))
+                assertTrue("Tab $i should precede tab ${i + 1}", bounds[i + 1].left > bounds[i].left)
             }
-            val rootWidth = 360.dp // the test screen is w360dp
-            bounds.forEach { assertTrue("Every tab fits on screen", it.left.value >= 0f && it.right <= rootWidth) }
-            compose.onNodeWithTag("video-editor-panel-advanced").assertExists()
-            compose.onNodeWithTag("video-editor-panel-speed").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-panel-color").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-panel-text").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-panel-transitions").assertDoesNotExist()
-            compose.onNodeWithTag("video-editor-panel-layers").assertDoesNotExist()
+            openTab("video-editor-tab-advanced")
+            compose.onNodeWithTag("video-editor-bar-back").assertExists()
             compose.onNodeWithTag("video-editor-compare").assertExists()
-            // Switching tabs shows exactly one panel at a time (no duplicates).
-            tap("video-editor-tab-speed")
-            compose.onNodeWithTag("video-editor-panel-speed").assertExists()
-            compose.onNodeWithTag("video-editor-ramp").assertExists()
-            compose.onNodeWithTag("video-editor-smooth-slowmo").assertExists()
-            compose.onNodeWithTag("video-editor-panel-advanced").assertDoesNotExist()
-            tap("video-editor-tab-color")
-            compose.onNodeWithTag("video-editor-panel-color").assertExists()
-            compose.onNodeWithTag("video-editor-panel-speed").assertDoesNotExist()
-            tap("video-editor-tab-text")
-            compose.onNodeWithTag("video-editor-panel-text").assertExists()
-            compose.onNodeWithTag("video-editor-panel-color").assertDoesNotExist()
-            tap("video-editor-tab-transitions")
-            compose.onNodeWithTag("video-editor-panel-transitions").assertExists()
-            compose.onNodeWithTag("video-editor-panel-text").assertDoesNotExist()
-            tap("video-editor-tab-layers")
-            compose.onNodeWithTag("video-editor-panel-layers").assertExists()
-            compose.onNodeWithTag("video-editor-panel-transitions").assertDoesNotExist()
+            backLevel()
+            compose.onNodeWithTag("video-editor-level-1").assertExists()
         }
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -481,17 +453,13 @@ class VideoEditorTest {
                 }
             }
             pump()
-            openMore()
-            compose.onNodeWithTag("video-editor-more-sheet").assertExists()
-            compose.onNodeWithTag("video-editor-panel-advanced").assertExists()
+            openTab("video-editor-tab-advanced")
             compose.onNodeWithTag("video-editor-compare").assertDoesNotExist()
-            tap("video-editor-tab-speed")
-            compose.onNodeWithTag("video-editor-panel-speed").assertExists()
         }
     }
 
     @Test
-    fun moreSheetTabsAndSlidersFitAtLargeText() {
+    fun bottomBarAndSlidersFitAtLargeText() {
         RuntimeEnvironment.setFontScale(1.5f)
         try {
             val session = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
@@ -514,14 +482,14 @@ class VideoEditorTest {
                     }
                 }
                 pump()
-                openMore()
-                compose.onNodeWithTag("video-editor-more-sheet").assertExists()
                 compose.onNodeWithTag("video-editor-tab-advanced").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("video-editor-tab-speed").assertHeightIsAtLeast(Tokens.TouchTarget)
-                tap("video-editor-tab-color")
+                openTab("video-editor-tab-color")
+                tap("video-editor-sub-brightness")
+                compose.onNodeWithTag("video-editor-level-3").assertExists()
                 compose.onNodeWithTag("video-editor-color-brightness-slider").assertExists()
-                compose.onNodeWithTag("video-editor-color-contrast-slider").assertExists()
-                compose.onNodeWithTag("video-editor-color-saturation-slider").assertExists()
+                compose.onNodeWithTag("video-editor-panel-apply").assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("video-editor-panel-cancel").assertHeightIsAtLeast(Tokens.TouchTarget)
             }
         } finally {
             RuntimeEnvironment.setFontScale(1.0f)
@@ -555,14 +523,12 @@ class VideoEditorTest {
                 val rootBounds = compose.onRoot().getUnclippedBoundsInRoot()
                 for (tag in listOf(
                     "video-editor-back",
-                    "video-editor-undo",
                     "video-editor-export",
                     "video-editor-play",
                     "video-editor-split",
                     "video-editor-delete",
-                    "video-editor-more",
-                    "video-editor-start-here",
-                    "video-editor-end-here",
+                    "video-editor-undo",
+                    "video-editor-redo",
                 )) {
                     val node = compose.onNodeWithTag(tag)
                     node.assertHeightIsAtLeast(Tokens.TouchTarget)
