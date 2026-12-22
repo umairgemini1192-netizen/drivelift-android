@@ -329,64 +329,74 @@ class PhoneExplorerAndDriveTilesTest {
                 compose.onAllNodesWithText("Google Drive connected").fetchSemanticsNodes().isEmpty(),
             )
             compose.onNodeWithTag("phone-drive-status-pill").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-applock-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-cockpit-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-cleaner-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
             compose.onNodeWithTag("storage-entry").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-favorites-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-explorer-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-automode-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            // The encrypted vault has its own tile in the grid, not only a chip off the screen's edge.
-            compose.onNodeWithTag("bento-vault-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            // Vault is a normal tile beside Favorites, and Battery sits under it beside All Files, so both
-            // columns have five equal tiles (owner requests, 12 and 17 December 2026).
-            val vaultBounds = compose.onNodeWithTag("bento-vault-tile").fetchSemanticsNode().boundsInRoot
-            val favoritesBounds = compose.onNodeWithTag("bento-favorites-tile").fetchSemanticsNode().boundsInRoot
-            val filesBounds = compose.onNodeWithTag("bento-explorer-tile").fetchSemanticsNode().boundsInRoot
             compose.onNodeWithTag("bento-battery-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            val batteryBounds = compose.onNodeWithTag("bento-battery-tile").fetchSemanticsNode().boundsInRoot
-            assertTrue(kotlin.math.abs(vaultBounds.height - favoritesBounds.height) <= 1f)
-            assertTrue(kotlin.math.abs(vaultBounds.top - favoritesBounds.top) <= 1f)
-            assertTrue(vaultBounds.right <= favoritesBounds.left)
-            assertTrue(batteryBounds.top >= vaultBounds.bottom - 1f)
-            assertTrue(kotlin.math.abs(batteryBounds.top - filesBounds.top) <= 1f)
-            assertTrue(batteryBounds.right <= filesBounds.left)
-            // Downloader and Google Photos share a row above the vault, and the old "Save link" button in the
-            // Folders heading is gone (owner requests, 14 December 2026).
+            compose.onNodeWithTag("bento-cleaner-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-drive-card").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-vault-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
             compose.onNodeWithTag("bento-downloader-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
-            compose.onNodeWithTag("bento-google-photos-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-quick-scan-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-quick-more-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-automode-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-cat-documents").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-cat-downloads").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("phone-cat-apks_zips").assertHeightIsAtLeast(Tokens.TouchTarget)
+            // Storage hero above Battery hero; Cleaner beside Drive; quick actions below them (mock 02).
+            val storageBounds = compose.onNodeWithTag("storage-entry").fetchSemanticsNode().boundsInRoot
+            val batteryBounds = compose.onNodeWithTag("bento-battery-tile").fetchSemanticsNode().boundsInRoot
+            val cleanerBounds = compose.onNodeWithTag("bento-cleaner-tile").fetchSemanticsNode().boundsInRoot
+            val driveBounds = compose.onNodeWithTag("phone-drive-card").fetchSemanticsNode().boundsInRoot
+            val vaultBounds = compose.onNodeWithTag("bento-vault-tile").fetchSemanticsNode().boundsInRoot
             val downloaderBounds = compose.onNodeWithTag("bento-downloader-tile").fetchSemanticsNode().boundsInRoot
-            val photosBounds = compose.onNodeWithTag("bento-google-photos-tile").fetchSemanticsNode().boundsInRoot
-            assertTrue(kotlin.math.abs(downloaderBounds.top - photosBounds.top) <= 1f)
-            assertTrue(downloaderBounds.right <= photosBounds.left)
-            assertTrue(downloaderBounds.bottom <= vaultBounds.top + 1f)
+            assertTrue(storageBounds.bottom <= batteryBounds.top + 1f)
+            assertTrue(kotlin.math.abs(cleanerBounds.top - driveBounds.top) <= 1f)
+            assertTrue(cleanerBounds.right <= driveBounds.left)
+            assertTrue(vaultBounds.top >= cleanerBounds.bottom - 1f)
+            assertTrue(kotlin.math.abs(vaultBounds.top - downloaderBounds.top) <= 1f)
             assertTrue(compose.onAllNodesWithTag("save-link-entry").fetchSemanticsNodes().isEmpty())
+
             compose.onNodeWithTag("bento-downloader-tile").performClick()
             waitForTag("save-link-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 
-            // The Battery tile opens the full Battery screen, and Back returns to the main screen.
+            // The Battery hero card opens the full Battery screen, and Back returns to the main screen.
             compose.onNodeWithTag("bento-battery-tile").performClick()
             waitForTag("battery-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 
-            // Auto Mode opens directly from Phone tab bento grid.
+            // Auto Mode opens directly from Phone tab chip row.
             compose.onNodeWithTag("bento-automode-tile").performClick()
             waitForTag("automode-setup-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 
-            // App Lock opens directly from Phone tab bento grid.
+            // Secondary entries stay reachable inside the More tools sheet.
+            compose.onNodeWithTag("phone-quick-more-tile").performClick()
+            waitForTag("phone-more-sheet")
+            compose.onNodeWithTag("bento-applock-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-cockpit-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-google-photos-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-favorites-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+            compose.onNodeWithTag("bento-explorer-tile").assertHeightIsAtLeast(Tokens.TouchTarget)
+
             compose.onNodeWithTag("bento-applock-tile").performClick()
             waitForTag("applock-manager-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 
-            // Cockpit opens directly from Phone tab bento grid.
+            compose.onNodeWithTag("phone-quick-more-tile").performClick()
+            waitForTag("phone-more-sheet")
             compose.onNodeWithTag("bento-cockpit-tile").performClick()
             waitForTag("cockpit-setup-screen")
+            activity.onBackPressedDispatcher.onBackPressed()
+            waitForTag("phone-bento-grid")
+
+            compose.onNodeWithTag("phone-quick-more-tile").performClick()
+            waitForTag("phone-more-sheet")
+            compose.onNodeWithTag("bento-explorer-tile").performClick()
+            waitForTag("local-explorer-screen")
             activity.onBackPressedDispatcher.onBackPressed()
             waitForTag("phone-bento-grid")
 

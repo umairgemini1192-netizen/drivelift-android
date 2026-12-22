@@ -96,6 +96,25 @@ fun rememberBatteryTileText(): State<BatteryTileText?> {
     return state
 }
 
+/** Live [BatteryDetails] refreshed while the main screen is resumed, for the Phone Battery hero card. */
+@Composable
+fun rememberBatteryHomeDetails(): State<BatteryDetails?> {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val state = remember(context) { mutableStateOf<BatteryDetails?>(null) }
+    LaunchedEffect(lifecycleOwner, context) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                state.value = withContext(Dispatchers.Default) {
+                    runCatching { BatteryDetailsReader.read(context) }.getOrNull()
+                }
+                delay(Tokens.Cockpit.BATTERY_REFRESH_MS)
+            }
+        }
+    }
+    return state
+}
+
 private fun readTile(context: Context): BatteryTileText? = runCatching {
     val details = BatteryDetailsReader.read(context)
     val peak = runCatching { Graph.get(context).cockpit.batteryHistory.state.value.open?.peakWatts }.getOrNull()

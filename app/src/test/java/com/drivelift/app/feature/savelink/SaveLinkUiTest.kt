@@ -543,4 +543,54 @@ class SaveLinkUiTest {
             assertEquals(listOf(4L, 5L, 6L, 7L, 8L, 9L), removed.sorted())
         }
     }
+
+    @Test
+    fun vaultSavedFilesNeverAppearInSaveToDriveLiftList() {
+        val removed = ArrayList<Long>()
+        val mixed = listOf(
+            item(101, "phone_sunset.jpg", "https://example.com/phone_sunset.jpg", DownloadStatus.SAVED, 4_000_000, 4_000_000, savedUri = "file:///storage/emulated/0/Pictures/DriveLift/phone_sunset.jpg"),
+            item(102, "phone_clip.mp4", "https://example.com/phone_clip.mp4", DownloadStatus.SAVED, 12_000_000, 12_000_000, "video/mp4", savedUri = "content://media/external/video/media/102"),
+            item(103, "secret_x.jpg", "https://x.com/u/status/103", DownloadStatus.SAVED, 2_000_000, 2_000_000, savedUri = "vault:abc12345"),
+            item(104, "secret_ig.mp4", "https://www.instagram.com/reel/xyz/", DownloadStatus.SAVED, 9_000_000, 9_000_000, "video/mp4", savedUri = null),
+            item(105, "secret_shared.jpg", "vault-file:file:///tmp/shared.jpg", DownloadStatus.SAVED, 1_000_000, 1_000_000, savedUri = null),
+        )
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(1f)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SaveLinkContent(
+                                items = mixed,
+                                progress = SaveProgress.State(),
+                                message = null,
+                                onBack = {},
+                                onSave = {},
+                                onCancel = {},
+                                onRetry = {},
+                                onRemove = { removed += it },
+                                onRetryFailed = {},
+                                onClearFinished = {},
+                            )
+                        }
+                    }
+                }
+            }
+            pump(8)
+            compose.onNodeWithTag("save-link-phone-summary").assertExists()
+            compose.onNodeWithText("2 files saved", substring = true).assertExists()
+            compose.onNodeWithTag("save-link-row-101").assertExists()
+            compose.onNodeWithTag("save-link-row-102").assertExists()
+            assertTrue(compose.onAllNodesWithTag("save-link-row-103").fetchSemanticsNodes().isEmpty())
+            assertTrue(compose.onAllNodesWithTag("save-link-row-104").fetchSemanticsNodes().isEmpty())
+            assertTrue(compose.onAllNodesWithTag("save-link-row-105").fetchSemanticsNodes().isEmpty())
+            compose.onNodeWithText("Select all").performClick()
+            pump(4)
+            compose.onNodeWithTag("save-link-remove-selected").performClick()
+            pump(4)
+            assertEquals(listOf(101L, 102L), removed.sorted())
+        }
+    }
 }

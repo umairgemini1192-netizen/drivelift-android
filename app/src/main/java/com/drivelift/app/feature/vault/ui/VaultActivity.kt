@@ -30,9 +30,11 @@ import com.drivelift.app.feature.vault.VaultModule
 import com.drivelift.app.feature.vault.VaultMoves
 import com.drivelift.app.transfer.Destination
 import com.drivelift.app.ui.AppViewModel
-import com.drivelift.app.ui.DestinationSheet
-import com.drivelift.app.ui.PhoneFolderSheet
 import com.drivelift.app.ui.DriveBrowser
+import com.drivelift.app.ui.MoveDestinationTarget
+import com.drivelift.app.ui.MoveDriveOption
+import com.drivelift.app.ui.PhoneFolderSheet
+import com.drivelift.app.ui.UnifiedMoveSheet
 import com.drivelift.app.feature.vault.VaultViewModel
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.ui.DriveLiftTheme
@@ -194,16 +196,25 @@ class VaultActivity : FragmentActivity() {
                         )
                     },
                     driveParts = VaultDriveParts(
-                        destinationSheet = { title, body, onDismiss, onBrowse, onChosen ->
-                            DestinationSheet(
+                        destinationSheet = { title, warning, onDismiss, onBrowse, onChosenDrive, onChosenPhone ->
+                            UnifiedMoveSheet(
                                 vm = appVm,
                                 title = title,
-                                body = body,
-                                autoLabel = "Auto-organize into ${VaultViewModel.AUTO_LABEL}",
-                                autoNote = "Puts the files in My Drive, in ${Destination.AUTO_ROOT}, ${VaultMoves.FOLDER}.",
+                                warningText = warning,
+                                autoDriveOption = MoveDriveOption(
+                                    id = "auto",
+                                    label = "Auto-organize into ${VaultViewModel.AUTO_LABEL}",
+                                    destination = Destination.Auto,
+                                    subtitle = "My Drive / ${Destination.AUTO_ROOT} / ${VaultMoves.FOLDER}",
+                                ),
                                 onDismiss = onDismiss,
-                                onBrowseFolders = onBrowse,
-                                onChosen = onChosen,
+                                onBrowseDrive = onBrowse,
+                                onConfirm = { target ->
+                                    when (target) {
+                                        is MoveDestinationTarget.DriveFolder -> onChosenDrive(target.destination)
+                                        is MoveDestinationTarget.PhoneFolder -> onChosenPhone(target.name, target.path, target.volume)
+                                    }
+                                },
                             )
                         },
                         phoneFolderSheet = { title, body, onDismiss, onChosen ->

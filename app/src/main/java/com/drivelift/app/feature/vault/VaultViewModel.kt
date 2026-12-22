@@ -402,19 +402,21 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelMoveToPhone() = _state.update { it.copy(askPhoneMove = null) }
 
-    /** A phone folder was picked: the move is shown for confirmation before anything changes. */
+    /** A phone folder was picked from the unified or phone move sheet: shown for confirmation before anything changes. */
     fun choosePhoneFolder(name: String, path: String, volume: String) = _state.update {
-        val ids = it.askPhoneMove ?: return@update it
+        val ids = it.askMove ?: it.askPhoneMove ?: return@update it
         val picked = it.entries.filter { e -> e.id in ids }
         val plan = VaultPhoneMoves.plan(picked)
         if (plan.movable.isEmpty()) {
-            it.copy(askPhoneMove = null).withNotice(
+            it.copy(askMove = null, askPhoneMove = null, pickingFolder = false).withNotice(
                 "Only photos and videos can go to a phone folder. Export a copy to take other files out.",
                 "Only photos and videos can go to a phone folder.",
             )
         } else {
             it.copy(
+                askMove = null,
                 askPhoneMove = null,
+                pickingFolder = false,
                 confirmPhoneMove = VaultPhoneMoveAsk(
                     ids = plan.movable.map { e -> e.id },
                     names = plan.movable.map { e -> e.name to e.size },

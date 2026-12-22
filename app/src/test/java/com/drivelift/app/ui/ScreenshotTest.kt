@@ -1881,8 +1881,11 @@ class ScreenshotTest {
     }
 
     private fun openFavoritesFromPhone() {
-        waitFor("Favorites")
-        compose.onNodeWithText("Favorites").performClick()
+        // Favorites moved into the Phone page's More sheet (owner's dashboard redesign, 22 December 2026).
+        settle { compose.onAllNodesWithTag("phone-quick-more-tile").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("phone-quick-more-tile").performSemanticsAction(SemanticsActions.OnClick)
+        settle { compose.onAllNodesWithTag("bento-favorites-tile").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("bento-favorites-tile").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("On this phone")
     }
 
