@@ -3,17 +3,31 @@ version: 2.1
 workflows:
   android-ci:
     jobs:
-      - android-build
+      # Handoff form, reuse check and the two-failures stop (.github/gate/handoff_check.py). Runs
+      # first so a pull request that cannot pass spends no build time.
+      - pr-guard
+      - android-build:
+          requires:
+            - pr-guard
+          filters:
+            branches:
+              ignore: /handoff-dryrun-.*/
       # Makes the three evidence contact sheets from the screenshots android-build recorded and,
       # when CircleCI has a push token, publishes them to the evidence branch under the head SHA.
       - ui-evidence-sheets:
           requires:
             - android-build
+          filters:
+            branches:
+              ignore: /handoff-dryrun-.*/
       # Runs after the sheets exist, so a pull request passes on its first run without a rerun.
       # The job name is a required status check on main: keep it.
       - android-ui-contract:
           requires:
             - ui-evidence-sheets
+          filters:
+            branches:
+              ignore: /handoff-dryrun-.*/
       # Installs the exact APK android-build produced on an Android emulator and opens it.
       # Night-Shift reads its result as the mandatory post-release launch test, so it runs on main
       # (and on branches that change this job) rather than on every pull request.
@@ -27,10 +41,25 @@ workflows:
                 - /.*launch-smoke.*/
 
 jobs:
+  pr-guard:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Check the handoff form, reuse and the two-failures stop
+          no_output_timeout: 20m
+          environment:
+            HANDOFF_WAIT_MINUTES: "15"
+          command: python3 .github/gate/handoff_check.py
+
   android-build:
     docker:
       - image: cimg/android:2024.11.1
     resource_class: large
+    # Two machines split the unit and screenshot tests by past timings; machine 0 also builds the APK.
+    parallelism: 2
     environment:
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process"
     steps:
@@ -43,10 +72,28 @@ jobs:
           keys:
             - robolectric-jars-linux-{{ checksum "app/build.gradle.kts" }}
             - robolectric-jars-linux-
+      # Gradle's build cache (org.gradle.caching=true), kept per commit so the next build of this
+      # branch, or of main, reuses every task whose inputs did not change.
+      - restore_cache:
+          keys:
+            - gradle-build-cache-v1-{{ .Branch }}-{{ .Environment.CIRCLE_NODE_INDEX }}-
+            - gradle-build-cache-v1-main-{{ .Environment.CIRCLE_NODE_INDEX }}-
+            - gradle-build-cache-v1-
       - run:
-          name: Unit tests and screenshots
+          name: Unit tests and screenshots (this machine's share)
           no_output_timeout: 20m
-          command: ./gradlew testDebugUnitTest -PrecordScreenshots --max-workers=1
+          command: |
+            if command -v python3 >/dev/null; then
+              python3 .github/gate/shard_check.py classes > /tmp/all-test-classes.txt
+            else
+              grep -rl --include='*.kt' '@Test' app/src/test/java | sort \
+                | sed 's#^app/src/test/java/##; s#\.kt$##; s#/#.#g' > /tmp/all-test-classes.txt
+            fi
+            circleci tests split --split-by=timings --timings-type=classname /tmp/all-test-classes.txt > /tmp/shard-classes.txt
+            echo "machine $CIRCLE_NODE_INDEX runs $(wc -l < /tmp/shard-classes.txt) of $(wc -l < /tmp/all-test-classes.txt) test classes"
+            args=()
+            while read -r cls; do args+=(--tests "$cls"); done < /tmp/shard-classes.txt
+            ./gradlew testDebugUnitTest -PrecordScreenshots --max-workers=1 "${args[@]}"
       - save_cache:
           key: gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "app/build.gradle.kts" }}
           paths:
@@ -59,15 +106,15 @@ jobs:
       - store_test_results:
           path: app/build/test-results/testDebugUnitTest
       - run:
-          name: Require every screenshot
+          name: Check this machine's screenshots and tests
           command: |
-            expected=423
+            # The full count (expected=N) is checked in ui-evidence-sheets, which sees both machines.
             actual=$(ls app/build/outputs/screenshots/*.png 2>/dev/null | wc -l)
-            echo "screenshots: $actual of $expected"
-            test "$actual" -eq "$expected"
+            echo "screenshots on machine $CIRCLE_NODE_INDEX: $actual"
             # Each screenshot must be a real, non-empty PNG, not a placeholder (issue #14).
             bad=0
             for f in app/build/outputs/screenshots/*.png; do
+              [ -e "$f" ] || continue
               if [ ! -s "$f" ] || [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" != "89504e470d0a1a0a" ]; then
                 echo "not a PNG: $f"; bad=1
               fi
@@ -75,22 +122,28 @@ jobs:
             test "$bad" = "0"
             # The unit tests must really have run: JUnit results with at least one test (issue #14).
             tests=$(cat app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | grep -o '<testsuite [^>]*tests="[0-9]*"' | grep -o 'tests="[0-9]*"' | tr -dc '0-9\n' | awk '{s+=$1} END {print s+0}')
-            echo "unit tests run: $tests"
+            echo "unit tests run on machine $CIRCLE_NODE_INDEX: $tests"
             test "$tests" -gt 0
+            # Hand the screenshots and the list of classes that ran to the next jobs.
+            mkdir -p /tmp/out/screenshots /tmp/out/ran-classes /tmp/out/apk
+            cp app/build/outputs/screenshots/*.png /tmp/out/screenshots/ 2>/dev/null || true
+            grep -ho '<testsuite name="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml \
+              | sed 's/.*name="//; s/"$//' | sort -u > "/tmp/out/ran-classes/machine-$CIRCLE_NODE_INDEX.txt"
+      - save_cache:
+          key: gradle-build-cache-v1-{{ .Branch }}-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ .Revision }}
+          paths:
+            - ~/.gradle/caches/build-cache-1
       - store_artifacts:
           path: app/build/outputs/screenshots
           destination: screenshots
-      - persist_to_workspace:
-          root: app/build/outputs
-          paths:
-            - screenshots
       - store_artifacts:
           path: app/build/reports/tests/testDebugUnitTest
           destination: unit-test-report
           when: on_fail
       - run:
-          name: Build debug APK
+          name: Build debug APK (machine 0)
           command: |
+            if [ "$CIRCLE_NODE_INDEX" != "0" ]; then echo "machine 0 builds the APK"; exit 0; fi
             short_sha=$(printf '%s' "$CIRCLE_SHA1" | cut -c1-7)
             pr_num="${CIRCLE_PULL_REQUEST##*/}"
             if [ -n "$pr_num" ] && [ "$pr_num" != "$CIRCLE_PULL_REQUEST" ]; then
@@ -99,13 +152,14 @@ jobs:
               stamp="main @ ${short_sha}"
             fi
             ./gradlew assembleDebug -PbuildStamp="$stamp" --max-workers=2
+            cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/apk/app-debug.apk
       - store_artifacts:
-          path: app/build/outputs/apk/debug/app-debug.apk
-          destination: drivelift-debug-apk/app-debug.apk
+          path: /tmp/out/apk
+          destination: drivelift-debug-apk
       - persist_to_workspace:
-          root: app/build/outputs/apk/debug
+          root: /tmp/out
           paths:
-            - app-debug.apk
+            - .
 
   android-launch-smoke:
     machine:
@@ -122,7 +176,7 @@ jobs:
           name: Record which APK is tested
           command: |
             mkdir -p /tmp/launch-smoke
-            sha256sum /tmp/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
+            sha256sum /tmp/apk/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
             cat /tmp/launch-smoke/tested-apk.sha256
       - run:
           name: Create the emulator
@@ -165,7 +219,7 @@ jobs:
             for attempt in 1 2 3; do
               echo "install attempt $attempt"
               adb wait-for-device
-              if timeout 600 adb push /tmp/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
+              if timeout 600 adb push /tmp/apk/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
                 echo "push done"; timeout 20 adb shell df /data | tail -n 1 || true
                 if timeout 600 adb shell pm install -r -g /data/local/tmp/app-debug.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
               fi
@@ -226,6 +280,14 @@ jobs:
       - checkout
       - attach_workspace:
           at: /tmp/workspace
+      - run:
+          name: Require every screenshot and every test class
+          command: |
+            expected=423
+            actual=$(ls /tmp/workspace/screenshots/*.png 2>/dev/null | wc -l)
+            echo "screenshots from both machines: $actual of $expected"
+            test "$actual" -eq "$expected"
+            python3 .github/gate/shard_check.py verify /tmp/workspace/ran-classes
       - run:
           name: Install Pillow
           command: python3 -m pip install --quiet "pillow>=10.1"
