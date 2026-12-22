@@ -4,8 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Unit tests for person-only range filtering, dual-model classification, single Undo, and zero draft persistence. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class EditorPersonRangesTest {
     private val s = EditorTime.SECOND_US
 
