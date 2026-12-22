@@ -45,6 +45,8 @@ internal fun SelectionActionBar(
     onRename: (() -> Unit)? = null,
     tools: @Composable RowScope.() -> Unit = {},
     extras: @Composable ColumnScope.() -> Unit = {},
+    /** The move button's words; the vault says Move, since its sheet offers phone folders too. */
+    moveLabel: String = "Move to Drive",
 ) {
     val context = LocalContext.current
     Box(modifier.fillMaxWidth().glassBar().testTag("selection-action-bar")) {
@@ -85,7 +87,7 @@ internal fun SelectionActionBar(
                     onClick = onMoveToDrive,
                     enabled = moveEnabled,
                     modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("selection-move-to-drive"),
-                ) { Text("Move to Drive") }
+                ) { Text(moveLabel) }
             }
             extras()
         }

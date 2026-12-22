@@ -566,6 +566,7 @@ private fun VaultOpen(
                     onClear = actions.onClearSelection,
                     onMoveToDrive = actions.onMoveToDrive,
                     moveEnabled = picked.any { it.id !in state.moving },
+                    moveLabel = "Move",
                     modifier = Modifier.navigationBarsPadding(),
                     extras = {
                         Text(
