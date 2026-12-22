@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.vault
 
+import android.media.MediaDataSource
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -84,5 +85,51 @@ internal class VaultDataSource(
         private val length: Long,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource = VaultDataSource(openChannel, length)
+    }
+}
+
+/**
+ * Seekable [MediaDataSource] over a vault file's decrypting channel for Android's
+ * `MediaMetadataRetriever` and `MediaExtractor` (editor thumbnails, frame times, trim previews,
+ * and export frame sizes). Decrypts strictly in memory; no plaintext file is written to disk.
+ */
+internal class VaultMediaDataSource(
+    private val openChannel: () -> SeekableByteChannel,
+    private val length: Long,
+) : MediaDataSource() {
+    private var channel: SeekableByteChannel? = null
+    private var closed = false
+
+    @Synchronized
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (closed) return -1
+        if (size == 0) return 0
+        if (position < 0L || position >= length) return -1
+        val ch = channel ?: openChannel().also { channel = it }
+        ch.position(position)
+        val want = minOf(size.toLong(), length - position).toInt()
+        val target = ByteBuffer.wrap(buffer, offset, want)
+        var total = 0
+        while (total < want) {
+            val n = ch.read(target)
+            if (n < 0) break
+            total += n
+        }
+        return if (total == 0) -1 else total
+    }
+
+    override fun getSize(): Long = length
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        val ch = channel
+        channel = null
+        try {
+            ch?.close()
+        } catch (_: Exception) {
+            // Closing a read-only decrypting channel; nothing more to release.
+        }
     }
 }

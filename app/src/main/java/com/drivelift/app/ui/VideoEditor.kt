@@ -216,6 +216,7 @@ internal fun VideoEditorWorkspace(
     monitor: @Composable (Modifier) -> Unit,
     onAction: (EditorAction) -> Unit,
     modifier: Modifier = Modifier,
+    vaultMode: Boolean = false,
 ) {
     val project = session.project
     Column(
@@ -226,7 +227,7 @@ internal fun VideoEditorWorkspace(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("video-editor"),
     ) {
-        EditorHeader(title, saved, saveFailed, session.history.canUndo, session.history.canRedo, landscape, onAction)
+        EditorHeader(title, saved, saveFailed, vaultMode, session.history.canUndo, session.history.canRedo, landscape, onAction)
         if (landscape) {
             // A landscape phone has too little height for everything in one column, so the
             // picture and its transport sit on the left and the timeline and its controls on the
@@ -274,18 +275,19 @@ private fun EditorControls(session: EditorSession, onAction: (EditorAction) -> U
 }
 
 @Composable
-private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, canUndo: Boolean, canRedo: Boolean, landscape: Boolean, onAction: (EditorAction) -> Unit) {
+private fun EditorHeader(title: String, saved: Boolean, saveFailed: Boolean, vaultMode: Boolean, canUndo: Boolean, canRedo: Boolean, landscape: Boolean, onAction: (EditorAction) -> Unit) {
     val titleBlock: @Composable (Modifier) -> Unit = { m ->
         Column(m) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 when {
+                    vaultMode -> "Vault mode, drafts not saved"
                     saveFailed -> "Draft not saved, trying again"
                     saved -> "Draft saved"
                     else -> "Saving draft"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (saveFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (!vaultMode && saveFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 modifier = Modifier.testTag("video-editor-saved"),
             )
@@ -1030,7 +1032,39 @@ internal fun EditorExportDialog(
     progress: Int?,
     onExport: (selectionOnly: Boolean) -> Unit,
     onCancel: () -> Unit,
+    moveToDriveFolder: String? = null,
+    savedResult: ClipResult.Saved? = null,
+    onMoveToDrive: (() -> Unit)? = null,
+    vaultMode: Boolean = false,
 ) {
+    if (savedResult != null && moveToDriveFolder != null && onMoveToDrive != null) {
+        val body = "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${savedResult.name}." +
+            (savedResult.note?.let { " $it" } ?: "") +
+            " Move to Drive sends it back to $moveToDriveFolder through Transfers."
+        AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text("Video saved") },
+            text = {
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-export-saved-dialog"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onMoveToDrive, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-move-to-drive")) {
+                    Text("Move to Drive")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-done")) {
+                    Text("Done")
+                }
+            },
+        )
+        return
+    }
     var selectionOnly by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { if (!exporting) onCancel() },
@@ -1054,9 +1088,16 @@ internal fun EditorExportDialog(
                     )
                 }
                 Text(
-                    "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. The original video and this draft stay as they are.",
+                    if (vaultMode) {
+                        "Saved encrypted in the vault. The original video stays as it is."
+                    } else if (moveToDriveFolder != null) {
+                        "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. Afterward you can move it back to $moveToDriveFolder through Transfers."
+                    } else {
+                        "Saved as a new video in Movies/${com.drivelift.app.data.CLIP_FOLDER}. The original video and this draft stay as they are."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-export-note"),
                 )
                 if (exporting) {
                     val fraction = (progress?.div(100f) ?: 0f).coerceIn(0f, 1f)
@@ -1159,10 +1200,16 @@ internal fun editorLocate(project: com.drivelift.app.feature.editor.EditorProjec
  * decoding), so frame steps land on actual frames even when the timing is irregular. Null when
  * the file does not say.
  */
-internal fun readFrameTimes(context: android.content.Context, uri: android.net.Uri, limit: Int = 300_000): LongArray? = runCatching {
+internal fun readFrameTimes(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    limit: Int = 300_000,
+    openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+): LongArray? = runCatching {
     val extractor = android.media.MediaExtractor()
+    val dataSource = openMediaDataSource?.invoke()
     try {
-        extractor.setDataSource(context, uri, null)
+        if (dataSource != null) extractor.setDataSource(dataSource) else extractor.setDataSource(context, uri, null)
         val track = (0 until extractor.trackCount).firstOrNull { i ->
             extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true
         } ?: return@runCatching null
@@ -1181,6 +1228,7 @@ internal fun readFrameTimes(context: android.content.Context, uri: android.net.U
         times.sorted().toLongArray().takeIf { it.isNotEmpty() }
     } finally {
         extractor.release()
+        dataSource?.close()
     }
 }.getOrNull()
 
@@ -1192,10 +1240,17 @@ internal fun VideoEditorHost(
     sourceBytes: Long,
     landscape: Boolean,
     exporter: ClipExporter,
-    drafts: com.drivelift.app.feature.editor.EditorDraftStore,
+    drafts: com.drivelift.app.feature.editor.EditorDraftStore?,
     say: (String) -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    driveSourceFolder: com.drivelift.app.transfer.Destination? = null,
+    onMoveExportedToDrive: ((android.net.Uri, String, Long, com.drivelift.app.transfer.Destination) -> Unit)? = null,
+    vaultMode: Boolean = false,
+    dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
+    openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+    exportTempRoot: java.io.File? = null,
+    publishExport: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1212,6 +1267,7 @@ internal fun VideoEditorHost(
     var exportOpen by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
+    var savedExport by remember { mutableStateOf<ClipResult.Saved?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
@@ -1333,8 +1389,14 @@ internal fun VideoEditorHost(
     }
     // Draft: saved after every committed edit; the last good one is kept beside it. Keyed on the
     // edit itself, not the playhead, so playing a preview never holds a save back (Codex P1).
+    // Disabled entirely in vault mode.
     val editKey = committed.copy(playheadUs = 0L, selectedClipIds = emptySet(), mark = null)
-    androidx.compose.runtime.LaunchedEffect(editKey) {
+    androidx.compose.runtime.LaunchedEffect(editKey, vaultMode, drafts) {
+        if (vaultMode || drafts == null) {
+            saved = true
+            saveFailed = false
+            return@LaunchedEffect
+        }
         saved = false
         saveFailed = false
         kotlinx.coroutines.delay(Tokens.Motion.EDITOR_SAVE_DELAY.toLong())
@@ -1353,36 +1415,42 @@ internal fun VideoEditorHost(
     }
     // Leaving the editor in any way (Done, a rotation, the app closing) saves where it stood.
     val latestProject by rememberUpdatedState(committed)
-    androidx.compose.runtime.DisposableEffect(drafts) {
+    androidx.compose.runtime.DisposableEffect(drafts, vaultMode) {
         onDispose {
-            val last = latestProject
-            val stamp = EditorDraftStore.nextStamp()
-            Thread { drafts.save(last, stamp) }.start()
+            if (!vaultMode && drafts != null) {
+                val last = latestProject
+                val stamp = EditorDraftStore.nextStamp()
+                Thread { drafts.save(last, stamp) }.start()
+            }
         }
     }
     // Frames for the timeline and the real frame times, read once per source, off the main thread.
     val mediaKey = committed.media.map { it.id to it.uri }
-    androidx.compose.runtime.LaunchedEffect(mediaKey) {
+    androidx.compose.runtime.LaunchedEffect(mediaKey, openMediaDataSource) {
         for (m in session.history.current.media) {
             if (thumbs.containsKey(m.id)) continue
             val uri = android.net.Uri.parse(m.uri)
-            val frames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readEditorThumbs(context, uri, m.durationUs) }
+            val frames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                readEditorThumbs(context, uri, m.durationUs, openMediaDataSource = openMediaDataSource)
+            }
             thumbs = thumbs + (m.id to frames)
-            val times = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readFrameTimes(context, uri) }
+            val times = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                readFrameTimes(context, uri, openMediaDataSource = openMediaDataSource)
+            }
             if (times != null) frameTimes = frameTimes + (m.id to times)
         }
     }
     // While a trim edge is dragged, the frame it now starts or ends on.
     val pendingClip = session.pending?.let { p -> session.selectedClip?.let { p.clip(it.id) } }
     val previewKey = pendingClip?.let { if (session.handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs - 1L }
-    androidx.compose.runtime.LaunchedEffect(previewKey) {
+    androidx.compose.runtime.LaunchedEffect(previewKey, openMediaDataSource) {
         if (previewKey == null || pendingClip == null) {
             previewFrame = null
             return@LaunchedEffect
         }
         kotlinx.coroutines.delay(Tokens.Motion.EDITOR_PREVIEW_DELAY.toLong())
         val uri = session.project.mediaById(pendingClip.mediaId)?.uri?.let(android.net.Uri::parse) ?: return@LaunchedEffect
-        previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L)?.let { it.asImageBitmap() }
+        previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L, openMediaDataSource)?.let { it.asImageBitmap() }
     }
     // Decode and cache the actual outgoing/incoming boundary frames for an active dissolve,
     // matching ClipExporter.scaledFrameWithColor instead of picking from the 24 timeline thumbnails.
@@ -1410,8 +1478,8 @@ internal fun VideoEditorHost(
             return@LaunchedEffect
         }
         if (dissolveFrames?.first == dissolveKey) return@LaunchedEffect
-        val left = decodeSourceFrame(context, android.net.Uri.parse(dissolveLeftUri), dissolveLeftSourceUs / 1000L)?.asImageBitmap()
-        val right = decodeSourceFrame(context, android.net.Uri.parse(dissolveRightUri), dissolveRightSourceUs / 1000L)?.asImageBitmap()
+        val left = decodeSourceFrame(context, android.net.Uri.parse(dissolveLeftUri), dissolveLeftSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
+        val right = decodeSourceFrame(context, android.net.Uri.parse(dissolveRightUri), dissolveRightSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
         dissolveFrames = dissolveKey to (left to right)
     }
     androidx.compose.runtime.LaunchedEffect(exporting) {
@@ -1469,7 +1537,11 @@ internal fun VideoEditorHost(
         val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
         val expectedMs = maxOf(pieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
         val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
-        val free = runCatching { android.os.StatFs(context.cacheDir.path).availableBytes }.getOrDefault(0L)
+        val tempRoot = exportTempRoot ?: java.io.File(context.cacheDir, "clips")
+        val statDir = tempRoot.takeIf { it.exists() }
+            ?: tempRoot.parentFile?.takeIf { it.exists() }
+            ?: if (vaultMode) context.noBackupFilesDir else context.cacheDir
+        val free = runCatching { android.os.StatFs(statDir.path).availableBytes }.getOrDefault(0L)
         if (!clipFits(free, sourceBytes, sourceMs, ClipRange(0L, expectedMs.coerceAtLeast(1L)))) {
             session = session.copy(message = "There is not enough free space on the phone for this video.")
             return
@@ -1478,11 +1550,33 @@ internal fun VideoEditorHost(
         player.pause()
         exporting = true
         progress = null
-        exporter.startPieces(pieces, name, layers) { result ->
+        exporter.startPieces(
+            pieces = pieces,
+            name = name,
+            layers = layers,
+            dataSourceFactory = if (vaultMode) dataSourceFactory else null,
+            openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+            tempRoot = tempRoot,
+            publishTo = if (vaultMode) publishExport else null,
+        ) { result ->
             exporting = false
-            exportOpen = false
+            val canMoveBack = result is ClipResult.Saved &&
+                result.uri != null &&
+                driveSourceFolder != null &&
+                onMoveExportedToDrive != null
+            if (canMoveBack) {
+                savedExport = result as ClipResult.Saved
+                exportOpen = true
+            } else {
+                savedExport = null
+                exportOpen = false
+            }
             val text = when (result) {
-                is ClipResult.Saved -> "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                is ClipResult.Saved -> if (vaultMode) {
+                    "Saved to the vault as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                } else {
+                    "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                }
                 is ClipResult.Failed -> "The video was not saved: ${result.reason}."
                 ClipResult.Cancelled -> null
             }
@@ -1497,9 +1591,11 @@ internal fun VideoEditorHost(
         when (action) {
             EditorAction.Back -> {
                 player.pause()
-                val last = session.history.current
-                val stamp = EditorDraftStore.nextStamp()
-                scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
+                if (!vaultMode && drafts != null) {
+                    val last = session.history.current
+                    val stamp = EditorDraftStore.nextStamp()
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) { drafts.save(last, stamp) }
+                }
                 onExit()
             }
             EditorAction.Export -> exportOpen = true
@@ -1644,6 +1740,7 @@ internal fun VideoEditorHost(
         },
         onAction = ::act,
         modifier = modifier,
+        vaultMode = vaultMode,
     )
     if (typing) {
         val handleName = if (session.handle == EditorHandle.IN) "In" else "Out"
@@ -1689,12 +1786,37 @@ internal fun VideoEditorHost(
             onExport = ::export,
             onCancel = {
                 if (exporting) {
-                    exporter.cancel()
+                    val stopped = exporter.cancel()
                     exporting = false
-                    session = session.copy(message = "Export stopped. Nothing was saved.")
+                    session = session.copy(
+                        message = if (stopped) {
+                            "Export stopped. Nothing was saved."
+                        } else if (vaultMode) {
+                            "Saving to the vault is finishing."
+                        } else {
+                            "Saving the video is finishing."
+                        },
+                    )
                 }
+                savedExport = null
                 exportOpen = false
             },
+            moveToDriveFolder = driveSourceFolder?.label,
+            savedResult = savedExport,
+            onMoveToDrive = if (driveSourceFolder != null && onMoveExportedToDrive != null) {
+                {
+                    val saved = savedExport
+                    val uri = saved?.uri
+                    savedExport = null
+                    exportOpen = false
+                    if (saved != null && uri != null) {
+                        onMoveExportedToDrive(uri, saved.name, saved.sizeBytes, driveSourceFolder)
+                    }
+                }
+            } else {
+                null
+            },
+            vaultMode = vaultMode,
         )
     }
 }
@@ -1703,15 +1825,26 @@ internal fun VideoEditorHost(
 internal fun editorFrame(bitmap: android.graphics.Bitmap): ImageBitmap = bitmap.asImageBitmap()
 
 /** A few small frames spread across a source, for the timeline. */
-internal fun readEditorThumbs(context: android.content.Context, uri: android.net.Uri, durationUs: Long, count: Int = Tokens.EDITOR_THUMB_COUNT): List<Pair<Long, ImageBitmap>> =
+internal fun readEditorThumbs(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    durationUs: Long,
+    count: Int = Tokens.EDITOR_THUMB_COUNT,
+    openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+): List<Pair<Long, ImageBitmap>> =
     runCatching {
-        android.media.MediaMetadataRetriever().use { r ->
-            r.setDataSource(context, uri)
-            (0 until count).mapNotNull { i ->
-                val at = durationUs * i / count
-                r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
-                    ?.let { at to it.asImageBitmap() }
+        val dataSource = openMediaDataSource?.invoke()
+        try {
+            android.media.MediaMetadataRetriever().use { r ->
+                if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, uri)
+                (0 until count).mapNotNull { i ->
+                    val at = durationUs * i / count
+                    r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
+                        ?.let { at to it.asImageBitmap() }
+                }
             }
+        } finally {
+            dataSource?.close()
         }
     }.getOrDefault(emptyList())
 
