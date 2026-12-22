@@ -52,6 +52,7 @@ class VaultStore(
         thumbnail: ByteArray? = null,
         isCancelled: () -> Boolean = { false },
         beforeCommit: () -> Boolean = { true },
+        sourceApp: String? = null,
     ): VaultImportResult {
         if (isCancelled()) return VaultImportResult.Failed("cancelled")
         val aead = keys.streamingAead()
@@ -99,6 +100,7 @@ class VaultStore(
                 sha256 = sourceSha,
                 addedAtMs = clock(),
                 hasThumbnail = hasThumb,
+                sourceApp = sourceApp?.takeIf { it.isNotBlank() },
             )
             synchronized(indexLock) {
                 if (isCancelled() || !beforeCommit()) return VaultImportResult.Failed("cancelled")
@@ -291,6 +293,7 @@ class VaultStore(
                     driveSession = o.optString("driveSession", "").ifBlank { null },
                     driveBadFileId = o.optString("driveBad", "").ifBlank { null },
                     driveAccount = o.optString("driveAccount", "").ifBlank { null },
+                    sourceApp = o.optString("sourceApp", "").ifBlank { null },
                 )
             }
         } catch (e: Exception) {
@@ -319,6 +322,7 @@ class VaultStore(
                         e.driveSession?.let { put("driveSession", it) }
                         e.driveBadFileId?.let { put("driveBad", it) }
                         e.driveAccount?.let { put("driveAccount", it) }
+                        e.sourceApp?.takeIf { it.isNotBlank() }?.let { put("sourceApp", it) }
                     },
             )
         }

@@ -326,6 +326,7 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("vault-viewer-bar").assertIsDisplayed()
                 compose.onNodeWithTag("vault-viewer-notice").assertIsDisplayed()
                 compose.onNodeWithTag("vault-viewer-move").assertHeightIsAtLeast(Tokens.TouchTarget)
+                assertEquals(0, compose.onAllNodesWithTagCount("vault-viewer-move-to-phone"))
                 compose.onNodeWithTag("vault-viewer-export").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-viewer-delete").assertHeightIsAtLeast(Tokens.TouchTarget)
             },
@@ -385,13 +386,15 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("vault-tile-item0000a2").performClick()
                 assertEquals("item0000a2", picked)
                 compose.onNodeWithTag("selection-move-to-drive").performClick()
-                // The Phone screen's move-to-folder button: the vault's photos and videos can go to a phone folder.
-                compose.onNodeWithTag("vault-move-to-phone").assertHeightIsAtLeast(Tokens.TouchTarget)
-                compose.onNodeWithTag("vault-move-to-phone").performClick()
+                // PR #249's separate vault phone-folder button is removed in favor of the unified move sheet.
+                assertEquals(0, compose.onAllNodesWithTagCount("vault-move-to-phone"))
+                compose.onNodeWithTag("vault-filter-chips").assertExists()
+                compose.onNodeWithTag("vault-sort-control").assertExists()
+                compose.onNodeWithTag("vault-grid-density").assertExists()
             },
         )
         assertEquals(Variant.entries.size, sendAsked)
-        assertEquals(Variant.entries.size, phoneAsked)
+        assertEquals(0, phoneAsked)
     }
 
     @Test
@@ -437,7 +440,7 @@ class VaultUiScreenshotTest {
                     VaultActions(onBrowseFolders = { browsed++ }),
                     loadThumbnail = thumbs,
                     driveParts = VaultDriveParts(
-                        destinationSheet = { title, body, _, onBrowse, _ ->
+                        destinationSheet = { title, body, _, onBrowse, _, _ ->
                             shownTitle = title
                             shownBody = body
                             Text(title, modifier = Modifier.testTag("fake-destination-sheet").clickable(onClick = onBrowse))
@@ -450,9 +453,10 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("fake-destination-sheet").performClick()
             },
         )
-        assertEquals("Move 2 items to Drive", shownTitle)
+        assertEquals("Move 2 items", shownTitle)
+        assertTrue(shownBody!!.contains("leave Vault encryption"))
         assertTrue(shownBody!!.contains("not encrypted"))
-        assertTrue(shownBody!!.contains("only after its Drive copy is checked"))
+        assertTrue(shownBody!!.contains("only after its copy is checked"))
         assertEquals(Variant.entries.size, browsed)
     }
 

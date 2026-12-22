@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,13 +26,17 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Close
@@ -42,12 +47,13 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import com.drivelift.app.feature.vault.VaultPhoneMoveAsk
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -59,7 +65,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,18 +96,29 @@ import com.drivelift.app.ui.RisingBar
 import com.drivelift.app.ui.SelectionActionBar
 import com.drivelift.app.feature.vault.VaultPhase
 import com.drivelift.app.feature.vault.VaultUiState
+import com.drivelift.app.feature.vault.engine.VaultDateFilter
 import com.drivelift.app.feature.vault.engine.VaultEntry
+import com.drivelift.app.feature.vault.engine.VaultFilterModel
+import com.drivelift.app.feature.vault.engine.VaultFilterState
 import com.drivelift.app.feature.vault.engine.VaultKind
+import com.drivelift.app.feature.vault.engine.VaultMediaFilter
 import com.drivelift.app.feature.vault.engine.VaultOriginalsPlan
+import com.drivelift.app.feature.vault.engine.VaultSortOrder
 import com.drivelift.app.feature.vault.engine.VaultStore
+import com.drivelift.app.ui.DashboardFilterChips
+import com.drivelift.app.ui.DashboardFilterOption
+import com.drivelift.app.ui.DashboardSortControl
+import com.drivelift.app.ui.DashboardSortOption
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.GlassSurface
+import com.drivelift.app.ui.GridDensity
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.formatBytes
 import com.drivelift.app.ui.glassBar
+import com.drivelift.app.ui.pinchGridDensity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -157,10 +178,16 @@ data class VaultViewerActions(
  * model): the destination sheet and the Drive folder picker the Phone screen uses.
  */
 class VaultDriveParts(
-    val destinationSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onBrowse: () -> Unit, onChosen: (Destination) -> Unit) -> Unit =
-        { _, _, _, _, _ -> },
+    val destinationSheet: @Composable (
+        title: String,
+        body: String,
+        onDismiss: () -> Unit,
+        onBrowse: () -> Unit,
+        onChosen: (Destination) -> Unit,
+        onChosenPhone: (name: String, path: String, volume: String) -> Unit,
+    ) -> Unit = { _, _, _, _, _, _ -> },
     val folderPicker: @Composable (onClose: () -> Unit, onPick: (Destination) -> Unit) -> Unit = { _, _ -> },
-    /** The phone's folders, as the Phone screen lists them, for a move out of the vault. */
+    /** Legacy phone folder sheet slot kept for callers. */
     val phoneFolderSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onChosen: (name: String, path: String, volume: String) -> Unit) -> Unit =
         { _, _, _, _ -> },
 )
@@ -220,11 +247,12 @@ fun VaultScreen(
                         }
                     } else {
                         driveParts.destinationSheet(
-                            if (ids.size == 1) "Move 1 item to Drive" else "Move ${ids.size} items to Drive",
-                            "${formatBytes(context, bytes)}. $VAULT_MOVE_NOTE",
+                            if (ids.size == 1) "Move 1 item" else "Move ${ids.size} items",
+                            "${formatBytes(context, bytes)}. $VAULT_UNIFIED_MOVE_WARNING",
                             actions.onCancelMove,
                             actions.onBrowseFolders,
                             actions.onMoveTo,
+                            actions.onChoosePhoneFolder,
                         )
                     }
                 }
@@ -352,6 +380,13 @@ private fun VaultOpen(
     actions: VaultActions,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
+    var filterState by remember { mutableStateOf(VaultFilterState()) }
+    var gridDensity by rememberSaveable { mutableStateOf(GridDensity.MEDIUM) }
+    var showSourceMenu by remember { mutableStateOf(false) }
+    var showDateMenu by remember { mutableStateOf(false) }
+    val availableSources = remember(state.entries) { VaultFilterModel.availableSources(state.entries) }
+    val filteredEntries = remember(state.entries, filterState) { VaultFilterModel.apply(state.entries, filterState) }
+
     Column(Modifier.fillMaxSize()) {
         if (state.selecting) VaultSelectionBar(state, actions) else VaultTopBar(state, actions)
         if (state.phase is VaultPhase.Ready && state.gallerySaves.isNotEmpty() && !state.selecting) {
@@ -384,8 +419,141 @@ private fun VaultOpen(
                     action = "Add files" to actions.onAdd,
                 )
             } else {
-                Box(Modifier.weight(1f)) {
-                    VaultGrid(state.entries, state.selected, state.moving, actions, loadThumbnail)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    Box {
+                        DashboardFilterChips(
+                            options = listOf(
+                                DashboardFilterOption(
+                                    id = "photos",
+                                    label = "Photos",
+                                    icon = Icons.Outlined.Image,
+                                    selected = filterState.media == VaultMediaFilter.PHOTOS,
+                                ),
+                                DashboardFilterOption(
+                                    id = "videos",
+                                    label = "Videos",
+                                    icon = Icons.Outlined.Videocam,
+                                    selected = filterState.media == VaultMediaFilter.VIDEOS,
+                                ),
+                                DashboardFilterOption(
+                                    id = "source",
+                                    label = filterState.sourceApp ?: "Source app",
+                                    icon = Icons.Outlined.Apps,
+                                    selected = filterState.sourceApp != null,
+                                    hasDropdown = true,
+                                ),
+                                DashboardFilterOption(
+                                    id = "date",
+                                    label = filterState.date.label,
+                                    icon = Icons.Outlined.CalendarToday,
+                                    selected = filterState.date != VaultDateFilter.ALL,
+                                    hasDropdown = true,
+                                ),
+                            ),
+                            columns = 2,
+                            modifier = Modifier.testTag("vault-filter-chips"),
+                            onToggle = { id ->
+                                when (id) {
+                                    "photos" -> filterState = filterState.copy(
+                                        media = if (filterState.media == VaultMediaFilter.PHOTOS) VaultMediaFilter.ALL else VaultMediaFilter.PHOTOS,
+                                    )
+                                    "videos" -> filterState = filterState.copy(
+                                        media = if (filterState.media == VaultMediaFilter.VIDEOS) VaultMediaFilter.ALL else VaultMediaFilter.VIDEOS,
+                                    )
+                                    "source" -> showSourceMenu = true
+                                    "date" -> showDateMenu = true
+                                }
+                            },
+                        )
+                        DropdownMenu(
+                            expanded = showSourceMenu,
+                            onDismissRequest = { showSourceMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All sources") },
+                                onClick = {
+                                    showSourceMenu = false
+                                    filterState = filterState.copy(sourceApp = null)
+                                },
+                            )
+                            availableSources.forEach { source ->
+                                DropdownMenuItem(
+                                    text = { Text(source) },
+                                    onClick = {
+                                        showSourceMenu = false
+                                        filterState = filterState.copy(sourceApp = source)
+                                    },
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showDateMenu,
+                            onDismissRequest = { showDateMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            VaultDateFilter.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(if (option == VaultDateFilter.ALL) "Any date" else option.label) },
+                                    onClick = {
+                                        showDateMenu = false
+                                        filterState = filterState.copy(date = option)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        DashboardSortControl(
+                            options = VaultSortOrder.entries.map { DashboardSortOption(it.id, it.label) },
+                            selectedId = filterState.sort.id,
+                            onSelect = { id ->
+                                VaultSortOrder.entries.firstOrNull { it.id == id }?.let { next ->
+                                    filterState = filterState.copy(sort = next)
+                                }
+                            },
+                            modifier = Modifier.testTag("vault-sort-control"),
+                        )
+                        IconButton(
+                            onClick = { gridDensity = gridDensity.nextAccessible() },
+                            modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-grid-density"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.PhotoSizeSelectLarge,
+                                contentDescription = "Thumbnail size: ${gridDensity.label}",
+                            )
+                        }
+                    }
+                }
+                if (filteredEntries.isEmpty()) {
+                    VaultMessage(
+                        icon = Icons.Outlined.Lock,
+                        title = "No files match these filters",
+                        body = "Try another filter or clear filters to show all encrypted files in your vault.",
+                        tag = "vault-filtered-empty",
+                        action = "Clear filters" to { filterState = VaultFilterState(sort = filterState.sort) },
+                    )
+                } else {
+                    Box(Modifier.weight(1f)) {
+                        VaultGrid(
+                            entries = filteredEntries,
+                            selected = state.selected,
+                            moving = state.moving,
+                            density = gridDensity,
+                            onDensityChange = { gridDensity = it },
+                            actions = actions,
+                            loadThumbnail = loadThumbnail,
+                        )
+                    }
                 }
             }
         }
@@ -398,25 +566,12 @@ private fun VaultOpen(
                     onClear = actions.onClearSelection,
                     onMoveToDrive = actions.onMoveToDrive,
                     moveEnabled = picked.any { it.id !in state.moving },
-                    // The same move-to-folder button as the Phone screen's selection bar.
-                    tools = {
-                        IconButton(
-                            onClick = actions.onMoveToPhone,
-                            enabled = picked.any { it.id !in state.moving },
-                            modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-move-to-phone"),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.DriveFileMove,
-                                contentDescription = "Move selected to a folder on this phone",
-                            )
-                        }
-                    },
                     modifier = Modifier.navigationBarsPadding(),
                     extras = {
                         Text(
-                            VAULT_MOVE_NOTE,
+                            VAULT_UNIFIED_MOVE_WARNING,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = GlassPalette.HudAmber,
                             modifier = Modifier.padding(top = Tokens.Tiny).testTag("vault-move-note"),
                         )
                     },
@@ -442,12 +597,29 @@ private fun VaultTopBar(state: VaultUiState, actions: VaultActions) {
             Icon(Icons.Outlined.Close, contentDescription = "Close vault")
         }
         Column(Modifier.weight(1f).padding(horizontal = Tokens.Small)) {
-            Text(
-                "Vault",
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                Text(
+                    "Vault",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(Tokens.PillShape)
+                        .background(GlassPalette.ChartBacking, Tokens.PillShape)
+                        .border(Tokens.Hairline, GlassPalette.SuccessGreen, Tokens.PillShape)
+                        .padding(horizontal = Tokens.Small, vertical = Tokens.Hairline),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    Box(Modifier.size(Tokens.StatusDot).clip(CircleShape).background(GlassPalette.SuccessGreen))
+                    Text("Encrypted", style = MaterialTheme.typography.labelSmall, color = GlassPalette.SuccessGreen, maxLines = 1)
+                }
+            }
             val total = state.entries.sumOf { it.size }
             val count = state.entries.size
             val subtitle = when {
@@ -541,13 +713,24 @@ private fun VaultGrid(
     entries: List<VaultEntry>,
     selected: Set<String>,
     moving: Set<String>,
+    density: GridDensity,
+    onDensityChange: (GridDensity) -> Unit,
     actions: VaultActions,
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
     val selecting = selected.isNotEmpty()
+    val gridState = rememberLazyGridState()
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = Tokens.GridCell),
-        modifier = Modifier.fillMaxSize().testTag("vault-grid"),
+        state = gridState,
+        columns = GridCells.Adaptive(minSize = density.phoneMinCell),
+        modifier = Modifier
+            .fillMaxSize()
+            .pinchGridDensity(
+                gridState = gridState,
+                density = density,
+                onDensityChange = onDensityChange,
+            )
+            .testTag("vault-grid"),
         contentPadding = PaddingValues(
             start = Tokens.Medium,
             end = Tokens.Medium,
@@ -569,13 +752,25 @@ private fun VaultGrid(
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }, key = "vault-keep-note") {
-            Text(
-                VAULT_KEEP_NOTE,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(Tokens.Gutter).testTag("vault-keep-note"),
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(Tokens.Gutter),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                Text(
+                    "Pinch to resize",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("vault-pinch-hint"),
+                )
+                Text(
+                    VAULT_KEEP_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("vault-keep-note"),
+                )
+            }
         }
     }
 }
@@ -1117,6 +1312,10 @@ private fun VaultMoveCard(progress: VaultMoveProgress) {
 }
 
 internal const val BUSY_IMPORT_NOTE = "Each file is checked against its original before it is listed."
+internal const val VAULT_UNIFIED_MOVE_WARNING =
+    "Files will leave Vault encryption. Copies on this phone or Google Drive are not encrypted; " +
+        "each file leaves the vault only after its copy is checked."
+
 internal const val VAULT_PHONE_MOVE_NOTE =
     "Photos and videos go into the folder you pick as normal files, not encrypted. " +
         "Each one leaves the vault only after its copy is checked."
