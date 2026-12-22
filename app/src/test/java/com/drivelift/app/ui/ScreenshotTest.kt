@@ -3491,7 +3491,13 @@ class ScreenshotTest {
             previous = top
             // The screen has a few dozen items at most; past the last one the scroll itself fails.
             assertTrue("$target is not in the Storage list", index < 100)
-            list.performScrollToIndex(index++)
+            // Past the last item there is nowhere further to go: stop where the list ends.
+            try {
+                list.performScrollToIndex(index++)
+            } catch (e: IllegalArgumentException) {
+                assertTrue("$target is not in the Storage list", top != null)
+                break
+            }
             pump(2)
         }
         pump(4)
@@ -3641,7 +3647,8 @@ class ScreenshotTest {
                 waitFor("Back to My Drive")
                 compose.onNodeWithText("Inside Camera uploads").assertExists()
                 compose.onNodeWithText("Files directly in Camera uploads").assertExists()
-                compose.onNodeWithText("2026").assertExists()
+                // The folder map above also names "2026", so look inside the list.
+                compose.onNode(hasText("2026") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertExists()
                 // The summary above names the open folder and its totals.
                 scrollStorageTo(hasText("Google Drive folders"))
                 compose.onNodeWithText("My Drive / Camera uploads").assertExists()
