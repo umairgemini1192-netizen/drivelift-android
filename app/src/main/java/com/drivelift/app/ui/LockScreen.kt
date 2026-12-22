@@ -137,7 +137,7 @@ fun LockedScreen(
             verticalArrangement = Arrangement.spacedBy(Tokens.Small),
         ) {
             if (state.prompting) {
-                CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                DriveLiftLoader(Modifier.align(Alignment.CenterHorizontally))
             } else if (problem == LockProblem.NoScreenLock) {
                 Button(onClick = onOpenWithoutLock, modifier = Modifier.fillMaxWidth()) { Text("Open DriveLift") }
                 OutlinedButton(onClick = onSetScreenLock, modifier = Modifier.fillMaxWidth()) { Text("Set a screen lock") }

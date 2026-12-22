@@ -38,6 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -112,9 +118,12 @@ fun DashboardCard(
     onClickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Cards sink a little under the finger and resize smoothly when their content changes
+    // (shared motion kit, owner request 23 December 2026 PKT).
+    val calm = LocalMotionLevel.current == MotionLevel.STILL
     GlassSurface(
         level = GlassLevel.Panel,
-        modifier = modifier,
+        modifier = if (onClick != null) modifier.pressSpring() else modifier,
         borderBrush = dashboardHighlightBorder(highlighted),
         onClick = onClick,
         onClickLabel = onClickLabel,
@@ -123,6 +132,7 @@ fun DashboardCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (highlighted) Modifier.background(GlassPalette.HighlightWash) else Modifier)
+                .then(if (calm) Modifier else Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)))
                 .padding(Tokens.Dashboard.CardPadding),
             verticalArrangement = Arrangement.spacedBy(Tokens.Small),
             content = content,
@@ -159,6 +169,13 @@ fun DashboardRingGauge(
         DashboardPartState.LOADING -> "Loading"
         else -> listOfNotNull(centerLabel, subLabel).joinToString(", ")
     }
+    // The ring sweeps in and its figure counts up the first time it shows, then follows changes.
+    val entrance by rememberEntrance()
+    val ringFraction by animateFloatAsState(
+        targetValue = (fraction ?: 0f).coerceIn(0f, 1f),
+        animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
+        label = "ring",
+    )
     Box(
         modifier = modifier
             .size(size)
@@ -210,7 +227,7 @@ fun DashboardRingGauge(
                         val gap = if (segments.size > 1) 4f else 0f
                         var angle = -90f
                         segments.forEach { seg ->
-                            val sweep = (seg.fraction.coerceAtLeast(0f) / total * 360f - gap).coerceAtLeast(0f)
+                            val sweep = (seg.fraction.coerceAtLeast(0f) / total * 360f - gap).coerceAtLeast(0f) * entrance
                             if (sweep > 0f) {
                                 val c = seg.accent.color()
                                 if (highlighted) {
@@ -237,7 +254,7 @@ fun DashboardRingGauge(
                             angle += (seg.fraction.coerceAtLeast(0f) / total * 360f)
                         }
                     } else {
-                        val sweep = (fraction ?: 0f).coerceIn(0f, 1f) * 360f
+                        val sweep = ringFraction * entrance * 360f
                         if (sweep > 0f) {
                             if (highlighted) {
                                 drawArc(
@@ -267,7 +284,7 @@ fun DashboardRingGauge(
         if (state != DashboardPartState.LOADING) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = if (state == DashboardPartState.EMPTY) "No data" else centerLabel,
+                    text = if (state == DashboardPartState.EMPTY) "No data" else countUpText(centerLabel, entrance),
                     style = if (state == DashboardPartState.EMPTY) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
@@ -334,6 +351,8 @@ fun DashboardGlowChart(
     val dotPx = with(density) { Tokens.Dashboard.ChartDotRadius.toPx() }
     val dashOn = with(density) { Tokens.Dashboard.DashLength.toPx() }
     val dashOff = with(density) { Tokens.Dashboard.DashGap.toPx() }
+    // The lines draw in from the left the first time the chart shows.
+    val chartEntrance by rememberEntrance()
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
         if (yAxisTitle != null && yLabels.isNotEmpty() && state != DashboardPartState.LOADING) {
@@ -425,7 +444,7 @@ fun DashboardGlowChart(
                                 drawPath(path, color = skeletonColor, style = Stroke(width = lineStrokePx, cap = StrokeCap.Round))
                             }
                         }
-                        DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> {
+                        DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> clipRect(right = pad + plotW * chartEntrance + dotPx * 2f) {
                             series.forEach { s ->
                                 val c = s.accent.color()
                                 val count = s.points.size.coerceAtLeast(1)
@@ -686,10 +705,11 @@ private fun PillBarTrackVertical(
     width: Dp,
     state: DashboardPartState,
 ) {
+    val entrance by rememberEntrance()
     val fillFrac = when (state) {
         DashboardPartState.EMPTY -> 0f
         DashboardPartState.LOADING -> 0.55f
-        DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> fraction.coerceIn(0f, 1f)
+        DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> fraction.coerceIn(0f, 1f) * entrance
     }
     Box(
         modifier = Modifier
@@ -734,6 +754,7 @@ fun DashboardHorizontalPillBar(
     onClick: (() -> Unit)? = null,
 ) {
     val large = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val barEntrance by rememberEntrance()
     val trackHeight = if (large) Tokens.Dashboard.PillRowTrackLargeHeight else Tokens.Dashboard.PillRowTrackHeight
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
@@ -792,7 +813,7 @@ fun DashboardHorizontalPillBar(
             val fillFrac = when (state) {
                 DashboardPartState.EMPTY -> 0f
                 DashboardPartState.LOADING -> 0.45f
-                DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> fraction.coerceIn(0f, 1f)
+                DashboardPartState.NORMAL, DashboardPartState.HIGHLIGHTED -> fraction.coerceIn(0f, 1f) * barEntrance
             }
             if (fillFrac > 0f) {
                 Box(
@@ -834,6 +855,7 @@ fun DashboardSegmentedArc(
     val density = LocalDensity.current
     val strokePx = with(density) { Tokens.Dashboard.ArcStroke.toPx() }
     val glowPx = strokePx * 1.45f
+    val arcEntrance by rememberEntrance()
     val highlighted = state == DashboardPartState.HIGHLIGHTED
     val spoken = when (state) {
         DashboardPartState.EMPTY -> "No data"
@@ -874,10 +896,10 @@ fun DashboardSegmentedArc(
                     for (i in 0 until totalBlocks) {
                         val color = when {
                             state == DashboardPartState.LOADING -> GlassPalette.SkeletonFill
-                            i < filledBlocks -> blockAccent.color()
+                            i < filledBlocks * arcEntrance -> blockAccent.color()
                             else -> GlassPalette.TrackMuted
                         }
-                        if (highlighted && i < filledBlocks) {
+                        if (highlighted && i < filledBlocks * arcEntrance) {
                             drawArc(
                                 color = color.copy(alpha = 0.26f),
                                 startAngle = 180f + i * step + gap / 2f,
@@ -905,7 +927,7 @@ fun DashboardSegmentedArc(
                     var angle = 180f
                     active.forEach { seg ->
                         val rawSweep = seg.fraction.coerceAtLeast(0f) / total * 180f
-                        val sweep = (rawSweep - gap).coerceAtLeast(0f)
+                        val sweep = (rawSweep - gap).coerceAtLeast(0f) * arcEntrance
                         if (sweep > 0f) {
                             val color = if (state == DashboardPartState.LOADING) GlassPalette.SkeletonFill else seg.accent.color()
                             if (highlighted) {
@@ -1034,7 +1056,7 @@ fun DashboardTreemap(
         }
         sorted.size == 2 -> {
             val total = (sorted[0].bytes + sorted[1].bytes).toFloat().coerceAtLeast(1f)
-            val leftW = (sorted[0].bytes / total).coerceIn(0.38f, 0.68f)
+            val leftW by animateFloatAsState((sorted[0].bytes / total).coerceIn(0.38f, 0.68f), AppMotion.spec(Tokens.Motion.PROGRESS), label = "treemap-left")
             Row(
                 modifier = modifier.fillMaxWidth().height(treemapHeight),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap),
@@ -1048,9 +1070,10 @@ fun DashboardTreemap(
             val second = sorted[1]
             val third = sorted[2]
             val total = (first.bytes + second.bytes + third.bytes).toFloat().coerceAtLeast(1f)
-            val leftW = (first.bytes / total).coerceIn(0.38f, 0.62f)
+            // The blocks resize smoothly when the sizes change, for example after a scan.
+            val leftW by animateFloatAsState((first.bytes / total).coerceIn(0.38f, 0.62f), AppMotion.spec(Tokens.Motion.PROGRESS), label = "treemap-left")
             val rightTotal = (second.bytes + third.bytes).toFloat().coerceAtLeast(1f)
-            val topRightW = (second.bytes / rightTotal).coerceIn(0.42f, 0.58f)
+            val topRightW by animateFloatAsState((second.bytes / rightTotal).coerceIn(0.42f, 0.58f), AppMotion.spec(Tokens.Motion.PROGRESS), label = "treemap-right")
             Row(
                 modifier = modifier.fillMaxWidth().height(treemapHeight),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap),
@@ -1075,8 +1098,17 @@ private fun TreemapBlock(
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
     val bg = item.accent.color()
     val fg = item.accent.onAccentColor()
+    // Each block grows in the first time the treemap shows.
+    val entrance by rememberEntrance()
     BoxWithConstraints(
         modifier = modifier
+            .graphicsLayer {
+                alpha = entrance
+                val scale = 0.9f + 0.1f * entrance
+                scaleX = scale
+                scaleY = scale
+            }
+            .pressSpring()
             .heightIn(min = Tokens.TouchTarget)
             .clip(shape)
             .background(bg, shape)
@@ -1168,6 +1200,8 @@ fun DashboardStatTile(
     onClick: (() -> Unit)? = null,
 ) {
     val hideTrailing = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    // A figure counts up the first time the tile shows.
+    val valueEntrance by rememberEntrance()
     DashboardCard(
         modifier = modifier.heightIn(min = Tokens.TouchTarget),
         highlighted = state == DashboardPartState.HIGHLIGHTED,
@@ -1192,7 +1226,7 @@ fun DashboardStatTile(
                     // A narrow tile shrinks its value to fit on one line, so a unit never wraps
                     // away from its number ("+2,400 mA" on a 360 dp phone at large text).
                     DashboardFitText(
-                        text = if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else value,
+                        text = if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else countUpText(value, valueEntrance),
                         style = MaterialTheme.typography.titleMedium,
                         smallest = MaterialTheme.typography.labelMedium,
                         color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
@@ -1226,7 +1260,7 @@ fun DashboardStatTile(
                             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(
-                            if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else value,
+                            if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else countUpText(value, valueEntrance),
                             style = MaterialTheme.typography.titleMedium,
                             color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
                         )

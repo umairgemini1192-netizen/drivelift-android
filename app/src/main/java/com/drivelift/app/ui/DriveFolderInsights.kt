@@ -118,7 +118,7 @@ internal fun DriveFoldersSummary(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (conn == DriveConn.CONNECTING || conn == DriveConn.UNKNOWN) {
-                    CircularProgressIndicator(Modifier.padding(top = Tokens.Small).size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+                    DriveLiftLoader(Modifier.padding(top = Tokens.Small).size(Tokens.Icon), strokeWidth = Tokens.Stroke)
                 } else {
                     Button(onClick = onConnect, modifier = Modifier.padding(top = Tokens.Small)) { Text("Connect") }
                 }

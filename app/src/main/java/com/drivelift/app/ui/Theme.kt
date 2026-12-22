@@ -201,6 +201,9 @@ object GlassPalette {
     val AmberBannerFill = Color(0x26FBBF24)
     val SkeletonFill = Color(0x2E8985B5)
     val TrackMuted = Color(0x388985B5)
+
+    /** The shared motion kit's shimmer light: soft cyan, kept faint so text on top stays clear. */
+    val ShimmerGlow = Color(0x3300D4FF)
 }
 
 /**
@@ -262,7 +265,9 @@ fun DriveLiftTheme(content: @Composable () -> Unit) {
     val reducedMotion = remember(resolver) {
         Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+    // Battery saver and heat calm the endless loops; "Remove animations" stills everything.
+    val motionLevel = rememberMotionLevel(reducedMotion)
+    CompositionLocalProvider(LocalReducedMotion provides reducedMotion, LocalMotionLevel provides motionLevel) {
         MaterialTheme(colorScheme = Night, typography = AppTypography, content = content)
     }
 }

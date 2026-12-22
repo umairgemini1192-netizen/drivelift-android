@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.whatsappsender.ui
 
 import androidx.compose.foundation.BorderStroke
+import com.drivelift.app.ui.DriveLiftLoader
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -543,7 +544,7 @@ fun WhatsAppSenderSheet(
                     .testTag("wa-send-cta"),
             ) {
                 if (state.isZipping) {
-                    CircularProgressIndicator(
+                    DriveLiftLoader(
                         modifier = Modifier.size(Tokens.IconSmall),
                         strokeWidth = Tokens.Stroke,
                     )

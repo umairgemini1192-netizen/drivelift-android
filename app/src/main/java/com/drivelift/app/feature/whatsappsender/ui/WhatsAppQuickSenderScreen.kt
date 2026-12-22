@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.whatsappsender.ui
 
 import androidx.activity.compose.BackHandler
+import com.drivelift.app.ui.DriveLiftLoader
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -279,7 +280,7 @@ fun WhatsAppQuickSenderScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(Tokens.Icon))
+                            DriveLiftLoader(modifier = Modifier.size(Tokens.Icon))
                             Text("Reading selected files...", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -324,7 +325,7 @@ fun WhatsAppQuickSenderScreen(
                             .padding(Tokens.EmptyState),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        DriveLiftLoader()
                     }
                 }
             } else if (folders.isEmpty()) {

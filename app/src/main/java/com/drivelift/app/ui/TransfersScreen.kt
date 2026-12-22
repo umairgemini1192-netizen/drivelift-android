@@ -425,9 +425,9 @@ private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCance
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.sent.toFloat() / progress.total },
-                    trackColor = GlassPalette.Dim,
+                // Segmented glowing bar from the shared motion kit.
+                SegmentedGlowBar(
+                    fraction = (progress.sent.toFloat() / progress.total).coerceIn(0f, 1f),
                     modifier = Modifier.fillMaxWidth().padding(top = Tokens.Snug),
                 )
             }

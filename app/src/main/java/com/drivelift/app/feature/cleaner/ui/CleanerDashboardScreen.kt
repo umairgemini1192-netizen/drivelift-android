@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.cleaner.ui
 
 import androidx.activity.compose.BackHandler
+import com.drivelift.app.ui.DriveLiftLoader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -190,6 +191,11 @@ fun CleanerDashboardScreen(
     val context = LocalContext.current
     val module = remember(context) { Graph.get(context).cleanerAndSleep }
     val state by module.cleanerState.collectAsStateWithLifecycle()
+    // The success tick once a clean finishes (shared motion kit).
+    val successTick = com.drivelift.app.ui.LocalSuccessTick.current
+    LaunchedEffect(state.isCelebration) {
+        if (state.isCelebration) successTick?.show("Space freed")
+    }
 
     LaunchedEffect(module) {
         module.ensureInitialScan()
@@ -749,7 +755,7 @@ private fun CleanerLoadingPanel(scannedFileCount: Int) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
         ) {
-            CircularProgressIndicator(
+            DriveLiftLoader(
                 color = GlassPalette.HudElectricCyan,
                 modifier = Modifier.size(Tokens.Icon),
             )

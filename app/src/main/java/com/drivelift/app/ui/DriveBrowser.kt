@@ -552,7 +552,7 @@ fun DriveBrowser(
                         )
                         OutlinedButton(onClick = { reload++ }) { Text("Try again") }
                     }
-                    list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    list == null -> DriveLiftLoader(Modifier.align(Alignment.Center))
                     list.isEmpty() && query.isNotBlank() && entries.orEmpty().isNotEmpty() -> NoSearchMatches(query)
                     list.isEmpty() -> Text(
                         if (pickMode) "No folders inside. You can move files right here, or create a folder."

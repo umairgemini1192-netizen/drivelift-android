@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.automode.ui
 
 import android.Manifest
+import com.drivelift.app.ui.DriveLiftLoader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -389,7 +390,7 @@ fun AutoModeSetupContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
                             ) {
-                                CircularProgressIndicator(
+                                DriveLiftLoader(
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(Tokens.Icon),
                                 )
@@ -814,7 +815,7 @@ private fun Step2WirelessPairingCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
                         ) {
-                            CircularProgressIndicator(
+                            DriveLiftLoader(
                                 color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = Tokens.Stroke,
                                 modifier = Modifier.size(Tokens.IconSmall),

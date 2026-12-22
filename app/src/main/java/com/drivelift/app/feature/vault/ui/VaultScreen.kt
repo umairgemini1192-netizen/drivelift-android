@@ -1,6 +1,8 @@
 package com.drivelift.app.feature.vault.ui
 
 import android.graphics.BitmapFactory
+import com.drivelift.app.ui.shimmer
+import com.drivelift.app.ui.DriveLiftLoader
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -405,7 +407,7 @@ private fun VaultOpen(
         }
         when (val phase = state.phase) {
             VaultPhase.Loading -> Box(Modifier.fillMaxSize().testTag("vault-loading"), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                DriveLiftLoader()
             }
             is VaultPhase.Problem -> VaultMessage(
                 icon = Icons.Outlined.Lock,
@@ -821,8 +823,11 @@ private fun VaultTile(
     loadThumbnail: suspend (VaultEntry) -> ImageBitmap?,
 ) {
     val context = LocalContext.current
+    // Shimmers while the thumbnail is decrypted; one that cannot be read ends on its kind icon.
+    var thumbDone by remember(entry.id) { mutableStateOf(!entry.hasThumbnail) }
     val thumb by produceState<ImageBitmap?>(initialValue = null, entry.id) {
         value = if (entry.hasThumbnail) loadThumbnail(entry) else null
+        thumbDone = true
     }
     GlassSurface(
         level = GlassLevel.Panel,
@@ -855,7 +860,8 @@ private fun VaultTile(
                     .fillMaxWidth()
                     .aspectRatio(1f)
                     .clip(Tokens.ThumbShape)
-                    .background(GlassPalette.Thumb),
+                    .background(GlassPalette.Thumb)
+                    .shimmer(active = !thumbDone),
                 contentAlignment = Alignment.Center,
             ) {
                 val bitmap = thumb

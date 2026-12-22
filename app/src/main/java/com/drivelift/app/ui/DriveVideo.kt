@@ -290,7 +290,7 @@ internal fun VideoPreviewContent(
             when (val p = problem) {
                 null -> GlassPanel(Modifier.padding(Tokens.Edge)) {
                     Column(Modifier.padding(Tokens.Edge), horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
+                        DriveLiftLoader()
                         Spacer(Modifier.height(Tokens.Medium))
                         Text("Preparing video", style = MaterialTheme.typography.bodyMedium)
                     }

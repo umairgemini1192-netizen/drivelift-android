@@ -928,7 +928,7 @@ private fun ImagePreviewContent(
                                 modifier = Modifier.width(Tokens.ViewerProgressWidth),
                             )
                         } else {
-                            CircularProgressIndicator()
+                            DriveLiftLoader()
                         }
                         Spacer(Modifier.height(Tokens.Medium))
                         Text("Loading image preview", style = MaterialTheme.typography.bodyMedium)
@@ -1090,7 +1090,7 @@ private fun FileDetailsPreview(
                         .testTag("viewer-download-open"),
                 ) {
                     if (downloading) {
-                        CircularProgressIndicator(
+                        DriveLiftLoader(
                             modifier = Modifier.size(Tokens.IconSmall),
                             strokeWidth = Tokens.Stroke,
                         )

@@ -185,7 +185,7 @@ fun FavoritesScreen(
             )
             if (loadedRows == null) {
                 Box(Modifier.fillMaxWidth().padding(Tokens.EmptyState), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    DriveLiftLoader()
                 }
             } else if (rows.isEmpty() && counts.hidden == 0) {
                 Text(
@@ -393,7 +393,7 @@ private fun FavoriteRowItem(row: FavoriteRow, onOpen: () -> Unit, onRemove: () -
                 when {
                     available -> FavoriteStar(favorite = true, name = title, onToggle = onRemove)
                     state == FavoriteState.Checking -> Box(Modifier.size(Tokens.TouchTarget), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+                        DriveLiftLoader(Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
                     }
                     else -> Spacer(Modifier.width(Tokens.Tiny))
                 }

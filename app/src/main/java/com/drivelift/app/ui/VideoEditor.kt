@@ -2775,6 +2775,8 @@ internal fun VideoEditorHost(
         )
     }
     var localExporting by remember { mutableStateOf(false) }
+    // The success tick when an export is saved (shared motion kit).
+    val successTick = LocalSuccessTick.current
     val exportManager = remember(context) {
         runCatching { com.drivelift.app.Graph.get(context).editorExportManager }.getOrNull()
     }
@@ -3360,6 +3362,7 @@ internal fun VideoEditorHost(
         val chosenPublisher = if (exportToVault) vaultPublisher else phonePublisher
         val onDone: (ClipResult) -> Unit = { result ->
             localExporting = false
+            if (result is ClipResult.Saved) successTick?.show("Exported")
             if (result is ClipResult.Saved && result.uri != null && target is MoveDestinationTarget.DriveFolder && onMoveExportedToDrive != null) {
                 onMoveExportedToDrive(result.uri, result.name, result.sizeBytes, target.destination)
             }
