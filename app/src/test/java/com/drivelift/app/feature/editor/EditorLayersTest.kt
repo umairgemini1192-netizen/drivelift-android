@@ -66,8 +66,8 @@ class EditorLayersTest {
     /** Owner request, 23 December 2026 PKT: the frame stays fixed and the picture always fills it. */
     @Test
     fun theMainVideoAlwaysFillsTheFrame() {
-        val shrunk = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 0.6f, x = 0.3f), 0L).project()
-        assertEquals(ClipTransform.NONE, shrunk.mainTrack.clips.single().transform)
+        // Smaller than the frame, or moved with nothing to spare, is no change at all.
+        assertEquals(EditOutcome.NoChange, EditorLayers.setTransform(base, "c1", ClipTransform(scale = 0.6f, x = 0.3f), 0L))
         val moved = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 1.5f, x = 0.4f, y = -0.4f), 0L).project()
         val t = moved.mainTrack.clips.single().transform
         assertEquals(1.5f, t.scale, 1e-4f)
