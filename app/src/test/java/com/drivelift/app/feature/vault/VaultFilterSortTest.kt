@@ -4,13 +4,18 @@ import com.drivelift.app.feature.vault.engine.SealedKeysetVaultKeys
 import com.drivelift.app.feature.savelink.SecretBox
 import com.drivelift.app.feature.vault.engine.VaultDateFilter
 import com.drivelift.app.feature.vault.engine.VaultEntry
+import com.drivelift.app.feature.vault.engine.VaultExportResult
 import com.drivelift.app.feature.vault.engine.VaultFilterModel
 import com.drivelift.app.feature.vault.engine.VaultFilterState
 import com.drivelift.app.feature.vault.engine.VaultImportResult
 import com.drivelift.app.feature.vault.engine.VaultMediaFilter
 import com.drivelift.app.feature.vault.engine.VaultSortOrder
 import com.drivelift.app.feature.vault.engine.VaultStore
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -20,6 +25,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.time.ZoneOffset
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -95,6 +103,77 @@ class VaultFilterSortTest {
         assertEquals("Instagram", withSource.displaySourceApp)
         assertNull(withoutSource.sourceApp)
         assertEquals("Unknown", withoutSource.displaySourceApp)
+    }
+
+    @Test
+    fun legacyIndexWithoutSourceAppOpensDecryptsAndSurvivesNewImports() {
+        val dir = temp.newFolder("vault-legacy")
+        val box = MemoryBox()
+        val keys = SealedKeysetVaultKeys(dir, box)
+        val payload = "legacy-vault-bytes".toByteArray()
+        val initialStore = VaultStore(dir, keys, clock = { nowMs })
+        val imported = initialStore.import(
+            ByteArrayInputStream(payload),
+            "old.jpg",
+            "image/jpeg",
+            payload.size.toLong(),
+        )
+        assertTrue(imported is VaultImportResult.Verified)
+        val oldEntry = (imported as VaultImportResult.Verified).entry
+
+        val legacyItem = JSONObject()
+            .put("id", oldEntry.id)
+            .put("name", oldEntry.name)
+            .put("mime", oldEntry.mime)
+            .put("size", oldEntry.size)
+            .put("sha256", oldEntry.sha256)
+            .put("addedAt", oldEntry.addedAtMs)
+            .put("thumb", oldEntry.hasThumbnail)
+        val legacyJson = JSONObject()
+            .put("version", 1)
+            .put("items", JSONArray().put(legacyItem))
+            .toString()
+        assertFalse(legacyJson.contains("sourceApp"))
+
+        val indexFile = File(dir, VaultStore.INDEX_FILE)
+        keys.streamingAead().newEncryptingStream(
+            FileOutputStream(indexFile),
+            "drivelift-vault/v1/index/index".toByteArray(Charsets.UTF_8),
+        ).use { it.write(legacyJson.toByteArray(Charsets.UTF_8)) }
+
+        val reopened = VaultStore(dir, SealedKeysetVaultKeys(dir, box), clock = { nowMs + 1_000L })
+        val listed = reopened.list()
+        assertEquals(1, listed.size)
+        assertEquals(oldEntry.id, listed[0].id)
+        assertNull(listed[0].sourceApp)
+        assertEquals("Unknown", listed[0].displaySourceApp)
+        assertArrayEquals(payload, reopened.openStream(listed[0]).use { it.readBytes() })
+
+        val exported = ByteArrayOutputStream()
+        val exportResult = reopened.export(listed[0], exported)
+        assertEquals(VaultExportResult.Exported(payload.size.toLong()), exportResult)
+        assertArrayEquals(payload, exported.toByteArray())
+
+        val newPayload = "new-vault-bytes".toByteArray()
+        val second = reopened.import(
+            ByteArrayInputStream(newPayload),
+            "new.jpg",
+            "image/jpeg",
+            newPayload.size.toLong(),
+            sourceApp = "Instagram",
+        )
+        assertTrue(second is VaultImportResult.Verified)
+
+        val afterNewImport = VaultStore(dir, SealedKeysetVaultKeys(dir, box))
+        val finalItems = afterNewImport.list()
+        assertEquals(2, finalItems.size)
+        val oldAfter = finalItems.first { it.name == "old.jpg" }
+        val newAfter = finalItems.first { it.name == "new.jpg" }
+        assertNull(oldAfter.sourceApp)
+        assertEquals("Unknown", oldAfter.displaySourceApp)
+        assertArrayEquals(payload, afterNewImport.openStream(oldAfter).use { it.readBytes() })
+        assertEquals("Instagram", newAfter.sourceApp)
+        assertArrayEquals(newPayload, afterNewImport.openStream(newAfter).use { it.readBytes() })
     }
 
     private class MemoryBox : SecretBox {
