@@ -467,4 +467,40 @@ class EditorSessionTest {
         e = e.undo()
         assertEquals(30 * s, e.project.durationUs)
     }
+
+    @Test
+    fun sliderPreviewsCommitAsSingleUndoSteps() {
+        var e = EditorSession.open(project)
+        e = e.previewSpeed(50)
+        assertEquals(60 * s, e.project.durationUs)
+        assertFalse(e.history.canUndo)
+        e = e.commitPreview("Speed")
+        assertTrue(e.history.canUndo)
+        assertNull(e.pending)
+        assertEquals(60 * s, e.project.durationUs)
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+
+        e = e.previewColor(ClipColor(brightness = 0.2f, contrast = 0.1f, saturation = -0.1f))
+        assertEquals(0.2f, e.activeClip!!.color.brightness, 1e-4f)
+        assertFalse(e.history.canUndo)
+        e = e.commitPreview("Color")
+        assertTrue(e.history.canUndo)
+        assertEquals(0f, e.undo().activeClip!!.color.brightness, 1e-4f)
+        e = e.undo()
+
+        e = e.previewTransform(ClipTransform(scale = 1.5f, rotationDeg = 45f)).commitPreview("Transform")
+        assertEquals(1.5f, e.activeClip!!.transform.scale, 1e-4f)
+        assertEquals(45f, e.activeClip!!.transform.rotationDeg, 1e-4f)
+        e = e.undo()
+        assertEquals(ClipTransform.NONE, e.activeClip!!.transform)
+
+        e = e.seek(15 * s).split()
+        assertEquals(2_000_000L, e.maxDissolveDurationUs())
+        assertEquals(0L, e.activeDissolveDurationUs())
+        e = e.previewDissolve(1_000_000L).commitPreview("Dissolve")
+        assertEquals(1_000_000L, e.activeDissolveDurationUs())
+        e = e.previewDissolve(0L).commitPreview("Dissolve")
+        assertEquals(0L, e.activeDissolveDurationUs())
+    }
 }

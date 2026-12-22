@@ -726,6 +726,69 @@ data class EditorSession(
 
     fun resetColor(): EditorSession = setClipColor(ClipColor.NONE)
 
+    fun setClipTransform(transform: ClipTransform): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorLayers.setTransform(history.current, clip.id, transform, history.current.playheadUs))
+    }
+
+    private fun previewOutcome(outcome: EditOutcome): EditorSession = when (outcome) {
+        is EditOutcome.Applied -> copy(pending = outcome.project, message = null)
+        is EditOutcome.Refused -> copy(message = outcome.reason, pending = null)
+        EditOutcome.NoChange -> copy(pending = null)
+    }
+
+    /** Live slider preview for clip speed; call [commitPreview] when the drag ends. */
+    fun previewSpeed(hundredths: Int): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return previewOutcome(EditorLooks.setSpeed(history.current, clipId, hundredths))
+    }
+
+    /** Live slider preview for clip color; call [commitPreview] when the drag ends. */
+    fun previewColor(color: ClipColor): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return previewOutcome(EditorLooks.setColor(history.current, clipId, color))
+    }
+
+    /** Live slider preview for clip transform; call [commitPreview] when the drag ends. */
+    fun previewTransform(transform: ClipTransform): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return previewOutcome(EditorLayers.setTransform(history.current, clipId, transform, history.current.playheadUs))
+    }
+
+    /** Live slider preview for the dissolve length on the nearest cut. */
+    fun previewDissolve(durationUs: Long): EditorSession {
+        val cut = EditorLookRender.nearestCutUs(history.current, history.current.playheadUs)
+            ?: return copy(message = "A dissolve goes on a cut between two clips.")
+        return if (durationUs <= 0L) {
+            previewOutcome(EditorLooks.removeTransition(history.current, cut))
+        } else {
+            previewOutcome(EditorLooks.addTransition(history.current, cut, durationUs))
+        }
+    }
+
+    /** Commits the current live preview as one undo step. */
+    fun commitPreview(label: String): EditorSession {
+        val shown = pending ?: return this
+        return copy(pending = null).apply(EditOutcome.Applied(shown, label))
+    }
+
+    fun activeDissolveDurationUs(): Long {
+        val cut = EditorLookRender.nearestCutUs(project, project.playheadUs) ?: return 0L
+        val left = project.mainTrack.clips.firstOrNull { it.endUs == cut } ?: return 0L
+        return project.transitions.firstOrNull { it.leftClipId == left.id }?.durationUs ?: 0L
+    }
+
+    fun maxDissolveDurationUs(): Long {
+        val cut = EditorLookRender.nearestCutUs(project, project.playheadUs) ?: return 0L
+        val left = project.mainTrack.clips.firstOrNull { it.endUs == cut } ?: return 0L
+        val right = project.mainTrack.clips.firstOrNull { it.startUs == cut } ?: return 0L
+        return EditorLooks.maxTransition(left, right).coerceAtMost(2_000_000L)
+    }
+
     fun saveTitle(id: String?, text: String, secondText: String, y: Float, size: Float): EditorSession {
         val p = history.current
         if (id == null) {
