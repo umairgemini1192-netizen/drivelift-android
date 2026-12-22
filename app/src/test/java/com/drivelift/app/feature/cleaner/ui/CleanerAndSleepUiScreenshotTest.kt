@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -276,7 +277,11 @@ class CleanerAndSleepUiScreenshotTest {
                 compose.onNodeWithTag("cleaner-execute-button").assertHeightIsAtLeast(Tokens.TouchTarget)
                 if (variant == Variant.STANDARD) {
                     compose.onNodeWithTag("cleaner-categories-bars").assertExists()
-                    compose.onNodeWithText("Advice: clean").assertExists()
+                    // The bars name the Cleaner's own categories (owner's redesign, 22 December 2026).
+                    compose.onNode(
+                        androidx.compose.ui.test.hasText("Hidden app caches") and
+                            androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("cleaner-categories-bars")),
+                    ).assertExists()
                 }
             },
         )
@@ -575,8 +580,15 @@ class CleanerAndSleepUiScreenshotTest {
                 compose.onAllNodesWithTag("cleaner-item-HIDDEN_CACHE:com.example.browser")
                     .fetchSemanticsNodes().isEmpty(),
             )
+            // The category bars now sit above the accordions, so scroll the list to them first.
+            compose.onNodeWithTag("cleaner-dashboard-list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("cleaner-accordion-header-hidden_cache"))
+            pump(6)
             compose.onNodeWithTag("cleaner-accordion-header-hidden_cache").performClick()
             pump(10)
+            compose.onNodeWithTag("cleaner-dashboard-list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("cleaner-item-HIDDEN_CACHE:com.example.browser"))
+            pump(6)
             compose.onNodeWithTag("cleaner-item-HIDDEN_CACHE:com.example.browser").assertIsDisplayed()
         }
     }

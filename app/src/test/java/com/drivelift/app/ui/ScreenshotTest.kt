@@ -3617,8 +3617,9 @@ class ScreenshotTest {
                 waitForPart("Counted at")
                 scrollStorageTo(hasTestTag("drive-folder-list"))
                 // Eight folders first, the largest at the top; the other three behind the button.
-                compose.onNodeWithText("Camera uploads").assertExists()
-                compose.onNodeWithText("Recipes").assertDoesNotExist()
+                // The folder map above also names the largest folders, so look inside the list.
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertExists()
+                compose.onNode(hasText("Recipes") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertDoesNotExist()
                 compose.onNodeWithTag("drive-folders-more").press()
                 waitFor("Recipes")
                 compose.onNodeWithTag("drive-folders-more").assertDoesNotExist()
@@ -3636,7 +3637,7 @@ class ScreenshotTest {
                 openDriveFolders(count = true)
                 waitForPart("Counted at")
                 scrollStorageTo(hasTestTag("drive-folder-list"))
-                compose.onNodeWithText("Camera uploads").press()
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
                 compose.onNodeWithText("Inside Camera uploads").assertExists()
                 compose.onNodeWithText("Files directly in Camera uploads").assertExists()
@@ -3648,7 +3649,7 @@ class ScreenshotTest {
                 scrollStorageTo(hasTestTag("drive-folder-list"))
                 compose.onNodeWithText("Back to My Drive").press()
                 settle { currentVm!!.driveFolderOpen.value == null }
-                compose.onNodeWithText("Camera uploads").press()
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
                 scrollStorageTo(hasTestTag("drive-folder-list"))
             },
