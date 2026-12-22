@@ -2713,6 +2713,51 @@ class ScreenshotTest {
     fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Add keyframe")
 
     @Test
+    fun videoEditorAiToolsPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "class.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "class.mp4", media),
+        )
+        val aiState = EditorAiUiState(
+            captionLanguage = com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH,
+            englishSupport = com.drivelift.app.feature.editor.CaptionSupport.AVAILABLE,
+            urduSupport = com.drivelift.app.feature.editor.CaptionSupport.DOWNLOADABLE_OFFLINE,
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            androidx.compose.foundation.layout.Column(
+                                androidx.compose.ui.Modifier
+                                    .fillMaxSize()
+                                    .background(GlassPalette.OledBlack)
+                                    .padding(Tokens.Edge),
+                            ) {
+                                EditorAiToolsPanel(session = session, aiState = aiState, onAiAction = {})
+                            }
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-panel-ai", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-ai-tools-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
     fun videoControls() {
         eachVariant("video-controls", expect = "Original  ·  3840x2160  ·  60 fps") { _ ->
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {

@@ -429,6 +429,9 @@ data class EditorSession(
 
     // --- Edits -------------------------------------------------------------------------------
 
+    /** Public entry point for pure compound edits (such as AI tools) sharing the same undo stack. */
+    fun applyOutcome(outcome: EditOutcome): EditorSession = apply(outcome)
+
     private fun apply(outcome: EditOutcome): EditorSession {
         // A ramped clip keeps its in and out points (stage 5c): a trim or split inside it is refused.
         if (outcome is EditOutcome.Applied) {
