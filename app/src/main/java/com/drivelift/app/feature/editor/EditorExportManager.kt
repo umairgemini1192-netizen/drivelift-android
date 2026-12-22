@@ -88,6 +88,7 @@ class EditorExportManager(
         ) { result ->
             pollJob?.cancel()
             pollJob = null
+            app?.let { EditorExportService.stop(it) }
             when (result) {
                 is com.drivelift.app.ui.ClipResult.Saved ->
                     publishProgress(name, 100, estimatedBytes, CockpitLiveActivity.TransferState.FINISHED)
@@ -97,12 +98,16 @@ class EditorExportManager(
             }
             onComplete(result)
         }
+        // Keeps the process alive while the app is in the background, so the export finishes and
+        // the island's progress stays true.
+        if (exporter.running) app?.let { EditorExportService.start(it, name) }
         return true
     }
 
     internal fun cancelExport(): Boolean {
         val stopped = bgExporter?.cancel() ?: true
         if (stopped) {
+            app?.let { EditorExportService.stop(it) }
             pollJob?.cancel()
             pollJob = null
             dismiss()
