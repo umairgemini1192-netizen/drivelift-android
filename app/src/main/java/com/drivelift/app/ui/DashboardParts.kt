@@ -61,6 +61,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,6 +151,7 @@ fun DashboardRingGauge(
     state: DashboardPartState = DashboardPartState.NORMAL,
     size: Dp = Tokens.Dashboard.RingHero,
     strokeWidth: Dp = Tokens.Dashboard.RingStroke,
+    centerTextModifier: Modifier = Modifier,
 ) {
     val spoken = when (state) {
         DashboardPartState.EMPTY -> "No data"
@@ -267,6 +271,7 @@ fun DashboardRingGauge(
                     fontWeight = FontWeight.SemiBold,
                     color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
+                    modifier = centerTextModifier,
                 )
                 if (subLabel != null && state != DashboardPartState.EMPTY) {
                     Text(
@@ -310,6 +315,7 @@ fun DashboardGlowChart(
     bubbleText: ((Int) -> String)? = null,
     state: DashboardPartState = DashboardPartState.NORMAL,
     compact: Boolean = false,
+    plotModifier: Modifier = Modifier,
 ) {
     val fontScale = LocalDensity.current.fontScale
     val compactX = fontScale >= Tokens.STACK_AT_FONT_SCALE && xLabels.size > 4
@@ -344,7 +350,7 @@ fun DashboardGlowChart(
                 }
             }
             BoxWithConstraints(
-                modifier = Modifier
+                modifier = plotModifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(backingShape)
@@ -364,7 +370,13 @@ fun DashboardGlowChart(
                     }
                     .pointerInput(pointCount, onSelectIndex != null) {
                         if (pointCount <= 0 || currentOnSelect == null) return@pointerInput
-                        detectHorizontalDragGestures { change, _ ->
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val frac = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val idx = (frac * (pointCount - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, pointCount - 1)
+                                currentOnSelect?.invoke(idx)
+                            },
+                        ) { change, _ ->
                             change.consume()
                             val frac = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                             val idx = (frac * (pointCount - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, pointCount - 1)
@@ -1099,11 +1111,13 @@ fun DashboardStatTile(
                     if (label != null) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
-                    Text(
-                        if (state == DashboardPartState.EMPTY) "--" else value,
+                    // A narrow tile shrinks its value to fit on one line, so a unit never wraps
+                    // away from its number ("+2,400 mA" on a 360 dp phone at large text).
+                    DashboardFitText(
+                        text = if (state == DashboardPartState.EMPTY) "--" else value,
                         style = MaterialTheme.typography.titleMedium,
+                        smallest = MaterialTheme.typography.labelMedium,
                         color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
-                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -1329,4 +1343,87 @@ fun DashboardSortControl(
             }
         }
     }
+}
+
+
+/**
+ * One line of centered text at [style], or at a smaller size down to [smallest] when it does not
+ * fit the width it is given. Below [smallest] it wraps as usual rather than clipping.
+ */
+@Composable
+internal fun DashboardFitText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    smallest: androidx.compose.ui.text.TextStyle,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    // A plain Layout (not BoxWithConstraints) so tiles in rows that ask for intrinsic heights
+    // can still measure this text.
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val big = style.copy(color = color, textAlign = TextAlign.Center)
+    val small = smallest.copy(color = color, textAlign = TextAlign.Center)
+    val drawn = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    fun oneLine(s: androidx.compose.ui.text.TextStyle) =
+        measurer.measure(text, s, maxLines = 1, softWrap = false)
+    fun pick(maxPx: Int): androidx.compose.ui.text.TextLayoutResult {
+        if (maxPx == androidx.compose.ui.unit.Constraints.Infinity) return oneLine(big)
+        val steps = 4
+        for (i in 0..steps) {
+            val f = i / steps.toFloat()
+            val candidate = oneLine(big.copy(fontSize = androidx.compose.ui.unit.lerp(big.fontSize, small.fontSize, f)))
+            if (candidate.size.width <= maxPx) return candidate
+        }
+        // Even the smallest size does not fit on one line: wrap rather than clip.
+        return measurer.measure(text, small, constraints = androidx.compose.ui.unit.Constraints(maxWidth = maxPx))
+    }
+    androidx.compose.ui.layout.Layout(
+        content = {},
+        modifier = modifier
+            .semantics { this.text = androidx.compose.ui.text.AnnotatedString(text) }
+            .drawBehind {
+                drawn[0]?.let { r ->
+                    drawText(
+                        r,
+                        topLeft = androidx.compose.ui.geometry.Offset(
+                            (size.width - r.size.width) / 2f,
+                            (size.height - r.size.height) / 2f,
+                        ),
+                    )
+                }
+            },
+        measurePolicy = object : androidx.compose.ui.layout.MeasurePolicy {
+            override fun androidx.compose.ui.layout.MeasureScope.measure(
+                measurables: List<androidx.compose.ui.layout.Measurable>,
+                constraints: androidx.compose.ui.unit.Constraints,
+            ): androidx.compose.ui.layout.MeasureResult {
+                val r = pick(constraints.maxWidth)
+                drawn[0] = r
+                return layout(
+                    r.size.width.coerceIn(constraints.minWidth, constraints.maxWidth),
+                    r.size.height.coerceIn(constraints.minHeight, constraints.maxHeight),
+                ) {}
+            }
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                width: Int,
+            ) = pick(width).size.height
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                width: Int,
+            ) = pick(width).size.height
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicWidth(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                height: Int,
+            ) = oneLine(small).size.width
+
+            override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicWidth(
+                measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>,
+                height: Int,
+            ) = oneLine(big).size.width
+        },
+    )
 }

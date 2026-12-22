@@ -140,9 +140,9 @@ object AppBatteryModel {
     fun topAppInHour(spans: List<AppForegroundSpan>, hourStartMs: Long): String? =
         perHour(spans, listOf(hourStartMs))[hourStartMs]?.maxByOrNull { it.value }?.key
 
-    /** "About 4%", or "Under 1%" for a small share. */
+    /** "4% est.", or "Under 1% est." for a small share. */
     fun estimateText(percent: Double): String =
-        if (percent < 1.0) "Under 1%" else "About ${percent.roundToInt()}%"
+        if (percent < 1.0) "Under 1% est." else "${percent.roundToInt()}% est."
 
     /** "1 h 12 min on screen", "45 min on screen", "Under 1 min on screen". */
     fun screenTimeText(ms: Long): String {
