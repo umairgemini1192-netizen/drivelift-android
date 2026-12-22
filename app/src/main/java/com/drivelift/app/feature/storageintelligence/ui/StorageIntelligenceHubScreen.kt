@@ -1166,30 +1166,30 @@ private fun LargeFileCard(
                     Modifier.weight(1f).clickable(onClickLabel = "Open ${node.name}", onClick = onOpen),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                NodeThumbnail(node, appViewModel, thumbCache)
-                Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
-                    Text(node.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${formatBytes(context, node.sizeBytes)} · ${category.label} · ${node.sourceLabel}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        node.path,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (protected) {
+                    NodeThumbnail(node, appViewModel, thumbCache)
+                    Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
+                        Text(node.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "Locked by active transfer",
+                            "${formatBytes(context, node.sizeBytes)} · ${category.label} · ${node.sourceLabel}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Text(
+                            node.path,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (protected) {
+                            Text(
+                                "Locked by active transfer",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-            }
             }
             val actionButtons: @Composable () -> Unit = {
                 Row(
