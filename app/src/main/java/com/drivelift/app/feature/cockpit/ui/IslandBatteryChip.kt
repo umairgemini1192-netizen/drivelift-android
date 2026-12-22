@@ -370,7 +370,10 @@ internal fun rememberIslandBatteryNow(): IslandBatteryNow {
     val heatTracker = remember(context) {
         runCatching { Graph.get(context).cockpit.heatWarningTracker }.getOrNull() ?: HeatWarningTracker()
     }
+    val cockpit = remember(context) { runCatching { Graph.get(context).cockpit }.getOrNull() }
+    val sharedDetails by (cockpit?.liveBatteryDetails ?: remember { MutableStateFlow(BatteryDetails.Unknown) }).collectAsState()
     var details by remember { mutableStateOf<BatteryDetails?>(null) }
+    val activeDetails = if (cockpit != null && sharedDetails != BatteryDetails.Unknown) sharedDetails else details
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var warning by remember { mutableStateOf(false) }
     var hot by remember { mutableStateOf(false) }
@@ -385,14 +388,22 @@ internal fun rememberIslandBatteryNow(): IslandBatteryNow {
     LaunchedEffect(context, threshold, screenOn) {
         if (!screenOn) return@LaunchedEffect
         while (true) {
-            val read = withContext(Dispatchers.Default) { runCatching { BatteryDetailsReader.read(context) }.getOrNull() }
+            val read = withContext(Dispatchers.Default) {
+                if (cockpit != null) {
+                    runCatching { cockpit.refreshLiveBattery() }.getOrNull()
+                } else {
+                    runCatching { BatteryDetailsReader.read(context) }.getOrNull()
+                }
+            }
             val now = System.currentTimeMillis()
-            if (read != null) {
+            if (read != null && read != BatteryDetails.Unknown) {
                 details = read
                 warning = tracker.update(now, read, threshold)
                 hot = heatTracker.update(read.temperatureTenthsC)
                 low = lowTracker.update(read)
-                withContext(Dispatchers.Default) { runCatching { store?.record(now, read) } }
+                if (cockpit == null) {
+                    withContext(Dispatchers.Default) { runCatching { store?.record(now, read) } }
+                }
             }
             // The next prayer, for the countdown in its last 10 minutes. Worked out from the clock
             // and the place the widget already uses (no location request).
@@ -409,7 +420,7 @@ internal fun rememberIslandBatteryNow(): IslandBatteryNow {
             delay(IslandBatteryChipModel.nextReadDelayMs(System.currentTimeMillis(), onCharger))
         }
     }
-    val current = details ?: return IslandBatteryNow(null, null)
+    val current = activeDetails ?: return IslandBatteryNow(null, null)
     val minutesLeft = BatteryHistoryModel.minutesLeftOnBattery(history, nowMs, current)
     val chip = IslandBatteryChipModel.state(
         details = current,

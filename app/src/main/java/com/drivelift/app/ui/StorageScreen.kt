@@ -1,6 +1,8 @@
 package com.drivelift.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -109,6 +113,7 @@ fun StorageScreen(
     onOpenIntelligence: (() -> Unit)? = null,
     onOpenWhatsAppQuickSender: (() -> Unit)? = null,
     onOpenCleaner: (() -> Unit)? = null,
+    onOpenPhoneFolder: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val media by vm.media.collectAsStateWithLifecycle()
@@ -141,6 +146,15 @@ fun StorageScreen(
     // The file open in the viewer, kept across rotation; the list stays composed beneath it.
     var viewingId by rememberSaveable { mutableLongStateOf(NOT_VIEWING) }
     val viewing = remember(viewingId, media) { media.firstOrNull { it.id == viewingId } }
+
+    // Edge back inside a Drive folder in Storage steps up one Drive folder before leaving Storage.
+    val doneTree = (driveScan as? AppViewModel.DriveFolderScan.Done)?.tree
+        ?: (driveScan as? AppViewModel.DriveFolderScan.Running)?.previous?.tree
+    BackHandler(enabled = driveOpen != null && viewing == null) {
+        val path = driveOpen?.let { id -> doneTree?.pathTo(id) }.orEmpty()
+        val parentId = if (path.size > 1) path[path.size - 2].id else null
+        vm.openDriveFolder(if (parentId == doneTree?.rootId) null else parentId)
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -249,7 +263,7 @@ fun StorageScreen(
                                 }
                                 DashboardTreemap(
                                     items = treemapItems,
-                                    onItemClick = {},
+                                    onItemClick = { item -> item.id.toLongOrNull()?.let(onOpenPhoneFolder) },
                                     listMode = phoneFoldersListMode,
                                 )
                                 GlassPanel(Modifier.fillMaxWidth()) {
@@ -259,6 +273,9 @@ fun StorageScreen(
                                                 title = folder.name,
                                                 detail = countLabel(folder.photoCount, folder.videoCount),
                                                 value = formatBytes(context, folder.bytes),
+                                                onClick = { onOpenPhoneFolder(folder.bucketId) },
+                                                onClickLabel = "Open ${folder.name}",
+                                                modifier = Modifier.testTag("storage-folder-row-${folder.bucketId}"),
                                             )
                                         }
                                         val more = breakdown.folders.size - FOLDERS_SHOWN
@@ -419,11 +436,21 @@ internal fun EmptyLine(text: String) {
 
 /** A title and detail on the left, a figure on the right; stacks with large text or a narrow screen. */
 @Composable
-internal fun LabelValueRow(title: String, detail: String?, value: String) {
+internal fun LabelValueRow(
+    title: String,
+    detail: String?,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
+) {
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     val tnum = MaterialTheme.typography.bodyLarge
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter, vertical = Tokens.Small),
+        modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.heightIn(min = Tokens.TouchTarget).clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier)
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -438,6 +465,14 @@ internal fun LabelValueRow(title: String, detail: String?, value: String) {
         if (!stacked) {
             Spacer(Modifier.width(Tokens.Medium))
             Text(value, style = tnum)
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(Tokens.Tiny))
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

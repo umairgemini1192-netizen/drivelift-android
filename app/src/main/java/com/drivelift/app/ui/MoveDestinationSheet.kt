@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +63,7 @@ import com.drivelift.app.transfer.Destination
 sealed interface MoveDestinationTarget {
     data class PhoneFolder(val name: String, val path: String, val volume: String) : MoveDestinationTarget
     data class DriveFolder(val destination: Destination) : MoveDestinationTarget
+    data object Vault : MoveDestinationTarget
 }
 
 /** One phone folder row rendered in [MoveDestinationSheetContent]. */
@@ -102,6 +104,7 @@ fun MoveDestinationSheet(
     driveConn: DriveConn = if (driveConnected) DriveConn.CONNECTED else DriveConn.DISCONNECTED,
     onConnectDrive: (() -> Unit)? = null,
     onBrowseDrive: (() -> Unit)? = null,
+    showVaultOption: Boolean = false,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -127,6 +130,7 @@ fun MoveDestinationSheet(
             driveConn = driveConn,
             onConnectDrive = onConnectDrive,
             onBrowseDrive = onBrowseDrive,
+            showVaultOption = showVaultOption,
             state = state,
             modifier = Modifier
                 .fillMaxWidth()
@@ -155,6 +159,7 @@ fun MoveDestinationSheetContent(
     driveConn: DriveConn = if (driveConnected) DriveConn.CONNECTED else DriveConn.DISCONNECTED,
     onConnectDrive: (() -> Unit)? = null,
     onBrowseDrive: (() -> Unit)? = null,
+    showVaultOption: Boolean = false,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
     val highlighted = state == DashboardPartState.HIGHLIGHTED
@@ -255,6 +260,18 @@ fun MoveDestinationSheetContent(
                     ) { Text("Choose a Drive folder", color = MaterialTheme.colorScheme.onSurface) }
                 }
             }
+        }
+        if (showVaultOption) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Vault", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            MoveSheetDestinationRow(
+                label = "Encrypted Vault",
+                subtitle = "Keep private on this phone",
+                icon = Icons.Outlined.Lock,
+                selected = selectedTarget == MoveDestinationTarget.Vault,
+                tag = "move-sheet-vault",
+                onClick = { onSelectTarget(MoveDestinationTarget.Vault) },
+            )
         }
         Button(
             onClick = onConfirm,
@@ -382,6 +399,7 @@ fun UnifiedMoveSheet(
     warningText: String? = null,
     autoDriveOption: MoveDriveOption? = null,
     confirmLabel: String = "Move here",
+    showVaultOption: Boolean = false,
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
@@ -432,5 +450,6 @@ fun UnifiedMoveSheet(
         driveConn = conn,
         onConnectDrive = { vm.connectDrive(interactive = true) },
         onBrowseDrive = onBrowseDrive,
+        showVaultOption = showVaultOption,
     )
 }

@@ -2992,6 +2992,69 @@ class CockpitUiScreenshotTest {
             canvas.drawCircle(24f, 24f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb })
         }
 
+    @Test
+    fun islandTimeReadoutUnclippedOnPixel8Pro() {
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val quiet = IdleNetworkSnapshot(kind = IdleNetworkKind.WIFI, label = "Wi-Fi", uploadBytesPerSec = 0L, downloadBytesPerSec = 0L)
+        val signal = WifiSignal(WifiSignalState.CONNECTED, -64)
+        val untilFull = islandPower(
+            IslandPowerMode.CHARGING,
+            78,
+            ChargeSpeed.FAST,
+            readout = IslandReadout("18m", "full", "18 minutes until full", IslandReadout.Kind.TIME),
+        )
+        if (record) java.io.File("build/outputs/screenshots/$v3Directory/").mkdirs()
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            pump(6)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                V3Frame {
+                                    V3Section("18m full readout fits unclipped") {
+                                        CompositionLocalProvider(
+                                            LocalIdleNetworkOverride provides quiet,
+                                            LocalIslandWifiSignalOverride provides signal,
+                                            LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null, untilFull),
+                                        ) {
+                                            CollapsedSplitIslandRow(
+                                                slotState = CockpitSlotState(),
+                                                widthDeltaDp = 0,
+                                                cutoutWidthDp = 34,
+                                                onTapPrimary = {},
+                                                onTapSecondary = {},
+                                                onLongPressExpand = {},
+                                                onCycleNext = {},
+                                                onCyclePrevious = {},
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                pump(8)
+                val pillBounds = compose.onNodeWithTag("cockpit-primary-pill").assertIsDisplayed().getBoundsInRoot()
+                val valueBounds = compose.onNodeWithTag("cockpit-island-readout-value", useUnmergedTree = true).getBoundsInRoot()
+                val unitBounds = compose.onNodeWithText("full", useUnmergedTree = true).getBoundsInRoot()
+                assertTrue("18m top unclipped", valueBounds.top >= pillBounds.top)
+                assertTrue("full bottom unclipped", unitBounds.bottom <= pillBounds.bottom)
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/$v3Directory/cockpit-island-18m-full-pixel8pro-$suffix.png",
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
         private const val FIXED_TIME_MS = 1_795_284_900_000L
     }

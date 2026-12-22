@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Editor exports render in a media processing service on Android 15 and later. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <!-- Background audio for a video the user chose to keep playing (Pro > Playback). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Desktop Drop hosts a LAN server for a connected laptop. connectedDevice has no six hour
@@ -168,6 +170,12 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- Keeps an editor export rendering while DriveLift is in the background. -->
+        <service
+            android:name=".feature.editor.EditorExportService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
 
         <!-- A video's sound while DriveLift is in the background, when the user turned it on. -->
         <service

@@ -110,14 +110,14 @@ object BatteryIntelligenceText {
         return "Used $used% and charged $charged% in the last 24 hours."
     }
 
-    /** "On battery: 6.1% an hour with the screen on, 0.8% with it off." Null until either is known. */
+    /** "Last 24 h on battery: 6.1%/h screen on, 0.8%/h standby." Null until either is known. */
     fun screenRates(drain: ScreenDrain): String? {
         val on = drain.screenOnPerHour
         val off = drain.screenOffPerHour
         return when {
-            on != null && off != null -> "On battery: ${rate(on)} an hour with the screen on, ${rate(off)} with it off."
-            on != null -> "On battery: ${rate(on)} an hour with the screen on."
-            off != null -> "On battery: ${rate(off)} an hour with the screen off."
+            on != null && off != null -> "Last 24 h on battery: ${rate(on)}/h screen on, ${rate(off)}/h standby."
+            on != null -> "Last 24 h on battery: ${rate(on)}/h screen on."
+            off != null -> "Last 24 h on battery: ${rate(off)}/h standby."
             else -> null
         }
     }
@@ -202,7 +202,7 @@ internal fun ChargerCheckPanel(check: ChargerCheck) {
                     .testTag("battery-charger-badge"),
             )
             Spacer(Modifier.width(Tokens.Snug))
-            Text(check.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(ChargerCheckModel.headlineWithoutBadge(check), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         }
         Text(
             check.detail,
@@ -233,31 +233,41 @@ internal fun DayChartPanel(
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
-    val levelColor = GlassPalette.HudElectricCyan
+    val levelColor = GlassPalette.SecondaryViolet
+    val drainColor = GlassPalette.PrimaryCyan
     val chargedColor = GlassPalette.SuccessGreen
     var selectedIndex by remember { mutableStateOf<Int?>(null) }
     val selected = selectedIndex?.let { hours.getOrNull(it) }
     val firstReading = BatteryTimelineModel.firstReadingMs(levels)
-    val maxScale = remember(hours) {
-        hours.maxOfOrNull { maxOf(it.drainedPercent, it.chargedPercent) }?.coerceAtLeast(10) ?: 10
+    val levelSeries = remember(hours, levels, firstReading, nowMs) {
+        GlowSeries(
+            label = "Battery level",
+            accent = DashboardAccent.VIOLET,
+            points = hours.map { h ->
+                val recorded = firstReading != null && firstReading < h.startMs + BatteryTimelineModel.HOUR_MS
+                if (!recorded) null
+                else BatteryTimelineModel.levelAt(levels, minOf(h.startMs + BatteryTimelineModel.HOUR_MS, nowMs))
+                    ?.let { (it / 100f).coerceIn(0f, 1f) }
+            },
+        )
     }
-    val drainSeries = remember(hours, firstReading, maxScale) {
+    val drainSeries = remember(hours, firstReading) {
         GlowSeries(
             label = "Drain",
             accent = DashboardAccent.CYAN,
             points = hours.map { h ->
                 val recorded = firstReading != null && firstReading < h.startMs + BatteryTimelineModel.HOUR_MS
-                if (!recorded) null else (h.drainedPercent.toFloat() / maxScale.toFloat()).coerceIn(0f, 1f)
+                if (!recorded) null else (h.drainedPercent.toFloat() / 100f).coerceIn(0f, 1f)
             },
         )
     }
-    val chargeSeries = remember(hours, firstReading, maxScale) {
+    val chargeSeries = remember(hours, firstReading) {
         GlowSeries(
             label = "Charge",
             accent = DashboardAccent.GREEN,
             points = hours.map { h ->
                 val recorded = firstReading != null && firstReading < h.startMs + BatteryTimelineModel.HOUR_MS
-                if (!recorded) null else (h.chargedPercent.toFloat() / maxScale.toFloat()).coerceIn(0f, 1f)
+                if (!recorded) null else (h.chargedPercent.toFloat() / 100f).coerceIn(0f, 1f)
             },
         )
     }
@@ -267,7 +277,7 @@ internal fun DayChartPanel(
             .distinct()
             .map { idx -> BatteryIntelligenceText.hourLabel(hours[idx].startMs, zone, is24Hour) }
     }
-    val yLabels = remember(maxScale) { listOf("$maxScale%", "${maxScale / 2}%", "0%") }
+    val yLabels = remember { listOf("100%", "50%", "0%") }
 
     Column(
         modifier = Modifier
@@ -277,16 +287,21 @@ internal fun DayChartPanel(
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         DashboardGlowChart(
-            series = listOf(drainSeries, chargeSeries),
+            series = listOf(levelSeries, drainSeries, chargeSeries),
             xLabels = xLabels,
             yLabels = yLabels,
+            yAxisTitle = "Battery % & hourly %",
             selectedIndex = selectedIndex,
             onSelectIndex = { idx -> selectedIndex = idx },
             bubbleText = { idx ->
                 val h = hours.getOrNull(idx)
                 if (h == null) ""
                 else if (firstReading == null || firstReading >= h.startMs + BatteryTimelineModel.HOUR_MS) "No data"
-                else "-${h.drainedPercent}% / +${h.chargedPercent}%"
+                else {
+                    val lvl = BatteryTimelineModel.levelAt(levels, minOf(h.startMs + BatteryTimelineModel.HOUR_MS, nowMs))
+                    val lvlText = lvl?.let { "$it% \u00B7 " } ?: ""
+                    "$lvlText-${h.drainedPercent}% / +${h.chargedPercent}%"
+                }
             },
             state = if (hours.isEmpty() || firstReading == null) DashboardPartState.EMPTY else DashboardPartState.NORMAL,
             plotModifier = Modifier
@@ -298,7 +313,7 @@ internal fun DayChartPanel(
             verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
         ) {
             LegendDot(levelColor, "Battery level")
-            LegendDot(levelColor, "Drain")
+            LegendDot(drainColor, "Drain")
             LegendDot(chargedColor, "Charge")
         }
         // The readout for the tapped hour, or a hint until one is tapped.
@@ -387,6 +402,7 @@ internal fun WeekPanel(days: List<DayBucket>, today: LocalDate) {
                 } else {
                     "${BatteryIntelligenceText.dayTitle(day.date, today)}, no data"
                 },
+                hasData = day.hasData,
             )
         }
     }
@@ -422,7 +438,11 @@ internal fun WeekPanel(days: List<DayBucket>, today: LocalDate) {
 
 /** Charge history strip + cyan-outlined callout for selected session + recorded rows (mocks 03b & 11c). */
 @Composable
-internal fun ChargeHistorySection(sessions: List<ChargeSession>, nowMs: Long) {
+internal fun ChargeHistorySection(
+    sessions: List<ChargeSession>,
+    nowMs: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+) {
     var selectedIdx by remember(sessions) { mutableStateOf(0.takeIf { sessions.isNotEmpty() }) }
     val recent = remember(sessions) { sessions.take(BatteryHistoryModel.RECENT_COUNT) }
     Column(
@@ -439,13 +459,15 @@ internal fun ChargeHistorySection(sessions: List<ChargeSession>, nowMs: Long) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            val stripCols = remember(recent) {
-                recent.asReversed().mapIndexed { idx, s ->
+            val stripCols = remember(recent, zone) {
+                val dayFmt = DateTimeFormatter.ofPattern("EEE", Locale.US)
+                recent.asReversed().map { s ->
                     val gain = (s.endPercent - s.startPercent).coerceIn(0, 100)
+                    val dayLabel = Instant.ofEpochMilli(s.startMs).atZone(zone).format(dayFmt)
                     PillBarColumn(
-                        label = "${idx + 1}",
+                        label = dayLabel,
                         primaryFraction = (gain / 100f).coerceAtLeast(0.08f),
-                        contentDescription = BatteryHistoryModel.sessionSummary(s),
+                        contentDescription = "$dayLabel, ${BatteryHistoryModel.sessionSummary(s)}",
                     )
                 }
             }
@@ -595,13 +617,13 @@ internal fun WeeklyHabitsPanel(
         if (stacked) {
             DashboardStatTile(
                 value = screenOnVal,
-                label = "Screen-on drain",
+                label = "Screen-on (${habits.screenOnWindowLabel})",
                 state = if (habits.screenOnDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
                 modifier = Modifier.fillMaxWidth(),
             )
             DashboardStatTile(
                 value = standbyVal,
-                label = "Standby drain",
+                label = "Standby (${habits.standbyWindowLabel})",
                 state = if (habits.standbyDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -629,7 +651,7 @@ internal fun WeeklyHabitsPanel(
             ) {
                 DashboardStatTile(
                     value = standbyVal,
-                    label = "Standby drain",
+                    label = "Standby (${habits.standbyWindowLabel})",
                     vertical = true,
                     state = if (habits.standbyDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -652,7 +674,7 @@ internal fun WeeklyHabitsPanel(
             }
             DashboardStatTile(
                 value = screenOnVal,
-                label = "Screen-on drain",
+                label = "Screen-on (${habits.screenOnWindowLabel})",
                 state = if (habits.screenOnDrainPerHour != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
                 modifier = Modifier.fillMaxWidth(),
             )

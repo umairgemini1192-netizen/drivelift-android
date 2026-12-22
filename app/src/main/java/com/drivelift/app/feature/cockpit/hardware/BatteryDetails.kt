@@ -440,12 +440,27 @@ object BatteryDetailsReader {
         val networkTransport = if (includeHabitsContext) {
             runCatching {
                 val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return@runCatching null
-                val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching null) ?: return@runCatching null
-                when {
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> BatteryNetworkTransport.WIFI
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> BatteryNetworkTransport.MOBILE
+                val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                val activeResult = when {
+                    activeCaps == null -> null
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> null
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> BatteryNetworkTransport.WIFI
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> BatteryNetworkTransport.MOBILE
                     else -> null
                 }
+                if (activeResult != null) return@runCatching activeResult
+                // Active network is null or VPN-only: inspect non-VPN internet networks (prefer Wi-Fi).
+                @Suppress("DEPRECATION")
+                val networks = cm.allNetworks
+                var sawMobile = false
+                for (network in networks) {
+                    val caps = cm.getNetworkCapabilities(network) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@runCatching BatteryNetworkTransport.WIFI
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) sawMobile = true
+                }
+                if (sawMobile) BatteryNetworkTransport.MOBILE else null
             }.getOrNull()
         } else {
             null

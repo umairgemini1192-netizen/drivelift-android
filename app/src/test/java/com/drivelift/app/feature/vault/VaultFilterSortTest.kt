@@ -78,6 +78,10 @@ class VaultFilterSortTest {
         assertEquals(listOf("1"), VaultFilterModel.apply(items, VaultFilterState(date = VaultDateFilter.TODAY), nowMs, ZoneOffset.UTC).map { it.id })
         assertEquals(listOf("1", "2"), VaultFilterModel.apply(items, VaultFilterState(date = VaultDateFilter.LAST_7_DAYS), nowMs, ZoneOffset.UTC).map { it.id })
         assertEquals(listOf("1", "2", "3"), VaultFilterModel.apply(items, VaultFilterState(date = VaultDateFilter.LAST_30_DAYS), nowMs, ZoneOffset.UTC).map { it.id })
+        assertEquals(0, VaultFilterState().activeFilterCount)
+        assertEquals(1, VaultFilterState(media = VaultMediaFilter.PHOTOS).activeFilterCount)
+        assertEquals(2, VaultFilterState(media = VaultMediaFilter.PHOTOS, sourceApp = "Instagram").activeFilterCount)
+        assertEquals(3, VaultFilterState(media = VaultMediaFilter.VIDEOS, sourceApp = "X", date = VaultDateFilter.TODAY).activeFilterCount)
     }
 
     @Test

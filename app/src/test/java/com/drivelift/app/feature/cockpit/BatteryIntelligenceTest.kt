@@ -133,7 +133,7 @@ class BatteryIntelligenceTest {
         assertEquals(8.0, drain.screenOnPerHour!!, 0.001)
         // Screen off: 4% over 4 hours, plus the hour since the last sample with no change yet.
         assertEquals(0.8, drain.screenOffPerHour!!, 0.001)
-        assertEquals("On battery: 8.0% an hour with the screen on, 0.8% with it off.", BatteryIntelligenceText.screenRates(drain))
+        assertEquals("Last 24 h on battery: 8.0%/h screen on, 0.8%/h standby.", BatteryIntelligenceText.screenRates(drain))
         assertEquals("Today", BatteryIntelligenceText.dayTitle(days[6].date, days[6].date))
         assertEquals("Mon 14 Dec", BatteryIntelligenceText.dayTitle(LocalDate.of(2026, 12, 14), days[6].date))
     }
