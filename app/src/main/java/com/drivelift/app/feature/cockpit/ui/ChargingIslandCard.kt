@@ -181,27 +181,30 @@ fun LiveChargingIslandCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var details by remember(context) {
-        mutableStateOf(runCatching { BatteryDetailsReader.read(context) }.getOrNull())
+    val cockpit = remember(context) { runCatching { Graph.get(context).cockpit }.getOrNull() }
+    val sharedDetails by (cockpit?.liveBatteryDetails ?: remember { MutableStateFlow(BatteryDetails.Unknown) }).collectAsState()
+    var fallbackDetails by remember(context) {
+        mutableStateOf(if (cockpit == null) runCatching { BatteryDetailsReader.read(context) }.getOrNull() else null)
     }
-    val historyFlow = remember(context) {
-        runCatching { Graph.get(context).cockpit.batteryHistory.state }.getOrNull()
-    }
+    val details = if (cockpit != null && sharedDetails != BatteryDetails.Unknown) sharedDetails else fallbackDetails
+    val historyFlow = remember(cockpit) { cockpit?.batteryHistory?.state }
     val history = historyFlow?.collectAsState()?.value
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     // The island is only hidden with the screen off, so stop reading the battery there by hand.
-    val screenOnFlow = remember(context) {
-        runCatching { Graph.get(context).cockpit.telemetryMonitor.isScreenOn }.getOrNull()
-    }
+    val screenOnFlow = remember(cockpit) { cockpit?.telemetryMonitor?.isScreenOn }
     val screenOn by (screenOnFlow ?: remember { MutableStateFlow(true) }).collectAsState()
-    LaunchedEffect(context, screenOn) {
+    LaunchedEffect(context, screenOn, cockpit) {
         if (!screenOn) return@LaunchedEffect
         while (true) {
-            delay(Tokens.Cockpit.CHARGING_ISLAND_REFRESH_MS)
-            details = withContext(Dispatchers.Default) {
-                runCatching { BatteryDetailsReader.read(context) }.getOrNull()
-            } ?: details
+            if (cockpit != null) {
+                withContext(Dispatchers.Default) { runCatching { cockpit.refreshLiveBattery() } }
+            } else {
+                fallbackDetails = withContext(Dispatchers.Default) {
+                    runCatching { BatteryDetailsReader.read(context) }.getOrNull()
+                } ?: fallbackDetails
+            }
             nowMs = System.currentTimeMillis()
+            delay(Tokens.Cockpit.CHARGING_ISLAND_REFRESH_MS)
         }
     }
     ChargingIslandCard(

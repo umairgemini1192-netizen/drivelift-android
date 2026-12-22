@@ -176,5 +176,17 @@ object ChargerCheckModel {
         ChargerSpeed.SLOW -> "Slow"
     }
 
+    /** Strips a redundant leading badge word (for example "Optimal: slowed by heat" -> "Slowed by heat"). */
+    fun headlineWithoutBadge(check: ChargerCheck): String {
+        val word = badge(check.speed)
+        val raw = check.title.trim()
+        val stripped = when {
+            raw.startsWith("$word:", ignoreCase = true) -> raw.substring(word.length + 1).trim()
+            raw.startsWith("$word ", ignoreCase = true) -> raw.substring(word.length + 1).trim()
+            else -> raw
+        }
+        return if (stripped.isEmpty()) word else stripped.replaceFirstChar { it.uppercaseChar() }
+    }
+
     fun watts(value: Double): String = String.format(Locale.US, "%.1f W", value)
 }

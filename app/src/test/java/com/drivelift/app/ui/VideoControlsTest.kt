@@ -237,6 +237,12 @@ class VideoControlsTest {
                 compose.onNodeWithTag("video-quality").fetchSemanticsNode()
                     .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
                 org.junit.Assert.assertFalse("The quality line must not be cut short", layouts.single().hasVisualOverflow)
+                val infoBounds = compose.onNodeWithTag("video-quality").fetchSemanticsNode().boundsInRoot
+                val scrubBounds = compose.onNodeWithTag("video-scrubber").fetchSemanticsNode().boundsInRoot
+                org.junit.Assert.assertTrue(
+                    "File info ($infoBounds) must not overlap seek strip ($scrubBounds)",
+                    infoBounds.bottom <= scrubBounds.top + 1f,
+                )
             }
         } finally {
             org.robolectric.RuntimeEnvironment.setFontScale(1f)

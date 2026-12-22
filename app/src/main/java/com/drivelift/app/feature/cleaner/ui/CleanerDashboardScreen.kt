@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.cleaner.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -271,6 +272,12 @@ fun CleanerDashboardContent(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var showCleanConfirm by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showCleanConfirm) { showCleanConfirm = false }
+    BackHandler(enabled = state.isCelebration && !showCleanConfirm) { onDismissCelebration() }
+    BackHandler(enabled = state.guidedPill != null && state.guidedPill.isActive && !state.isCelebration && !showCleanConfirm) {
+        onCancelGuidedSession()
+    }
 
     // Trigger tactile confirmation haptics when entering post-clean celebration.
     LaunchedEffect(state.isCelebration) {

@@ -525,12 +525,22 @@ internal class ClipExporter(private val context: Context) {
 
             override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
                 val t = plan.pictureAt(main, presentationTimeUs)
+                val crop = plan.cropAt(main, presentationTimeUs)
+                val cropW = (crop.right - crop.left).coerceIn(0.1f, 1f)
+                val cropH = (crop.bottom - crop.top).coerceIn(0.1f, 1f)
+                val cropZoom = 1f / minOf(cropW, cropH)
+                val cropCx = (crop.left + crop.right) / 2f - 0.5f
+                val cropCy = (crop.top + crop.bottom) / 2f - 0.5f
                 return android.graphics.Matrix().apply {
                     // In the frame's -1 to 1 space: widen to square, turn clockwise, narrow back,
-                    // scale about the centre, then move (up is positive there, down is in the project).
+                    // apply crop zoom/offset, scale about the centre, then move.
                     postScale(aspect, 1f)
-                    postRotate(-t.rotationDeg)
+                    postRotate(-(t.rotationDeg + crop.rotationDeg))
                     postScale(1f / aspect, 1f)
+                    if (!crop.isNone) {
+                        postTranslate(-2f * cropCx, 2f * cropCy)
+                        postScale(cropZoom, cropZoom)
+                    }
                     postScale(t.scale, t.scale)
                     postTranslate(2f * t.x, -2f * t.y)
                 }
