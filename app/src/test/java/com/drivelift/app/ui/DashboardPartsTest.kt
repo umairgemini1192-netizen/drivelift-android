@@ -225,6 +225,33 @@ class DashboardPartsTest {
     }
 
     @Test
+    fun moveDestinationSheetSupportsOptionalVaultTarget() {
+        var selected by mutableStateOf<MoveDestinationTarget?>(null)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        MoveDestinationSheetContent(
+                            title = "Save export to",
+                            phoneFolders = listOf(MovePhoneFolderItem("movies", "Movies", "Movies/DriveLift", "external_primary")),
+                            driveOptions = emptyList(),
+                            selectedTarget = selected,
+                            onSelectTarget = { selected = it },
+                            onConfirm = {},
+                            showVaultOption = true,
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("move-sheet-vault").performClick()
+            pump()
+            assertEquals(MoveDestinationTarget.Vault, selected)
+        }
+    }
+
+    @Test
     fun sharedControlsMeetTouchTargetAtLargeFont() {
         RuntimeEnvironment.setFontScale(1.5f)
         try {

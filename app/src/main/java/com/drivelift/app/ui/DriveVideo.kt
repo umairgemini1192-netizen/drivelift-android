@@ -2283,12 +2283,13 @@ internal fun VideoPlayer(
                     null
                 },
                 driveSourceFolder = driveEdit?.sourceFolder,
-                onMoveExportedToDrive = if (driveEdit != null) {
+                vm = vm,
+                onMoveExportedToDrive = if (!vaultMode) {
                     { uri, name, sizeBytes, dest ->
                         val row = driveExportTransferRow(uri, name, sizeBytes, dest)
                         vm.startFileTransfer(listOf(row), unreachable = 0)
                         exitEditor()
-                        driveEdit.onCloseViewer()
+                        driveEdit?.onCloseViewer()
                     }
                 } else {
                     null

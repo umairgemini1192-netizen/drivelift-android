@@ -197,6 +197,7 @@ internal class ClipExporter(private val context: Context) {
         openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
         tempRoot: File = File(context.cacheDir, "clips"),
         publishTo: ((out: File, name: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean) -> ClipPublishOutcome)? = null,
+        exportOptions: com.drivelift.app.feature.editor.ExportOptions? = null,
         onDone: (ClipResult) -> Unit,
     ) {
         if (transformer != null || publishing.get() || pieces.isEmpty()) return
@@ -239,6 +240,10 @@ internal class ClipExporter(private val context: Context) {
             if (pieceDissolve != null) {
                 videoEffects += OverlayEffect(ImmutableList.of(pieceDissolve))
             }
+            if (exportOptions != null && layers == null) {
+                videoEffects += androidx.media3.effect.Presentation.createForShortSide(exportOptions.resolution.shortSidePx)
+                videoEffects += androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(exportOptions.fps.toFloat())
+            }
             return androidx.media3.transformer.EditedMediaItem.Builder(
                 MediaItem.Builder()
                     .setUri(Uri.parse(piece.uri!!))
@@ -264,7 +269,7 @@ internal class ClipExporter(private val context: Context) {
             // Copies most of a single plain clip as it is; speed, color, titles, dissolves, layers,
             // or a custom data source (such as the vault) re-encode so the custom reader is used.
             .experimentalSetTrimOptimizationEnabled(
-                pieces.size == 1 && layers == null && !hasPieceLook && dataSourceFactory == null,
+                pieces.size == 1 && layers == null && !hasPieceLook && dataSourceFactory == null && exportOptions == null,
             )
             .apply {
                 if (dataSourceFactory != null) {
@@ -351,8 +356,18 @@ internal class ClipExporter(private val context: Context) {
             return
         }
         if (layers != null) {
-            val frame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let { frameSizeOf(it, openMediaDataSource) }
+            val rawFrame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let { frameSizeOf(it, openMediaDataSource) }
                 ?: androidx.media3.common.util.Size(FALLBACK_WIDTH, FALLBACK_HEIGHT)
+            val frame = if (exportOptions != null) {
+                val (scaledW, scaledH) = com.drivelift.app.feature.editor.EditorExportSpec.scaledOutputSize(
+                    rawFrame.width,
+                    rawFrame.height,
+                    exportOptions.resolution.shortSidePx,
+                )
+                androidx.media3.common.util.Size(scaledW, scaledH)
+            } else {
+                rawFrame
+            }
             val emptyOverlayBitmap = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
             val dissolveCache = BoundedDissolveFrameCache(layers.project, frame, emptyOverlayBitmap, openMediaDataSource)
             val hasDissolves = layers.project.transitions.isNotEmpty()
@@ -397,6 +412,9 @@ internal class ClipExporter(private val context: Context) {
                     androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT,
                 ),
             )
+            if (exportOptions != null) {
+                compositionVideoEffects += androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(exportOptions.fps.toFloat())
+            }
             // Bilingual titles sit above both the main strip and all picture layers.
             val titleOverlay = buildTitleOverlay(layers.project, frame, emptyOverlayBitmap)
             if (titleOverlay != null) {
@@ -787,7 +805,7 @@ internal class ClipExporter(private val context: Context) {
             }.getOrNull()
             if (publishTo != null) {
                 return when (val outcome = publishTo(out, name, isCancelled, beforeCommit)) {
-                    is ClipPublishOutcome.Saved -> ClipResult.Saved(name, clipLengthNote(expectedMs, actual))
+                    is ClipPublishOutcome.Saved -> ClipResult.Saved(name, clipLengthNote(expectedMs, actual), outcome.uri, outcome.sizeBytes)
                     is ClipPublishOutcome.Failed ->
                         if (isCancelled()) ClipResult.Cancelled else ClipResult.Failed(outcome.reason)
                 }

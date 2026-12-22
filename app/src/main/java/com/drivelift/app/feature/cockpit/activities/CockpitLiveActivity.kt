@@ -227,6 +227,7 @@ sealed interface CockpitLiveActivity {
         const val ID_TRANSFER = "drivelift_transfer"
         const val ID_DESKTOP_DROP = "drivelift_desktop_drop"
         const val ID_DOWNLOAD = "drivelift_download"
+        const val ID_EDITOR_EXPORT = "drivelift_editor_export"
         const val ID_MAPS = "google_maps_nav"
         const val ID_MEDIA = "media_session"
         const val ID_IDLE = "idle_quick_dock"

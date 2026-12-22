@@ -213,6 +213,7 @@ class VaultActivity : FragmentActivity() {
                                     when (target) {
                                         is MoveDestinationTarget.DriveFolder -> onChosenDrive(target.destination)
                                         is MoveDestinationTarget.PhoneFolder -> onChosenPhone(target.name, target.path, target.volume)
+                                        MoveDestinationTarget.Vault -> Unit
                                     }
                                 },
                             )
