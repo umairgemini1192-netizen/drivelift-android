@@ -86,6 +86,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Opacity
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -357,6 +358,20 @@ internal sealed interface EditorAiAction {
     data object Cancel : EditorAiAction
 }
 
+internal data class EditorPersonUiState(
+    val busy: Boolean = false,
+    val progress: Float = 0f,
+    val statusMessage: String? = null,
+)
+
+internal sealed interface EditorPersonAction {
+    data object Analyze : EditorPersonAction
+    data object Cancel : EditorPersonAction
+    data class UpdateSettings(val settings: com.drivelift.app.feature.editor.PersonFilterSettings) : EditorPersonAction
+    data object RemoveEmpty : EditorPersonAction
+    data object Clear : EditorPersonAction
+}
+
 @Composable
 internal fun VideoEditorWorkspace(
     session: EditorSession,
@@ -378,6 +393,8 @@ internal fun VideoEditorWorkspace(
     onDeleteDraft: ((String) -> Unit)? = null,
     aiState: EditorAiUiState = EditorAiUiState(),
     onAiAction: (EditorAiAction) -> Unit = {},
+    personState: EditorPersonUiState = EditorPersonUiState(),
+    onPersonAction: (EditorPersonAction) -> Unit = {},
 ) {
     val project = session.project
     var localNav by remember { mutableStateOf(EditorUiNavState()) }
@@ -451,6 +468,8 @@ internal fun VideoEditorWorkspace(
                             },
                             aiState = aiState,
                             onAiAction = onAiAction,
+                            personState = personState,
+                            onPersonAction = onPersonAction,
                         )
                     } else {
                         EditorBottomToolBar(
@@ -488,6 +507,8 @@ internal fun VideoEditorWorkspace(
                     },
                     aiState = aiState,
                     onAiAction = onAiAction,
+                    personState = personState,
+                    onPersonAction = onPersonAction,
                 )
             } else {
                 EditorBottomToolBar(
@@ -965,6 +986,7 @@ private fun buildLevelTwoItems(
         }
         EditorBarCategory.AI -> listOf(
             EditorBarItemSpec("AI tools", Icons.Outlined.AutoAwesome, "video-editor-sub-ai") { openSub("ai") },
+            EditorBarItemSpec("Person only", Icons.Outlined.PersonSearch, "video-editor-sub-person") { openSub("person") },
         )
     }
 }
@@ -984,6 +1006,8 @@ private fun EditorLevelThreePanel(
     onConfirm: (String) -> Unit,
     aiState: EditorAiUiState = EditorAiUiState(),
     onAiAction: (EditorAiAction) -> Unit = {},
+    personState: EditorPersonUiState = EditorPersonUiState(),
+    onPersonAction: (EditorPersonAction) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val active = session.activeClip
@@ -996,6 +1020,7 @@ private fun EditorLevelThreePanel(
     }
     val title = when (subToolId) {
         "ai" -> "AI tools"
+        "person" -> "Person only"
         "speed" -> "Speed"
         "ramp" -> "Speed ramp"
         "brightness" -> "Brightness"
@@ -1044,6 +1069,7 @@ private fun EditorLevelThreePanel(
         }
         when (subToolId) {
             "ai" -> EditorAiToolsPanel(session, aiState, onAiAction)
+            "person" -> EditorPersonOnlyPanel(session, personState, onPersonAction)
             "speed" -> {
                 val cur = active?.speedHundredths ?: 100
                 EditorSliderRow(
@@ -1234,8 +1260,6 @@ internal fun EditorDraftsSheet(
     onOpen: (String) -> Unit,
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
-    aiState: EditorAiUiState = EditorAiUiState(),
-    onAiAction: (EditorAiAction) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -1321,6 +1345,123 @@ internal fun EditorDraftsSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+/** On-device "keep only parts with a person" panel (PR 8): grey preview first, 1-tap single Undo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorPersonOnlyPanel(
+    session: EditorSession,
+    personState: EditorPersonUiState,
+    onPersonAction: (EditorPersonAction) -> Unit,
+) {
+    val ranges = session.personEmptyRanges
+    val totalEmptyUs = ranges.sumOf { it.durationUs }
+    val settings = session.personSettings
+    val minGapSec = settings.minGapUs / 1_000_000f
+    val paddingSec = settings.paddingUs / 1_000_000f
+    Column(
+        Modifier.fillMaxWidth().testTag("video-editor-panel-person"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        Text(
+            "Runs on this phone only. Nothing leaves your phone or is saved about people.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("video-editor-person-privacy"),
+        )
+        personState.statusMessage?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = GlassPalette.PrimaryCyan,
+                modifier = Modifier.testTag("video-editor-person-status"),
+            )
+        }
+        if (personState.busy) {
+            val pct = (personState.progress * 100f).roundToInt().coerceIn(0, 100)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                Text(
+                    "Scanning frames: $pct%",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorButton("Cancel", "video-editor-person-cancel") { onPersonAction(EditorPersonAction.Cancel) }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                EditorButton(
+                    "Find parts without a person",
+                    "video-editor-person-scan",
+                    enabled = session.project.mainTrack.clips.isNotEmpty(),
+                ) { onPersonAction(EditorPersonAction.Analyze) }
+                if (session.personSamples.isNotEmpty()) {
+                    EditorButton("Clear", "video-editor-person-clear") { onPersonAction(EditorPersonAction.Clear) }
+                }
+            }
+        }
+        if (session.personSamples.isNotEmpty()) {
+            Text(
+                if (ranges.isEmpty()) {
+                    "Every part has a person visible."
+                } else {
+                    "${ranges.size} part(s) without a person · ${EditorTime.formatDuration(totalEmptyUs)} greyed on timeline"
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("video-editor-person-summary"),
+            )
+        }
+        EditorSliderRow(
+            label = "Minimum gap to cut",
+            valueText = String.format(java.util.Locale.US, "%.1fs", minGapSec),
+            value = minGapSec,
+            range = (com.drivelift.app.feature.editor.PersonFilterSettings.MIN_GAP_US / 1_000_000f)..
+                (com.drivelift.app.feature.editor.PersonFilterSettings.MAX_GAP_US / 1_000_000f),
+            tag = "video-editor-person-min-gap",
+            enabled = !personState.busy,
+            onValueChange = { sec ->
+                val us = ((sec * 10f).roundToInt() * 100_000L).coerceIn(
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MIN_GAP_US,
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MAX_GAP_US,
+                )
+                onPersonAction(EditorPersonAction.UpdateSettings(settings.copy(minGapUs = us)))
+            },
+            onValueChangeFinished = {},
+        )
+        EditorSliderRow(
+            label = "Padding around person",
+            valueText = String.format(java.util.Locale.US, "%.1fs", paddingSec),
+            value = paddingSec,
+            range = (com.drivelift.app.feature.editor.PersonFilterSettings.MIN_PADDING_US / 1_000_000f)..
+                (com.drivelift.app.feature.editor.PersonFilterSettings.MAX_PADDING_US / 1_000_000f),
+            tag = "video-editor-person-padding",
+            enabled = !personState.busy,
+            onValueChange = { sec ->
+                val us = ((sec * 10f).roundToInt() * 100_000L).coerceIn(
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MIN_PADDING_US,
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MAX_PADDING_US,
+                )
+                onPersonAction(EditorPersonAction.UpdateSettings(settings.copy(paddingUs = us)))
+            },
+            onValueChangeFinished = {},
+        )
+        if (ranges.isNotEmpty()) {
+            EditorButton(
+                "Remove parts without a person",
+                "video-editor-person-remove",
+                enabled = !personState.busy,
+            ) { onPersonAction(EditorPersonAction.RemoveEmpty) }
         }
     }
 }
@@ -1634,6 +1775,8 @@ internal fun EditorTimeline(
     val cyan = GlassPalette.PrimaryCyan
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val emptyOutline = MaterialTheme.colorScheme.outlineVariant
+    val emptyRanges = session.personEmptyRanges
     val rulerLabelStyle = MaterialTheme.typography.labelSmall.copy(
         fontFeatureSettings = TABULAR_DIGITS,
         color = muted,
@@ -1665,7 +1808,8 @@ internal fun EditorTimeline(
     val currentOnAction by rememberUpdatedState(onAction)
     val describe = "Timeline, ${project.mainTrack.clips.size} clips, ${project.markers.size} markers, " +
         "playhead at ${EditorTime.format(project.playheadUs)} of ${EditorTime.format(project.durationUs)}" +
-        (if (project.mainTrack.locked) ", locked" else "")
+        (if (project.mainTrack.locked) ", locked" else "") +
+        (if (emptyRanges.isNotEmpty()) ", ${emptyRanges.size} parts without a person highlighted" else "")
     BoxWithConstraints(
         modifier.testTag("video-editor-timeline").semantics {
             contentDescription = describe
@@ -1839,6 +1983,25 @@ internal fun EditorTimeline(
             }
             if (project.mainTrack.locked) {
                 drawRect(GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA), Offset(0f, trackTop), Size(size.width, trackBottom - trackTop))
+            }
+            // PR 8: greyed preview ranges where all 4 rotations found no person.
+            for (empty in emptyRanges) {
+                val l = timelineX(empty.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(empty.endUs, playhead, center, pxPerSecond)
+                if (r < 0f || l > size.width) continue
+                val drawLeft = l.coerceAtLeast(0f)
+                val drawRight = r.coerceAtMost(size.width)
+                drawRect(
+                    GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA),
+                    Offset(drawLeft, trackTop),
+                    Size((drawRight - drawLeft).coerceAtLeast(0f), trackBottom - trackTop),
+                )
+                drawRect(
+                    emptyOutline,
+                    Offset(drawLeft, trackTop),
+                    Size((drawRight - drawLeft).coerceAtLeast(0f), trackBottom - trackTop),
+                    style = Stroke(Tokens.SelectionStroke.toPx()),
+                )
             }
             // Thinner Audio strip below main video strip.
             drawRoundRect(GlassPalette.Well, Offset(0f, audioTop), Size(size.width, subH), CornerRadius(Tokens.EditorBadgeCorner.toPx()))
@@ -2639,6 +2802,59 @@ internal fun VideoEditorHost(
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
+    var personState by remember { mutableStateOf(EditorPersonUiState()) }
+    var personJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { personJob?.cancel() }
+    }
+    fun handlePersonAction(action: EditorPersonAction) {
+        when (action) {
+            EditorPersonAction.Cancel -> {
+                personJob?.cancel()
+                personJob = null
+                personState = personState.copy(busy = false, progress = 0f, statusMessage = "Scan cancelled.")
+            }
+            EditorPersonAction.Clear -> {
+                session = session.clearPersonAnalysis()
+                personState = personState.copy(statusMessage = null)
+            }
+            is EditorPersonAction.UpdateSettings -> {
+                session = session.updatePersonSettings(action.settings)
+            }
+            EditorPersonAction.RemoveEmpty -> {
+                val before = session.history.current
+                session = session.removePartsWithoutPerson()
+                val removed = session.history.current !== before
+                personState = personState.copy(statusMessage = if (removed) session.message else session.message ?: "Nothing removed.")
+                if (removed) session.message?.let(say)
+            }
+            EditorPersonAction.Analyze -> {
+                personJob?.cancel()
+                val snapshot = session.history.current
+                personState = personState.copy(busy = true, progress = 0f, statusMessage = null)
+                personJob = scope.launch {
+                    val samples = com.drivelift.app.feature.editor.EditorPersonDetector.analyzeMainTrack(
+                        context = context,
+                        project = snapshot,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> personState = personState.copy(progress = p) },
+                    )
+                    personJob = null
+                    session = session.setPersonAnalysis(samples)
+                    val count = session.personEmptyRanges.size
+                    personState = personState.copy(
+                        busy = false,
+                        progress = 0f,
+                        statusMessage = if (count == 0) {
+                            "Every part has a person visible."
+                        } else {
+                            "Found $count part(s) without a person. Check the grey ranges on the timeline."
+                        },
+                    )
+                }
+            }
+        }
+    }
     var aiState by remember { mutableStateOf(EditorAiUiState()) }
     var aiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     androidx.compose.runtime.LaunchedEffect(context) {
@@ -3458,6 +3674,8 @@ internal fun VideoEditorHost(
         canCompare = !vaultMode && onCompare != null,
         aiState = aiState,
         onAiAction = ::handleAiAction,
+        personState = personState,
+        onPersonAction = ::handlePersonAction,
         navState = navState,
         onNavStateChange = { navState = it },
         draftsList = draftsList,

@@ -68,7 +68,13 @@ data class EditorSession(
     val snapping: Boolean = true,
     /** Title selected for editing or removal in stage 5. */
     val selectedTitleId: String? = null,
+    /** Transient in-memory person-only scan results (PR 8); never written to drafts or disk. */
+    val personSamples: List<PersonSample> = emptyList(),
+    val personSettings: PersonFilterSettings = PersonFilterSettings(),
 ) {
+    /** Greyed timeline ranges where all 4 rotations found no person, live-recomputed from [personSettings]. */
+    val personEmptyRanges: List<TimeRange>
+        get() = EditorPersonRanges.computeEmptyRanges(personSamples, project.durationUs, personSettings)
     val project: EditorProject get() = pending ?: history.current
     val main: EditorTrack get() = project.mainTrack
     val selectedClip: EditorClip? get() = project.selectedClipIds.singleOrNull()?.let { project.clip(it) }
@@ -583,8 +589,27 @@ data class EditorSession(
         return apply(EditorFineEdits.setLocked(history.current, track.id, !track.locked))
     }
 
-    fun undo(): EditorSession = copy(history = history.undo(), pending = null, message = null)
-    fun redo(): EditorSession = copy(history = history.redo(), pending = null, message = null)
+    fun setPersonAnalysis(samples: List<PersonSample>): EditorSession =
+        copy(personSamples = samples, message = null)
+
+    fun updatePersonSettings(settings: PersonFilterSettings): EditorSession =
+        copy(personSettings = settings)
+
+    fun clearPersonAnalysis(): EditorSession =
+        copy(personSamples = emptyList(), message = null)
+
+    fun removePartsWithoutPerson(): EditorSession {
+        val ranges = personEmptyRanges
+        if (ranges.isEmpty()) return copy(message = "Every part has a person visible.")
+        return when (val outcome = EditorPersonRanges.removeEmptyRanges(history.current, ranges)) {
+            is EditOutcome.Applied -> applyChecked(outcome).copy(personSamples = emptyList(), message = "Removed ${ranges.size} empty part(s) (Undo to restore).")
+            is EditOutcome.Refused -> copy(message = outcome.reason)
+            EditOutcome.NoChange -> copy(message = "Nothing to remove.")
+        }
+    }
+
+    fun undo(): EditorSession = copy(history = history.undo(), pending = null, message = null, personSamples = emptyList())
+    fun redo(): EditorSession = copy(history = history.redo(), pending = null, message = null, personSamples = emptyList())
 
     // --- Reading back ------------------------------------------------------------------------
 

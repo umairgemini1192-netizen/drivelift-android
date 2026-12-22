@@ -3065,6 +3065,79 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorPersonOnlyPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "class.mp4", 10 * second, 1_000L, 5L)
+        val samples = listOf(
+            com.drivelift.app.feature.editor.PersonSample(0L, com.drivelift.app.feature.editor.FramePersonVerdict.PERSON),
+            com.drivelift.app.feature.editor.PersonSample(2 * second, com.drivelift.app.feature.editor.FramePersonVerdict.EMPTY),
+            com.drivelift.app.feature.editor.PersonSample(5 * second, com.drivelift.app.feature.editor.FramePersonVerdict.PERSON),
+            com.drivelift.app.feature.editor.PersonSample(7 * second, com.drivelift.app.feature.editor.FramePersonVerdict.UNSURE_KEEP),
+        )
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "class.mp4", media),
+        ).seek(3 * second).setPersonAnalysis(samples)
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            androidx.compose.foundation.layout.Column(
+                                androidx.compose.ui.Modifier
+                                    .fillMaxSize()
+                                    .background(GlassPalette.OledBlack)
+                                    .padding(Tokens.Edge),
+                            ) {
+                                EditorPersonOnlyPanel(session = session, personState = EditorPersonUiState(), onPersonAction = {})
+                            }
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-person-remove", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-person-panel-pixel8pro-$suffix.png")
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorTimeline(
+                                session = session,
+                                thumbs = emptyMap(),
+                                onAction = {},
+                                modifier = androidx.compose.ui.Modifier
+                                    .fillMaxWidth()
+                                    .height(Tokens.EditorTimelineHeight)
+                                    .background(GlassPalette.OledBlack),
+                            )
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-timeline", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-person-timeline-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
     fun videoControls() {
         eachVariant("video-controls", expect = "Original  ·  3840x2160  ·  60 fps") { _ ->
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
