@@ -1,7 +1,7 @@
 package com.drivelift.app.feature.vault
 
 import com.drivelift.app.feature.vault.engine.SealedKeysetVaultKeys
-import com.drivelift.app.feature.vault.engine.SecretBox
+import com.drivelift.app.feature.savelink.SecretBox
 import com.drivelift.app.feature.vault.engine.VaultDateFilter
 import com.drivelift.app.feature.vault.engine.VaultEntry
 import com.drivelift.app.feature.vault.engine.VaultFilterModel
