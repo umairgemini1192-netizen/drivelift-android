@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -548,33 +549,40 @@ private fun EditorMoreSheet(
                     modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-more-close"),
                 ) { Text("Close") }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .testTag("video-editor-more-tabs"),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            // All six tabs stay in view: three to a row, or two to a row at a large font, so none
+            // scrolls off the edge or clips its label (owner request, 22 December 2026).
+            val tabColumns = if (LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE) 2 else 3
+            Column(
+                Modifier.fillMaxWidth().testTag("video-editor-more-tabs"),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
             ) {
-                for (tab in EditorMoreTab.entries) {
-                    val isSelected = tab == activeTab
-                    val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else GlassPalette.Well
-                    val edge = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    val fg = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                        modifier = Modifier
-                            .heightIn(min = Tokens.TouchTarget)
-                            .clip(Tokens.PanelShape)
-                            .background(bg, Tokens.PanelShape)
-                            .border(Tokens.Hairline, edge, Tokens.PanelShape)
-                            .clickable { activeTab = tab }
-                            .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
-                            .testTag(tab.tag)
-                            .semantics { selected = isSelected },
-                    ) {
-                        Icon(tab.icon, contentDescription = null, tint = fg, modifier = Modifier.size(Tokens.IconSmall))
-                        Text(tab.label, style = MaterialTheme.typography.labelMedium, color = fg)
+                for (rowTabs in EditorMoreTab.entries.chunked(tabColumns)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                        for (tab in rowTabs) {
+                            val isSelected = tab == activeTab
+                            val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else GlassPalette.Well
+                            val edge = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            val fg = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = Tokens.TouchTarget)
+                                    .clip(Tokens.PanelShape)
+                                    .background(bg, Tokens.PanelShape)
+                                    .border(Tokens.Hairline, edge, Tokens.PanelShape)
+                                    .clickable { activeTab = tab }
+                                    .padding(horizontal = Tokens.Small, vertical = Tokens.Small)
+                                    .testTag(tab.tag)
+                                    .semantics { selected = isSelected },
+                            ) {
+                                Icon(tab.icon, contentDescription = null, tint = fg, modifier = Modifier.size(Tokens.IconSmall))
+                                Text(tab.label, style = MaterialTheme.typography.labelMedium, color = fg)
+                            }
+                        }
+                        // Keep the last row's tabs the same width as the rows above.
+                        repeat(tabColumns - rowTabs.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }

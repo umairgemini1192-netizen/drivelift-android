@@ -425,10 +425,15 @@ class VideoEditorTest {
                 "video-editor-tab-layers",
             )
             tabTags.forEach { compose.onNodeWithTag(it).assertExists() }
-            val bounds = tabTags.map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot().left.value }
+            // The tabs read in order, row by row, and every tab sits fully on screen (none scrolls off).
+            val bounds = tabTags.map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
             for (i in 0 until bounds.size - 1) {
-                assertTrue("Tab $i should precede tab ${i + 1}", bounds[i] < bounds[i + 1])
+                val a = bounds[i]
+                val b = bounds[i + 1]
+                assertTrue("Tab $i should precede tab ${i + 1}", b.top > a.top || (b.top == a.top && b.left > a.left))
             }
+            val rootWidth = 360.dp // the test screen is w360dp
+            bounds.forEach { assertTrue("Every tab fits on screen", it.left.value >= 0f && it.right <= rootWidth) }
             compose.onNodeWithTag("video-editor-panel-advanced").assertExists()
             compose.onNodeWithTag("video-editor-panel-speed").assertDoesNotExist()
             compose.onNodeWithTag("video-editor-panel-color").assertDoesNotExist()
