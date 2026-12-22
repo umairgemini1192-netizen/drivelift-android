@@ -98,6 +98,34 @@ class DashboardPartsTest {
     }
 
     @Test
+    fun emptyStatTileAndPillBarPreserveCustomCollectingText() {
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            Column(
+                                Modifier.padding(Tokens.Medium),
+                                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                            ) {
+                                DashboardStatTile(value = "Collecting data", label = "Extra vs Auto", state = DashboardPartState.EMPTY)
+                                DashboardStatTile(value = "", label = "Blank", state = DashboardPartState.EMPTY)
+                                DashboardHorizontalPillBar(label = "Wi-Fi", valueText = "Collecting data", fraction = 0f, state = DashboardPartState.EMPTY)
+                                DashboardHorizontalPillBar(label = "Empty", valueText = "", fraction = 0f, state = DashboardPartState.EMPTY)
+                            }
+                        }
+                    }
+                }
+            }
+            pump()
+            assertEquals(2, compose.onAllNodesWithText("Collecting data").fetchSemanticsNodes().size)
+            compose.onNodeWithText("--").assertExists()
+            compose.onNodeWithText("No data").assertExists()
+        }
+    }
+
+    @Test
     fun treemapFiltersSortAndListModeHandleInteractions() {
         var clicked: String? = null
         var toggled: String? = null

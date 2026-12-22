@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -316,6 +317,7 @@ fun DashboardGlowChart(
     state: DashboardPartState = DashboardPartState.NORMAL,
     compact: Boolean = false,
     plotModifier: Modifier = Modifier,
+    yAxisTitle: String? = null,
 ) {
     val fontScale = LocalDensity.current.fontScale
     val compactX = fontScale >= Tokens.STACK_AT_FONT_SCALE && xLabels.size > 4
@@ -334,6 +336,14 @@ fun DashboardGlowChart(
     val dashOff = with(density) { Tokens.Dashboard.DashGap.toPx() }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        if (yAxisTitle != null && yLabels.isNotEmpty() && state != DashboardPartState.LOADING) {
+            Text(
+                text = yAxisTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = Tokens.Tiny),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().height(chartHeight),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
@@ -487,12 +497,20 @@ fun DashboardGlowChart(
                     val bubble = bubbleText?.invoke(idx)
                     if (!bubble.isNullOrBlank()) {
                         val frac = if (pointCount <= 1) 0.5f else idx.toFloat() / (pointCount - 1)
-                        val bubbleX = (frac * widthPx - widthPx * 0.16f).coerceIn(8f, (widthPx - widthPx * 0.38f).coerceAtLeast(8f))
                         val primaryVal = series.firstOrNull()?.points?.getOrNull(idx) ?: 0.5f
                         val bubbleY = ((1f - primaryVal) * heightPx - heightPx * 0.28f).coerceIn(6f, (heightPx - heightPx * 0.30f).coerceAtLeast(6f))
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(bubbleX.roundToInt(), bubbleY.roundToInt()) }
+                                // Centered on the tapped hour, then kept wholly inside the chart by
+                                // its measured width, so a long readout at large text is never cut.
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = widthPx.roundToInt().coerceAtLeast(0)))
+                                    val x = (frac * widthPx - placeable.width / 2f)
+                                        .coerceIn(0f, (widthPx - placeable.width).coerceAtLeast(0f))
+                                    layout(placeable.width, placeable.height) {
+                                        placeable.place(x.roundToInt(), bubbleY.roundToInt())
+                                    }
+                                }
                                 .clip(RoundedCornerShape(Tokens.SelectedCorner))
                                 .background(GlassPalette.ChartBacking, RoundedCornerShape(Tokens.SelectedCorner))
                                 .border(Tokens.Hairline, GlassPalette.PrimaryCyan, RoundedCornerShape(Tokens.SelectedCorner))
@@ -528,6 +546,7 @@ data class PillBarColumn(
     val primaryFraction: Float,
     val secondaryFraction: Float? = null,
     val contentDescription: String = label,
+    val hasData: Boolean = true,
 )
 
 /** Vertical single or paired pill bars, plus compact charge-strip mode. */
@@ -553,7 +572,7 @@ fun DashboardVerticalPillBars(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
             if (yLabels.isNotEmpty() && !compact && state != DashboardPartState.LOADING) {
                 Column(
-                    modifier = Modifier.height(barHeight).padding(vertical = Tokens.Tiny),
+                    modifier = Modifier.padding(top = Tokens.Small + Tokens.Tiny).height(barHeight),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End,
                 ) {
@@ -598,24 +617,38 @@ fun DashboardVerticalPillBars(
                                 .padding(horizontal = Tokens.Tiny, vertical = Tokens.Tiny)
                                 .semantics { contentDescription = col.contentDescription },
                         ) {
-                            Row(
-                                modifier = Modifier.height(barHeight),
-                                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                PillBarTrackVertical(
-                                    fraction = col.primaryFraction,
-                                    accent = primaryAccent,
-                                    width = if (col.secondaryFraction != null) Tokens.Dashboard.PillBarPairWidth else Tokens.Dashboard.PillBarWidth,
-                                    state = state,
-                                )
-                                if (col.secondaryFraction != null) {
+                            if (!col.hasData && state != DashboardPartState.LOADING) {
+                                Box(
+                                    modifier = Modifier.height(barHeight),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "No\ndata",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.height(barHeight),
+                                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
                                     PillBarTrackVertical(
-                                        fraction = col.secondaryFraction,
-                                        accent = secondaryAccent,
-                                        width = Tokens.Dashboard.PillBarPairWidth,
+                                        fraction = col.primaryFraction,
+                                        accent = primaryAccent,
+                                        width = if (col.secondaryFraction != null) Tokens.Dashboard.PillBarPairWidth else Tokens.Dashboard.PillBarWidth,
                                         state = state,
                                     )
+                                    if (col.secondaryFraction != null) {
+                                        PillBarTrackVertical(
+                                            fraction = col.secondaryFraction,
+                                            accent = secondaryAccent,
+                                            width = Tokens.Dashboard.PillBarPairWidth,
+                                            state = state,
+                                        )
+                                    }
                                 }
                             }
                             if (!hideCompactLabels && col.label.isNotEmpty()) {
@@ -743,7 +776,7 @@ fun DashboardHorizontalPillBar(
             } else {
                 Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 Text(
-                    if (state == DashboardPartState.EMPTY) "No data" else valueText,
+                    if (state == DashboardPartState.EMPTY) valueText.ifBlank { "No data" } else valueText,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
@@ -1159,7 +1192,7 @@ fun DashboardStatTile(
                     // A narrow tile shrinks its value to fit on one line, so a unit never wraps
                     // away from its number ("+2,400 mA" on a 360 dp phone at large text).
                     DashboardFitText(
-                        text = if (state == DashboardPartState.EMPTY) "--" else value,
+                        text = if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else value,
                         style = MaterialTheme.typography.titleMedium,
                         smallest = MaterialTheme.typography.labelMedium,
                         color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
@@ -1193,7 +1226,7 @@ fun DashboardStatTile(
                             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(
-                            if (state == DashboardPartState.EMPTY) "--" else value,
+                            if (state == DashboardPartState.EMPTY) value.ifBlank { "--" } else value,
                             style = MaterialTheme.typography.titleMedium,
                             color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
                         )

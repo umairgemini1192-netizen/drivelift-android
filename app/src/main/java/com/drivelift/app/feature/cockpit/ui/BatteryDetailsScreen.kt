@@ -106,6 +106,7 @@ import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.sin
@@ -123,12 +124,21 @@ fun BatteryDetailsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var details by remember(context) { mutableStateOf(BatteryDetailsReader.read(context)) }
+    val cockpit = remember(context) { runCatching { Graph.get(context).cockpit }.getOrNull() }
+    val sharedDetails by (cockpit?.liveBatteryDetails ?: remember { MutableStateFlow(BatteryDetails.Unknown) }).collectAsState()
+    var fallbackDetails by remember(context) {
+        mutableStateOf(if (cockpit == null) BatteryDetailsReader.read(context) else BatteryDetails.Unknown)
+    }
+    val details = if (cockpit != null && sharedDetails != BatteryDetails.Unknown) sharedDetails else fallbackDetails
 
-    LaunchedEffect(lifecycleOwner, context) {
+    LaunchedEffect(lifecycleOwner, context, cockpit) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                details = withContext(Dispatchers.Default) { BatteryDetailsReader.read(context) }
+                if (cockpit != null) {
+                    withContext(Dispatchers.Default) { cockpit.refreshLiveBattery() }
+                } else {
+                    fallbackDetails = withContext(Dispatchers.Default) { BatteryDetailsReader.read(context) }
+                }
                 delay(Tokens.Cockpit.BATTERY_REFRESH_MS)
             }
         }
@@ -387,42 +397,87 @@ fun BatteryDetailsContent(
                 }
             }
             item(key = "drain-warning") {
+                val stackWarn = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
                 BatterySection("Island warning") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
-                            .testTag("battery-drain-warning"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
+                    if (stackWarn) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+                                .testTag("battery-drain-warning"),
+                            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                        ) {
                             Text("Warn above", style = MaterialTheme.typography.bodyLarge)
                             Text(
                                 "The island pulses amber when the phone draws more than this for 10 seconds on battery",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                IconButton(
+                                    onClick = { onChangeDrainWarning(drainWarningMilliAmps - BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                                    enabled = drainWarningMilliAmps > BatteryHistoryStore.MIN_DRAIN_WARNING_MA,
+                                    modifier = Modifier.testTag("battery-drain-warning-down"),
+                                ) {
+                                    Icon(Icons.Outlined.Remove, contentDescription = "Lower the warning by 100 milliamps")
+                                }
+                                Text(
+                                    "$drainWarningMilliAmps\u00A0mA",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("battery-drain-warning-value"),
+                                )
+                                IconButton(
+                                    onClick = { onChangeDrainWarning(drainWarningMilliAmps + BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                                    enabled = drainWarningMilliAmps < BatteryHistoryStore.MAX_DRAIN_WARNING_MA,
+                                    modifier = Modifier.testTag("battery-drain-warning-up"),
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = "Raise the warning by 100 milliamps")
+                                }
+                            }
                         }
-                        IconButton(
-                            onClick = { onChangeDrainWarning(drainWarningMilliAmps - BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
-                            enabled = drainWarningMilliAmps > BatteryHistoryStore.MIN_DRAIN_WARNING_MA,
-                            modifier = Modifier.testTag("battery-drain-warning-down"),
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
+                                .testTag("battery-drain-warning"),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.Remove, contentDescription = "Lower the warning by 100 milliamps")
-                        }
-                        Text(
-                            "$drainWarningMilliAmps\u00A0mA",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.testTag("battery-drain-warning-value"),
-                        )
-                        IconButton(
-                            onClick = { onChangeDrainWarning(drainWarningMilliAmps + BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
-                            enabled = drainWarningMilliAmps < BatteryHistoryStore.MAX_DRAIN_WARNING_MA,
-                            modifier = Modifier.testTag("battery-drain-warning-up"),
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = "Raise the warning by 100 milliamps")
+                            Column(Modifier.weight(1f)) {
+                                Text("Warn above", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "The island pulses amber when the phone draws more than this for 10 seconds on battery",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onChangeDrainWarning(drainWarningMilliAmps - BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                                enabled = drainWarningMilliAmps > BatteryHistoryStore.MIN_DRAIN_WARNING_MA,
+                                modifier = Modifier.testTag("battery-drain-warning-down"),
+                            ) {
+                                Icon(Icons.Outlined.Remove, contentDescription = "Lower the warning by 100 milliamps")
+                            }
+                            Text(
+                                "$drainWarningMilliAmps\u00A0mA",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("battery-drain-warning-value"),
+                            )
+                            IconButton(
+                                onClick = { onChangeDrainWarning(drainWarningMilliAmps + BatteryHistoryStore.DRAIN_WARNING_STEP_MA) },
+                                enabled = drainWarningMilliAmps < BatteryHistoryStore.MAX_DRAIN_WARNING_MA,
+                                modifier = Modifier.testTag("battery-drain-warning-up"),
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = "Raise the warning by 100 milliamps")
+                            }
                         }
                     }
                 }
@@ -430,7 +485,7 @@ fun BatteryDetailsContent(
             if (history != null) {
                 item(key = "history") {
                     BatterySection("Charge history") {
-                        ChargeHistorySection(history.sessions, nowMs)
+                        ChargeHistorySection(history.sessions, nowMs, zone = zone)
                     }
                 }
             }

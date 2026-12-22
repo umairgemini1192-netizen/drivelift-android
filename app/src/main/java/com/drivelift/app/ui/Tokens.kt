@@ -339,6 +339,8 @@ object Tokens {
         val IdleStackedSpeedArrow = 8.dp
         val IdleRateCharWidth = 7.dp
         val IdleStackedRateCharWidth = 6.dp
+        val IslandReadoutTextDp = 9.5.dp
+        val IslandReadoutLineHeightDp = 10.5.dp
         val IdleStackedRateTextSize = 10.sp
         val IdleStackedRateLineHeight = 11.sp
         /** Mosque icon beside the prayer countdown in the collapsed island's middle readout. */
@@ -514,6 +516,8 @@ object Tokens {
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+        /** Minimum interval between shared live battery reads so all tiles, sections and island agree. */
+        const val BATTERY_SHARED_MIN_INTERVAL_MS = 1_500L
         /** The main screen's Battery tile swaps its second line this often. */
         const val BATTERY_TILE_SWAP_MS = 5_000L
 
