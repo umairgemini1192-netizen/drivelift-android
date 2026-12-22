@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -301,9 +302,15 @@ internal fun DriveFolderList(
     shown: Int,
     onOpen: (String?) -> Unit,
     onMore: () -> Unit,
+    /** Opens a folder's files in the Drive tab (owner report, 23 December 2026 PKT). */
+    onOpenInDrive: ((id: String, name: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val current = openId?.let { tree.folders[it] } ?: tree.root
+    // A folder with subfolders lists them here; one without opens its files in the Drive tab.
+    val tapFolder: (DriveFolderTotal) -> Unit = { folder ->
+        if (folder.folderCount == 0 && onOpenInDrive != null) onOpenInDrive(folder.id, folder.name) else onOpen(folder.id)
+    }
     val children = tree.childrenOf(current.id)
     val path = tree.pathTo(current.id)
     var driveListMode by rememberSaveable { mutableStateOf(false) }
@@ -337,7 +344,7 @@ internal fun DriveFolderList(
             }
             DashboardTreemap(
                 items = driveTreemap,
-                onItemClick = { onOpen(it.id) },
+                onItemClick = { item -> children.firstOrNull { it.id == item.id }?.let(tapFolder) ?: onOpen(item.id) },
                 listMode = driveListMode,
             )
         }
@@ -365,11 +372,24 @@ internal fun DriveFolderList(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny),
                     )
+                    if (onOpenInDrive != null) {
+                        TextButton(
+                            onClick = { onOpenInDrive(current.id, current.name) },
+                            modifier = Modifier
+                                .padding(horizontal = Tokens.Small)
+                                .heightIn(min = Tokens.TouchTarget)
+                                .testTag("drive-folder-open-files"),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(Tokens.Small))
+                            Text("Open ${current.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if (children.isEmpty()) {
                     EmptyLine("No folders inside ${current.name}.")
                 }
-                children.take(shown).forEach { folder -> DriveFolderRow(folder, onOpen = { onOpen(folder.id) }) }
+                children.take(shown).forEach { folder -> DriveFolderRow(folder, onOpen = { tapFolder(folder) }) }
                 if (current.directFileCount > 0) {
                     LabelValueRow(
                         title = "Files directly in ${current.name}",

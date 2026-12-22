@@ -216,6 +216,8 @@ fun DriveBrowser(
     var thumbAuthExpired by remember { mutableStateOf(false) }
     // Files selected for a file-manager action (issue #36). Folders are not selectable.
     var selectedIds by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    // A file to tick and scroll to once its folder has loaded (Storage intelligence).
+    var highlightId by rememberSaveable { mutableStateOf<String?>(null) }
     var trashPlan by remember { mutableStateOf<DriveTrashPlan?>(null) }
     // The confirmed batch runs in the view model, so a rotation does not cancel it halfway.
     val trashRun by vm.driveTrashRun.collectAsStateWithLifecycle()
@@ -316,7 +318,16 @@ fun DriveBrowser(
         selectedIds = emptySet()
         viewerFile = null
         stack = listOf(Crumb(DriveClient.ROOT, "My Drive"), Crumb(request.id, request.name))
+        // From Storage intelligence (owner report, 23 December 2026 PKT): the exact file opens,
+        // or is shown ticked in its folder, rather than leaving him to look for it.
+        highlightId = request.highlightId
+        request.openFile?.let { viewerFile = it }
         vm.driveFolderRequest.value = null
+    }
+
+    LaunchedEffect(highlightId, entries) {
+        val target = highlightId ?: return@LaunchedEffect
+        if (entries?.any { it.id == target } == true) selectedIds = setOf(target)
     }
 
     /** The star for a folder row, or null where folders are not starred (the folder pickers). */
@@ -324,6 +335,7 @@ fun DriveBrowser(
         if (pickMode || favoriteAccount == null) null else vm.isDriveFavorite(favoriteIds, favoriteAccount, file.id)
 
     fun openFolder(file: DriveFile) {
+        highlightId = null
         selectedIds = emptySet()
         stack = stack + Crumb(file.id, file.name)
     }
@@ -622,6 +634,15 @@ fun DriveBrowser(
                             store = vm.scrollPositions,
                             key = "tab:drive:${if (pickMode) "pick" else "browse"}:list:${here.id}",
                         )
+                        LaunchedEffect(highlightId, list) {
+                            val target = highlightId ?: return@LaunchedEffect
+                            val index = list.indexOfFirst { it.id == target }
+                            if (index >= 0) {
+                                selectedIds = setOf(target)
+                                listState.scrollToItem(index)
+                                highlightId = null
+                            }
+                        }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().testTag("drive-media-list"),

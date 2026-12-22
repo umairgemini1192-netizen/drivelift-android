@@ -33,7 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -140,7 +139,7 @@ fun StorageIntelligenceHubScreen(
     appViewModel: AppViewModel,
     onBack: () -> Unit,
     onRevealLocalFolder: (Long) -> Unit,
-    onRevealDriveFolder: (DriveFile) -> Unit,
+    onRevealDriveFolder: (folder: DriveFile, highlightId: String?, openFile: DriveFile?) -> Unit,
     vm: StorageIntelligenceViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -149,6 +148,9 @@ fun StorageIntelligenceHubScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val thumbCache = remember { LruCache<String, ImageBitmap>(48) }
     var viewingMediaId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Shows only the ticked files, so a selection can be checked before cleaning (owner report,
+    // 23 December 2026 PKT: the bar said 2 items with none visibly ticked).
+    var reviewTicked by rememberSaveable { mutableStateOf(false) }
     val viewingItem = remember(viewingMediaId, mediaList) {
         viewingMediaId?.let { id -> mediaList.firstOrNull { it.id == id } }
     }
@@ -279,6 +281,8 @@ fun StorageIntelligenceHubScreen(
                                     unitPlural = "extra copies",
                                     enabled = !state.cleanupBusy,
                                     onToggleSelectAll = vm::toggleSelectAll,
+                                    reviewing = reviewTicked,
+                                    onToggleReview = { reviewTicked = !reviewTicked },
                                 )
                             }
                         }
@@ -296,7 +300,12 @@ fun StorageIntelligenceHubScreen(
                                 )
                             }
                         } else {
-                            items(state.duplicateGroups, key = { "dup-${it.groupKey}" }) { group ->
+                            val shownGroups = if (reviewTicked && state.selectedCount > 0) {
+                                state.duplicateGroups.filter { g -> g.items.any { it.id in state.selectedDuplicateNodeIds } }
+                            } else {
+                                state.duplicateGroups
+                            }
+                            items(shownGroups, key = { "dup-${it.groupKey}" }) { group ->
                                 DuplicateGroupCard(
                                     group = group,
                                     appViewModel = appViewModel,
@@ -304,15 +313,10 @@ fun StorageIntelligenceHubScreen(
                                     selectedIds = state.selectedDuplicateNodeIds,
                                     protectedIds = state.protectedNodeIds,
                                     onToggle = vm::toggleDuplicateSelection,
-                                    onReveal = { node ->
-                                        revealNode(
-                                            node = node,
-                                            vm = vm,
-                                            onOpenMedia = { viewingMediaId = it },
-                                            onRevealLocal = onRevealLocalFolder,
-                                            onRevealDrive = onRevealDriveFolder,
-                                        )
+                                    onOpen = { node ->
+                                        openNode(node, vm, { viewingMediaId = it }, onRevealLocalFolder, onRevealDriveFolder)
                                     },
+                                    onReveal = { node -> revealNode(node, onRevealLocalFolder, onRevealDriveFolder) },
                                 )
                             }
                         }
@@ -338,6 +342,8 @@ fun StorageIntelligenceHubScreen(
                                     unitPlural = "files",
                                     enabled = !state.cleanupBusy,
                                     onToggleSelectAll = vm::toggleSelectAll,
+                                    reviewing = reviewTicked,
+                                    onToggleReview = { reviewTicked = !reviewTicked },
                                 )
                             }
                         }
@@ -351,7 +357,12 @@ fun StorageIntelligenceHubScreen(
                                 )
                             }
                         } else {
-                            items(state.largeFiles, key = { "large-${it.id}" }) { node ->
+                            val shownLarge = if (reviewTicked && state.selectedCount > 0) {
+                                state.largeFiles.filter { it.id in state.selectedLargeFileNodeIds }
+                            } else {
+                                state.largeFiles
+                            }
+                            items(shownLarge, key = { "large-${it.id}" }) { node ->
                                 LargeFileCard(
                                     node = node,
                                     appViewModel = appViewModel,
@@ -361,15 +372,8 @@ fun StorageIntelligenceHubScreen(
                                     onToggle = { vm.toggleLargeFileSelection(node.id) },
                                     onOffload = { vm.offloadSingleLocalFile(node) },
                                     onTrash = { vm.prepareSingleLargeFileTrash(node) },
-                                    onReveal = {
-                                        revealNode(
-                                            node = node,
-                                            vm = vm,
-                                            onOpenMedia = { viewingMediaId = it },
-                                            onRevealLocal = onRevealLocalFolder,
-                                            onRevealDrive = onRevealDriveFolder,
-                                        )
-                                    },
+                                    onOpen = { openNode(node, vm, { viewingMediaId = it }, onRevealLocalFolder, onRevealDriveFolder) },
+                                    onReveal = { revealNode(node, onRevealLocalFolder, onRevealDriveFolder) },
                                 )
                             }
                         }
@@ -445,10 +449,20 @@ fun StorageIntelligenceHubScreen(
     }
 
     state.pendingCleanupPlan?.let { plan ->
+        val probableCount = if (state.activeTab == IntelligenceTab.DUPLICATES) {
+            // Groups matched by name and size only, not by content: these may be different files.
+            state.duplicateGroups.count { g ->
+                g.matchKind != DuplicateMatchKind.EXACT_HASH &&
+                    g.items.any { it.id in state.selectedDuplicateNodeIds && it.id !in state.protectedNodeIds }
+            }
+        } else {
+            0
+        }
         BatchCleanupConfirmDialog(
             plan = plan,
             onConfirm = { vm.confirmCleanup(appViewModel) },
             onDismiss = vm::dismissCleanupConfirmation,
+            probableGroups = probableCount,
         )
     }
 
@@ -464,12 +478,27 @@ fun StorageIntelligenceHubScreen(
     }
 }
 
-private fun revealNode(
+/** The Drive folder holding [node], or My Drive when the scan did not record one. */
+private fun driveParentOf(node: UnifiedFileNode): DriveFile = DriveFile(
+    id = node.parentFolderId ?: com.drivelift.app.drive.DriveClient.ROOT,
+    name = if (node.parentFolderId == null) "My Drive" else node.path.trimEnd('/').substringBeforeLast('/').substringAfterLast('/').ifBlank { node.sourceLabel },
+    mimeType = com.drivelift.app.drive.DriveClient.FOLDER_MIME,
+    size = 0L,
+    md5 = null,
+    trashed = false,
+)
+
+/**
+ * Opens the exact file in the app's own viewer (owner report, 23 December 2026 PKT: a tap opened
+ * the Drive home page instead): a phone photo or video in the media viewer, a Drive file in the
+ * Drive viewer inside its folder. A phone file the media viewer cannot show opens its folder.
+ */
+private fun openNode(
     node: UnifiedFileNode,
     vm: StorageIntelligenceViewModel,
     onOpenMedia: (Long) -> Unit,
     onRevealLocal: (Long) -> Unit,
-    onRevealDrive: (DriveFile) -> Unit,
+    onRevealDrive: (DriveFile, String?, DriveFile?) -> Unit,
 ) {
     if (node.isLocal) {
         val localItem = vm.findLocalMediaItem(node)
@@ -479,17 +508,29 @@ private fun revealNode(
             node.bucketId?.let(onRevealLocal)
         }
     } else {
-        val folderId = node.parentFolderId ?: node.nativeId
-        onRevealDrive(
-            DriveFile(
-                id = folderId,
-                name = node.path.substringBeforeLast('/', node.sourceLabel),
-                mimeType = "application/vnd.google-apps.folder",
-                size = 0L,
-                md5 = null,
-                trashed = false,
-            ),
+        val file = DriveFile(
+            id = node.nativeId,
+            name = node.name,
+            mimeType = node.mimeType,
+            size = node.sizeBytes,
+            md5 = null,
+            trashed = node.isTrashed,
+            parentId = node.parentFolderId,
         )
+        onRevealDrive(driveParentOf(node), node.nativeId, file)
+    }
+}
+
+/** Opens the folder that holds [node], with the file ticked and scrolled into view on Drive. */
+private fun revealNode(
+    node: UnifiedFileNode,
+    onRevealLocal: (Long) -> Unit,
+    onRevealDrive: (DriveFile, String?, DriveFile?) -> Unit,
+) {
+    if (node.isLocal) {
+        node.bucketId?.let(onRevealLocal)
+    } else {
+        onRevealDrive(driveParentOf(node), node.nativeId, null)
     }
 }
 
@@ -846,6 +887,8 @@ private fun TabSelectionBar(
     unitPlural: String,
     enabled: Boolean,
     onToggleSelectAll: () -> Unit,
+    reviewing: Boolean = false,
+    onToggleReview: (() -> Unit)? = null,
 ) {
     val unit = if (selectableCount == 1) unitSingular else unitPlural
     val summary = if (selectedCount > 0) {
@@ -868,6 +911,16 @@ private fun TabSelectionBar(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (onToggleReview != null && (selectedCount > 0 || reviewing)) {
+            TextButton(
+                onClick = onToggleReview,
+                modifier = Modifier
+                    .heightIn(min = Tokens.TouchTarget)
+                    .testTag("si-review-ticked"),
+            ) {
+                Text(if (reviewing) "Show all" else "Show ticked")
+            }
+        }
         TextButton(
             onClick = onToggleSelectAll,
             enabled = enabled && selectableCount > 0,
@@ -896,6 +949,7 @@ private fun DuplicateGroupCard(
     selectedIds: Set<String>,
     protectedIds: Set<String>,
     onToggle: (String) -> Unit,
+    onOpen: (UnifiedFileNode) -> Unit,
     onReveal: (UnifiedFileNode) -> Unit,
 ) {
     val context = LocalContext.current
@@ -954,6 +1008,7 @@ private fun DuplicateGroupCard(
                     enabled = enabled,
                     note = note,
                     onToggle = { onToggle(item.id) },
+                    onOpen = { onOpen(item) },
                     onReveal = { onReveal(item) },
                 )
             }
@@ -970,25 +1025,34 @@ private fun DuplicateNodeRow(
     enabled: Boolean,
     note: String?,
     onToggle: () -> Unit,
+    onOpen: () -> Unit,
     onReveal: () -> Unit,
 ) {
+    // The box ticks; the picture and name open the file itself; the folder button shows where it is.
     Row(
-        Modifier.fillMaxWidth().padding(end = Tokens.Tiny),
+        Modifier
+            .fillMaxWidth()
+            .padding(end = Tokens.Tiny)
+            .then(if (checked) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            enabled = enabled,
+            modifier = Modifier
+                .padding(start = Tokens.Small)
+                .size(Tokens.TouchTarget)
+                .testTag("si-dup-check-${node.id}"),
+        )
         Row(
             Modifier
                 .weight(1f)
-                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
-                .padding(start = Tokens.Small, top = Tokens.Small, bottom = Tokens.Small),
+                .clickable(onClickLabel = "Open ${node.name}", onClick = onOpen)
+                .padding(top = Tokens.Small, bottom = Tokens.Small)
+                .testTag("si-dup-open-${node.id}"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = null,
-                enabled = enabled,
-                modifier = Modifier.size(Tokens.TouchTarget),
-            )
             NodeThumbnail(node, appViewModel, thumbCache)
             Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
                 Text(node.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1008,8 +1072,8 @@ private fun DuplicateNodeRow(
                 }
             }
         }
-        IconButton(onClick = onReveal) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "Inspect ${node.name}")
+        IconButton(onClick = onReveal, modifier = Modifier.testTag("si-dup-folder-${node.id}")) {
+            Icon(Icons.Outlined.FolderOpen, contentDescription = "Show ${node.name} in its folder")
         }
     }
 }
@@ -1074,6 +1138,7 @@ private fun LargeFileCard(
     onToggle: () -> Unit,
     onOffload: () -> Unit,
     onTrash: () -> Unit,
+    onOpen: () -> Unit,
     onReveal: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1088,22 +1153,19 @@ private fun LargeFileCard(
     ) {
         Column(Modifier.padding(Tokens.Medium)) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .toggleable(
-                        value = selected,
-                        enabled = !protected,
-                        role = Role.Checkbox,
-                        onValueChange = { onToggle() },
-                    ),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Checkbox(
                     checked = selected,
-                    onCheckedChange = null,
+                    onCheckedChange = { onToggle() },
                     enabled = !protected,
                     modifier = Modifier.size(Tokens.TouchTarget),
                 )
+                Row(
+                    Modifier.weight(1f).clickable(onClickLabel = "Open ${node.name}", onClick = onOpen),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                 NodeThumbnail(node, appViewModel, thumbCache)
                 Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
                     Text(node.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1128,6 +1190,7 @@ private fun LargeFileCard(
                     }
                 }
             }
+            }
             val actionButtons: @Composable () -> Unit = {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
@@ -1145,7 +1208,7 @@ private fun LargeFileCard(
                         }
                     }
                     IconButton(onClick = onReveal) {
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = "Inspect or reveal ${node.name}")
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = "Show ${node.name} in its folder")
                     }
                     IconButton(onClick = onTrash, enabled = !protected) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = "Move ${node.name} to trash")

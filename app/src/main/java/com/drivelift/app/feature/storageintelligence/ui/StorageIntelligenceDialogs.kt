@@ -35,6 +35,8 @@ fun BatchCleanupConfirmDialog(
     plan: BatchCleanupPlan,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** Ticked groups matched by name and size only, which may hold different files. */
+    probableGroups: Int = 0,
 ) {
     val context = LocalContext.current
     AlertDialog(
@@ -58,6 +60,20 @@ fun BatchCleanupConfirmDialog(
                         source.destinationNote,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (probableGroups > 0) {
+                    // Said before anything goes (owner report, 23 December 2026 PKT). Every group
+                    // always keeps at least one copy; these groups may not be true copies.
+                    Text(
+                        if (probableGroups == 1) {
+                            "1 group matches by name and size only, so those files may differ. Open them or use Show ticked to check first."
+                        } else {
+                            "$probableGroups groups match by name and size only, so those files may differ. Open them or use Show ticked to check first."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = Tokens.Medium).testTag("si-cleanup-probable-warning"),
                     )
                 }
                 if (plan.skippedHeldCount > 0) {
