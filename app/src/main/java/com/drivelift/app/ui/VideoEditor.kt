@@ -13,9 +13,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.drivelift.app.feature.editor.ClipCrop
+import com.drivelift.app.feature.editor.EditorDetents
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +68,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileCopy
@@ -129,9 +137,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -233,6 +239,10 @@ internal sealed interface EditorAction {
     data class NudgeColor(val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f) : EditorAction
     data class SetColor(val color: ClipColor) : EditorAction
     data object ResetColor : EditorAction
+    data object ApplyColorToAll : EditorAction
+    data object ApplySpeedToAll : EditorAction
+    data class SetCrop(val crop: ClipCrop) : EditorAction
+    data object OpenCrop : EditorAction
     data class SetTransform(val transform: ClipTransform) : EditorAction
     data class PreviewSpeed(val hundredths: Int) : EditorAction
     data class PreviewColor(val color: ClipColor) : EditorAction
@@ -301,6 +311,10 @@ internal fun EditorSession.on(
     is EditorAction.NudgeColor -> nudgeColor(action.brightness, action.contrast, action.saturation)
     is EditorAction.SetColor -> setClipColor(action.color)
     EditorAction.ResetColor -> resetColor()
+    EditorAction.ApplyColorToAll -> applyColorToAll()
+    EditorAction.ApplySpeedToAll -> applySpeedToAll()
+    is EditorAction.SetCrop -> setClipCrop(action.crop)
+    EditorAction.OpenCrop -> this
     is EditorAction.SetTransform -> setClipTransform(action.transform)
     is EditorAction.PreviewSpeed -> previewSpeed(action.hundredths)
     is EditorAction.PreviewColor -> previewColor(action.color)
@@ -869,12 +883,14 @@ private fun buildLevelTwoItems(
             add(EditorBarItemSpec("Speed", Icons.Outlined.Speed, "video-editor-sub-speed", enabled = active != null) { openSub("speed") })
             add(EditorBarItemSpec("Ramp", Icons.Outlined.LinearScale, "video-editor-sub-ramp", enabled = active != null) { openSub("ramp") })
             add(EditorBarItemSpec("Smooth", Icons.Outlined.SlowMotionVideo, "video-editor-smooth-slowmo", enabled = active != null) { onAction(EditorAction.SmoothSlowMotion) })
+            add(EditorBarItemSpec("Apply to all", Icons.Outlined.DoneAll, "video-editor-speed-apply-all", enabled = active != null && session.project.mainTrack.clips.size > 1) { onAction(EditorAction.ApplySpeedToAll) })
         }
         EditorBarCategory.COLOR -> buildList {
             add(EditorBarItemSpec("Brightness", Icons.Outlined.WbSunny, "video-editor-sub-brightness", enabled = active != null) { openSub("brightness") })
             add(EditorBarItemSpec("Contrast", Icons.Outlined.Contrast, "video-editor-sub-contrast", enabled = active != null) { openSub("contrast") })
             add(EditorBarItemSpec("Saturation", Icons.Outlined.ColorLens, "video-editor-sub-saturation", enabled = active != null) { openSub("saturation") })
             add(EditorBarItemSpec("Reset", Icons.Outlined.Refresh, "video-editor-color-reset", enabled = active != null && !active.color.isNone) { onAction(EditorAction.ResetColor) })
+            add(EditorBarItemSpec("Apply to all", Icons.Outlined.DoneAll, "video-editor-color-apply-all", enabled = active != null && session.project.mainTrack.clips.size > 1) { onAction(EditorAction.ApplyColorToAll) })
         }
         EditorBarCategory.TEXT -> buildList {
             add(EditorBarItemSpec("Add title", Icons.Outlined.Add, "video-editor-title-add") { onAction(EditorAction.OpenTitle(null)) })
@@ -897,6 +913,7 @@ private fun buildLevelTwoItems(
             add(EditorBarItemSpec("Rotate", Icons.Outlined.RotateRight, "video-editor-sub-rotate", enabled = active != null) { openSub("rotate") })
             add(EditorBarItemSpec("Opacity", Icons.Outlined.Opacity, "video-editor-sub-opacity", enabled = active != null) { openSub("opacity") })
             add(EditorBarItemSpec("Move", Icons.Outlined.OpenWith, "video-editor-sub-move", enabled = active != null) { openSub("move") })
+            add(EditorBarItemSpec("Crop", Icons.Outlined.Crop, "video-editor-crop-open", enabled = active != null) { onAction(EditorAction.OpenCrop) })
             add(EditorBarItemSpec("Keyframe", Icons.Outlined.BookmarkAdd, "video-editor-keyframe-add", enabled = active != null) { onAction(EditorAction.AddKeyframe) })
             add(EditorBarItemSpec("Del key", Icons.Outlined.BookmarkRemove, "video-editor-keyframe-remove", enabled = active != null) { onAction(EditorAction.RemoveKeyframe) })
             add(EditorBarItemSpec("Paste PiP", Icons.Outlined.ContentPaste, "video-editor-paste-picture", enabled = hasClipboard) { onAction(EditorAction.PastePicture) })
@@ -934,6 +951,7 @@ private fun EditorLevelThreePanel(
     onCancel: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val active = session.activeClip
     val transform = active?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, session.project.playheadUs) }
         ?: ClipTransform.NONE
@@ -999,7 +1017,11 @@ private fun EditorLevelThreePanel(
                     range = EditorLooks.MIN_SPEED.toFloat()..EditorLooks.MAX_SPEED.toFloat(),
                     tag = "video-editor-speed-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewSpeed(v.roundToInt().coerceIn(5, 200))) },
+                    onValueChange = { v ->
+                        val (snapped, entered) = EditorDetents.speed(v.roundToInt().coerceIn(5, 200), cur)
+                        if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction(EditorAction.PreviewSpeed(snapped))
+                    },
                     onValueChangeFinished = {},
                 )
                 FlowRow(Modifier.fillMaxWidth().testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -1027,7 +1049,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-brightness-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(brightness = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.brightness)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(brightness = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "contrast" -> EditorSliderRow(
@@ -1037,7 +1063,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-contrast-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(contrast = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.contrast)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(contrast = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "saturation" -> EditorSliderRow(
@@ -1047,7 +1077,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-saturation-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(saturation = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.saturation)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(saturation = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "scale" -> EditorSliderRow(
@@ -1068,7 +1102,11 @@ private fun EditorLevelThreePanel(
                     range = -180f..180f,
                     tag = "video-editor-picture-rotation-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = v.roundToInt().toFloat()))) },
+                    onValueChange = { v ->
+                        val (snapped, entered) = EditorDetents.rotation(v.roundToInt().toFloat(), transform.rotationDeg)
+                        if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = snapped)))
+                    },
                     onValueChangeFinished = {},
                 )
                 EditorButton("Turn 90°", "video-editor-picture-turn-90", enabled = active != null) {
@@ -2250,6 +2288,15 @@ internal fun VideoEditorHost(
     var titleDialogOpen by remember { mutableStateOf(false) }
     var editingTitle by remember { mutableStateOf<EditorTitle?>(null) }
     var exportOpen by remember { mutableStateOf(false) }
+    var cropOpen by remember { mutableStateOf(false) }
+    var showingOriginal by remember { mutableStateOf(false) }
+    var gestureTransformSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(gestureTransformSeq) {
+        if (gestureTransformSeq > 0) {
+            kotlinx.coroutines.delay(250L)
+            if (session.pending != null) session = session.commitPreview("Transform")
+        }
+    }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Int?>(null) }
     var savedExport by remember { mutableStateOf<ClipResult.Saved?>(null) }
@@ -2259,7 +2306,9 @@ internal fun VideoEditorHost(
     var inGap by remember { mutableStateOf(false) }
     val committed = session.history.current
     val previewProject = session.project
-    val activeMainColor = previewProject.mainAt(previewProject.playheadUs)?.first?.color ?: ClipColor.NONE
+    val activeMainColor = if (showingOriginal) ClipColor.NONE else {
+        previewProject.mainAt(previewProject.playheadUs)?.first?.color ?: ClipColor.NONE
+    }
     // Apply main-strip color via Media3 RgbMatrix on all API levels (30+) so preview runs in
     // the exact same linear RGB color space as ClipExporter instead of display-encoded sRGB.
     val colorMatrixRef = remember(player) {
@@ -2637,6 +2686,10 @@ internal fun VideoEditorHost(
                 }
             }
             is EditorAction.Frame -> stepFrame(action.forward)
+            EditorAction.OpenCrop -> {
+                player.pause()
+                cropOpen = true
+            }
             EditorAction.OpenDrafts -> {
                 if (!vaultMode && drafts != null) {
                     scope.launch {
@@ -2707,28 +2760,76 @@ internal fun VideoEditorHost(
         landscape = landscape,
         thumbs = thumbs,
         monitor = { m ->
-            // The video's own frame, clipped: what lies outside it is cropped from the export, so the
-            // preview hides it too (Codex P2).
-            Box(m, contentAlignment = Alignment.Center) { Box(
+            val currentSession by rememberUpdatedState(session)
+            val haptic = LocalHapticFeedback.current
+            Box(
+                m
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (currentSession.activeClip != null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    act(EditorAction.ResetPicture)
+                                }
+                            },
+                            onPress = {
+                                var held = false
+                                val timer = scope.launch {
+                                    kotlinx.coroutines.delay(viewConfiguration.longPressTimeoutMillis)
+                                    held = true
+                                    showingOriginal = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                tryAwaitRelease()
+                                timer.cancel()
+                                if (held) showingOriginal = false
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, rotation ->
+                            val clip = currentSession.activeClip ?: return@detectTransformGestures
+                            if (pan == Offset.Zero && zoom == 1f && rotation == 0f) return@detectTransformGestures
+                            val cur = com.drivelift.app.feature.editor.EditorLayers.transformAt(clip, currentSession.project.playheadUs)
+                            val (rotSnapped, entered) = EditorDetents.rotation(cur.rotationDeg + rotation, cur.rotationDeg)
+                            if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = cur.copy(
+                                scale = (cur.scale * zoom).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
+                                x = (cur.x + pan.x / size.width.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                y = (cur.y + pan.y / size.height.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                rotationDeg = rotSnapped,
+                            )
+                            act(EditorAction.PreviewTransform(next))
+                            gestureTransformSeq++
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Box(
                 Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
                 contentAlignment = Alignment.Center,
             ) {
-                // The main strip's own picture settings at the playhead (color runs via Media3 RgbMatrix).
+                // The main strip's own picture settings at the playhead (bypassed while holding Original).
                 val mainClipAt = previewProject.mainAt(previewProject.playheadUs)?.first
-                val mainPicture = mainClipAt
-                    ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs) }
-                    ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                val mainPicture = if (showingOriginal) {
+                    com.drivelift.app.feature.editor.ClipTransform.NONE
+                } else {
+                    mainClipAt?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs) }
+                        ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                }
+                val mainCrop = if (showingOriginal) ClipCrop.NONE else (mainClipAt?.crop ?: ClipCrop.NONE)
+                val cropZoom = if (mainCrop.isNone) 1f else 1f / minOf((mainCrop.right - mainCrop.left).coerceIn(0.1f, 1f), (mainCrop.bottom - mainCrop.top).coerceIn(0.1f, 1f))
+                val cropCx = if (mainCrop.isNone) 0f else (mainCrop.left + mainCrop.right) / 2f - 0.5f
+                val cropCy = if (mainCrop.isNone) 0f else (mainCrop.top + mainCrop.bottom) / 2f - 0.5f
                 EditorMonitor(
                     aspect,
                     onTexture = { player.setVideoTextureView(it) },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = mainPicture.scale
-                        scaleY = mainPicture.scale
-                        // Move by the fitted video frame, not the whole monitor box (Codex P2).
+                        scaleX = mainPicture.scale * cropZoom
+                        scaleY = mainPicture.scale * cropZoom
                         val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
-                        translationX = mainPicture.x * fitWidth
-                        translationY = mainPicture.y * (fitWidth / aspect)
-                        rotationZ = mainPicture.rotationDeg
+                        translationX = (mainPicture.x - cropCx) * fitWidth
+                        translationY = (mainPicture.y - cropCy) * (fitWidth / aspect)
+                        rotationZ = mainPicture.rotationDeg + mainCrop.rotationDeg
                         alpha = mainPicture.opacity
                     },
                 )
@@ -2799,6 +2900,19 @@ internal fun VideoEditorHost(
                         )
                     }
                 }
+                if (showingOriginal) {
+                    Text(
+                        "Original",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GlassPalette.HudGaugeTextPrimary,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = Tokens.Small)
+                            .background(GlassPalette.OledBlack.copy(alpha = 0.78f), Tokens.PillShape)
+                            .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny)
+                            .testTag("video-editor-original-badge"),
+                    )
+                }
             } }
         },
         onAction = ::act,
@@ -2836,6 +2950,22 @@ internal fun VideoEditorHost(
             null
         },
     )
+    if (cropOpen) {
+        val activeClip = session.activeClip
+        EditorCropScreen(
+            initialCrop = activeClip?.crop ?: ClipCrop.NONE,
+            sourceAspect = aspect,
+            previewContent = { pm ->
+                Box(pm.background(GlassPalette.Well))
+            },
+            onConfirm = { newCrop ->
+                cropOpen = false
+                session = session.on(EditorAction.SetCrop(newCrop))
+            },
+            onCancel = { cropOpen = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
     if (typing) {
         val handleName = if (session.handle == EditorHandle.IN) "Start" else "End"
         EditorTimeDialog(

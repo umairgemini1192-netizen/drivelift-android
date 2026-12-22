@@ -57,6 +57,8 @@ data class EditorClip(
     val color: ClipColor = ClipColor.NONE,
     /** A speed ramp between 1.00x and [speedHundredths] (stage 5c); see [EditorRamps]. */
     val ramp: SpeedRamp = SpeedRamp.NONE,
+    /** Normalized frame crop and straightening angle (PR 5). */
+    val crop: ClipCrop = ClipCrop.NONE,
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
     val durationUs: Long
@@ -179,6 +181,32 @@ data class ClipTransform(
         /** How far the picture's centre may move, as a share of the frame: it stays on the frame,
          *  which is also the range Media3's overlay anchors take (Codex P2). */
         const val MAX_MOVE = 0.5f
+    }
+}
+
+/** Aspect ratio presets for the full-screen Crop tool. */
+enum class CropAspect(val label: String, val ratio: Float?) {
+    CUSTOM("Custom", null),
+    RATIO_9_16("9:16", 9f / 16f),
+    RATIO_16_9("16:9", 16f / 9f),
+    RATIO_1_1("1:1", 1f),
+    RATIO_4_3("4:3", 4f / 3f),
+    RATIO_2_1("2:1", 2f),
+}
+
+/** Normalized frame crop `[left, top, right, bottom]` inside `0..1`, plus straightening angle. */
+data class ClipCrop(
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val aspect: CropAspect = CropAspect.CUSTOM,
+) {
+    val isNone: Boolean get() = this == NONE
+
+    companion object {
+        val NONE = ClipCrop()
     }
 }
 
