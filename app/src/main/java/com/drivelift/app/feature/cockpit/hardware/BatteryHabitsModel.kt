@@ -303,7 +303,8 @@ object BatteryHabitsModel {
             subtitle = "Opens Android Battery settings",
             target = BatterySettingsTarget.BATTERY_SETTINGS,
         )
-        val brightnessPriority = if (manualMs > autoMs && manualMs > 0L) 100 else 60
+        // Manual brightness for at least as long as Auto puts the brightness tip first.
+        val brightnessPriority = if (manualMs >= autoMs && manualMs > 0L) 100 else 60
         val limitPriority = if (nightsAt100 > 0) 95 else 55
         candidates += brightnessPriority to brightnessTip
         candidates += limitPriority to limitTip
