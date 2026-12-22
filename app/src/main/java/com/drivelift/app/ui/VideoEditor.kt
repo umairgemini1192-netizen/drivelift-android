@@ -1306,7 +1306,11 @@ internal fun EditorTimeline(
             // Dynamic ruler: seconds zoomed out, frames (10f, 20f) zoomed in, never overlapping.
             val visStart = timelineTime(0f, playhead, center, pxPerSecond)
             val visEnd = timelineTime(size.width, playhead, center, pxPerSecond)
-            val ticks = TimelineRulerModel.ticks(visStart, visEnd, pxPerSecond, fontScale, fps, minLabelSpacingPx = minGap)
+            val ticks = TimelineRulerModel.ticks(visStart, visEnd, pxPerSecond, fontScale, fps, minLabelSpacingPx = Tokens.TouchTarget.toPx())
+            // The model spaces labels by their anchors; their drawn width (which grows with the
+            // font size) decides here, so a label is skipped whenever it would touch the last one.
+            var lastLabelRight = Float.NEGATIVE_INFINITY
+            val labelGap = Tokens.Small.toPx()
             for (tick in ticks) {
                 val x = timelineX(tick.timeUs, playhead, center, pxPerSecond)
                 if (x < 0f || x > size.width) continue
@@ -1315,7 +1319,10 @@ internal fun EditorTimeline(
                 tick.label?.let { txt ->
                     val measured = textMeasurer.measure(txt, style = rulerLabelStyle, maxLines = 1)
                     val labelX = (x - measured.size.width / 2f).coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
-                    drawText(measured, topLeft = Offset(labelX, (rulerBottom - tickH - measured.size.height).coerceAtLeast(0f)))
+                    if (labelX >= lastLabelRight + labelGap) {
+                        drawText(measured, topLeft = Offset(labelX, (rulerBottom - tickH - measured.size.height).coerceAtLeast(0f)))
+                        lastLabelRight = labelX + measured.size.width
+                    }
                 }
             }
             // Main video strip with frames, cut lines, length badge, and speed badge.
