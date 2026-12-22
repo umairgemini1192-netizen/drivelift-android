@@ -1108,11 +1108,13 @@ fun DashboardStatTile(
                     if (label != null) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
-                    Text(
-                        if (state == DashboardPartState.EMPTY) "--" else value,
+                    // A narrow tile shrinks its value to fit on one line, so a unit never wraps
+                    // away from its number ("+2,400 mA" on a 360 dp phone at large text).
+                    DashboardFitText(
+                        text = if (state == DashboardPartState.EMPTY) "--" else value,
                         style = MaterialTheme.typography.titleMedium,
+                        smallest = MaterialTheme.typography.labelMedium,
                         color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else valueColor,
-                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -1337,5 +1339,48 @@ fun DashboardSortControl(
                 )
             }
         }
+    }
+}
+
+
+/**
+ * One line of centered text at [style], or at a smaller size down to [smallest] when it does not
+ * fit the width it is given. Below [smallest] it wraps as usual rather than clipping.
+ */
+@Composable
+internal fun DashboardFitText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    smallest: androidx.compose.ui.text.TextStyle,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val maxPx = constraints.maxWidth
+        val chosen = remember(text, style, smallest, maxPx) {
+            if (maxPx == androidx.compose.ui.unit.Constraints.Infinity) {
+                style
+            } else {
+                val steps = 4
+                val sizes = (0..steps).map { i ->
+                    val f = i / steps.toFloat()
+                    style.copy(fontSize = androidx.compose.ui.unit.lerp(style.fontSize, smallest.fontSize, f))
+                }
+                sizes.firstOrNull { candidate ->
+                    measurer.measure(text, candidate, maxLines = 1, softWrap = false).size.width <= maxPx
+                } ?: smallest
+            }
+        }
+        val fits = maxPx == androidx.compose.ui.unit.Constraints.Infinity ||
+            measurer.measure(text, chosen, maxLines = 1, softWrap = false).size.width <= maxPx
+        Text(
+            text,
+            style = chosen,
+            color = color,
+            textAlign = TextAlign.Center,
+            maxLines = if (fits) 1 else Int.MAX_VALUE,
+            softWrap = !fits,
+        )
     }
 }
