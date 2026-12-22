@@ -61,6 +61,20 @@ object EditorDraftCodec {
                                 put("keys", JSONArray(c.keyframes.map { k -> transformJson(k.transform).put("at", k.sourceUs) }))
                             }
                         }
+                        .apply {
+                            if (!c.crop.isNone) {
+                                put(
+                                    "crop",
+                                    JSONObject()
+                                        .put("l", c.crop.left.toDouble())
+                                        .put("t", c.crop.top.toDouble())
+                                        .put("r", c.crop.right.toDouble())
+                                        .put("b", c.crop.bottom.toDouble())
+                                        .put("rot", c.crop.rotationDeg.toDouble())
+                                        .put("a", c.crop.aspect.name),
+                                )
+                            }
+                        }
                 }))
         }))
     }.toString()
@@ -94,6 +108,17 @@ object EditorDraftCodec {
                         } ?: ClipColor.NONE,
                         keyframes = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
                             ?.sortedBy { it.sourceUs } ?: emptyList(),
+                        crop = c.optJSONObject("crop")?.let {
+                            val asp = runCatching { CropAspect.valueOf(it.optString("a", "CUSTOM")) }.getOrDefault(CropAspect.CUSTOM)
+                            ClipCrop(
+                                left = it.optDouble("l", 0.0).toFloat().coerceIn(0f, 0.9f),
+                                top = it.optDouble("t", 0.0).toFloat().coerceIn(0f, 0.9f),
+                                right = it.optDouble("r", 1.0).toFloat().coerceIn(0.1f, 1f),
+                                bottom = it.optDouble("b", 1.0).toFloat().coerceIn(0.1f, 1f),
+                                rotationDeg = it.optDouble("rot", 0.0).toFloat().coerceIn(-45f, 45f),
+                                aspect = asp,
+                            )
+                        } ?: ClipCrop.NONE,
                     )
                 }.sortedBy { it.startUs },
             )

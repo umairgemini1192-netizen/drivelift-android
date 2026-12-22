@@ -726,6 +726,22 @@ data class EditorSession(
 
     fun resetColor(): EditorSession = setClipColor(ClipColor.NONE)
 
+    fun applyColorToAll(): EditorSession {
+        val color = activeClip?.color ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.applyColorToAll(history.current, color))
+    }
+
+    fun applySpeedToAll(): EditorSession {
+        val speed = activeClip?.speedHundredths ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.applySpeedToAll(history.current, speed))
+    }
+
+    fun setClipCrop(crop: ClipCrop): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.setCrop(history.current, clipId, crop))
+    }
+
     fun setClipTransform(transform: ClipTransform): EditorSession {
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
@@ -975,7 +991,13 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         project.tracks.filter { it.kind == TrackKind.OVERLAY }.map { it.id }.reversed() + project.mainTrack.id
 
     val mainHasPictureTransform: Boolean
-        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
+        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() || !it.crop.isNone }
+
+    fun cropAt(input: Int, timeUs: Long): ClipCrop {
+        val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipCrop.NONE
+        val clip = track.clips.firstOrNull { it.contains(timeUs) } ?: return ClipCrop.NONE
+        return clip.crop
+    }
 
     val hasOverlays: Boolean get() = layers.any { list -> list.any { !it.isGap } }
 
@@ -995,7 +1017,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
             val mainChanged = project.mainTrack.clips.any {
-                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
+                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || !it.crop.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
             }
             val layersHaveLooks = overlays.any { t -> t.clips.any { !it.color.isNone || it.speedHundredths != 100 } }
             val hasStage5 = project.titles.isNotEmpty() || project.transitions.isNotEmpty()
