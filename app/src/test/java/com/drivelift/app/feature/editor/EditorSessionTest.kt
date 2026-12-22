@@ -515,9 +515,9 @@ class EditorSessionTest {
         assertEquals(0f, e.activeClip!!.color.brightness, 1e-4f)
         assertFalse(e.history.canUndo)
 
-        // Exact Level 1 category order matching CapCut brief.
+        // Exact Level 1 category order matching CapCut brief, with the on-device AI tools last.
         assertEquals(
-            listOf("Advanced", "Speed", "Color", "Text", "Transitions", "Layers"),
+            listOf("Advanced", "Speed", "Color", "Text", "Transitions", "Layers", "AI tools"),
             EditorBarCategory.entries.map { it.label },
         )
 
