@@ -964,9 +964,14 @@ fun DashboardTreemap(
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
     val sorted = items.filter { it.bytes > 0L }.sortedByDescending { it.bytes }
     val highlighted = state == DashboardPartState.HIGHLIGHTED
+    val treemapHeight = if (LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE) {
+        Tokens.Dashboard.TreemapHeightLarge
+    } else {
+        Tokens.Dashboard.TreemapHeight
+    }
     when {
         state == DashboardPartState.EMPTY || sorted.isEmpty() -> {
-            Box(modifier = modifier.fillMaxWidth().height(Tokens.Dashboard.TreemapHeight)) {
+            Box(modifier = modifier.fillMaxWidth().height(treemapHeight)) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap)) {
                     Box(Modifier.weight(0.6f).fillMaxHeight().border(Tokens.Hairline, GlassPalette.TrackMuted, shape))
                     Box(Modifier.weight(0.4f).fillMaxHeight().border(Tokens.Hairline, GlassPalette.TrackMuted, shape))
@@ -981,7 +986,7 @@ fun DashboardTreemap(
         }
         state == DashboardPartState.LOADING -> {
             Row(
-                modifier = modifier.fillMaxWidth().height(Tokens.Dashboard.TreemapHeight),
+                modifier = modifier.fillMaxWidth().height(treemapHeight),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap),
             ) {
                 Box(Modifier.weight(0.6f).fillMaxHeight().clip(shape).background(GlassPalette.SkeletonFill, shape))
@@ -992,13 +997,13 @@ fun DashboardTreemap(
             }
         }
         sorted.size == 1 -> {
-            TreemapBlock(sorted[0], onItemClick, highlighted, Modifier.fillMaxWidth().height(Tokens.Dashboard.TreemapHeight))
+            TreemapBlock(sorted[0], onItemClick, highlighted, Modifier.fillMaxWidth().height(treemapHeight))
         }
         sorted.size == 2 -> {
             val total = (sorted[0].bytes + sorted[1].bytes).toFloat().coerceAtLeast(1f)
-            val leftW = (sorted[0].bytes / total).coerceIn(0.35f, 0.72f)
+            val leftW = (sorted[0].bytes / total).coerceIn(0.38f, 0.68f)
             Row(
-                modifier = modifier.fillMaxWidth().height(Tokens.Dashboard.TreemapHeight),
+                modifier = modifier.fillMaxWidth().height(treemapHeight),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap),
             ) {
                 TreemapBlock(sorted[0], onItemClick, highlighted, Modifier.weight(leftW).fillMaxHeight())
@@ -1010,11 +1015,11 @@ fun DashboardTreemap(
             val second = sorted[1]
             val third = sorted[2]
             val total = (first.bytes + second.bytes + third.bytes).toFloat().coerceAtLeast(1f)
-            val leftW = (first.bytes / total).coerceIn(0.38f, 0.65f)
+            val leftW = (first.bytes / total).coerceIn(0.38f, 0.62f)
             val rightTotal = (second.bytes + third.bytes).toFloat().coerceAtLeast(1f)
-            val topRightW = (second.bytes / rightTotal).coerceIn(0.35f, 0.68f)
+            val topRightW = (second.bytes / rightTotal).coerceIn(0.42f, 0.58f)
             Row(
-                modifier = modifier.fillMaxWidth().height(Tokens.Dashboard.TreemapHeight),
+                modifier = modifier.fillMaxWidth().height(treemapHeight),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Dashboard.TreemapGap),
             ) {
                 TreemapBlock(first, onItemClick, highlighted, Modifier.weight(leftW).fillMaxHeight())
@@ -1037,7 +1042,7 @@ private fun TreemapBlock(
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
     val bg = item.accent.color()
     val fg = item.accent.onAccentColor()
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .heightIn(min = Tokens.TouchTarget)
             .clip(shape)
@@ -1047,25 +1052,65 @@ private fun TreemapBlock(
                 if (highlighted) MaterialTheme.colorScheme.onSurface else Color.Transparent,
                 shape,
             )
-            .clickable(onClickLabel = "Open ${item.label}") { onItemClick(item) }
-            .padding(Tokens.Medium),
+            .clickable(onClickLabel = "Open ${item.label}") { onItemClick(item) },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-            if (item.icon != null) {
-                Icon(item.icon, contentDescription = null, tint = fg, modifier = Modifier.size(Tokens.IconSmall))
+        val compact = maxHeight < Tokens.Dashboard.RingHero
+        val pad = if (compact) Tokens.Small else Tokens.Medium
+        Column(
+            modifier = Modifier.fillMaxSize().padding(pad),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (compact) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    if (item.icon != null) {
+                        Icon(
+                            item.icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                    }
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = fg,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                ) {
+                    if (item.icon != null) {
+                        Icon(
+                            item.icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                    }
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = fg,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                item.label,
-                style = MaterialTheme.typography.titleSmall,
-                color = fg,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             Text(
                 item.valueLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = fg,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
