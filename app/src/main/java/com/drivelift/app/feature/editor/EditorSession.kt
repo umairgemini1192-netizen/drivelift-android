@@ -73,6 +73,9 @@ data class EditorSession(
     val main: EditorTrack get() = project.mainTrack
     val selectedClip: EditorClip? get() = project.selectedClipIds.singleOrNull()?.let { project.clip(it) }
     val selectedTitle: EditorTitle? get() = selectedTitleId?.let { id -> project.titles.firstOrNull { it.id == id } }
+    val hasActiveRange: Boolean get() = tool == EditorTool.MARK && project.mark != null
+    val activeClip: EditorClip?
+        get() = selectedClip ?: project.mainAt(project.playheadUs)?.first ?: project.mainTrack.clips.singleOrNull()
 
     // --- Moving around (not edits) ------------------------------------------------------------
 
@@ -147,6 +150,44 @@ data class EditorSession(
     /** Puts the active mark edge at the playhead (Mark In / Mark Out). */
     fun markAtPlayhead(handle: EditorHandle): EditorSession =
         setMarkEdge(handle, history.current.playheadUs).copy(handle = handle)
+
+    /** Sets the range start at the playhead, keeping a valid end when one already exists. */
+    fun setRangeStartHere(): EditorSession {
+        val p = history.current
+        val min = EditorEdits.MIN_CLIP_US
+        if (p.durationUs < min) return copy(message = "The timeline is too short for a range.")
+        val at = p.playheadUs.coerceIn(0L, p.durationUs)
+        if (at > p.durationUs - min) {
+            return copy(message = "Move the playhead before the end before tapping Start here.")
+        }
+        val current = fitMark(p.mark, p.durationUs)
+        val end = if (current != null && current.endUs >= at + min) current.endUs else p.durationUs
+        return copy(
+            tool = EditorTool.MARK,
+            handle = EditorHandle.IN,
+            history = history.move { it.copy(mark = TimeRange(at, end)) },
+            message = null,
+        )
+    }
+
+    /** Sets the range end at the playhead, keeping a valid start when one already exists. */
+    fun setRangeEndHere(): EditorSession {
+        val p = history.current
+        val min = EditorEdits.MIN_CLIP_US
+        if (p.durationUs < min) return copy(message = "The timeline is too short for a range.")
+        val at = p.playheadUs.coerceIn(0L, p.durationUs)
+        if (at < min) {
+            return copy(message = "Move the playhead past the start before tapping End here.")
+        }
+        val current = fitMark(p.mark, p.durationUs)
+        val start = if (current != null && current.startUs <= at - min) current.startUs else 0L
+        return copy(
+            tool = EditorTool.MARK,
+            handle = EditorHandle.OUT,
+            history = history.move { it.copy(mark = TimeRange(start, at)) },
+            message = null,
+        )
+    }
 
     fun setMarkEdge(handle: EditorHandle, us: Long): EditorSession {
         val p = history.current
@@ -354,6 +395,29 @@ data class EditorSession(
         }
     }
 
+    /** Direct timeline edge drag for a clip, selecting it first without needing a separate Trim mode. */
+    fun dragClipTrim(clipId: String, handle: EditorHandle, sourceUs: Long): EditorSession {
+        val clip = history.current.clip(clipId) ?: return this
+        if (clip.ramp != SpeedRamp.NONE) {
+            return copy(message = "This clip has a speed ramp. Set its ramp to No ramp in Speed before trimming or splitting it.")
+        }
+        val selected = if (history.current.selectedClipIds == setOf(clipId)) {
+            this
+        } else {
+            copy(history = history.move { it.copy(selectedClipIds = setOf(clipId)) })
+        }
+        val outcome = if (handle == EditorHandle.IN) {
+            EditorEdits.trim(selected.history.current, clip.id, sourceUs, null, ripple = true)
+        } else {
+            EditorEdits.trim(selected.history.current, clip.id, null, sourceUs, ripple = true)
+        }
+        return when (outcome) {
+            is EditOutcome.Applied -> selected.copy(pending = outcome.project, handle = handle, message = null)
+            is EditOutcome.Refused -> selected.copy(message = outcome.reason)
+            EditOutcome.NoChange -> selected.copy(pending = null, handle = handle)
+        }
+    }
+
     /** The drag ended: the shown trim becomes one undo step. */
     fun releaseTrim(): EditorSession {
         val shown = pending ?: return this
@@ -447,7 +511,7 @@ data class EditorSession(
         val outcome = when {
             tool == EditorTool.MARK && mark != null -> EditorEdits.deleteRange(p, EditorProject.MAIN_TRACK_ID, mark, ripple = true)
             p.selectedClipIds.isNotEmpty() -> EditorEdits.deleteClips(p, p.selectedClipIds, ripple = true)
-            else -> EditOutcome.Refused("Select a clip or mark a range first.")
+            else -> EditOutcome.Refused("Tap a clip or set a range with Start here and End here first.")
         }
         if (outcome is EditOutcome.Applied && outcome.project.mainTrack.clips.isEmpty()) {
             return copy(message = "The timeline needs at least one clip.")
@@ -539,6 +603,50 @@ data class EditorSession(
         EditorTool.TITLE -> titleSummary()
         EditorTool.TRANSITION -> transitionSummary()
         EditorTool.NONE -> null
+    }
+
+    /** "Range 00:05 to 00:12 · 7s" while a range is set with Start here / End here. */
+    fun activeRangeLabel(): String? =
+        if (!hasActiveRange) null else project.mark?.let {
+            "Range ${EditorTime.format(it.startUs)} to ${EditorTime.format(it.endUs)} · ${EditorTime.formatDuration(it.durationUs)}"
+        }
+
+    /** Live readout shown while dragging a clip's start or end edge on the timeline. */
+    fun activeTrimPreviewLabel(): String? =
+        if (pending == null) null else activeClip?.let {
+            "Start ${EditorTime.format(it.sourceInUs)} · End ${EditorTime.format(it.sourceOutUs)} · Duration ${EditorTime.formatDuration(it.durationUs)}"
+        }
+
+    fun speedSummary(): String? = activeClip?.let {
+        val ramp = if (it.ramp == SpeedRamp.NONE) "" else " · ${it.ramp.label}"
+        "Speed ${EditorLooks.label(it.speedHundredths)}$ramp · Duration ${EditorTime.formatDuration(it.durationUs)}"
+    }
+
+    fun activeColorSummary(): String? = activeClip?.let { colorSummary(it.color) }
+
+    fun activePictureSummary(): String? {
+        val clip = activeClip ?: return null
+        val t = EditorLayers.transformAt(clip, project.playheadUs)
+        fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
+        val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
+        val keys = if (clip.keyframes.isEmpty()) "" else " · ${clip.keyframes.size} keyframes"
+        return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
+    }
+
+    fun activeTitleSummary(): String = titleSummary()
+
+    fun activeTransitionSummary(): String = transitionSummary()
+
+    fun fineTrimSummary(): String? {
+        if (hasActiveRange) return activeRangeLabel()
+        val clip = activeClip ?: return null
+        val base = "Start ${EditorTime.format(clip.sourceInUs)} · End ${EditorTime.format(clip.sourceOutUs)} · Duration ${EditorTime.formatDuration(clip.durationUs)}"
+        return when (trimMode) {
+            TrimMode.TRIM -> base
+            TrimMode.ROLL -> "Roll · cut at ${EditorTime.format(if (handle == EditorHandle.IN) clip.startUs else clip.endUs)} · $base"
+            TrimMode.SLIP -> "Slip · $base"
+            TrimMode.SLIDE -> "Slide · starts at ${EditorTime.format(clip.startUs)} · $base"
+        }
     }
 
     fun colorSummary(color: ClipColor): String {
@@ -672,7 +780,8 @@ data class EditorSession(
 
     /** One press of a Picture step button: scale and opacity by 10%, move by 5%, turn by [steps] degrees. */
     fun nudge(kind: PictureNudge, steps: Int): EditorSession {
-        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
         val at = project.playheadUs
         val t = EditorLayers.transformAt(clip, at)
         val next = when (kind) {
@@ -686,18 +795,21 @@ data class EditorSession(
     }
 
     fun addKeyframeHere(): EditorSession {
-        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
         return apply(EditorLayers.addKeyframe(history.current, clip.id, history.current.playheadUs))
             .let { if (it.history === history && it.message == null) it.copy(message = "There is a keyframe here already.") else it }
     }
 
     fun removeKeyframeHere(): EditorSession {
-        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
         return apply(EditorLayers.removeKeyframe(history.current, clip.id, history.current.playheadUs))
     }
 
     fun resetPicture(): EditorSession {
-        val clip = selectedClip ?: return copy(message = "Select a clip first.")
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
         return apply(EditorLayers.resetTransform(history.current, clip.id))
     }
 

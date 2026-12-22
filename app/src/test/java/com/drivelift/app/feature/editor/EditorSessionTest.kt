@@ -409,4 +409,62 @@ class EditorSessionTest {
         assertEquals(true, slots.all { it.isGap })
         assertEquals(27 * s, slots.last().endUs)
     }
+
+    @Test
+    fun startHereEndHereDeleteAndUndo() {
+        var e = EditorSession.open(project)
+        // Refused at invalid boundaries.
+        assertEquals(
+            "Move the playhead before the end before tapping Start here.",
+            e.seek(30 * s).setRangeStartHere().message,
+        )
+        assertEquals(
+            "Move the playhead past the start before tapping End here.",
+            e.seek(0L).setRangeEndHere().message,
+        )
+        // Set range 00:05 to 00:12, delete closes gap, undo restores.
+        e = e.seek(5 * s).setRangeStartHere().seek(12 * s).setRangeEndHere()
+        assertTrue(e.hasActiveRange)
+        assertEquals(TimeRange(5 * s, 12 * s), e.project.mark)
+        assertEquals("Range 00:05 to 00:12 · 7s", e.activeRangeLabel())
+        e = e.delete()
+        assertEquals(23 * s, e.project.durationUs)
+        assertFalse(e.hasActiveRange)
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+        // After undo, tool is NONE so the restored mark is not shown as an active range.
+        assertFalse(e.hasActiveRange)
+        // Clearing an active range removes it cleanly.
+        e = e.seek(4 * s).setRangeStartHere().clearMark()
+        assertFalse(e.hasActiveRange)
+        assertNull(e.project.mark)
+        // Delete with nothing selected and no range gives the plain Start here / End here hint.
+        assertEquals(
+            "Tap a clip or set a range with Start here and End here first.",
+            EditorSession.open(project).delete().message,
+        )
+    }
+
+    @Test
+    fun directClipTrimDragCommitsOneUndoStep() {
+        var e = EditorSession.open(project)
+        assertEquals("c1", e.activeClip?.id)
+        e = e.dragClipTrim("c1", EditorHandle.IN, 3 * s)
+        assertEquals(27 * s, e.project.durationUs)
+        assertFalse(e.history.canUndo)
+        assertEquals("Start 00:03 · End 00:30 · Duration 27s", e.activeTrimPreviewLabel())
+        // Each drag on the phone ends with a release; the release makes the drag one undo step.
+        e = e.releaseTrim()
+        assertTrue(e.history.canUndo)
+        assertNull(e.pending)
+        e = e.dragClipTrim("c1", EditorHandle.OUT, 20 * s)
+        assertEquals(17 * s, e.project.durationUs)
+        e = e.releaseTrim()
+        assertNull(e.pending)
+        assertEquals(17 * s, e.project.durationUs)
+        e = e.undo()
+        assertEquals(27 * s, e.project.durationUs)
+        e = e.undo()
+        assertEquals(30 * s, e.project.durationUs)
+    }
 }
