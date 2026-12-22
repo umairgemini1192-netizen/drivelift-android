@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -198,6 +199,7 @@ private fun VaultVideo(
                 infoLine = "${entry.name}  ·  ${formatBytes(context, entry.size)}",
                 menuItems = listOf(
                     VideoMenuItem("Move to Drive", "video-menu-move-to-drive", Icons.Outlined.CloudUpload, actions.onMoveToDrive),
+                    VideoMenuItem("Move to a phone folder", "video-menu-move-to-phone", Icons.AutoMirrored.Outlined.DriveFileMove, actions.onMoveToPhone),
                     VideoMenuItem("Export a copy", "video-menu-export", Icons.Outlined.Download, actions.onExport),
                     VideoMenuItem("Delete from vault", "video-menu-delete", Icons.Outlined.DeleteOutline, actions.onDelete),
                 ),
@@ -283,6 +285,9 @@ private fun VaultViewerBar(entry: VaultEntry, actions: VaultViewerActions) {
         }
         IconButton(onClick = actions.onMoveToDrive, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-move")) {
             Icon(Icons.Outlined.CloudUpload, contentDescription = "Move to Drive")
+        }
+        IconButton(onClick = actions.onMoveToPhone, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-move-to-phone")) {
+            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move to a phone folder")
         }
         IconButton(onClick = actions.onExport, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-export")) {
             Icon(Icons.Outlined.Download, contentDescription = "Export a copy")

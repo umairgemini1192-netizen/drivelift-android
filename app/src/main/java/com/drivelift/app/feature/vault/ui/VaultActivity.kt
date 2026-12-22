@@ -31,6 +31,7 @@ import com.drivelift.app.feature.vault.VaultMoves
 import com.drivelift.app.transfer.Destination
 import com.drivelift.app.ui.AppViewModel
 import com.drivelift.app.ui.DestinationSheet
+import com.drivelift.app.ui.PhoneFolderSheet
 import com.drivelift.app.ui.DriveBrowser
 import com.drivelift.app.feature.vault.VaultViewModel
 import com.drivelift.app.feature.vault.engine.VaultEntry
@@ -171,6 +172,11 @@ class VaultActivity : FragmentActivity() {
                         onBrowseFolders = vm::browseDriveFolders,
                         onCloseFolders = vm::closeDriveFolders,
                         onMoveTo = { dest -> pinIfAsked(dest); vm.moveToDrive(dest) },
+                        onMoveToPhone = vm::askMoveToPhone,
+                        onCancelMoveToPhone = vm::cancelMoveToPhone,
+                        onChoosePhoneFolder = vm::choosePhoneFolder,
+                        onConfirmMoveToPhone = vm::confirmMoveToPhone,
+                        onCancelPhoneMoveConfirm = vm::cancelPhoneMoveConfirm,
                         onMoveGallerySaves = vm::moveGallerySaves,
                         onDismissGallerySaves = vm::dismissGallerySaves,
                     ),
@@ -199,6 +205,9 @@ class VaultActivity : FragmentActivity() {
                                 onBrowseFolders = onBrowse,
                                 onChosen = onChosen,
                             )
+                        },
+                        phoneFolderSheet = { title, body, onDismiss, onChosen ->
+                            PhoneFolderSheet(vm = appVm, title = title, body = body, onDismiss = onDismiss, onChosen = onChosen)
                         },
                         folderPicker = { onClose, onPick ->
                             DriveBrowser(
