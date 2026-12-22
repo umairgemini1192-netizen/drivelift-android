@@ -4,8 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Unit tests for haptic detents, aspect crop rectangles, Apply-to-all edits, and crop draft persistence. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class EditorDetentsTest {
     private val s = EditorTime.SECOND_US
     private val media = EditorMedia("m1", "content://media/1", "clip.mp4", 20 * s, 1_000L, 5L)
