@@ -3484,20 +3484,35 @@ class ScreenshotTest {
         }
         var index = 1
         var previous: Float? = null
+        // The last scroll position at which the target was on screen. A tall item (the Drive
+        // folder map with its list below) can leave the target low on screen and then jump past
+        // it on the next step; the loop then steps back to where it was last seen.
+        var lastSeen: Int? = null
+        var current = 0
         while (true) {
             val bounds = list.fetchSemanticsNode().boundsInRoot
             val top = targetTop()
             if (top != null && (top <= bounds.top + bounds.height * 0.4f || top == previous)) break
+            if (top != null) {
+                lastSeen = current
+            } else if (lastSeen != null) {
+                list.performScrollToIndex(lastSeen)
+                pump(2)
+                break
+            }
             previous = top
             // The screen has a few dozen items at most; past the last one the scroll itself fails.
             assertTrue("$target is not in the Storage list", index < 100)
-            // Past the last item there is nowhere further to go: stop where the list ends.
             try {
-                list.performScrollToIndex(index++)
+                list.performScrollToIndex(index)
             } catch (e: IllegalArgumentException) {
-                assertTrue("$target is not in the Storage list", top != null)
+                // End of the list: stay where the target was last on screen.
+                assertTrue("$target is not in the Storage list", lastSeen != null)
+                list.performScrollToIndex(lastSeen!!)
+                pump(2)
                 break
             }
+            current = index++
             pump(2)
         }
         pump(4)
