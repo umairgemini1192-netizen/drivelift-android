@@ -89,7 +89,8 @@ class VaultUiScreenshotTest {
         mime = mime,
         size = size,
         sha256 = "0".repeat(64),
-        addedAtMs = 1_000L,
+        // The vault now sorts newest first, so a1 is the newest and the list keeps its order.
+        addedAtMs = 1_000L + (10 - id.last().digitToInt()) * 1_000L,
         hasThumbnail = thumb,
     )
 
