@@ -48,6 +48,7 @@ object EditorDraftCodec {
                         .put("id", c.id).put("mediaId", c.mediaId)
                         .put("in", c.sourceInUs).put("out", c.sourceOutUs)
                         .put("start", c.startUs).put("speed", c.speedHundredths)
+                        .apply { if (c.ramp != SpeedRamp.NONE) put("ramp", c.ramp.name) }
                         .apply { c.groupId?.let { put("group", it) } }
                         .apply { if (!c.transform.isNone) put("transform", transformJson(c.transform)) }
                         .apply {
@@ -85,6 +86,7 @@ object EditorDraftCodec {
                         id = c.getString("id"), mediaId = c.getString("mediaId"),
                         sourceInUs = c.getLong("in"), sourceOutUs = c.getLong("out"),
                         startUs = c.getLong("start"), speedHundredths = c.optInt("speed", 100),
+                        ramp = SpeedRamp.of(c.optString("ramp", "")),
                         groupId = if (c.has("group")) c.getString("group") else null,
                         transform = c.optJSONObject("transform")?.let(::readTransform) ?: ClipTransform.NONE,
                         color = c.optJSONObject("color")?.let {

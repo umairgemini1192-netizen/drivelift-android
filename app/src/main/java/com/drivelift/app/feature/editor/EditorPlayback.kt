@@ -14,8 +14,17 @@ data class EditorSlot(
     val sourceInUs: Long,
     val sourceOutUs: Long,
     val speedHundredths: Int = 100,
+    /** A speed ramp (stage 5c): the preview walks the same steps as the timeline and the export. */
+    val ramp: SpeedRamp = SpeedRamp.NONE,
 ) {
     val isGap: Boolean get() = clipId == null
+
+    /** The slot's constant-speed steps; one step without a ramp. */
+    val steps: List<SpeedStep> by lazy { EditorRamps.steps(sourceInUs, sourceOutUs, speedHundredths, ramp) }
+
+    /** The speed to play at [positionMs], the player's place inside the slot (source time from its in point), in hundredths. */
+    fun speedAt(positionMs: Long): Int =
+        if (ramp == SpeedRamp.NONE) speedHundredths else EditorRamps.speedAt(steps, positionMs * 1000L)
     val endUs: Long get() = startUs + durationUs
 
     /** The player's item id: the clip's id, or "gap@" and the start for a gap. */
@@ -39,7 +48,7 @@ object EditorPlayback {
         for (c in clips) {
             val media = project.mediaById(c.mediaId) ?: continue
             if (c.startUs > cursor) out += gap(filler, cursor, c.startUs - cursor)
-            out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths)
+            out += EditorSlot(c.id, c.startUs, c.durationUs, media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths, c.ramp)
             cursor = c.endUs
         }
         // A layer that runs past the main strip plays over black to the end, as the export does (Codex P2).
@@ -68,14 +77,16 @@ object EditorPlayback {
         val index = slots.indexOfFirst { us < it.endUs }.let { if (it < 0) slots.size - 1 else it }
         val slot = slots[index]
         val inside = (us - slot.startUs).coerceIn(0L, (slot.durationUs - 1L).coerceAtLeast(0L))
-        val sourceInside = (inside * slot.speedHundredths / 100).coerceIn(0L, (slot.sourceOutUs - slot.sourceInUs - 1L).coerceAtLeast(0L))
+        val sourceInside = (if (slot.ramp == SpeedRamp.NONE) inside * slot.speedHundredths / 100 else EditorRamps.sourceOffsetAt(slot.steps, inside))
+            .coerceIn(0L, (slot.sourceOutUs - slot.sourceInUs - 1L).coerceAtLeast(0L))
         return index to sourceInside / 1000L
     }
 
     /** Sequence time for the player at [positionMs] (source time) inside the item [itemId]; null if unknown. */
     fun sequenceTime(slots: List<EditorSlot>, itemId: String?, positionMs: Long): Long? {
         val slot = slots.firstOrNull { it.itemId == itemId } ?: return null
-        val timelineOffset = positionMs.coerceAtLeast(0L) * 1000L * 100 / slot.speedHundredths
+        val inside = positionMs.coerceAtLeast(0L) * 1000L
+        val timelineOffset = if (slot.ramp == SpeedRamp.NONE) inside * 100 / slot.speedHundredths else EditorRamps.timelineOffsetAt(slot.steps, inside)
         return (slot.startUs + timelineOffset).coerceAtMost(slot.endUs)
     }
 }

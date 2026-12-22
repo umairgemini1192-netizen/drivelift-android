@@ -123,4 +123,15 @@ class EditorDraftsTest {
         assertFalse(media.sameRevisionAs(media.copy(sizeBytes = 2_000L)))
         assertFalse(media.sameRevisionAs(media.copy(modifiedMs = 6L)))
     }
+
+    @Test
+    fun aDraftKeepsASpeedRamp() {
+        // Stage 5c: the ramp is saved with the clip and gives the same length when read back.
+        val m = EditorMedia("m1", "content://media/1", "clip.mp4", 10 * EditorTime.SECOND_US, 1_000L, 5L)
+        val slowed = (EditorLooks.setSpeed(EditorProject.startingWith("p9", "clip.mp4", m), "c1", 25) as EditOutcome.Applied).project
+        val p = (EditorRamps.setRamp(slowed, "c1", SpeedRamp.EASE_OUT) as EditOutcome.Applied).project
+        val back = EditorDraftCodec.decode(EditorDraftCodec.encode(p))!!
+        assertEquals(SpeedRamp.EASE_OUT, back.clip("c1")!!.ramp)
+        assertEquals(p.durationUs, back.durationUs)
+    }
 }

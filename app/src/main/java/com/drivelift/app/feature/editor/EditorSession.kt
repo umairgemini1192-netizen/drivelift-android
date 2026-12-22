@@ -321,10 +321,7 @@ data class EditorSession(
         return when {
             forward && (next <= source || next >= clip.sourceOutUs) -> clip.endUs
             !forward && (next >= source || next <= clip.sourceInUs) -> clip.startUs
-            else -> {
-                val offset = (next - clip.sourceInUs) * 100
-                clip.startUs + (offset + clip.speedHundredths - 1) / clip.speedHundredths
-            }
+            else -> clip.sequenceAt(next)
         }.coerceIn(0L, p.durationUs)
     }
 
@@ -342,6 +339,9 @@ data class EditorSession(
     /** A trim drag in progress: shown live, not yet in the history. */
     fun dragTrim(handle: EditorHandle, sourceUs: Long): EditorSession {
         val clip = history.current.selectedClipIds.singleOrNull()?.let { history.current.clip(it) } ?: return this
+        if (clip.ramp != SpeedRamp.NONE) {
+            return copy(message = "This clip has a speed ramp. Set its ramp to No ramp in Speed before trimming or splitting it.")
+        }
         val outcome = if (handle == EditorHandle.IN) {
             EditorEdits.trim(history.current, clip.id, sourceUs, null, ripple = true)
         } else {
@@ -365,7 +365,15 @@ data class EditorSession(
 
     // --- Edits -------------------------------------------------------------------------------
 
-    private fun apply(outcome: EditOutcome): EditorSession = when (outcome) {
+    private fun apply(outcome: EditOutcome): EditorSession {
+        // A ramped clip keeps its in and out points (stage 5c): a trim or split inside it is refused.
+        if (outcome is EditOutcome.Applied) {
+            EditorRamps.brokenRamp(history.current, outcome.project, clipboard)?.let { return copy(message = it, pending = null) }
+        }
+        return applyChecked(outcome)
+    }
+
+    private fun applyChecked(outcome: EditOutcome): EditorSession = when (outcome) {
         is EditOutcome.Applied -> {
             // An edit that shortens the timeline keeps the mark and the playhead inside it, or drops
             // the mark when nothing of it is left (Codex P2 for the playhead).
@@ -523,7 +531,10 @@ data class EditorSession(
             }
         }
         EditorTool.PICTURE -> pictureSummary()
-        EditorTool.SPEED -> selectedClip?.let { "Speed ${EditorLooks.label(it.speedHundredths)} · Duration ${EditorTime.formatDuration(it.durationUs)}" }
+        EditorTool.SPEED -> selectedClip?.let {
+            val ramp = if (it.ramp == SpeedRamp.NONE) "" else " · ${it.ramp.label}"
+            "Speed ${EditorLooks.label(it.speedHundredths)}$ramp · Duration ${EditorTime.formatDuration(it.durationUs)}"
+        }
         EditorTool.COLOR -> selectedClip?.let { colorSummary(it.color) }
         EditorTool.TITLE -> titleSummary()
         EditorTool.TRANSITION -> transitionSummary()
@@ -562,6 +573,26 @@ data class EditorSession(
         val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
             ?: return copy(message = "Select a clip first.")
         return apply(EditorLooks.setSpeed(history.current, clipId, hundredths))
+    }
+
+    /** Stage 5c: eases the selected clip between 1.00x and its speed. */
+    fun setClipRamp(ramp: SpeedRamp): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorRamps.setRamp(history.current, clipId, ramp))
+    }
+
+    /**
+     * Stage 5c: smooth slow motion for a clip shot at a high frame rate, slowed only as far as its
+     * real frames keep 30 a second. Refused, with the reason, for ordinary footage.
+     */
+    fun setSmoothSlowMotion(): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val media = history.current.mediaById(clip.mediaId) ?: return copy(message = "That video is gone.")
+        val target = EditorRamps.smoothSlowMotionHundredths(media.frameUs)
+            ?: return copy(message = "This clip was shot at about ${Math.round(1_000_000.0 / media.frameUs)} fps. Smooth slow motion needs a clip shot at 60 fps or more, such as your camera's slow motion mode.")
+        return apply(EditorLooks.setSpeed(history.current, clip.id, target))
     }
 
     fun nudgeClipSpeed(deltaHundredths: Int): EditorSession {
@@ -712,7 +743,7 @@ data class EditorSession(
         val p = history.current
         val clips: List<EditorClipboard.Entry> = if (!selectionOnly) {
             p.mainTrack.clips.map {
-                EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths, color = it.color)
+                EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths, color = it.color, ramp = it.ramp)
             }
         } else {
             copySource(p).getOrNull()?.entries ?: return null
@@ -723,8 +754,8 @@ data class EditorSession(
         for (e in clips.sortedBy { it.offsetUs }) {
             val media = p.mediaById(e.mediaId) ?: continue
             if (e.offsetUs > cursor) pieces += ExportPiece(null, 0L, e.offsetUs - cursor)
-            pieces += ExportPiece(media.uri, e.sourceInUs, e.sourceOutUs, speedHundredths = e.speedHundredths, color = e.color)
-            cursor = e.offsetUs + EditorLooks.durationAt(e.sourceOutUs - e.sourceInUs, e.speedHundredths)
+            pieces += rampPieces(media.uri, e.sourceInUs, e.sourceOutUs, e.speedHundredths, e.ramp, e.color)
+            cursor = e.offsetUs + e.durationUs
         }
         // A gap at the very start or end of the export is left out: it would only add black.
         while (pieces.firstOrNull()?.isGap == true) pieces.removeAt(0)
@@ -789,7 +820,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
             val mainChanged = project.mainTrack.clips.any {
-                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || it.speedHundredths != 100
+                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
             }
             val layersHaveLooks = overlays.any { t -> t.clips.any { !it.color.isNone || it.speedHundredths != 100 } }
             val hasStage5 = project.titles.isNotEmpty() || project.transitions.isNotEmpty()
@@ -803,7 +834,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
                 for (c in t.clips.sortedBy { it.startUs }) {
                     val media = project.mediaById(c.mediaId) ?: continue
                     if (c.startUs > cursor) out += ExportPiece(null, 0L, c.startUs - cursor)
-                    out += ExportPiece(media.uri, c.sourceInUs, c.sourceOutUs, speedHundredths = c.speedHundredths, color = c.color)
+                    out += rampPieces(media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths, c.ramp, c.color)
                     cursor = c.endUs
                 }
                 // An empty layer stays empty; an empty main strip is black for the whole timeline.
@@ -815,6 +846,15 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         }
     }
 }
+
+/**
+ * A clip's source as export pieces: one piece, or with a speed ramp one constant-speed piece per
+ * ramp step, so the export follows the same steps as the timeline and the preview (stage 5c).
+ */
+internal fun rampPieces(uri: String, sourceInUs: Long, sourceOutUs: Long, hundredths: Int, ramp: SpeedRamp, color: ClipColor): List<ExportPiece> =
+    EditorRamps.steps(sourceInUs, sourceOutUs, hundredths, ramp).map { s ->
+        ExportPiece(uri, sourceInUs + s.sourceStartUs, sourceInUs + s.sourceEndUs, speedHundredths = s.hundredths, color = color)
+    }
 
 /** One stretch of a source to render, in source time, with optional stage 5 speed and color. */
 data class ExportPiece(

@@ -75,7 +75,12 @@ object EditorEdits {
     fun copyRange(project: EditorProject, trackId: String, range: TimeRange): Result<EditorClipboard> {
         if (range.isEmpty) return Result.failure(EditRefusal("Mark a range first: its Out must come after its In."))
         val track = project.track(trackId) ?: return Result.failure(EditRefusal("That track is gone."))
-        val entries = track.clips.filter { it.startUs < range.endUs && it.endUs > range.startUs }.map { c ->
+        val touched = track.clips.filter { it.startUs < range.endUs && it.endUs > range.startUs }
+        // A clip with a speed ramp is copied whole or not at all: part of a ramp has no length of its own (stage 5c).
+        if (touched.any { it.ramp != SpeedRamp.NONE && (it.startUs < range.startUs || it.endUs > range.endUs) }) {
+            return Result.failure(EditRefusal("A clip with a speed ramp is copied whole. Mark the whole clip, or set its ramp to No ramp first."))
+        }
+        val entries = touched.map { c ->
             val partStart = maxOf(c.startUs, range.startUs)
             val partEnd = minOf(c.endUs, range.endUs)
             EditorClipboard.Entry(
@@ -87,6 +92,7 @@ object EditorEdits {
                 transform = c.transform,
                 keyframes = c.keyframes,
                 color = c.color,
+                ramp = c.ramp,
             )
         }.filter { it.sourceOutUs > it.sourceInUs }
         if (entries.isEmpty()) return Result.failure(EditRefusal("There is no video in that range to copy."))
@@ -106,7 +112,7 @@ object EditorEdits {
             EditorClipboard(
                 durationUs = end - start,
                 entries = clips.map {
-                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes, it.color)
+                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes, it.color, it.ramp)
                 },
             ),
         )
@@ -118,7 +124,7 @@ object EditorEdits {
         clipboard.entries.map {
             EditorClip(
                 ids.fresh(), it.mediaId, it.sourceInUs, it.sourceOutUs, atUs + it.offsetUs, it.speedHundredths,
-                transform = it.transform, keyframes = it.keyframes, color = it.color,
+                transform = it.transform, keyframes = it.keyframes, color = it.color, ramp = it.ramp,
             )
         }
 

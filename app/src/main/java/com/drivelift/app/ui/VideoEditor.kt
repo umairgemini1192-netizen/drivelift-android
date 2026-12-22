@@ -134,6 +134,8 @@ internal sealed interface EditorAction {
     data object PastePicture : EditorAction
     data class SetSpeed(val hundredths: Int) : EditorAction
     data class NudgeSpeed(val deltaHundredths: Int) : EditorAction
+    data class SetRamp(val ramp: com.drivelift.app.feature.editor.SpeedRamp) : EditorAction
+    data object SmoothSlowMotion : EditorAction
     data class NudgeColor(val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f) : EditorAction
     data object ResetColor : EditorAction
     data class OpenTitle(val title: EditorTitle?) : EditorAction
@@ -185,6 +187,8 @@ internal fun EditorSession.on(
     EditorAction.PastePicture -> pastePicture()
     is EditorAction.SetSpeed -> setClipSpeed(action.hundredths)
     is EditorAction.NudgeSpeed -> nudgeClipSpeed(action.deltaHundredths)
+    is EditorAction.SetRamp -> setClipRamp(action.ramp)
+    EditorAction.SmoothSlowMotion -> setSmoothSlowMotion()
     is EditorAction.NudgeColor -> nudgeColor(action.brightness, action.contrast, action.saturation)
     EditorAction.ResetColor -> resetColor()
     is EditorAction.SaveTitle -> saveTitle(action.id, action.text, action.secondText, action.y, action.size)
@@ -481,20 +485,32 @@ private fun EditorPictureControls(session: EditorSession, onAction: (EditorActio
     }
 }
 
-/** Stage 5: per-clip speed from 0.05x to 2.00x in hundredths. */
+/** Stage 5: per-clip speed from 0.05x to 2.00x in hundredths; stage 5c adds ramps and smooth slow motion. */
 @Composable
 private fun EditorSpeedControls(session: EditorSession, onAction: (EditorAction) -> Unit) {
     val current = session.selectedClip?.speedHundredths ?: 100
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-        for (preset in listOf(5, 25, 50, 75, 100, 125, 150, 200)) {
-            EditorChip(EditorLooks.label(preset), "video-editor-speed-$preset", selected = current == preset) {
-                onAction(EditorAction.SetSpeed(preset))
+    val ramp = session.selectedClip?.ramp ?: com.drivelift.app.feature.editor.SpeedRamp.NONE
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+            for (preset in listOf(5, 25, 50, 75, 100, 125, 150, 200)) {
+                EditorChip(EditorLooks.label(preset), "video-editor-speed-$preset", selected = current == preset) {
+                    onAction(EditorAction.SetSpeed(preset))
+                }
             }
+            EditorButton("-0.10x", "video-editor-speed-minus-10") { onAction(EditorAction.NudgeSpeed(-10)) }
+            EditorButton("-0.01x", "video-editor-speed-minus-1") { onAction(EditorAction.NudgeSpeed(-1)) }
+            EditorButton("+0.01x", "video-editor-speed-plus-1") { onAction(EditorAction.NudgeSpeed(1)) }
+            EditorButton("+0.10x", "video-editor-speed-plus-10") { onAction(EditorAction.NudgeSpeed(10)) }
         }
-        EditorButton("-0.10x", "video-editor-speed-minus-10") { onAction(EditorAction.NudgeSpeed(-10)) }
-        EditorButton("-0.01x", "video-editor-speed-minus-1") { onAction(EditorAction.NudgeSpeed(-1)) }
-        EditorButton("+0.01x", "video-editor-speed-plus-1") { onAction(EditorAction.NudgeSpeed(1)) }
-        EditorButton("+0.10x", "video-editor-speed-plus-10") { onAction(EditorAction.NudgeSpeed(10)) }
+        // Stage 5c: ease between 1.00x and the clip's speed, and slow motion from high frame rate footage.
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("video-editor-ramp"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+            for (r in com.drivelift.app.feature.editor.SpeedRamp.entries) {
+                EditorChip(r.label, "video-editor-ramp-${r.name.lowercase()}", selected = ramp == r) {
+                    onAction(EditorAction.SetRamp(r))
+                }
+            }
+            EditorButton("Smooth slow motion", "video-editor-smooth-slowmo") { onAction(EditorAction.SmoothSlowMotion) }
+        }
     }
 }
 
@@ -705,7 +721,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     }
                     // Keyframes: small dots along the row.
                     for (key in clip.keyframes) {
-                        val seq = clip.startUs + (key.sourceUs - clip.sourceInUs) * 100 / clip.speedHundredths
+                        val seq = clip.sequenceAt(key.sourceUs)
                         drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), top + rowPx / 2f))
                     }
                 }
@@ -736,7 +752,7 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                 }
                 for (key in clip.keyframes) {
-                    val seq = clip.startUs + (key.sourceUs - clip.sourceInUs) * 100 / clip.speedHundredths
+                    val seq = clip.sequenceAt(key.sourceUs)
                     drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), trackBottom - Tokens.EditorMarkerDot.toPx() * 2))
                 }
             }
@@ -1328,7 +1344,8 @@ internal fun VideoEditorHost(
     }
     fun applySlotSpeed(itemId: String?) {
         val slot = slots.firstOrNull { it.itemId == itemId }
-        val wanted = if (slot == null || slot.isGap) 1f else slot.speedHundredths / 100f
+        // A speed ramp (stage 5c) changes speed inside the slot, so the player's place picks the step.
+        val wanted = if (slot == null || slot.isGap) 1f else slot.speedAt(player.currentPosition) / 100f
         if (player.playbackParameters.speed != wanted) player.setPlaybackSpeed(wanted)
     }
     androidx.compose.runtime.DisposableEffect(player) {
@@ -1503,7 +1520,7 @@ internal fun VideoEditorHost(
                 !forward && next >= sourceUs -> (clip.startUs - 1L).coerceAtLeast(0L)
                 next >= clip.sourceOutUs -> clip.endUs
                 next < clip.sourceInUs -> (clip.startUs - 1L).coerceAtLeast(0L)
-                else -> clip.startUs + (next - clip.sourceInUs) * 100 / clip.speedHundredths
+                else -> clip.sequenceAt(next)
             }
         }
         session = session.seek(target)
