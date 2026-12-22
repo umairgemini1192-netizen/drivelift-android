@@ -1345,6 +1345,10 @@ internal fun EditorDraftsSheet(
                     }
                 }
             }
+        }
+    }
+}
+
 /** On-device "keep only parts with a person" panel (PR 8): grey preview first, 1-tap single Undo. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
