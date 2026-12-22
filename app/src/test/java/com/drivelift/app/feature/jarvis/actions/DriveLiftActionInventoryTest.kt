@@ -151,6 +151,11 @@ class DriveLiftActionInventoryTest {
         val driveliftCache = DriveLiftActionInventory.byId("cleaner.clear_drivelift_cache")
         assertNotNull("cleaner.clear_drivelift_cache must exist", driveliftCache)
         assertEquals(JarvisActionTag.ASK, driveliftCache!!.tag)
+        assertEquals("DriveLiftCacheCleanupExecutor.execute", driveliftCache.codeAnchor)
+        assertFalse(
+            "cleaner.clear_drivelift_cache must not reference unrestricted SafeStorageCleanupExecutor",
+            "SafeStorageCleanupExecutor" in driveliftCache.codeAnchor,
+        )
 
         assertNull(
             "Fictional combined preview/stream/zip cleanup action must not exist",
