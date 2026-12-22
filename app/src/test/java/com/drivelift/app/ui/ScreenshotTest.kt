@@ -3542,9 +3542,24 @@ class ScreenshotTest {
             previous = top
             // The screen has a few dozen items at most; past the last one the scroll itself fails.
             assertTrue("$target is not in the Storage list", index < 100)
-            list.performScrollToIndex(index++)
+            // Past the last item there is nowhere further to go: stop where the list ends.
+            try {
+                list.performScrollToIndex(index++)
+            } catch (e: IllegalArgumentException) {
+                assertTrue("$target is not in the Storage list", top != null)
+                break
+            }
             pump(2)
         }
+        pump(4)
+    }
+
+    /**
+     * Brings the Drive folder item (the folder map with the folder list under it) to the top of
+     * the Storage list. The item is taller than a step of [scrollStorageTo], so jump to its key.
+     */
+    private fun scrollStorageToDriveFolders() {
+        compose.onNodeWithTag("storage-list").performScrollToKey("drive-folder-list")
         pump(4)
     }
 
@@ -3666,14 +3681,15 @@ class ScreenshotTest {
             act = {
                 openDriveFolders(count = true)
                 waitForPart("Counted at")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
                 // Eight folders first, the largest at the top; the other three behind the button.
-                compose.onNodeWithText("Camera uploads").assertExists()
-                compose.onNodeWithText("Recipes").assertDoesNotExist()
+                // The folder map above also names the largest folders, so look inside the list.
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertExists()
+                compose.onNode(hasText("Recipes") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertDoesNotExist()
                 compose.onNodeWithTag("drive-folders-more").press()
                 waitFor("Recipes")
                 compose.onNodeWithTag("drive-folders-more").assertDoesNotExist()
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -3686,22 +3702,23 @@ class ScreenshotTest {
             act = {
                 openDriveFolders(count = true)
                 waitForPart("Counted at")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
-                compose.onNodeWithText("Camera uploads").press()
+                scrollStorageToDriveFolders()
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
                 compose.onNodeWithText("Inside Camera uploads").assertExists()
                 compose.onNodeWithText("Files directly in Camera uploads").assertExists()
-                compose.onNodeWithText("2026").assertExists()
+                // The folder map above also names "2026", so look inside the list.
+                compose.onNode(hasText("2026") and hasAnyAncestor(hasTestTag("drive-folder-list"))).assertExists()
                 // The summary above names the open folder and its totals.
                 scrollStorageTo(hasText("Google Drive folders"))
                 compose.onNodeWithText("My Drive / Camera uploads").assertExists()
                 // Back on the list returns to My Drive.
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
                 compose.onNodeWithText("Back to My Drive").press()
                 settle { currentVm!!.driveFolderOpen.value == null }
-                compose.onNodeWithText("Camera uploads").press()
+                compose.onNode(hasText("Camera uploads") and hasAnyAncestor(hasTestTag("drive-folder-list"))).press()
                 waitFor("Back to My Drive")
-                scrollStorageTo(hasTestTag("drive-folder-list"))
+                scrollStorageToDriveFolders()
             },
         ) { vm -> AppRoot(vm) }
     }

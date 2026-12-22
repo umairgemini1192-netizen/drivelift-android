@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +90,9 @@ import com.drivelift.app.feature.cleaner.engine.CleanerSafetyTier
 import com.drivelift.app.feature.cleaner.engine.StorageCapacityBreakdown
 import com.drivelift.app.feature.hibernation.engine.HibernationMode
 import com.drivelift.app.ui.AppMotion
+import com.drivelift.app.ui.DashboardAccent
+import com.drivelift.app.ui.DashboardCard
+import com.drivelift.app.ui.DashboardHorizontalPillBar
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
@@ -448,6 +452,23 @@ fun CleanerDashboardContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(top = Tokens.Small),
                             )
+                        }
+                        item(key = "categories-bars") {
+                            val maxGroupBytes = state.groups.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+                            DashboardCard(
+                                modifier = Modifier.fillMaxWidth().testTag("cleaner-categories-bars"),
+                            ) {
+                                state.groups.sortedByDescending { it.totalBytes }.forEach { group ->
+                                    val isSafe = group.category.safetyTier == CleanerSafetyTier.SAFE_UNNEEDED
+                                    DashboardHorizontalPillBar(
+                                        label = categoryDisplayName(group.category),
+                                        valueText = formatBytes(context, group.totalBytes),
+                                        fraction = (group.totalBytes.toFloat() / maxGroupBytes.toFloat()).coerceIn(0f, 1f),
+                                        accent = if (isSafe) DashboardAccent.GREEN else DashboardAccent.CYAN,
+                                        onClick = { onToggleCategoryExpand(group.category) },
+                                    )
+                                }
+                            }
                         }
 
                         items(
@@ -1199,6 +1220,12 @@ private fun CleanerBottomActionBar(
     val context = LocalContext.current
     val compact = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE ||
         LocalConfiguration.current.screenWidthDp < Tokens.Cleaner.CompactStackWidthDp
+    val ctaColors = ButtonDefaults.buttonColors(
+        containerColor = GlassPalette.PrimaryCyan,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        disabledContainerColor = GlassPalette.HudTileDisabled,
+        disabledContentColor = MaterialTheme.colorScheme.outline,
+    )
 
     Box(
         modifier = Modifier
@@ -1206,68 +1233,76 @@ private fun CleanerBottomActionBar(
             .glassBar()
             .padding(horizontal = Tokens.Edge, vertical = Tokens.Medium),
     ) {
-        if (compact) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                Text(
-                    text = if (selectedCount > 0) {
-                        "$selectedCount selected (${formatBytes(context, selectedBytes)})"
-                    } else {
-                        "Select items to clean"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    onClick = onCleanClick,
-                    enabled = selectedCount > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Tokens.TouchTarget)
-                        .testTag("cleaner-execute-button"),
+        DashboardCard(
+            highlighted = selectedCount > 0,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (compact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CleaningServices,
-                        contentDescription = null,
-                        modifier = Modifier.size(Tokens.IconSmall),
-                    )
-                    Spacer(modifier = Modifier.width(Tokens.Small))
-                    Text("Clean ${formatBytes(context, selectedBytes)}")
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
                     Text(
-                        text = formatBytes(context, selectedBytes),
-                        style = MaterialTheme.typography.titleMedium,
+                        text = if (selectedCount > 0) {
+                            "$selectedCount selected (${formatBytes(context, selectedBytes)})"
+                        } else {
+                            "Select items to clean"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(
-                        text = "$selectedCount items selected",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Button(
+                        onClick = onCleanClick,
+                        enabled = selectedCount > 0,
+                        colors = ctaColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Tokens.TouchTarget)
+                            .testTag("cleaner-execute-button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                        Spacer(modifier = Modifier.width(Tokens.Small))
+                        Text("Clean now")
+                    }
                 }
-                Button(
-                    onClick = onCleanClick,
-                    enabled = selectedCount > 0,
-                    modifier = Modifier
-                        .heightIn(min = Tokens.TouchTarget)
-                        .testTag("cleaner-execute-button"),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CleaningServices,
-                        contentDescription = null,
-                        modifier = Modifier.size(Tokens.IconSmall),
-                    )
-                    Spacer(modifier = Modifier.width(Tokens.Small))
-                    Text("Clean now")
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                        Text(
+                            text = formatBytes(context, selectedBytes),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (selectedCount > 0) "$selectedCount items selected" else "Select items to clean",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = onCleanClick,
+                        enabled = selectedCount > 0,
+                        colors = ctaColors,
+                        modifier = Modifier
+                            .heightIn(min = Tokens.TouchTarget)
+                            .testTag("cleaner-execute-button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                        Spacer(modifier = Modifier.width(Tokens.Small))
+                        Text("Clean now")
+                    }
                 }
             }
         }
