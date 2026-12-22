@@ -78,6 +78,26 @@ object BatteryHistoryModel {
     const val MIN_DRAIN_SPAN_MS = 15L * 60_000L
     const val MIN_DRAIN_DROP = 2
 
+    /** Reject single-reading sensor spikes (for example 40.4 W / 41.4 W on a 24 W charger). */
+    const val SANE_PEAK_CEILING_WATTS = 35.0
+    const val CREDIBLE_CHARGER_RATING_MIN_WATTS = 10.0
+    private const val RATING_SPIKE_MARGIN_WATTS = 0.5
+
+    /**
+     * Filters single implausible charging power spikes. Uses the charger's reported rating (+0.5 W)
+     * when credible (>= 10 W), otherwise [SANE_PEAK_CEILING_WATTS] (preserving Pixel PPS cases that
+     * report 5 W while delivering 27.3 W).
+     */
+    fun credibleChargeWatts(watts: Double?, chargerRatingWatts: Double?): Double? {
+        val w = watts?.takeIf { it > 0.0 && it.isFinite() } ?: return null
+        val ceiling = if (chargerRatingWatts != null && chargerRatingWatts >= CREDIBLE_CHARGER_RATING_MIN_WATTS) {
+            chargerRatingWatts + RATING_SPIKE_MARGIN_WATTS
+        } else {
+            SANE_PEAK_CEILING_WATTS
+        }
+        return w.takeIf { it <= ceiling }
+    }
+
     private const val MAX_DRAIN_SAMPLES = 240
     private const val MAX_ESTIMATE_MINUTES = 7L * 24L * 60L
 
@@ -124,8 +144,9 @@ object BatteryHistoryModel {
     private fun chargeAndDrain(state: BatteryHistoryState, nowMs: Long, details: BatteryDetails): BatteryHistoryState {
         val percent = details.percent?.coerceIn(0, 100)
         if (isOnCharger(details)) {
-            val watts = ChargerCheckModel.nowWatts(details)?.takeIf { it > 0.0 }
             val rating = ChargerCheckModel.ratingWatts(details)
+            val effectiveCharger = listOfNotNull(state.open?.chargerWatts, rating).maxOrNull()
+            val watts = credibleChargeWatts(ChargerCheckModel.nowWatts(details), effectiveCharger)
             val open = state.open
             val next = if (open == null) {
                 OpenCharge(
@@ -243,7 +264,7 @@ object BatteryHistoryModel {
 
     /** "Peak 22.4 W from a 24 W charger", omitting a charger rating contradicted by the peak. */
     fun sessionChargerText(session: ChargeSession): String? {
-        val peak = session.peakWatts
+        val peak = credibleChargeWatts(session.peakWatts, session.chargerWatts)
         val charger = ChargerCheckModel.effectiveRatingWatts(session.chargerWatts, peak)
         return when {
             peak != null && charger != null -> String.format(Locale.US, "Peak %.1f W from a %.0f W charger", peak, charger)
@@ -333,18 +354,22 @@ object BatteryHistoryModel {
             val sessions = root.optJSONArray("sessions")?.let { array ->
                 (0 until array.length()).map { i ->
                     val o = array.getJSONObject(i)
+                    val cw = if (o.has("cw")) o.getDouble("cw") else null
+                    val rawPw = if (o.has("pw")) o.getDouble("pw") else null
                     ChargeSession(
                         startMs = o.getLong("s"),
                         endMs = o.getLong("e"),
                         startPercent = o.getInt("sp"),
                         endPercent = o.getInt("ep"),
                         averageWatts = if (o.has("w")) o.getDouble("w") else null,
-                        peakWatts = if (o.has("pw")) o.getDouble("pw") else null,
-                        chargerWatts = if (o.has("cw")) o.getDouble("cw") else null,
+                        peakWatts = credibleChargeWatts(rawPw, cw),
+                        chargerWatts = cw,
                     )
                 }
             }.orEmpty()
             val open = root.optJSONObject("open")?.let { o ->
+                val cw = if (o.has("cw")) o.getDouble("cw") else null
+                val rawPw = if (o.has("pw")) o.getDouble("pw") else null
                 OpenCharge(
                     startMs = o.getLong("s"),
                     startPercent = if (o.has("sp")) o.getInt("sp") else null,
@@ -352,8 +377,8 @@ object BatteryHistoryModel {
                     lastMs = o.getLong("l"),
                     wattSum = o.optDouble("ws", 0.0),
                     wattCount = o.optInt("wc", 0),
-                    peakWatts = if (o.has("pw")) o.getDouble("pw") else null,
-                    chargerWatts = if (o.has("cw")) o.getDouble("cw") else null,
+                    peakWatts = credibleChargeWatts(rawPw, cw),
+                    chargerWatts = cw,
                 )
             }
             val drain = root.optJSONArray("drain")?.let { array ->
