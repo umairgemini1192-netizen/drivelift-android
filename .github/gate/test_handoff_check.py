@@ -1,0 +1,102 @@
+import unittest
+
+from handoff_check import (failed_runs, form_errors, form_fields, reuse_errors, reuse_findings,
+                           unblocked)
+
+FULL = """## Handoff form
+
+- **Item:** Editor export keeps running in the background
+- **Reuses:** shared player, Transfers island pill
+- **New parts:** None
+- **Stable check:** island pill and playback checked in screenshots
+- **Phone test:**
+  1. Export a clip, press Home, wait.
+  2. The notification shows progress.
+
+## Purpose
+"""
+
+TEMPLATE = """## Handoff form
+
+- **Item:** <!-- the plan item -->
+- **Reuses:** <!-- shared parts -->
+- **New parts:** <!-- or none -->
+- **Stable check:** <!-- what still works -->
+- **Phone test:** <!-- steps -->
+"""
+
+
+def diff(path, *lines):
+    added = "\n".join("+" + line for line in lines)
+    return f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{added}\n"
+
+
+class FormTest(unittest.TestCase):
+    def test_a_complete_form_passes(self):
+        self.assertEqual([], form_errors(FULL))
+
+    def test_a_phone_test_on_its_own_lines_counts(self):
+        self.assertIn("2. The notification", form_fields(FULL)["Phone test"])
+
+    def test_an_empty_stable_check_fails_with_its_reason(self):
+        body = FULL.replace("island pill and playback checked in screenshots", "")
+        errors = form_errors(body)
+        self.assertEqual(1, len(errors))
+        self.assertIn("Stable check is empty", errors[0])
+        self.assertIn("stable behaviour", errors[0])
+
+    def test_the_untouched_template_fails_every_field(self):
+        self.assertEqual(5, len(form_errors(TEMPLATE)))
+
+    def test_todo_counts_as_empty(self):
+        self.assertEqual(1, len(form_errors(FULL.replace("None", "TODO"))))
+
+    def test_no_form_at_all_fails(self):
+        self.assertIn("no Handoff form section", form_errors("Fixes the island.")[0])
+
+
+class ReuseTest(unittest.TestCase):
+    def test_a_new_player_outside_the_shared_one_is_flagged(self):
+        found = reuse_findings(diff("app/src/main/java/com/drivelift/app/feature/x/XPlayer.kt",
+                                    "val player = ExoPlayer.Builder(context).build()"))
+        self.assertEqual(1, len(found))
+        self.assertIn("XPlayer.kt:1 adds a new video or audio player", found[0])
+
+    def test_the_shared_player_may_change(self):
+        self.assertEqual([], reuse_findings(diff("app/src/main/java/com/drivelift/app/ui/DriveVideo.kt",
+                                                 "ExoPlayer.Builder(context)")))
+
+    def test_a_new_move_sheet_and_transfer_worker_are_flagged(self):
+        found = reuse_findings(diff(
+            "app/src/main/java/com/drivelift/app/feature/x/X.kt",
+            "fun VaultMoveSheet(onDone: () -> Unit) {",
+            "class PhotoUploadWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {"))
+        self.assertEqual(2, len(found))
+
+    def test_tests_and_comments_are_not_flagged(self):
+        self.assertEqual([], reuse_findings(diff("app/src/test/java/XTest.kt", "ExoPlayer.Builder(c)")))
+        self.assertEqual([], reuse_findings(diff("app/src/main/java/X.kt", "// ExoPlayer.Builder(c)")))
+
+    def test_a_finding_fails_unless_new_parts_gives_a_reason(self):
+        found = ["X.kt:1 adds a new video or audio player"]
+        self.assertEqual(1, len(reuse_errors(found, "None")))
+        self.assertEqual(1, len(reuse_errors(found, "")))
+        self.assertEqual([], reuse_errors(found, "A second player for side by side compare."))
+
+
+class BlockedTest(unittest.TestCase):
+    def test_two_earlier_failures_count_and_the_head_does_not(self):
+        states = {"a": {"ci/circleci: android-build": "failure"},
+                  "b": {"ci/circleci: android-build": "success"},
+                  "c": {"ci/circleci: android-ui-contract": "failure"},
+                  "d": {"ci/circleci: android-build": "failure"}}
+        self.assertEqual(2, failed_runs(["a", "b", "c", "d"], states.get, head="d"))
+
+    def test_an_unblocked_line_lifts_the_stop(self):
+        self.assertTrue(unblocked(FULL + "\nUnblocked: the test needed Robolectric.\n"))
+        self.assertFalse(unblocked(FULL))
+        self.assertFalse(unblocked(FULL + "\n<!-- Unblocked: hint -->\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
