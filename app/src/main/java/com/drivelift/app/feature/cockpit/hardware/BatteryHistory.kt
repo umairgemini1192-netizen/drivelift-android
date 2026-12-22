@@ -96,8 +96,28 @@ object BatteryHistoryModel {
     ): BatteryHistoryState {
         val next = chargeAndDrain(state, nowMs, details)
         val percent = details.percent ?: return next
-        val screen = screenOn ?: state.levels.lastOrNull()?.screenOn ?: false
-        val levels = BatteryTimelineModel.onLevel(state.levels, nowMs, percent, isOnCharger(details), screen)
+        val last = state.levels.lastOrNull()
+        val screen = screenOn ?: last?.screenOn ?: false
+        val manualBrightness = if (details.habitsContextSampled || details.manualBrightness != null) {
+            details.manualBrightness
+        } else {
+            last?.manualBrightness
+        }
+        val network = if (details.habitsContextSampled || details.networkTransport != null) {
+            details.networkTransport
+        } else {
+            last?.network
+        }
+        val levels = BatteryTimelineModel.onLevel(
+            levels = state.levels,
+            nowMs = nowMs,
+            percent = percent,
+            charging = isOnCharger(details),
+            screenOn = screen,
+            temperatureTenthsC = details.temperatureTenthsC,
+            manualBrightness = manualBrightness,
+            network = network,
+        )
         return if (levels === next.levels) next else next.copy(levels = levels)
     }
 
@@ -126,7 +146,7 @@ object BatteryHistoryModel {
                     wattSum = open.wattSum + (watts ?: 0.0),
                     wattCount = open.wattCount + if (watts != null) 1 else 0,
                     peakWatts = listOfNotNull(open.peakWatts, watts).maxOrNull(),
-                    chargerWatts = rating ?: open.chargerWatts,
+                    chargerWatts = listOfNotNull(open.chargerWatts, rating).maxOrNull(),
                 )
             }
             // Charging breaks the drain record: the next estimate starts from the next unplug.
@@ -221,10 +241,10 @@ object BatteryHistoryModel {
         session.averageWatts?.let { append(String.format(Locale.US, ", %.1f W average", it)) }
     }
 
-    /** "Peak 22.4 W from a 24 W charger", or null when neither was reported. */
+    /** "Peak 22.4 W from a 24 W charger", omitting a charger rating contradicted by the peak. */
     fun sessionChargerText(session: ChargeSession): String? {
         val peak = session.peakWatts
-        val charger = session.chargerWatts
+        val charger = ChargerCheckModel.effectiveRatingWatts(session.chargerWatts, peak)
         return when {
             peak != null && charger != null -> String.format(Locale.US, "Peak %.1f W from a %.0f W charger", peak, charger)
             peak != null -> String.format(Locale.US, "Peak %.1f W", peak)
@@ -279,13 +299,26 @@ object BatteryHistoryModel {
         root.put("drain", JSONArray().apply {
             state.drain.forEach { d -> put(JSONObject().apply { put("t", d.timeMs); put("p", d.percent) }) }
         })
-        // Compact rows [time, percent, flags]: bit 1 charging, bit 2 screen on.
+        // Compact rows [time, percent, flags, optional temperatureTenthsC]:
+        // bit 0 charging, bit 1 screen on, bit 2 brightness known, bit 3 manual brightness,
+        // bit 4 Wi-Fi, bit 5 mobile data.
         root.put("levels", JSONArray().apply {
             state.levels.forEach { l ->
                 put(JSONArray().apply {
                     put(l.timeMs)
                     put(l.percent)
-                    put((if (l.charging) 1 else 0) or (if (l.screenOn) 2 else 0))
+                    var flags = (if (l.charging) 1 else 0) or (if (l.screenOn) 2 else 0)
+                    if (l.manualBrightness != null) {
+                        flags = flags or 4
+                        if (l.manualBrightness) flags = flags or 8
+                    }
+                    when (l.network) {
+                        BatteryNetworkTransport.WIFI -> flags = flags or 16
+                        BatteryNetworkTransport.MOBILE -> flags = flags or 32
+                        null -> Unit
+                    }
+                    put(flags)
+                    l.temperatureTenthsC?.let { put(it) }
                 })
             }
         })
@@ -335,7 +368,22 @@ object BatteryHistoryModel {
                     runCatching {
                         val row = array.getJSONArray(i)
                         val flags = row.getInt(2)
-                        LevelSample(row.getLong(0), row.getInt(1).coerceIn(0, 100), flags and 1 != 0, flags and 2 != 0)
+                        val manualBrightness = if (flags and 4 != 0) (flags and 8 != 0) else null
+                        val network = when {
+                            flags and 16 != 0 -> BatteryNetworkTransport.WIFI
+                            flags and 32 != 0 -> BatteryNetworkTransport.MOBILE
+                            else -> null
+                        }
+                        val temp = if (row.length() > 3 && !row.isNull(3)) row.getInt(3) else null
+                        LevelSample(
+                            timeMs = row.getLong(0),
+                            percent = row.getInt(1).coerceIn(0, 100),
+                            charging = flags and 1 != 0,
+                            screenOn = flags and 2 != 0,
+                            temperatureTenthsC = temp,
+                            manualBrightness = manualBrightness,
+                            network = network,
+                        )
                     }.getOrNull()
                 }
             }.orEmpty().sortedBy { it.timeMs }.takeLast(BatteryTimelineModel.MAX_SAMPLES)

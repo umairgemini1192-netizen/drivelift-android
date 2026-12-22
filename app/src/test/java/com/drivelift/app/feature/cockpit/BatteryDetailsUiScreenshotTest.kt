@@ -214,7 +214,7 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("212").assertExists()
                 // 3,800 mAh at 76% is about 5,000 mAh, 99% of a Pixel 8 Pro's 5,050 mAh.
                 compose.onNodeWithText("Health estimate").assertExists()
-                compose.onNodeWithText("About 99%").assertExists()
+                compose.onNodeWithText("About 99% est.").assertExists()
                 scrollTo("hero")
             },
         )
@@ -442,7 +442,7 @@ class BatteryDetailsUiScreenshotTest {
                 scrollTo("drain-warning")
                 compose.onNodeWithTag("battery-drain-warning").assertExists()
                 compose.onNodeWithTag("battery-drain-warning-value", useUnmergedTree = true)
-                    .assert(androidx.compose.ui.test.hasText("1800 mA", substring = true))
+                    .assert(androidx.compose.ui.test.hasText("1800\u00A0mA", substring = true))
                 compose.onNodeWithTag("battery-drain-warning-up").assertHasClickAction().performClick()
                 pump(2)
                 assertEquals(1_900, threshold)
@@ -573,8 +573,8 @@ class BatteryDetailsUiScreenshotTest {
                 scrollTo("apps")
                 // YouTube is in the estimate and in Android's own figures.
                 assertEquals(2, compose.onAllNodesWithText("YouTube", useUnmergedTree = true).fetchSemanticsNodes().size)
-                compose.onNodeWithText("About 9%", useUnmergedTree = true).assertExists()
-                compose.onNodeWithText("Under 1%", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("9% est.", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("Under 1% est.", useUnmergedTree = true).assertExists()
                 compose.onNodeWithText("Android system", useUnmergedTree = true).assertExists()
                 val before = reads
                 compose.onNodeWithTag("battery-android-figures-read")
@@ -586,6 +586,11 @@ class BatteryDetailsUiScreenshotTest {
                 scrollTo("week")
                 compose.onNodeWithTag("battery-week").assertExists()
                 compose.onNodeWithText("Today", useUnmergedTree = true).assertExists()
+                scrollTo("brightness")
+                compose.onNodeWithTag("battery-brightness").assertExists()
+                scrollTo("habits")
+                compose.onNodeWithTag("battery-habits").assertExists()
+                compose.onNodeWithTag("battery-habit-score").assertExists()
                 scrollTo("charger-check")
             },
         )

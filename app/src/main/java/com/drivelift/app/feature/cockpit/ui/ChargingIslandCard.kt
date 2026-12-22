@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.cockpit.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,10 +48,18 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
+import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
 import com.drivelift.app.Graph
 import androidx.compose.runtime.collectAsState
 import com.drivelift.app.ui.CockpitLivePalette
+import com.drivelift.app.ui.DashboardAccent
+import com.drivelift.app.ui.DashboardGlowChart
+import com.drivelift.app.ui.DashboardPartState
+import com.drivelift.app.ui.DashboardRingGauge
+import com.drivelift.app.ui.DashboardVerticalPillBars
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.GlowSeries
+import com.drivelift.app.ui.PillBarColumn
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -246,13 +255,14 @@ fun ChargingIslandCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = Tokens.Gutter, end = Tokens.Tiny, top = Tokens.Medium, bottom = Tokens.Medium),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clearAndSetSemantics { contentDescription = figures.spokenSummary },
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Hairline),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -268,16 +278,10 @@ fun ChargingIslandCard(
                             modifier = Modifier.testTag("cockpit-charging-card-title"),
                         )
                     }
-                    Text(
-                        text = figures.percentText,
-                        style = MaterialTheme.typography.displaySmall.merge(onLiquid),
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("cockpit-charging-card-percent"),
-                    )
                     figures.untilFullText?.let {
                         Text(
                             text = it,
-                            style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
+                            style = MaterialTheme.typography.bodySmall.merge(onLiquid),
                             modifier = Modifier.testTag("cockpit-charging-card-until-full"),
                         )
                     }
@@ -293,55 +297,121 @@ fun ChargingIslandCard(
                     )
                 }
             }
+            // Mock 04 top 2-col row: compact ring gauge beside 6-hour glow chart.
+            val sixHourLevels = remember(history, nowMs) {
+                val start = nowMs - 6L * BatteryTimelineModel.HOUR_MS
+                val line = history?.let { BatteryTimelineModel.levelLine(it.levels, start, nowMs) }.orEmpty()
+                if (line.isEmpty()) emptyList()
+                else (0..6).map { offset ->
+                    val t = start + offset * BatteryTimelineModel.HOUR_MS
+                    BatteryTimelineModel.levelAt(line, t)?.let { (it / 100f).coerceIn(0f, 1f) }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = Tokens.Medium),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardRingGauge(
+                    centerLabel = figures.percentText,
+                    fraction = BatteryDetailsModel.liquidLevel(card),
+                    accent = if (card.isCharging) DashboardAccent.GREEN else DashboardAccent.CYAN,
+                    size = Tokens.Dashboard.RingCompact,
+                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
+                    centerTextModifier = Modifier.testTag("cockpit-charging-card-percent"),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Hairline)) {
+                    Text("Last 6 h", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                    DashboardGlowChart(
+                        series = listOf(GlowSeries("Level", DashboardAccent.CYAN, sixHourLevels)),
+                        xLabels = emptyList(),
+                        yLabels = emptyList(),
+                        compact = true,
+                        onSelectIndex = null,
+                        state = if (sixHourLevels.any { it != null }) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    )
+                }
+            }
             val shown = listOfNotNull(
                 figures.currentText?.let { "Current" to it },
                 figures.voltageText?.let { "Voltage" to it },
                 figures.powerText?.let { "Power" to it },
-                figures.temperatureText?.let { "Temperature" to it },
+                figures.temperatureText?.let { "Temp" to it },
             )
             if (shown.isNotEmpty()) {
-                Spacer(Modifier.size(Tokens.Small))
+                val tileShape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
                 FlowRow(
                     modifier = Modifier.padding(end = Tokens.Medium).testTag("cockpit-charging-card-figures"),
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Section),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
                 ) {
                     shown.forEach { (label, value) ->
-                        Column {
-                            Text(label, style = MaterialTheme.typography.labelSmall.merge(onLiquid))
-                            Text(value, style = MaterialTheme.typography.titleMedium.merge(onLiquid))
+                        Column(
+                            modifier = Modifier
+                                .clip(tileShape)
+                                .background(GlassPalette.ChartBacking, tileShape)
+                                .border(Tokens.Hairline, GlassPalette.WellEdge, tileShape)
+                                .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall.merge(onLiquid), maxLines = 1)
+                            // Keep value and unit on one line so a unit never wraps alone.
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.titleSmall.merge(onLiquid),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
             }
-            if (historyLines != null) {
-                Spacer(Modifier.size(Tokens.Small))
+            if (history != null && historyLines != null) {
                 Column(
                     modifier = Modifier.padding(end = Tokens.Medium).testTag("cockpit-charging-card-history"),
                     verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
                 ) {
-                    historyLines.timeLeft?.let {
+                    historyLines.timeLeft?.let { line ->
+                        val estLine = if (line.contains(" at your current use")) {
+                            line.replace(" at your current use", " est. at your current use")
+                        } else {
+                            "$line est."
+                        }
                         Text(
-                            text = it,
+                            text = BatteryDetailsModel.noBreakUnits(estLine),
                             style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
                             modifier = Modifier.testTag("cockpit-charging-card-time-left"),
+                        )
+                    }
+                    if (history.sessions.isNotEmpty()) {
+                        val stripColumns = remember(history.sessions) {
+                            history.sessions.take(BatteryHistoryModel.RECENT_COUNT).asReversed().mapIndexed { idx, s ->
+                                PillBarColumn(
+                                    label = "${idx + 1}",
+                                    primaryFraction = ((s.endPercent - s.startPercent).coerceIn(0, 100) / 100f).coerceAtLeast(0.08f),
+                                    contentDescription = BatteryHistoryModel.sessionSummary(s),
+                                )
+                            }
+                        }
+                        Text("Recent charges", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                        DashboardVerticalPillBars(
+                            columns = stripColumns,
+                            primaryAccent = DashboardAccent.GREEN,
+                            compact = true,
                         )
                     }
                     historyLines.lastCharge?.let {
                         Text("Last charge", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
                         Text(
-                            text = it,
+                            text = BatteryDetailsModel.noBreakUnits(it),
                             style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
                             modifier = Modifier.testTag("cockpit-charging-card-last-charge"),
                         )
                     }
                     if (historyLines.recent.isNotEmpty()) {
-                        Text("Recent charges", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
                         historyLines.recent.forEach { line ->
-                            // Owner report, 19 December 2026: two lines ended in "...". A line now
-                            // wraps rather than lose its figures.
                             Text(
-                                text = line,
+                                text = BatteryDetailsModel.noBreakUnits(line),
                                 style = MaterialTheme.typography.bodySmall.merge(onLiquid),
                                 modifier = Modifier.testTag("cockpit-charging-card-recent"),
                             )
