@@ -59,6 +59,12 @@ data class BatteryDetails(
     val networkTransport: BatteryNetworkTransport? = null,
     /** True when [manualBrightness] and [networkTransport] were sampled on this read (event-driven sampler only). */
     val habitsContextSampled: Boolean = false,
+    /**
+     * The drain averaged over the last few minutes on battery (negative milliamps), so "time left"
+     * moves smoothly instead of jumping with each reading (owner report, 23 December 2026 PKT:
+     * 14 h 53, 7 h 03, 7 h 20 and 4 h 11 within two minutes). Null until there is one reading.
+     */
+    val averageDrainMilliAmps: Int? = null,
 ) {
     val isPluggedIn: Boolean get() = plug != BatteryPlug.NONE
 
@@ -303,7 +309,8 @@ object BatteryDetailsModel {
     /** Minutes the charge left would last at today's drain. Null while plugged in or unknown. */
     fun minutesLeftOnBattery(details: BatteryDetails): Long? {
         if (details.isPluggedIn || details.isCharging) return null
-        val drain = details.currentMilliAmps?.takeIf { it <= -MIN_CURRENT_FOR_ESTIMATE_MA }?.let { -it } ?: return null
+        val drain = (details.averageDrainMilliAmps ?: details.currentMilliAmps)
+            ?.takeIf { it <= -MIN_CURRENT_FOR_ESTIMATE_MA }?.let { -it } ?: return null
         val charge = details.chargeMilliAmpHours ?: return null
         return (charge * 60.0 / drain).roundToLong().coerceIn(1L, MAX_ESTIMATE_MINUTES)
     }

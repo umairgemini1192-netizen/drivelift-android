@@ -233,6 +233,7 @@ class CockpitModule(
     @Volatile
     private var lastBatteryReadMs: Long = 0L
     private val _liveBatteryDetails = MutableStateFlow(BatteryDetails.Unknown)
+    private val drainSmoother = com.drivelift.app.feature.cockpit.hardware.BatteryDrainSmoother()
 
     /** One shared battery reading consumed by Battery screen, Phone tile, Charger check, and island. */
     val liveBatteryDetails: StateFlow<BatteryDetails> = _liveBatteryDetails.asStateFlow()
@@ -246,9 +247,12 @@ class CockpitModule(
         if (!force && lastBatteryReadMs > 0L && now - lastBatteryReadMs < minIntervalMs) {
             return@synchronized _liveBatteryDetails.value
         }
-        val read = runCatching { BatteryDetailsReader.read(app, includeHabitsContext = true) }
+        val read = runCatching { drainSmoother.apply(now, BatteryDetailsReader.read(app, includeHabitsContext = true)) }
             .getOrDefault(_liveBatteryDetails.value)
         lastBatteryReadMs = now
+        com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel.estimatedCapacityMilliAmpHours(read)?.let {
+            com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel.capacityHintMah = it
+        }
         _liveBatteryDetails.value = read
         if (screenOn != null) {
             runCatching { batteryHistory.record(now, read, screenOn) }

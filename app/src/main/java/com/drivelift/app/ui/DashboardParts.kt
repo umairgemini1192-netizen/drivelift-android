@@ -969,11 +969,13 @@ fun DashboardSegmentedArc(
                         fontWeight = FontWeight.SemiBold,
                         color = if (state == DashboardPartState.EMPTY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     )
-                    if (!large && subLabel != null && state != DashboardPartState.EMPTY) {
-                        Text(subLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                 }
             }
+        }
+        // The caption sits under the arc, so its box never covers the arc's end blocks (owner
+        // report, 23 December 2026 PKT: the habit score box covered the gauge).
+        if (!large && subLabel != null && state != DashboardPartState.EMPTY && state != DashboardPartState.LOADING) {
+            Text(subLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
 }
@@ -1472,6 +1474,19 @@ internal fun DashboardFitText(
 ) {
     // A plain Layout (not BoxWithConstraints) so tiles in rows that ask for intrinsic heights
     // can still measure this text.
+    // A fresh node for each text, so a changed figure is always measured and drawn anew (owner
+    // report, 23 December 2026 PKT: the Power tile read 6.3 W beside -733 mA at 4.21 V).
+    androidx.compose.runtime.key(text) { DashboardFitTextNode(text, style, smallest, color, modifier) }
+}
+
+@Composable
+private fun DashboardFitTextNode(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    smallest: androidx.compose.ui.text.TextStyle,
+    color: androidx.compose.ui.graphics.Color,
+    modifier: Modifier,
+) {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val big = style.copy(color = color, textAlign = TextAlign.Center)
     val small = smallest.copy(color = color, textAlign = TextAlign.Center)
