@@ -2664,6 +2664,54 @@ class ScreenshotTest {
         }
     }
 
+    /** Each of the More sheet's other five tabs, so every panel is seen at every size. */
+    private fun videoEditorMoreTab(name: String, tabTag: String, expect: String, split: Boolean = false) {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        var session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        if (split) session = session.seek(15 * second).split()
+        eachVariant(
+            name,
+            expect = expect,
+            overlay = true,
+            act = {
+                waitFor("More")
+                compose.onNodeWithTag("video-editor-more").performSemanticsAction(SemanticsActions.OnClick)
+                waitFor("More tools")
+                compose.onNodeWithTag(tabTag).performSemanticsAction(SemanticsActions.OnClick)
+            },
+        ) { _ ->
+            VideoEditorWorkspace(
+                session = session,
+                title = "VID_0003.mp4",
+                saved = true,
+                playing = false,
+                landscape = false,
+                thumbs = emptyMap(),
+                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                onAction = {},
+            )
+        }
+    }
+
+    @Test
+    fun videoEditorMoreSpeedTab() = videoEditorMoreTab("video-editor-more-speed", "video-editor-tab-speed", "Smooth slow motion")
+
+    @Test
+    fun videoEditorMoreColorTab() = videoEditorMoreTab("video-editor-more-color", "video-editor-tab-color", "Reset color")
+
+    @Test
+    fun videoEditorMoreTextTab() = videoEditorMoreTab("video-editor-more-text", "video-editor-tab-text", "Add title")
+
+    @Test
+    fun videoEditorMoreTransitionsTab() =
+        videoEditorMoreTab("video-editor-more-transitions", "video-editor-tab-transitions", "Remove dissolve", split = true)
+
+    @Test
+    fun videoEditorMoreLayersTab() = videoEditorMoreTab("video-editor-more-layers", "video-editor-tab-layers", "Add keyframe")
+
     @Test
     fun videoControls() {
         eachVariant("video-controls", expect = "Original  ·  3840x2160  ·  60 fps") { _ ->
