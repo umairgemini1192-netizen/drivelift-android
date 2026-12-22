@@ -1,5 +1,10 @@
 package com.drivelift.app.feature.storageintelligence.ui
 
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import android.util.Size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,10 +35,14 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,9 +65,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -92,14 +104,21 @@ import com.drivelift.app.feature.storageintelligence.model.UnifiedFileNode
 import com.drivelift.app.feature.storageintelligence.model.classifyLargeFileCategory
 import com.drivelift.app.feature.storageintelligence.scanner.SmartAutoSelectEngine
 import com.drivelift.app.ui.AppViewModel
+import com.drivelift.app.ui.DashboardAccent
+import com.drivelift.app.ui.DashboardCard
+import com.drivelift.app.ui.DashboardPartState
+import com.drivelift.app.ui.DashboardRingGauge
 import com.drivelift.app.ui.FullScreenOverlay
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.LocalMediaViewer
+import com.drivelift.app.ui.RingSegment
 import com.drivelift.app.ui.RisingBar
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.formatBytes
 import com.drivelift.app.ui.glassBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -127,6 +146,7 @@ fun StorageIntelligenceHubScreen(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val mediaList by appViewModel.media.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val thumbCache = remember { LruCache<String, ImageBitmap>(48) }
     var viewingMediaId by rememberSaveable { mutableStateOf<Long?>(null) }
     val viewingItem = remember(viewingMediaId, mediaList) {
         viewingMediaId?.let { id -> mediaList.firstOrNull { it.id == id } }
@@ -276,6 +296,8 @@ fun StorageIntelligenceHubScreen(
                             items(state.duplicateGroups, key = { "dup-${it.groupKey}" }) { group ->
                                 DuplicateGroupCard(
                                     group = group,
+                                    appViewModel = appViewModel,
+                                    thumbCache = thumbCache,
                                     selectedIds = state.selectedDuplicateNodeIds,
                                     protectedIds = state.protectedNodeIds,
                                     onToggle = vm::toggleDuplicateSelection,
@@ -329,6 +351,8 @@ fun StorageIntelligenceHubScreen(
                             items(state.largeFiles, key = { "large-${it.id}" }) { node ->
                                 LargeFileCard(
                                     node = node,
+                                    appViewModel = appViewModel,
+                                    thumbCache = thumbCache,
                                     selected = node.id in state.selectedLargeFileNodeIds,
                                     protected = node.id in state.protectedNodeIds,
                                     onToggle = { vm.toggleLargeFileSelection(node.id) },
@@ -481,26 +505,76 @@ private fun TelemetryHeader(
         density.fontScale >= Tokens.STACK_AT_FONT_SCALE
     val leadStyle = if (compact) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayLarge
 
+    val dupBytes = remember(state.duplicateGroups) { state.duplicateGroups.sumOf { it.reclaimableBytes } }
+    val largeBytes = remember(state.largeFiles) { state.largeFiles.sumOf { it.sizeBytes } }
+    val orphanBytes = remember(state.orphans) { state.orphans.filter { it.canClean }.sumOf { it.sizeBytes } }
+    val ringTotal = dupBytes + largeBytes + orphanBytes
+    val segments = remember(dupBytes, largeBytes, orphanBytes, ringTotal) {
+        if (ringTotal <= 0L) emptyList()
+        else buildList {
+            if (dupBytes > 0L) add(RingSegment(dupBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.GREEN, "Duplicates"))
+            if (largeBytes > 0L) add(RingSegment(largeBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.CYAN, "Large files"))
+            if (orphanBytes > 0L) add(RingSegment(orphanBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.AMBER, "Orphans"))
+        }
+    }
+    val statusText = when {
+        state.scanProgress.isRunning -> "Scanning ${state.scanProgress.activeSourceLabel ?: "storage"}"
+        state.session != null -> "Reclaimable space · Scanned ${formatTimestamp(state.session.completedAtMs)}"
+        else -> "Reclaimable space · Ready to scan local and cloud storage"
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = Tokens.Edge, vertical = Tokens.Small),
     ) {
-        Text(
-            formatBytes(context, state.totalReclaimableBytes),
-            style = leadStyle,
-        )
-        val statusText = when {
-            state.scanProgress.isRunning -> "Scanning ${state.scanProgress.activeSourceLabel ?: "storage"}"
-            state.session != null -> "Reclaimable space · Scanned ${formatTimestamp(state.session.completedAtMs)}"
-            else -> "Reclaimable space · Ready to scan local and cloud storage"
+        DashboardCard(modifier = Modifier.fillMaxWidth().testTag("si-hero-ring")) {
+            if (compact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    DashboardRingGauge(
+                        centerLabel = if (ringTotal > 0L) formatBytes(context, state.totalReclaimableBytes) else "No data",
+                        segments = segments,
+                        state = if (ringTotal > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                        size = Tokens.Dashboard.RingHero,
+                        strokeWidth = Tokens.Dashboard.RingStroke,
+                    )
+                    Text(statusText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    ) {
+                        RingLegendDot(GlassPalette.SuccessGreen, "Duplicates ${formatBytes(context, dupBytes)}")
+                        RingLegendDot(GlassPalette.PrimaryCyan, "Large ${formatBytes(context, largeBytes)}")
+                        RingLegendDot(GlassPalette.HudAmber, "Orphans ${formatBytes(context, orphanBytes)}")
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+                ) {
+                    DashboardRingGauge(
+                        centerLabel = if (ringTotal > 0L) formatBytes(context, state.totalReclaimableBytes) else "No data",
+                        segments = segments,
+                        state = if (ringTotal > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                        size = Tokens.Dashboard.RingHero,
+                        strokeWidth = Tokens.Dashboard.RingStroke,
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                        Text(formatBytes(context, state.totalReclaimableBytes), style = leadStyle)
+                        Text(statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        RingLegendDot(GlassPalette.SuccessGreen, "Duplicates ${formatBytes(context, dupBytes)}")
+                        RingLegendDot(GlassPalette.PrimaryCyan, "Large files ${formatBytes(context, largeBytes)}")
+                        RingLegendDot(GlassPalette.HudAmber, "Orphans ${formatBytes(context, orphanBytes)}")
+                    }
+                }
+            }
         }
-        Text(
-            statusText,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = Tokens.Tiny),
-        )
 
         Spacer(Modifier.height(Tokens.Medium))
 
@@ -804,8 +878,18 @@ private fun TabSelectionBar(
 }
 
 @Composable
+private fun RingLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+        Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(color))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun DuplicateGroupCard(
     group: DuplicateGroupModel,
+    appViewModel: AppViewModel,
+    thumbCache: LruCache<String, ImageBitmap>,
     selectedIds: Set<String>,
     protectedIds: Set<String>,
     onToggle: (String) -> Unit,
@@ -861,6 +945,8 @@ private fun DuplicateGroupCard(
                 }
                 DuplicateNodeRow(
                     node = item,
+                    appViewModel = appViewModel,
+                    thumbCache = thumbCache,
                     checked = checked,
                     enabled = enabled,
                     note = note,
@@ -875,6 +961,8 @@ private fun DuplicateGroupCard(
 @Composable
 private fun DuplicateNodeRow(
     node: UnifiedFileNode,
+    appViewModel: AppViewModel,
+    thumbCache: LruCache<String, ImageBitmap>,
     checked: Boolean,
     enabled: Boolean,
     note: String?,
@@ -898,7 +986,7 @@ private fun DuplicateNodeRow(
                 enabled = enabled,
                 modifier = Modifier.size(Tokens.TouchTarget),
             )
-            NodeThumbnail(node)
+            NodeThumbnail(node, appViewModel, thumbCache)
             Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
                 Text(node.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -976,6 +1064,8 @@ private fun LargeFileFilterBar(
 @Composable
 private fun LargeFileCard(
     node: UnifiedFileNode,
+    appViewModel: AppViewModel,
+    thumbCache: LruCache<String, ImageBitmap>,
     selected: Boolean,
     protected: Boolean,
     onToggle: () -> Unit,
@@ -1011,7 +1101,7 @@ private fun LargeFileCard(
                     enabled = !protected,
                     modifier = Modifier.size(Tokens.TouchTarget),
                 )
-                NodeThumbnail(node)
+                NodeThumbnail(node, appViewModel, thumbCache)
                 Column(Modifier.weight(1f).padding(start = Tokens.Medium)) {
                     Text(node.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -1165,32 +1255,99 @@ private fun OrphanArtifactCard(
 }
 
 @Composable
-private fun NodeThumbnail(node: UnifiedFileNode) {
+private fun NodeThumbnail(
+    node: UnifiedFileNode,
+    appViewModel: AppViewModel,
+    thumbCache: LruCache<String, ImageBitmap>,
+) {
     val context = LocalContext.current
-    val modelData: Any? = node.localUri ?: node.thumbnailRef
-    if (modelData != null) {
-        AsyncImage(
-            model = ImageRequest.Builder(context).data(modelData).size(192).build(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(Tokens.FolderThumb)
-                .clip(Tokens.ThumbShape)
-                .background(GlassPalette.Thumb),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(Tokens.FolderThumb)
-                .clip(Tokens.ThumbShape)
-                .background(GlassPalette.Thumb),
-            contentAlignment = Alignment.Center,
-        ) {
+    val mime = node.mimeType.lowercase()
+    val isVideo = mime.startsWith("video/")
+    val isImage = mime.startsWith("image/")
+    val fallbackIcon = when {
+        isVideo -> Icons.Outlined.Videocam
+        isImage -> Icons.Outlined.Image
+        mime.startsWith("audio/") -> Icons.Outlined.MusicNote
+        mime == "application/pdf" || mime.startsWith("text/") -> Icons.Outlined.Description
+        else -> Icons.Outlined.FolderOpen
+    }
+    val cacheKey = "${node.id}:${node.thumbnailRef ?: node.localUri ?: ""}"
+    val bitmap by produceState<ImageBitmap?>(initialValue = thumbCache.get(cacheKey), key1 = cacheKey) {
+        if (value != null) return@produceState
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                if (!node.isLocal) {
+                    val file = DriveFile(
+                        id = node.nativeId,
+                        name = node.name,
+                        mimeType = node.mimeType,
+                        size = node.sizeBytes,
+                        md5 = null,
+                        trashed = false,
+                        thumbnailLink = node.thumbnailRef,
+                    )
+                    val bytes = appViewModel.driveFolders.loadThumbnail(file, 192) ?: return@runCatching null
+                    if (bytes.isEmpty()) return@runCatching null
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                } else {
+                    val uriStr = node.localUri ?: return@runCatching null
+                    context.contentResolver.loadThumbnail(Uri.parse(uriStr), Size(192, 192), null).asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            thumbCache.put(cacheKey, loaded)
+            value = loaded
+        }
+    }
+    var coilFailed by remember(node.localUri) { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(Tokens.FolderThumb)
+            .clip(Tokens.ThumbShape)
+            .background(GlassPalette.ChartBacking)
+            .border(Tokens.Hairline, GlassPalette.WellEdge, Tokens.ThumbShape)
+            .testTag("si-node-thumb-${node.id}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        val ready = bitmap
+        when {
+            ready != null -> {
+                Image(
+                    bitmap = ready,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            node.isLocal && isImage && node.localUri != null && !coilFailed -> {
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(node.localUri).size(192).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { coilFailed = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(Tokens.Icon),
+                )
+            }
+        }
+        if (isVideo && ready != null) {
             Icon(
-                Icons.Outlined.FolderOpen,
+                imageVector = Icons.Outlined.Videocam,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(Tokens.Icon),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(Tokens.Hairline)
+                    .size(Tokens.IconSmall),
             )
         }
     }

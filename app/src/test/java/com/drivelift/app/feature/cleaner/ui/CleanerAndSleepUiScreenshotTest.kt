@@ -275,6 +275,7 @@ class CleanerAndSleepUiScreenshotTest {
                 compose.onNodeWithTag("cleaner-segmented-capacity-bar").assertIsDisplayed()
                 compose.onNodeWithTag("cleaner-execute-button").assertHeightIsAtLeast(Tokens.TouchTarget)
                 if (variant == Variant.STANDARD) {
+                    compose.onNodeWithTag("cleaner-categories-bars").assertExists()
                     compose.onNodeWithText("Advice: clean").assertExists()
                 }
             },

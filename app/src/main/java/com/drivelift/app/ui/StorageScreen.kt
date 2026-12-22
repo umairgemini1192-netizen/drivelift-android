@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -218,23 +220,55 @@ fun StorageScreen(
                         }
                     }
                     if (breakdown.folders.isNotEmpty()) item(key = "folders") {
+                        var phoneFoldersListMode by rememberSaveable { mutableStateOf(false) }
+                        val treemapItems = remember(breakdown.folders, context) {
+                            val accents = listOf(DashboardAccent.CYAN, DashboardAccent.VIOLET, DashboardAccent.GREEN)
+                            breakdown.folders.take(3).mapIndexed { idx, folder ->
+                                TreemapItem(
+                                    id = folder.bucketId.toString(),
+                                    label = folder.name,
+                                    valueLabel = formatBytes(context, folder.bytes),
+                                    bytes = folder.bytes,
+                                    accent = accents[idx % accents.size],
+                                    icon = Icons.Outlined.FolderOpen,
+                                )
+                            }
+                        }
                         Section("Phone folders") {
-                            GlassPanel(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(vertical = Tokens.Small)) {
-                                    breakdown.folders.take(FOLDERS_SHOWN).forEach { folder ->
-                                        LabelValueRow(
-                                            title = folder.name,
-                                            detail = countLabel(folder.photoCount, folder.videoCount),
-                                            value = formatBytes(context, folder.bytes),
+                            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(
+                                        onClick = { phoneFoldersListMode = !phoneFoldersListMode },
+                                        modifier = Modifier.testTag("storage-phone-view-toggle"),
+                                    ) {
+                                        Text(if (phoneFoldersListMode) "Map view" else "List view")
+                                    }
+                                }
+                                DashboardTreemap(
+                                    items = treemapItems,
+                                    onItemClick = {},
+                                    listMode = phoneFoldersListMode,
+                                )
+                                GlassPanel(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(vertical = Tokens.Small)) {
+                                        breakdown.folders.take(FOLDERS_SHOWN).forEach { folder ->
+                                            LabelValueRow(
+                                                title = folder.name,
+                                                detail = countLabel(folder.photoCount, folder.videoCount),
+                                                value = formatBytes(context, folder.bytes),
+                                            )
+                                        }
+                                        val more = breakdown.folders.size - FOLDERS_SHOWN
+                                        if (more > 0) Text(
+                                            if (more == 1) "and 1 more folder" else "and $more more folders",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small),
                                         )
                                     }
-                                    val more = breakdown.folders.size - FOLDERS_SHOWN
-                                    if (more > 0) Text(
-                                        if (more == 1) "and 1 more folder" else "and $more more folders",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = Tokens.Gutter, vertical = Tokens.Small),
-                                    )
                                 }
                             }
                         }
@@ -412,36 +446,80 @@ internal fun LabelValueRow(title: String, detail: String?, value: String) {
 private fun BreakdownPanel(photos: Pair<Int, Long>, videos: Pair<Int, Long>) {
     val context = LocalContext.current
     val total = photos.second + videos.second
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = Tokens.Small)) {
-            if (total > 0) {
-                // Share of bytes: photos in violet, videos in sky blue (atmosphere colours, not actions).
-                Row(
-                    Modifier
-                        .padding(horizontal = Tokens.Gutter, vertical = Tokens.Small)
-                        .fillMaxWidth()
-                        .height(Tokens.ProgressHeight)
-                        .clip(Tokens.PillShape)
-                        .clearAndSetSemantics {},
-                ) {
-                    if (photos.second > 0) Box(
-                        Modifier.weight(photos.second.toFloat()).fillMaxSize().background(MaterialTheme.colorScheme.secondary),
+    val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val segments = if (total > 0L) {
+        buildList {
+            if (photos.second > 0L) add(RingSegment(photos.second.toFloat() / total.toFloat(), DashboardAccent.CYAN, "Photos"))
+            if (videos.second > 0L) add(RingSegment(videos.second.toFloat() / total.toFloat(), DashboardAccent.VIOLET, "Videos"))
+        }
+    } else {
+        emptyList()
+    }
+    DashboardCard(modifier = Modifier.fillMaxWidth()) {
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardRingGauge(
+                    centerLabel = if (total > 0L) formatBytes(context, total) else "No data",
+                    segments = segments,
+                    state = if (total > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    size = Tokens.Dashboard.RingHero,
+                    strokeWidth = Tokens.Dashboard.RingStroke,
+                )
+                Column(Modifier.fillMaxWidth()) {
+                    LabelValueRow(
+                        title = "Photos",
+                        detail = if (photos.first == 1) "1 file" else "${photos.first} files",
+                        value = formatBytes(context, photos.second),
                     )
-                    if (videos.second > 0) Box(
-                        Modifier.weight(videos.second.toFloat()).fillMaxSize().background(MaterialTheme.colorScheme.tertiary),
+                    LabelValueRow(
+                        title = "Videos",
+                        detail = if (videos.first == 1) "1 file" else "${videos.first} files",
+                        value = formatBytes(context, videos.second),
                     )
                 }
             }
-            LabelValueRow(
-                title = "Photos",
-                detail = if (photos.first == 1) "1 file" else "${photos.first} files",
-                value = formatBytes(context, photos.second),
-            )
-            LabelValueRow(
-                title = "Videos",
-                detail = if (videos.first == 1) "1 file" else "${videos.first} files",
-                value = formatBytes(context, videos.second),
-            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                DashboardRingGauge(
+                    centerLabel = if (total > 0L) formatBytes(context, total) else "No data",
+                    segments = segments,
+                    state = if (total > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    size = Tokens.Dashboard.RingHero,
+                    strokeWidth = Tokens.Dashboard.RingStroke,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                        Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.PrimaryCyan))
+                        Column(Modifier.weight(1f)) {
+                            Text("Photos", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${if (photos.first == 1) "1 file" else "${photos.first} files"} · ${formatBytes(context, photos.second)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                        Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.SecondaryViolet))
+                        Column(Modifier.weight(1f)) {
+                            Text("Videos", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${if (videos.first == 1) "1 file" else "${videos.first} files"} · ${formatBytes(context, videos.second)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
