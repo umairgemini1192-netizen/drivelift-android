@@ -2858,6 +2858,286 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorGesturesCropPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        ).seek(15 * second).split()
+        val crop = com.drivelift.app.feature.editor.EditorDetents.cropForAspect(
+            com.drivelift.app.feature.editor.CropAspect.RATIO_9_16,
+            sourceAspect = 16f / 9f,
+            currentRotationDeg = 4f,
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorCropScreen(
+                                initialCrop = crop,
+                                sourceAspect = 16f / 9f,
+                                previewContent = { pm -> androidx.compose.foundation.layout.Box(pm.background(GlassPalette.Well)) },
+                                onConfirm = {},
+                                onCancel = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-crop-screen").assertExists()
+                compose.onNodeWithTag("video-editor-crop-aspects").assertExists()
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-crop-pixel8pro-$suffix.png")
+            }
+
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "VID_0003.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                                onAction = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                // Color on the bottom bar opens its tools, Apply to all among them.
+                compose.onNodeWithTag("video-editor-tab-color").performSemanticsAction(SemanticsActions.OnClick)
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-color-apply-all").assertExists()
+                if (record) {
+                    compose.onNode(
+                        isRoot() and hasAnyDescendant(hasTestTag("video-editor-color-apply-all")),
+                    ).captureRoboImage("build/outputs/screenshots/video-editor-apply-all-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun videoEditorExportPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            val sheets = listOf(
+                Triple("video-editor-export-1080p-pixel8pro", 1920 to 1080, 30f),
+                Triple("video-editor-export-4k60-pixel8pro", 3840 to 2160, 60f),
+            )
+            for ((name, dims, fps) in sheets) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                EditorExportSheet(
+                                    wholeUs = 45 * second,
+                                    selectionUs = 12 * second,
+                                    sourceWidth = dims.first,
+                                    sourceHeight = dims.second,
+                                    sourceFps = fps,
+                                    exporting = false,
+                                    progress = null,
+                                    destinationLabel = "Phone · Movies/DriveLift",
+                                    onPickDestination = {},
+                                    onExport = { _, _ -> },
+                                    onDismiss = {},
+                                    onCancelExport = {},
+                                )
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    compose.onNodeWithTag("video-editor-export-estimate", useUnmergedTree = true).assertExists()
+                    if (record) {
+                        compose.onNode(
+                            isRoot() and hasAnyDescendant(hasTestTag("video-editor-export-sheet")),
+                        ).captureRoboImage("build/outputs/screenshots/$name-$suffix.png")
+                    }
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            MoveDestinationSheet(
+                                title = "Save export to",
+                                phoneFolders = listOf(MovePhoneFolderItem("movies", "Movies/DriveLift", "Movies/DriveLift", "external_primary")),
+                                driveOptions = listOf(MoveDriveOption("root", "My Drive", com.drivelift.app.transfer.Destination("root", "My Drive"))),
+                                selectedTarget = MoveDestinationTarget.Vault,
+                                onSelectTarget = {},
+                                onConfirm = {},
+                                onDismiss = {},
+                                confirmLabel = "Use destination",
+                                showVaultOption = true,
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("move-sheet-vault", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onNode(
+                        isRoot() and hasAnyDescendant(hasTestTag("move-sheet-vault")),
+                    ).captureRoboImage("build/outputs/screenshots/video-editor-export-vault-sheet-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun videoEditorAiToolsPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "class.mp4", 30 * second, 1_000L, 5L)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "class.mp4", media),
+        )
+        val aiState = EditorAiUiState(
+            captionLanguage = com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH,
+            englishSupport = com.drivelift.app.feature.editor.CaptionSupport.AVAILABLE,
+            urduSupport = com.drivelift.app.feature.editor.CaptionSupport.DOWNLOADABLE_OFFLINE,
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            androidx.compose.foundation.layout.Column(
+                                androidx.compose.ui.Modifier
+                                    .fillMaxSize()
+                                    .background(GlassPalette.OledBlack)
+                                    .padding(Tokens.Edge),
+                            ) {
+                                EditorAiToolsPanel(session = session, aiState = aiState, onAiAction = {})
+                            }
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-panel-ai", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-ai-tools-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun videoEditorPersonOnlyPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "class.mp4", 10 * second, 1_000L, 5L)
+        val samples = listOf(
+            com.drivelift.app.feature.editor.PersonSample(0L, com.drivelift.app.feature.editor.FramePersonVerdict.PERSON),
+            com.drivelift.app.feature.editor.PersonSample(2 * second, com.drivelift.app.feature.editor.FramePersonVerdict.EMPTY),
+            com.drivelift.app.feature.editor.PersonSample(5 * second, com.drivelift.app.feature.editor.FramePersonVerdict.PERSON),
+            com.drivelift.app.feature.editor.PersonSample(7 * second, com.drivelift.app.feature.editor.FramePersonVerdict.UNSURE_KEEP),
+        )
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "class.mp4", media),
+        ).seek(3 * second).setPersonAnalysis(samples)
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            androidx.compose.foundation.layout.Column(
+                                androidx.compose.ui.Modifier
+                                    .fillMaxSize()
+                                    .background(GlassPalette.OledBlack)
+                                    .padding(Tokens.Edge),
+                            ) {
+                                EditorPersonOnlyPanel(session = session, personState = EditorPersonUiState(), onPersonAction = {})
+                            }
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-person-remove", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-person-panel-pixel8pro-$suffix.png")
+                }
+            }
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorTimeline(
+                                session = session,
+                                thumbs = emptyMap(),
+                                onAction = {},
+                                modifier = androidx.compose.ui.Modifier
+                                    .fillMaxWidth()
+                                    .height(Tokens.EditorTimelineHeight)
+                                    .background(GlassPalette.OledBlack),
+                            )
+                        }
+                    }
+                }
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-timeline", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-person-timeline-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
     fun videoControls() {
         eachVariant("video-controls", expect = "Original  ·  3840x2160  ·  60 fps") { _ ->
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {

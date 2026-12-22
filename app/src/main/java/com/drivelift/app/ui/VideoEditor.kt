@@ -13,9 +13,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.drivelift.app.feature.editor.ClipCrop
+import com.drivelift.app.feature.editor.EditorDetents
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +54,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.BookmarkRemove
@@ -62,6 +69,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileCopy
@@ -77,6 +86,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Opacity
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -107,6 +117,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,9 +140,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -152,6 +161,9 @@ import com.drivelift.app.feature.editor.EditorBarCategory
 import com.drivelift.app.feature.editor.EditorClip
 import com.drivelift.app.feature.editor.EditorDraftStore
 import com.drivelift.app.feature.editor.EditorDraftSummary
+import com.drivelift.app.feature.editor.EditorExportSpec
+import com.drivelift.app.feature.editor.ExportOptions
+import com.drivelift.app.feature.editor.ExportResolution
 import com.drivelift.app.feature.editor.EditorHandle
 import com.drivelift.app.feature.editor.EditorLookRender
 import com.drivelift.app.feature.editor.EditorLooks
@@ -233,6 +245,10 @@ internal sealed interface EditorAction {
     data class NudgeColor(val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f) : EditorAction
     data class SetColor(val color: ClipColor) : EditorAction
     data object ResetColor : EditorAction
+    data object ApplyColorToAll : EditorAction
+    data object ApplySpeedToAll : EditorAction
+    data class SetCrop(val crop: ClipCrop) : EditorAction
+    data object OpenCrop : EditorAction
     data class SetTransform(val transform: ClipTransform) : EditorAction
     data class PreviewSpeed(val hundredths: Int) : EditorAction
     data class PreviewColor(val color: ClipColor) : EditorAction
@@ -301,6 +317,10 @@ internal fun EditorSession.on(
     is EditorAction.NudgeColor -> nudgeColor(action.brightness, action.contrast, action.saturation)
     is EditorAction.SetColor -> setClipColor(action.color)
     EditorAction.ResetColor -> resetColor()
+    EditorAction.ApplyColorToAll -> applyColorToAll()
+    EditorAction.ApplySpeedToAll -> applySpeedToAll()
+    is EditorAction.SetCrop -> setClipCrop(action.crop)
+    EditorAction.OpenCrop -> this
     is EditorAction.SetTransform -> setClipTransform(action.transform)
     is EditorAction.PreviewSpeed -> previewSpeed(action.hundredths)
     is EditorAction.PreviewColor -> previewColor(action.color)
@@ -321,6 +341,37 @@ internal fun EditorSession.on(
 /** Frames along a source, for the timeline's clips: (source time, picture), in time order. */
 internal typealias EditorThumbs = Map<String, List<Pair<Long, ImageBitmap>>>
 
+internal data class EditorAiUiState(
+    val busyTool: String? = null,
+    val progress: Float = 0f,
+    val captionLanguage: com.drivelift.app.feature.editor.CaptionLanguage = com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH,
+    val englishSupport: com.drivelift.app.feature.editor.CaptionSupport? = null,
+    val urduSupport: com.drivelift.app.feature.editor.CaptionSupport? = null,
+    val statusMessage: String? = null,
+)
+
+internal sealed interface EditorAiAction {
+    data class SelectCaptionLanguage(val language: com.drivelift.app.feature.editor.CaptionLanguage) : EditorAiAction
+    data object GenerateCaptions : EditorAiAction
+    data object AutoReframe : EditorAiAction
+    data object CutSilences : EditorAiAction
+    data object Cancel : EditorAiAction
+}
+
+internal data class EditorPersonUiState(
+    val busy: Boolean = false,
+    val progress: Float = 0f,
+    val statusMessage: String? = null,
+)
+
+internal sealed interface EditorPersonAction {
+    data object Analyze : EditorPersonAction
+    data object Cancel : EditorPersonAction
+    data class UpdateSettings(val settings: com.drivelift.app.feature.editor.PersonFilterSettings) : EditorPersonAction
+    data object RemoveEmpty : EditorPersonAction
+    data object Clear : EditorPersonAction
+}
+
 @Composable
 internal fun VideoEditorWorkspace(
     session: EditorSession,
@@ -340,6 +391,10 @@ internal fun VideoEditorWorkspace(
     draftsList: List<EditorDraftSummary> = emptyList(),
     onOpenDraft: ((String) -> Unit)? = null,
     onDeleteDraft: ((String) -> Unit)? = null,
+    aiState: EditorAiUiState = EditorAiUiState(),
+    onAiAction: (EditorAiAction) -> Unit = {},
+    personState: EditorPersonUiState = EditorPersonUiState(),
+    onPersonAction: (EditorPersonAction) -> Unit = {},
 ) {
     val project = session.project
     var localNav by remember { mutableStateOf(EditorUiNavState()) }
@@ -411,6 +466,10 @@ internal fun VideoEditorWorkspace(
                                 handleAction(EditorAction.CommitPreview(label))
                                 setNav(activeNav.back())
                             },
+                            aiState = aiState,
+                            onAiAction = onAiAction,
+                            personState = personState,
+                            onPersonAction = onPersonAction,
                         )
                     } else {
                         EditorBottomToolBar(
@@ -446,6 +505,10 @@ internal fun VideoEditorWorkspace(
                         handleAction(EditorAction.CommitPreview(label))
                         setNav(activeNav.back())
                     },
+                    aiState = aiState,
+                    onAiAction = onAiAction,
+                    personState = personState,
+                    onPersonAction = onPersonAction,
                 )
             } else {
                 EditorBottomToolBar(
@@ -694,6 +757,7 @@ private fun EditorBarCategory.icon(): ImageVector = when (this) {
     EditorBarCategory.TEXT -> Icons.Outlined.Title
     EditorBarCategory.TRANSITIONS -> Icons.Outlined.BlurOn
     EditorBarCategory.LAYERS -> Icons.Outlined.Layers
+    EditorBarCategory.AI -> Icons.Outlined.AutoAwesome
 }
 
 private data class EditorBarItemSpec(
@@ -869,12 +933,14 @@ private fun buildLevelTwoItems(
             add(EditorBarItemSpec("Speed", Icons.Outlined.Speed, "video-editor-sub-speed", enabled = active != null) { openSub("speed") })
             add(EditorBarItemSpec("Ramp", Icons.Outlined.LinearScale, "video-editor-sub-ramp", enabled = active != null) { openSub("ramp") })
             add(EditorBarItemSpec("Smooth", Icons.Outlined.SlowMotionVideo, "video-editor-smooth-slowmo", enabled = active != null) { onAction(EditorAction.SmoothSlowMotion) })
+            add(EditorBarItemSpec("Apply to all", Icons.Outlined.DoneAll, "video-editor-speed-apply-all", enabled = active != null && session.project.mainTrack.clips.size > 1) { onAction(EditorAction.ApplySpeedToAll) })
         }
         EditorBarCategory.COLOR -> buildList {
             add(EditorBarItemSpec("Brightness", Icons.Outlined.WbSunny, "video-editor-sub-brightness", enabled = active != null) { openSub("brightness") })
             add(EditorBarItemSpec("Contrast", Icons.Outlined.Contrast, "video-editor-sub-contrast", enabled = active != null) { openSub("contrast") })
             add(EditorBarItemSpec("Saturation", Icons.Outlined.ColorLens, "video-editor-sub-saturation", enabled = active != null) { openSub("saturation") })
             add(EditorBarItemSpec("Reset", Icons.Outlined.Refresh, "video-editor-color-reset", enabled = active != null && !active.color.isNone) { onAction(EditorAction.ResetColor) })
+            add(EditorBarItemSpec("Apply to all", Icons.Outlined.DoneAll, "video-editor-color-apply-all", enabled = active != null && session.project.mainTrack.clips.size > 1) { onAction(EditorAction.ApplyColorToAll) })
         }
         EditorBarCategory.TEXT -> buildList {
             add(EditorBarItemSpec("Add title", Icons.Outlined.Add, "video-editor-title-add") { onAction(EditorAction.OpenTitle(null)) })
@@ -897,6 +963,7 @@ private fun buildLevelTwoItems(
             add(EditorBarItemSpec("Rotate", Icons.Outlined.RotateRight, "video-editor-sub-rotate", enabled = active != null) { openSub("rotate") })
             add(EditorBarItemSpec("Opacity", Icons.Outlined.Opacity, "video-editor-sub-opacity", enabled = active != null) { openSub("opacity") })
             add(EditorBarItemSpec("Move", Icons.Outlined.OpenWith, "video-editor-sub-move", enabled = active != null) { openSub("move") })
+            add(EditorBarItemSpec("Crop", Icons.Outlined.Crop, "video-editor-crop-open", enabled = active != null) { onAction(EditorAction.OpenCrop) })
             add(EditorBarItemSpec("Keyframe", Icons.Outlined.BookmarkAdd, "video-editor-keyframe-add", enabled = active != null) { onAction(EditorAction.AddKeyframe) })
             add(EditorBarItemSpec("Del key", Icons.Outlined.BookmarkRemove, "video-editor-keyframe-remove", enabled = active != null) { onAction(EditorAction.RemoveKeyframe) })
             add(EditorBarItemSpec("Paste PiP", Icons.Outlined.ContentPaste, "video-editor-paste-picture", enabled = hasClipboard) { onAction(EditorAction.PastePicture) })
@@ -917,6 +984,10 @@ private fun buildLevelTwoItems(
                 )
             }
         }
+        EditorBarCategory.AI -> listOf(
+            EditorBarItemSpec("AI tools", Icons.Outlined.AutoAwesome, "video-editor-sub-ai") { openSub("ai") },
+            EditorBarItemSpec("Person only", Icons.Outlined.PersonSearch, "video-editor-sub-person") { openSub("person") },
+        )
     }
 }
 
@@ -933,7 +1004,12 @@ private fun EditorLevelThreePanel(
     onAction: (EditorAction) -> Unit,
     onCancel: () -> Unit,
     onConfirm: (String) -> Unit,
+    aiState: EditorAiUiState = EditorAiUiState(),
+    onAiAction: (EditorAiAction) -> Unit = {},
+    personState: EditorPersonUiState = EditorPersonUiState(),
+    onPersonAction: (EditorPersonAction) -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
     val active = session.activeClip
     val transform = active?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, session.project.playheadUs) }
         ?: ClipTransform.NONE
@@ -943,6 +1019,8 @@ private fun EditorLevelThreePanel(
         return if (p > 0) "+$p%" else "$p%"
     }
     val title = when (subToolId) {
+        "ai" -> "AI tools"
+        "person" -> "Person only"
         "speed" -> "Speed"
         "ramp" -> "Speed ramp"
         "brightness" -> "Brightness"
@@ -990,6 +1068,8 @@ private fun EditorLevelThreePanel(
             }
         }
         when (subToolId) {
+            "ai" -> EditorAiToolsPanel(session, aiState, onAiAction)
+            "person" -> EditorPersonOnlyPanel(session, personState, onPersonAction)
             "speed" -> {
                 val cur = active?.speedHundredths ?: 100
                 EditorSliderRow(
@@ -999,7 +1079,11 @@ private fun EditorLevelThreePanel(
                     range = EditorLooks.MIN_SPEED.toFloat()..EditorLooks.MAX_SPEED.toFloat(),
                     tag = "video-editor-speed-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewSpeed(v.roundToInt().coerceIn(5, 200))) },
+                    onValueChange = { v ->
+                        val (snapped, entered) = EditorDetents.speed(v.roundToInt().coerceIn(5, 200), cur)
+                        if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction(EditorAction.PreviewSpeed(snapped))
+                    },
                     onValueChangeFinished = {},
                 )
                 FlowRow(Modifier.fillMaxWidth().testTag("video-editor-speed"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -1027,7 +1111,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-brightness-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(brightness = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.brightness)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(brightness = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "contrast" -> EditorSliderRow(
@@ -1037,7 +1125,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-contrast-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(contrast = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.contrast)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(contrast = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "saturation" -> EditorSliderRow(
@@ -1047,7 +1139,11 @@ private fun EditorLevelThreePanel(
                 range = -1f..1f,
                 tag = "video-editor-color-saturation-slider",
                 enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewColor(color.copy(saturation = (v * 20f).roundToInt() / 20f))) },
+                onValueChange = { v ->
+                    val (snapped, entered) = EditorDetents.color((v * 20f).roundToInt() / 20f, color.saturation)
+                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onAction(EditorAction.PreviewColor(color.copy(saturation = snapped)))
+                },
                 onValueChangeFinished = {},
             )
             "scale" -> EditorSliderRow(
@@ -1068,7 +1164,11 @@ private fun EditorLevelThreePanel(
                     range = -180f..180f,
                     tag = "video-editor-picture-rotation-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = v.roundToInt().toFloat()))) },
+                    onValueChange = { v ->
+                        val (snapped, entered) = EditorDetents.rotation(v.roundToInt().toFloat(), transform.rotationDeg)
+                        if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = snapped)))
+                    },
                     onValueChangeFinished = {},
                 )
                 EditorButton("Turn 90°", "video-editor-picture-turn-90", enabled = active != null) {
@@ -1244,6 +1344,254 @@ internal fun EditorDraftsSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** On-device "keep only parts with a person" panel (PR 8): grey preview first, 1-tap single Undo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorPersonOnlyPanel(
+    session: EditorSession,
+    personState: EditorPersonUiState,
+    onPersonAction: (EditorPersonAction) -> Unit,
+) {
+    val ranges = session.personEmptyRanges
+    val totalEmptyUs = ranges.sumOf { it.durationUs }
+    val settings = session.personSettings
+    val minGapSec = settings.minGapUs / 1_000_000f
+    val paddingSec = settings.paddingUs / 1_000_000f
+    Column(
+        Modifier.fillMaxWidth().testTag("video-editor-panel-person"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        Text(
+            "Runs on this phone only. Nothing leaves your phone or is saved about people.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("video-editor-person-privacy"),
+        )
+        personState.statusMessage?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = GlassPalette.PrimaryCyan,
+                modifier = Modifier.testTag("video-editor-person-status"),
+            )
+        }
+        if (personState.busy) {
+            val pct = (personState.progress * 100f).roundToInt().coerceIn(0, 100)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                Text(
+                    "Scanning frames: $pct%",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorButton("Cancel", "video-editor-person-cancel") { onPersonAction(EditorPersonAction.Cancel) }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                EditorButton(
+                    "Find parts without a person",
+                    "video-editor-person-scan",
+                    enabled = session.project.mainTrack.clips.isNotEmpty(),
+                ) { onPersonAction(EditorPersonAction.Analyze) }
+                if (session.personSamples.isNotEmpty()) {
+                    EditorButton("Clear", "video-editor-person-clear") { onPersonAction(EditorPersonAction.Clear) }
+                }
+            }
+        }
+        if (session.personSamples.isNotEmpty()) {
+            Text(
+                if (ranges.isEmpty()) {
+                    "Every part has a person visible."
+                } else {
+                    "${ranges.size} part(s) without a person · ${EditorTime.formatDuration(totalEmptyUs)} greyed on timeline"
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("video-editor-person-summary"),
+            )
+        }
+        EditorSliderRow(
+            label = "Minimum gap to cut",
+            valueText = String.format(java.util.Locale.US, "%.1fs", minGapSec),
+            value = minGapSec,
+            range = (com.drivelift.app.feature.editor.PersonFilterSettings.MIN_GAP_US / 1_000_000f)..
+                (com.drivelift.app.feature.editor.PersonFilterSettings.MAX_GAP_US / 1_000_000f),
+            tag = "video-editor-person-min-gap",
+            enabled = !personState.busy,
+            onValueChange = { sec ->
+                val us = ((sec * 10f).roundToInt() * 100_000L).coerceIn(
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MIN_GAP_US,
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MAX_GAP_US,
+                )
+                onPersonAction(EditorPersonAction.UpdateSettings(settings.copy(minGapUs = us)))
+            },
+            onValueChangeFinished = {},
+        )
+        EditorSliderRow(
+            label = "Padding around person",
+            valueText = String.format(java.util.Locale.US, "%.1fs", paddingSec),
+            value = paddingSec,
+            range = (com.drivelift.app.feature.editor.PersonFilterSettings.MIN_PADDING_US / 1_000_000f)..
+                (com.drivelift.app.feature.editor.PersonFilterSettings.MAX_PADDING_US / 1_000_000f),
+            tag = "video-editor-person-padding",
+            enabled = !personState.busy,
+            onValueChange = { sec ->
+                val us = ((sec * 10f).roundToInt() * 100_000L).coerceIn(
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MIN_PADDING_US,
+                    com.drivelift.app.feature.editor.PersonFilterSettings.MAX_PADDING_US,
+                )
+                onPersonAction(EditorPersonAction.UpdateSettings(settings.copy(paddingUs = us)))
+            },
+            onValueChangeFinished = {},
+        )
+        if (ranges.isNotEmpty()) {
+            EditorButton(
+                "Remove parts without a person",
+                "video-editor-person-remove",
+                enabled = !personState.busy,
+            ) { onPersonAction(EditorPersonAction.RemoveEmpty) }
+        }
+    }
+}
+
+private fun captionSupportText(support: com.drivelift.app.feature.editor.CaptionSupport?): String = when (support) {
+    com.drivelift.app.feature.editor.CaptionSupport.AVAILABLE -> "Ready offline"
+    com.drivelift.app.feature.editor.CaptionSupport.DOWNLOADABLE_OFFLINE -> "Offline pack needed"
+    com.drivelift.app.feature.editor.CaptionSupport.REQUIRES_ANDROID_13 -> "Android 13+ required"
+    com.drivelift.app.feature.editor.CaptionSupport.UNSUPPORTED -> "Unavailable offline"
+    null -> "Checking..."
+}
+
+/** On-device AI tools panel (PR 7): zero uploads, zero paid services, single-Undo results. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorAiToolsPanel(
+    session: EditorSession,
+    aiState: EditorAiUiState,
+    onAiAction: (EditorAiAction) -> Unit,
+) {
+    val busy = aiState.busyTool != null
+    val hasClip = session.activeClip != null
+    val activeSupport = if (aiState.captionLanguage == com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH) {
+        aiState.englishSupport
+    } else {
+        aiState.urduSupport
+    }
+    Column(
+        Modifier.fillMaxWidth().testTag("video-editor-panel-ai"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        Text(
+            "Runs on this phone only. Nothing leaves your device.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("video-editor-ai-privacy"),
+        )
+        aiState.statusMessage?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelMedium,
+                color = GlassPalette.PrimaryCyan,
+                modifier = Modifier.testTag("video-editor-ai-status"),
+            )
+        }
+        if (busy) {
+            val pct = (aiState.progress * 100f).roundToInt().coerceIn(0, 100)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                Text(
+                    "${aiState.busyTool}: $pct%",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                EditorButton("Cancel", "video-editor-ai-cancel") { onAiAction(EditorAiAction.Cancel) }
+            }
+        }
+        // 1. Auto captions (on-device SpeechRecognizer, English default, Urdu pack check)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Auto captions", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Timed, editable subtitles. ${aiState.captionLanguage.label}: ${captionSupportText(activeSupport)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                for (lang in com.drivelift.app.feature.editor.CaptionLanguage.entries) {
+                    EditorChip(
+                        lang.label,
+                        "video-editor-ai-caption-lang-${lang.name.lowercase()}",
+                        selected = aiState.captionLanguage == lang,
+                    ) {
+                        onAiAction(EditorAiAction.SelectCaptionLanguage(lang))
+                    }
+                }
+                EditorButton("Generate captions", "video-editor-ai-captions", enabled = !busy && session.project.mainTrack.clips.isNotEmpty()) {
+                    onAiAction(EditorAiAction.GenerateCaptions)
+                }
+            }
+        }
+        // 2. Auto reframe (9:16 face-following via bundled ML Kit Face Detection)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Auto reframe (9:16)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Follows the main face in a wide clip as editable keyframes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EditorButton("Reframe 9:16", "video-editor-ai-reframe", enabled = !busy && hasClip) {
+                onAiAction(EditorAiAction.AutoReframe)
+            }
+        }
+        // 3. Cut silences (audio level only, no model)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Tokens.PanelShape)
+                .background(GlassPalette.Well, Tokens.PanelShape)
+                .padding(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text("Cut silences", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Removes pauses using audio levels only (no model needed).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EditorButton("Cut silences", "video-editor-ai-cut-silences", enabled = !busy && session.project.mainTrack.clips.isNotEmpty()) {
+                onAiAction(EditorAiAction.CutSilences)
             }
         }
     }
@@ -1427,6 +1775,8 @@ internal fun EditorTimeline(
     val cyan = GlassPalette.PrimaryCyan
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val emptyOutline = MaterialTheme.colorScheme.outlineVariant
+    val emptyRanges = session.personEmptyRanges
     val rulerLabelStyle = MaterialTheme.typography.labelSmall.copy(
         fontFeatureSettings = TABULAR_DIGITS,
         color = muted,
@@ -1458,7 +1808,8 @@ internal fun EditorTimeline(
     val currentOnAction by rememberUpdatedState(onAction)
     val describe = "Timeline, ${project.mainTrack.clips.size} clips, ${project.markers.size} markers, " +
         "playhead at ${EditorTime.format(project.playheadUs)} of ${EditorTime.format(project.durationUs)}" +
-        (if (project.mainTrack.locked) ", locked" else "")
+        (if (project.mainTrack.locked) ", locked" else "") +
+        (if (emptyRanges.isNotEmpty()) ", ${emptyRanges.size} parts without a person highlighted" else "")
     BoxWithConstraints(
         modifier.testTag("video-editor-timeline").semantics {
             contentDescription = describe
@@ -1632,6 +1983,25 @@ internal fun EditorTimeline(
             }
             if (project.mainTrack.locked) {
                 drawRect(GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA), Offset(0f, trackTop), Size(size.width, trackBottom - trackTop))
+            }
+            // PR 8: greyed preview ranges where all 4 rotations found no person.
+            for (empty in emptyRanges) {
+                val l = timelineX(empty.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(empty.endUs, playhead, center, pxPerSecond)
+                if (r < 0f || l > size.width) continue
+                val drawLeft = l.coerceAtLeast(0f)
+                val drawRight = r.coerceAtMost(size.width)
+                drawRect(
+                    GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA),
+                    Offset(drawLeft, trackTop),
+                    Size((drawRight - drawLeft).coerceAtLeast(0f), trackBottom - trackTop),
+                )
+                drawRect(
+                    emptyOutline,
+                    Offset(drawLeft, trackTop),
+                    Size((drawRight - drawLeft).coerceAtLeast(0f), trackBottom - trackTop),
+                    style = Stroke(Tokens.SelectionStroke.toPx()),
+                )
             }
             // Thinner Audio strip below main video strip.
             drawRoundRect(GlassPalette.Well, Offset(0f, audioTop), Size(size.width, subH), CornerRadius(Tokens.EditorBadgeCorner.toPx()))
@@ -2100,6 +2470,151 @@ internal fun EditorExportDialog(
     )
 }
 
+/**
+ * CapCut-style Export sheet (PR 6): resolution (720p, 1080p, 4K only for 4K source), frame rate
+ * (30, 60 only for 60 fps source), estimated size before export, and Phone / Vault / Drive save
+ * destination chosen through the shared [MoveDestinationSheet].
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorExportSheet(
+    wholeUs: Long,
+    selectionUs: Long?,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    sourceFps: Float,
+    exporting: Boolean,
+    progress: Int?,
+    destinationLabel: String,
+    onPickDestination: () -> Unit,
+    onExport: (selectionOnly: Boolean, options: ExportOptions) -> Unit,
+    onDismiss: () -> Unit,
+    onCancelExport: () -> Unit,
+) {
+    val resolutions = remember(sourceWidth, sourceHeight) {
+        EditorExportSpec.availableResolutions(sourceWidth, sourceHeight)
+    }
+    val frameRates = remember(sourceFps) {
+        EditorExportSpec.availableFrameRates(sourceFps)
+    }
+    var selectionOnly by remember { mutableStateOf(false) }
+    var resolution by remember(resolutions) {
+        mutableStateOf(resolutions.firstOrNull { it == ExportResolution.P1080 } ?: resolutions.first())
+    }
+    var fps by remember(frameRates) { mutableStateOf(frameRates.first()) }
+    val targetUs = if (selectionOnly && selectionUs != null) selectionUs else wholeUs
+    val estBytes = remember(targetUs, resolution, fps) {
+        EditorExportSpec.estimatedSizeBytes(targetUs, resolution, fps)
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Edge)
+                .padding(bottom = Tokens.Edge)
+                .navigationBarsPadding()
+                .testTag("video-editor-export-sheet"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Export video", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(
+                    EditorExportSpec.formatEstimatedSize(estBytes),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = GlassPalette.PrimaryCyan,
+                    modifier = Modifier.testTag("video-editor-export-estimate"),
+                )
+            }
+            // Scope toggle (whole video vs selection).
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                EditorChip("Whole (${EditorTime.formatDuration(wholeUs)})", "video-editor-export-whole", selected = !selectionOnly) {
+                    selectionOnly = false
+                }
+                if (selectionUs != null) {
+                    EditorChip("Part (${EditorTime.formatDuration(selectionUs)})", "video-editor-export-selection", selected = selectionOnly) {
+                        selectionOnly = true
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                Text("Resolution", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    resolutions.forEach { res ->
+                        EditorChip(res.label, "video-editor-export-res-${res.label.lowercase()}", selected = resolution == res) {
+                            resolution = res
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                Text("Frame rate", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                    frameRates.forEach { rate ->
+                        EditorChip("$rate fps", "video-editor-export-fps-$rate", selected = fps == rate) {
+                            fps = rate
+                        }
+                    }
+                }
+            }
+            // Shared destination picker row (Phone, Vault, or Drive).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .clip(Tokens.PanelShape)
+                    .background(GlassPalette.Well, Tokens.PanelShape)
+                    .border(Tokens.Hairline, MaterialTheme.colorScheme.outlineVariant, Tokens.PanelShape)
+                    .clickable(enabled = !exporting, onClick = onPickDestination)
+                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
+                    .testTag("video-editor-export-destination"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Save to", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(destinationLabel, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = GlassPalette.PrimaryCyan)
+            }
+            if (exporting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        if (progress != null) "Exporting in background ($progress%)" else "Starting export...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = onCancelExport, modifier = Modifier.heightIn(min = Tokens.TouchTarget)) {
+                        Text("Stop")
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-hide"),
+                ) { Text(if (exporting) "Hide" else "Cancel") }
+                FilledTonalButton(
+                    onClick = { onExport(selectionOnly, ExportOptions(resolution, fps)) },
+                    enabled = !exporting,
+                    modifier = Modifier.weight(1f).heightIn(min = Tokens.TouchTarget).testTag("video-editor-export-start"),
+                ) { Text("Export") }
+            }
+        }
+    }
+}
+
 /** The picture: the shared player's surface, or the test stand-in. */
 @Composable
 internal fun EditorMonitor(aspect: Float, onTexture: (TextureView) -> Unit, modifier: Modifier = Modifier) {
@@ -2234,6 +2749,7 @@ internal fun VideoEditorHost(
     exportTempRoot: java.io.File? = null,
     publishExport: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? = null,
     onCompare: (() -> Unit)? = null,
+    vm: AppViewModel? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -2250,16 +2766,213 @@ internal fun VideoEditorHost(
     var titleDialogOpen by remember { mutableStateOf(false) }
     var editingTitle by remember { mutableStateOf<EditorTitle?>(null) }
     var exportOpen by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<Int?>(null) }
-    var savedExport by remember { mutableStateOf<ClipResult.Saved?>(null) }
+    var destinationSheetOpen by remember { mutableStateOf(false) }
+    var pickingDriveFolder by remember { mutableStateOf(false) }
+    var chosenDestination by remember(vaultMode) {
+        mutableStateOf<MoveDestinationTarget>(
+            if (vaultMode) MoveDestinationTarget.Vault
+            else MoveDestinationTarget.PhoneFolder("Movies/DriveLift", "Movies/DriveLift", "external_primary"),
+        )
+    }
+    var localExporting by remember { mutableStateOf(false) }
+    val exportManager = remember(context) {
+        runCatching { com.drivelift.app.Graph.get(context).editorExportManager }.getOrNull()
+    }
+    val emptyExportFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.drivelift.app.feature.editor.ActiveEditorExport?>(null)
+    }
+    val activeBgExport by (exportManager?.active ?: emptyExportFlow).collectAsState()
+    var localProgress by remember { mutableStateOf<Int?>(null) }
+    val exporting = localExporting || (activeBgExport?.state == com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferState.ACTIVE)
+    val progress = if (localExporting) localProgress else activeBgExport?.percent
+    var isMounted by remember { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { isMounted = false }
+    }
+    var cropOpen by remember { mutableStateOf(false) }
+    var showingOriginal by remember { mutableStateOf(false) }
+    var gestureTransformSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(gestureTransformSeq) {
+        if (gestureTransformSeq > 0) {
+            kotlinx.coroutines.delay(250L)
+            if (session.pending != null) session = session.commitPreview("Transform")
+        }
+    }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
+    var personState by remember { mutableStateOf(EditorPersonUiState()) }
+    var personJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { personJob?.cancel() }
+    }
+    fun handlePersonAction(action: EditorPersonAction) {
+        when (action) {
+            EditorPersonAction.Cancel -> {
+                personJob?.cancel()
+                personJob = null
+                personState = personState.copy(busy = false, progress = 0f, statusMessage = "Scan cancelled.")
+            }
+            EditorPersonAction.Clear -> {
+                session = session.clearPersonAnalysis()
+                personState = personState.copy(statusMessage = null)
+            }
+            is EditorPersonAction.UpdateSettings -> {
+                session = session.updatePersonSettings(action.settings)
+            }
+            EditorPersonAction.RemoveEmpty -> {
+                val before = session.history.current
+                session = session.removePartsWithoutPerson()
+                val removed = session.history.current !== before
+                personState = personState.copy(statusMessage = if (removed) session.message else session.message ?: "Nothing removed.")
+                if (removed) session.message?.let(say)
+            }
+            EditorPersonAction.Analyze -> {
+                personJob?.cancel()
+                val snapshot = session.history.current
+                personState = personState.copy(busy = true, progress = 0f, statusMessage = null)
+                personJob = scope.launch {
+                    val samples = com.drivelift.app.feature.editor.EditorPersonDetector.analyzeMainTrack(
+                        context = context,
+                        project = snapshot,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> personState = personState.copy(progress = p) },
+                    )
+                    personJob = null
+                    session = session.setPersonAnalysis(samples)
+                    val count = session.personEmptyRanges.size
+                    personState = personState.copy(
+                        busy = false,
+                        progress = 0f,
+                        statusMessage = if (count == 0) {
+                            "Every part has a person visible."
+                        } else {
+                            "Found $count part(s) without a person. Check the grey ranges on the timeline."
+                        },
+                    )
+                }
+            }
+        }
+    }
+    var aiState by remember { mutableStateOf(EditorAiUiState()) }
+    var aiJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.LaunchedEffect(context) {
+        val en = com.drivelift.app.feature.editor.EditorAutoCaptions.checkOnDeviceLanguageSupport(
+            context,
+            com.drivelift.app.feature.editor.CaptionLanguage.ENGLISH.localeTag,
+        )
+        val ur = com.drivelift.app.feature.editor.EditorAutoCaptions.checkOnDeviceLanguageSupport(
+            context,
+            com.drivelift.app.feature.editor.CaptionLanguage.URDU.localeTag,
+        )
+        aiState = aiState.copy(englishSupport = en, urduSupport = ur)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { aiJob?.cancel() }
+    }
+    fun handleAiAction(action: EditorAiAction) {
+        when (action) {
+            is EditorAiAction.SelectCaptionLanguage -> {
+                aiState = aiState.copy(captionLanguage = action.language, statusMessage = null)
+            }
+            EditorAiAction.Cancel -> {
+                aiJob?.cancel()
+                aiJob = null
+                aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = "Cancelled.")
+            }
+            EditorAiAction.GenerateCaptions -> {
+                aiJob?.cancel()
+                val snapshot = session.history.current
+                val lang = aiState.captionLanguage
+                aiState = aiState.copy(busyTool = "Auto captions", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val result = com.drivelift.app.feature.editor.EditorAutoCaptions.transcribeOnDevice(
+                        context = context,
+                        project = snapshot,
+                        localeTag = lang.localeTag,
+                        vaultMode = vaultMode,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    aiJob = null
+                    when (result) {
+                        is com.drivelift.app.feature.editor.CaptionResult.Ready -> {
+                            val outcome = com.drivelift.app.feature.editor.EditorAutoCaptions.applyCaptions(session.history.current, result.segments)
+                            session = session.applyOutcome(outcome)
+                            val msg = "Added ${result.segments.size} editable captions (Undo to revert)."
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                            say(msg)
+                        }
+                        is com.drivelift.app.feature.editor.CaptionResult.Unavailable -> {
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = result.reason)
+                        }
+                        is com.drivelift.app.feature.editor.CaptionResult.Failed -> {
+                            aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = result.reason)
+                        }
+                    }
+                }
+            }
+            EditorAiAction.AutoReframe -> {
+                val clip = session.activeClip
+                val media = clip?.let { session.history.current.mediaById(it.mediaId) }
+                if (clip == null || media == null) {
+                    aiState = aiState.copy(statusMessage = "Select a clip first.")
+                    return
+                }
+                aiJob?.cancel()
+                aiState = aiState.copy(busyTool = "Auto reframe", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val (dims, samples) = com.drivelift.app.feature.editor.EditorAutoReframe.detectFacesForClip(
+                        context = context,
+                        uri = media.uri,
+                        clip = clip,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    val keys = com.drivelift.app.feature.editor.EditorAutoReframe.computeReframeKeyframes(samples, dims.first, dims.second)
+                    val outcome = com.drivelift.app.feature.editor.EditorAutoReframe.applyReframe(session.history.current, clip.id, keys)
+                    session = session.applyOutcome(outcome)
+                    val msg = when (outcome) {
+                        is com.drivelift.app.feature.editor.EditOutcome.Applied ->
+                            "Reframed to 9:16 with ${keys.size} keyframes (Undo to revert)."
+                        is com.drivelift.app.feature.editor.EditOutcome.Refused -> outcome.reason
+                        com.drivelift.app.feature.editor.EditOutcome.NoChange -> "No framing change needed."
+                    }
+                    aiJob = null
+                    aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                }
+            }
+            EditorAiAction.CutSilences -> {
+                aiJob?.cancel()
+                val snapshot = session.history.current
+                aiState = aiState.copy(busyTool = "Cut silences", progress = 0f, statusMessage = null)
+                aiJob = scope.launch {
+                    val silences = com.drivelift.app.feature.editor.EditorSilenceCutter.analyzeSilences(
+                        context = context,
+                        project = snapshot,
+                        openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                        onProgress = { p -> aiState = aiState.copy(progress = p) },
+                    )
+                    val outcome = com.drivelift.app.feature.editor.EditorSilenceCutter.removeSilentRanges(session.history.current, silences)
+                    session = session.applyOutcome(outcome)
+                    val msg = when (outcome) {
+                        is com.drivelift.app.feature.editor.EditOutcome.Applied ->
+                            "Cut ${silences.size} silent pauses (Undo to revert)."
+                        is com.drivelift.app.feature.editor.EditOutcome.Refused -> outcome.reason
+                        com.drivelift.app.feature.editor.EditOutcome.NoChange -> "No long silences found."
+                    }
+                    aiJob = null
+                    aiState = aiState.copy(busyTool = null, progress = 0f, statusMessage = msg)
+                }
+            }
+        }
+    }
     val committed = session.history.current
     val previewProject = session.project
-    val activeMainColor = previewProject.mainAt(previewProject.playheadUs)?.first?.color ?: ClipColor.NONE
+    val activeMainColor = if (showingOriginal) ClipColor.NONE else {
+        previewProject.mainAt(previewProject.playheadUs)?.first?.color ?: ClipColor.NONE
+    }
     // Apply main-strip color via Media3 RgbMatrix on all API levels (30+) so preview runs in
     // the exact same linear RGB color space as ClipExporter instead of display-encoded sRGB.
     val colorMatrixRef = remember(player) {
@@ -2507,9 +3220,9 @@ internal fun VideoEditorHost(
         val right = decodeSourceFrame(context, android.net.Uri.parse(dissolveRightUri), dissolveRightSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
         dissolveFrames = dissolveKey to (left to right)
     }
-    androidx.compose.runtime.LaunchedEffect(exporting) {
-        while (exporting) {
-            progress = exporter.progress()
+    androidx.compose.runtime.LaunchedEffect(localExporting) {
+        while (localExporting) {
+            localProgress = exporter.progress()
             kotlinx.coroutines.delay(Tokens.Motion.VIDEO_POSITION_REFRESH.toLong())
         }
     }
@@ -2552,13 +3265,12 @@ internal fun VideoEditorHost(
         seekPlayer(session.project.playheadUs)
     }
 
-    fun export(selectionOnly: Boolean) {
+    fun export(selectionOnly: Boolean, options: ExportOptions = ExportOptions()) {
         val pieces = session.exportPieces(selectionOnly)
         if (pieces == null) {
             session = session.copy(message = "Set a range or tap a clip to export a part.")
             return
         }
-        // Picture layers and picture settings render on a whole-video export (stage 4).
         val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
         val expectedMs = maxOf(pieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
         val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
@@ -2572,43 +3284,133 @@ internal fun VideoEditorHost(
             return
         }
         val name = editorExportName(session.project.name, selectionOnly, System.currentTimeMillis())
-        player.pause()
-        exporting = true
-        progress = null
-        exporter.startPieces(
-            pieces = pieces,
-            name = name,
-            layers = layers,
-            dataSourceFactory = if (vaultMode) dataSourceFactory else null,
-            openMediaDataSource = if (vaultMode) openMediaDataSource else null,
-            tempRoot = tempRoot,
-            publishTo = if (vaultMode) publishExport else null,
-        ) { result ->
-            exporting = false
-            val canMoveBack = result is ClipResult.Saved &&
-                result.uri != null &&
-                driveSourceFolder != null &&
-                onMoveExportedToDrive != null
-            if (canMoveBack) {
-                savedExport = result as ClipResult.Saved
-                exportOpen = true
+        val estBytes = EditorExportSpec.estimatedSizeBytes(expectedMs * 1000L, options.resolution, options.fps)
+        val target = chosenDestination
+        val exportToVault = vaultMode || target == MoveDestinationTarget.Vault
+        val vaultPublisher = publishExport ?: if (target == MoveDestinationTarget.Vault) {
+            { file: java.io.File, outName: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean ->
+                if (isCancelled() || !beforeCommit()) {
+                    ClipPublishOutcome.Failed("cancelled")
+                } else {
+                    var targetSink: com.drivelift.app.feature.savelink.SaveTarget? = null
+                    runCatching {
+                        val sink = com.drivelift.app.Graph.get(context).vaultSaveSink(context)
+                        val created = sink.create(com.drivelift.app.feature.savelink.MediaKind.VIDEO, outName, "video/mp4")
+                            ?: return@runCatching ClipPublishOutcome.Failed("Vault save failed")
+                        targetSink = created
+                        val outStream = created.open()
+                            ?: run {
+                                created.discard()
+                                return@runCatching ClipPublishOutcome.Failed("Vault save failed")
+                            }
+                        outStream.use { dest -> file.inputStream().use { src -> src.copyTo(dest) } }
+                        if (isCancelled()) {
+                            created.discard()
+                            return@runCatching ClipPublishOutcome.Failed("cancelled")
+                        }
+                        created.finish()
+                        ClipPublishOutcome.Saved(uri = null, sizeBytes = file.length())
+                    }.getOrElse { e ->
+                        runCatching { targetSink?.discard() }
+                        ClipPublishOutcome.Failed(e.message ?: "Vault save failed")
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        val phonePublisher: ((java.io.File, String, () -> Boolean, () -> Boolean) -> ClipPublishOutcome)? =
+            if (!exportToVault && target is MoveDestinationTarget.PhoneFolder && target.path != "Movies/DriveLift") {
+                { file: java.io.File, outName: String, isCancelled: () -> Boolean, beforeCommit: () -> Boolean ->
+                    if (isCancelled() || !beforeCommit()) {
+                        ClipPublishOutcome.Failed("cancelled")
+                    } else {
+                        val resolver = context.contentResolver
+                        var pendingUri: android.net.Uri? = null
+                        runCatching {
+                            val uri = com.drivelift.app.feature.savelink.SaveLinkSink.create(
+                                resolver = resolver,
+                                kind = com.drivelift.app.feature.savelink.MediaKind.VIDEO,
+                                name = outName,
+                                mime = "video/mp4",
+                                relativePath = target.path,
+                            ) ?: return@runCatching ClipPublishOutcome.Failed("Could not create file in ${target.name}")
+                            pendingUri = uri
+                            val outStream = resolver.openOutputStream(uri)
+                                ?: run {
+                                    com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, uri)
+                                    return@runCatching ClipPublishOutcome.Failed("Could not write to ${target.name}")
+                                }
+                            outStream.use { dest -> file.inputStream().use { src -> src.copyTo(dest) } }
+                            if (isCancelled()) {
+                                com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, uri)
+                                return@runCatching ClipPublishOutcome.Failed("cancelled")
+                            }
+                            com.drivelift.app.feature.savelink.SaveLinkSink.finish(resolver, uri)
+                            ClipPublishOutcome.Saved(uri = uri, sizeBytes = file.length())
+                        }.getOrElse { e ->
+                            pendingUri?.let { com.drivelift.app.feature.savelink.SaveLinkSink.discard(resolver, it) }
+                            ClipPublishOutcome.Failed(e.message ?: "Could not save to ${target.name}")
+                        }
+                    }
+                }
             } else {
-                savedExport = null
-                exportOpen = false
+                null
+            }
+        val chosenPublisher = if (exportToVault) vaultPublisher else phonePublisher
+        val onDone: (ClipResult) -> Unit = { result ->
+            localExporting = false
+            if (result is ClipResult.Saved && result.uri != null && target is MoveDestinationTarget.DriveFolder && onMoveExportedToDrive != null) {
+                onMoveExportedToDrive(result.uri, result.name, result.sizeBytes, target.destination)
             }
             val text = when (result) {
-                is ClipResult.Saved -> if (vaultMode) {
-                    "Saved to the vault as ${result.name}." + (result.note?.let { " $it" } ?: "")
-                } else {
-                    "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                is ClipResult.Saved -> when {
+                    exportToVault -> "Saved to the vault as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                    target is MoveDestinationTarget.DriveFolder -> "Exported ${result.name}; uploading to ${target.destination.label}."
+                    target is MoveDestinationTarget.PhoneFolder -> "Saved to ${target.path} as ${result.name}." + (result.note?.let { " $it" } ?: "")
+                    else -> "Saved to Movies/${com.drivelift.app.data.CLIP_FOLDER} as ${result.name}." + (result.note?.let { " $it" } ?: "")
                 }
                 is ClipResult.Failed -> "The video was not saved: ${result.reason}."
                 ClipResult.Cancelled -> null
             }
             if (text != null) {
-                session = session.copy(message = text)
+                if (isMounted) session = session.copy(message = text)
                 say(text)
             }
+        }
+        player.pause()
+        // Close sheet so export runs seamlessly in background with live island pill progress.
+        exportOpen = false
+        val startedInAppScope = exportManager?.startExport(
+            pieces = pieces,
+            name = name,
+            estimatedBytes = estBytes,
+            layers = layers,
+            dataSourceFactory = if (vaultMode) dataSourceFactory else null,
+            openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+            tempRoot = tempRoot,
+            publishTo = chosenPublisher,
+            exportOptions = options,
+            onComplete = onDone,
+        ) == true
+        if (!startedInAppScope) {
+            if (exportManager?.active?.value?.state == com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity.TransferState.ACTIVE) {
+                session = session.copy(message = "Another export is already running.")
+                return
+            }
+            localExporting = true
+            localProgress = null
+            exporter.startPieces(
+                pieces = pieces,
+                name = name,
+                layers = layers,
+                dataSourceFactory = if (vaultMode) dataSourceFactory else null,
+                openMediaDataSource = if (vaultMode) openMediaDataSource else null,
+                tempRoot = tempRoot,
+                publishTo = chosenPublisher,
+                exportOptions = options,
+                onDone = onDone,
+            )
         }
     }
 
@@ -2637,6 +3439,10 @@ internal fun VideoEditorHost(
                 }
             }
             is EditorAction.Frame -> stepFrame(action.forward)
+            EditorAction.OpenCrop -> {
+                player.pause()
+                cropOpen = true
+            }
             EditorAction.OpenDrafts -> {
                 if (!vaultMode && drafts != null) {
                     scope.launch {
@@ -2707,28 +3513,76 @@ internal fun VideoEditorHost(
         landscape = landscape,
         thumbs = thumbs,
         monitor = { m ->
-            // The video's own frame, clipped: what lies outside it is cropped from the export, so the
-            // preview hides it too (Codex P2).
-            Box(m, contentAlignment = Alignment.Center) { Box(
+            val currentSession by rememberUpdatedState(session)
+            val haptic = LocalHapticFeedback.current
+            Box(
+                m
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (currentSession.activeClip != null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    act(EditorAction.ResetPicture)
+                                }
+                            },
+                            onPress = {
+                                var held = false
+                                val timer = scope.launch {
+                                    kotlinx.coroutines.delay(viewConfiguration.longPressTimeoutMillis)
+                                    held = true
+                                    showingOriginal = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                tryAwaitRelease()
+                                timer.cancel()
+                                if (held) showingOriginal = false
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, rotation ->
+                            val clip = currentSession.activeClip ?: return@detectTransformGestures
+                            if (pan == Offset.Zero && zoom == 1f && rotation == 0f) return@detectTransformGestures
+                            val cur = com.drivelift.app.feature.editor.EditorLayers.transformAt(clip, currentSession.project.playheadUs)
+                            val (rotSnapped, entered) = EditorDetents.rotation(cur.rotationDeg + rotation, cur.rotationDeg)
+                            if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = cur.copy(
+                                scale = (cur.scale * zoom).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
+                                x = (cur.x + pan.x / size.width.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                y = (cur.y + pan.y / size.height.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                rotationDeg = rotSnapped,
+                            )
+                            act(EditorAction.PreviewTransform(next))
+                            gestureTransformSeq++
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Box(
                 Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
                 contentAlignment = Alignment.Center,
             ) {
-                // The main strip's own picture settings at the playhead (color runs via Media3 RgbMatrix).
+                // The main strip's own picture settings at the playhead (bypassed while holding Original).
                 val mainClipAt = previewProject.mainAt(previewProject.playheadUs)?.first
-                val mainPicture = mainClipAt
-                    ?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs) }
-                    ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                val mainPicture = if (showingOriginal) {
+                    com.drivelift.app.feature.editor.ClipTransform.NONE
+                } else {
+                    mainClipAt?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs) }
+                        ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                }
+                val mainCrop = if (showingOriginal) ClipCrop.NONE else (mainClipAt?.crop ?: ClipCrop.NONE)
+                val cropZoom = if (mainCrop.isNone) 1f else 1f / minOf((mainCrop.right - mainCrop.left).coerceIn(0.1f, 1f), (mainCrop.bottom - mainCrop.top).coerceIn(0.1f, 1f))
+                val cropCx = if (mainCrop.isNone) 0f else (mainCrop.left + mainCrop.right) / 2f - 0.5f
+                val cropCy = if (mainCrop.isNone) 0f else (mainCrop.top + mainCrop.bottom) / 2f - 0.5f
                 EditorMonitor(
                     aspect,
                     onTexture = { player.setVideoTextureView(it) },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = mainPicture.scale
-                        scaleY = mainPicture.scale
-                        // Move by the fitted video frame, not the whole monitor box (Codex P2).
+                        scaleX = mainPicture.scale * cropZoom
+                        scaleY = mainPicture.scale * cropZoom
                         val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
-                        translationX = mainPicture.x * fitWidth
-                        translationY = mainPicture.y * (fitWidth / aspect)
-                        rotationZ = mainPicture.rotationDeg
+                        translationX = (mainPicture.x - cropCx) * fitWidth
+                        translationY = (mainPicture.y - cropCy) * (fitWidth / aspect)
+                        rotationZ = mainPicture.rotationDeg + mainCrop.rotationDeg
                         alpha = mainPicture.opacity
                     },
                 )
@@ -2799,12 +3653,29 @@ internal fun VideoEditorHost(
                         )
                     }
                 }
+                if (showingOriginal) {
+                    Text(
+                        "Original",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GlassPalette.HudGaugeTextPrimary,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = Tokens.Small)
+                            .background(GlassPalette.OledBlack.copy(alpha = 0.78f), Tokens.PillShape)
+                            .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny)
+                            .testTag("video-editor-original-badge"),
+                    )
+                }
             } }
         },
         onAction = ::act,
         modifier = modifier,
         vaultMode = vaultMode,
         canCompare = !vaultMode && onCompare != null,
+        aiState = aiState,
+        onAiAction = ::handleAiAction,
+        personState = personState,
+        onPersonAction = ::handlePersonAction,
         navState = navState,
         onNavStateChange = { navState = it },
         draftsList = draftsList,
@@ -2836,6 +3707,22 @@ internal fun VideoEditorHost(
             null
         },
     )
+    if (cropOpen) {
+        val activeClip = session.activeClip
+        EditorCropScreen(
+            initialCrop = activeClip?.crop ?: ClipCrop.NONE,
+            sourceAspect = aspect,
+            previewContent = { pm ->
+                Box(pm.background(GlassPalette.Well))
+            },
+            onConfirm = { newCrop ->
+                cropOpen = false
+                session = session.on(EditorAction.SetCrop(newCrop))
+            },
+            onCancel = { cropOpen = false },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
     if (typing) {
         val handleName = if (session.handle == EditorHandle.IN) "Start" else "End"
         EditorTimeDialog(
@@ -2872,45 +3759,87 @@ internal fun VideoEditorHost(
     }
     if (exportOpen) {
         val selection = session.exportPieces(selectionOnly = true)?.sumOf { it.durationUs }
-        EditorExportDialog(
+        val fmt = player.videoFormat
+        val srcW = fmt?.width?.takeIf { it > 0 } ?: 1920
+        val srcH = fmt?.height?.takeIf { it > 0 } ?: 1080
+        val srcFps = fmt?.frameRate?.takeIf { it > 0f } ?: 30f
+        val destLabel = when (val d = chosenDestination) {
+            is MoveDestinationTarget.PhoneFolder -> "Phone · ${d.name}"
+            MoveDestinationTarget.Vault -> "Vault (encrypted)"
+            is MoveDestinationTarget.DriveFolder -> "Drive · ${d.destination.label}"
+        }
+        EditorExportSheet(
             wholeUs = session.project.durationUs,
             selectionUs = selection,
+            sourceWidth = srcW,
+            sourceHeight = srcH,
+            sourceFps = srcFps,
             exporting = exporting,
             progress = progress,
+            destinationLabel = destLabel,
+            onPickDestination = { destinationSheetOpen = true },
             onExport = ::export,
-            onCancel = {
+            onDismiss = { exportOpen = false },
+            onCancelExport = {
                 if (exporting) {
-                    val stopped = exporter.cancel()
-                    exporting = false
+                    val stopped = if (localExporting) {
+                        localExporting = false
+                        exporter.cancel()
+                    } else {
+                        exportManager?.cancelExport() ?: true
+                    }
                     session = session.copy(
-                        message = if (stopped) {
-                            "Export stopped. Nothing was saved."
-                        } else if (vaultMode) {
-                            "Saving to the vault is finishing."
-                        } else {
-                            "Saving the video is finishing."
-                        },
+                        message = if (stopped) "Export stopped. Nothing was saved." else "Saving the video is finishing.",
                     )
                 }
-                savedExport = null
                 exportOpen = false
             },
-            moveToDriveFolder = driveSourceFolder?.label,
-            savedResult = savedExport,
-            onMoveToDrive = if (driveSourceFolder != null && onMoveExportedToDrive != null) {
-                {
-                    val saved = savedExport
-                    val uri = saved?.uri
-                    savedExport = null
-                    exportOpen = false
-                    if (saved != null && uri != null) {
-                        onMoveExportedToDrive(uri, saved.name, saved.sizeBytes, driveSourceFolder)
-                    }
-                }
-            } else {
-                null
+        )
+    }
+    if (destinationSheetOpen && !pickingDriveFolder) {
+        val autoDriveOpt = driveSourceFolder?.let {
+            MoveDriveOption("source", it.label, it, subtitle = it.label)
+        }
+        if (vm != null) {
+            UnifiedMoveSheet(
+                vm = vm,
+                title = "Save export to",
+                autoDriveOption = autoDriveOpt,
+                confirmLabel = "Use destination",
+                showVaultOption = true,
+                onDismiss = { destinationSheetOpen = false },
+                onBrowseDrive = { pickingDriveFolder = true },
+                onConfirm = { target ->
+                    chosenDestination = target
+                    destinationSheetOpen = false
+                },
+            )
+        } else {
+            MoveDestinationSheet(
+                title = "Save export to",
+                phoneFolders = listOf(
+                    MovePhoneFolderItem("movies", "Movies/DriveLift", "Movies/DriveLift", "external_primary", subtitle = "Gallery Movies folder"),
+                ),
+                driveOptions = listOfNotNull(autoDriveOpt),
+                selectedTarget = chosenDestination,
+                onSelectTarget = { chosenDestination = it },
+                onConfirm = { destinationSheetOpen = false },
+                onDismiss = { destinationSheetOpen = false },
+                confirmLabel = "Use destination",
+                showVaultOption = true,
+            )
+        }
+    }
+    if (pickingDriveFolder && vm != null) {
+        DriveBrowser(
+            vm = vm,
+            pickMode = true,
+            onClose = { pickingDriveFolder = false },
+            onPick = { dest, _ ->
+                chosenDestination = MoveDestinationTarget.DriveFolder(dest)
+                pickingDriveFolder = false
+                destinationSheetOpen = false
             },
-            vaultMode = vaultMode,
         )
     }
 }

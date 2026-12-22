@@ -68,7 +68,13 @@ data class EditorSession(
     val snapping: Boolean = true,
     /** Title selected for editing or removal in stage 5. */
     val selectedTitleId: String? = null,
+    /** Transient in-memory person-only scan results (PR 8); never written to drafts or disk. */
+    val personSamples: List<PersonSample> = emptyList(),
+    val personSettings: PersonFilterSettings = PersonFilterSettings(),
 ) {
+    /** Greyed timeline ranges where all 4 rotations found no person, live-recomputed from [personSettings]. */
+    val personEmptyRanges: List<TimeRange>
+        get() = EditorPersonRanges.computeEmptyRanges(personSamples, project.durationUs, personSettings)
     val project: EditorProject get() = pending ?: history.current
     val main: EditorTrack get() = project.mainTrack
     val selectedClip: EditorClip? get() = project.selectedClipIds.singleOrNull()?.let { project.clip(it) }
@@ -432,6 +438,9 @@ data class EditorSession(
 
     // --- Edits -------------------------------------------------------------------------------
 
+    /** Public entry point for pure compound edits (such as AI tools) sharing the same undo stack. */
+    fun applyOutcome(outcome: EditOutcome): EditorSession = apply(outcome)
+
     private fun apply(outcome: EditOutcome): EditorSession {
         // A ramped clip keeps its in and out points (stage 5c): a trim or split inside it is refused.
         if (outcome is EditOutcome.Applied) {
@@ -580,8 +589,27 @@ data class EditorSession(
         return apply(EditorFineEdits.setLocked(history.current, track.id, !track.locked))
     }
 
-    fun undo(): EditorSession = copy(history = history.undo(), pending = null, message = null)
-    fun redo(): EditorSession = copy(history = history.redo(), pending = null, message = null)
+    fun setPersonAnalysis(samples: List<PersonSample>): EditorSession =
+        copy(personSamples = samples, message = null)
+
+    fun updatePersonSettings(settings: PersonFilterSettings): EditorSession =
+        copy(personSettings = settings)
+
+    fun clearPersonAnalysis(): EditorSession =
+        copy(personSamples = emptyList(), message = null)
+
+    fun removePartsWithoutPerson(): EditorSession {
+        val ranges = personEmptyRanges
+        if (ranges.isEmpty()) return copy(message = "Every part has a person visible.")
+        return when (val outcome = EditorPersonRanges.removeEmptyRanges(history.current, ranges)) {
+            is EditOutcome.Applied -> applyChecked(outcome).copy(personSamples = emptyList(), message = "Removed ${ranges.size} empty part(s) (Undo to restore).")
+            is EditOutcome.Refused -> copy(message = outcome.reason)
+            EditOutcome.NoChange -> copy(message = "Nothing to remove.")
+        }
+    }
+
+    fun undo(): EditorSession = copy(history = history.undo(), pending = null, message = null, personSamples = emptyList())
+    fun redo(): EditorSession = copy(history = history.redo(), pending = null, message = null, personSamples = emptyList())
 
     // --- Reading back ------------------------------------------------------------------------
 
@@ -728,6 +756,22 @@ data class EditorSession(
     }
 
     fun resetColor(): EditorSession = setClipColor(ClipColor.NONE)
+
+    fun applyColorToAll(): EditorSession {
+        val color = activeClip?.color ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.applyColorToAll(history.current, color))
+    }
+
+    fun applySpeedToAll(): EditorSession {
+        val speed = activeClip?.speedHundredths ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.applySpeedToAll(history.current, speed))
+    }
+
+    fun setClipCrop(crop: ClipCrop): EditorSession {
+        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+            ?: return copy(message = "Select a clip first.")
+        return apply(EditorLooks.setCrop(history.current, clipId, crop))
+    }
 
     fun setClipTransform(transform: ClipTransform): EditorSession {
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
@@ -978,7 +1022,13 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         project.tracks.filter { it.kind == TrackKind.OVERLAY }.map { it.id }.reversed() + project.mainTrack.id
 
     val mainHasPictureTransform: Boolean
-        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() }
+        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() || !it.crop.isNone }
+
+    fun cropAt(input: Int, timeUs: Long): ClipCrop {
+        val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipCrop.NONE
+        val clip = track.clips.firstOrNull { it.contains(timeUs) } ?: return ClipCrop.NONE
+        return clip.crop
+    }
 
     val hasOverlays: Boolean get() = layers.any { list -> list.any { !it.isGap } }
 
@@ -998,7 +1048,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
             val mainChanged = project.mainTrack.clips.any {
-                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
+                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || !it.crop.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
             }
             val layersHaveLooks = overlays.any { t -> t.clips.any { !it.color.isNone || it.speedHundredths != 100 } }
             val hasStage5 = project.titles.isNotEmpty() || project.transitions.isNotEmpty()
@@ -1057,6 +1107,8 @@ enum class EditorBarCategory(val label: String, val tag: String) {
     TEXT("Text", "video-editor-tab-text"),
     TRANSITIONS("Transitions", "video-editor-tab-transitions"),
     LAYERS("Layers", "video-editor-tab-layers"),
+    /** On-device tools (captions, reframe, silences, and person only), last on the bar. */
+    AI("AI tools", "video-editor-tab-ai"),
 }
 
 /**
