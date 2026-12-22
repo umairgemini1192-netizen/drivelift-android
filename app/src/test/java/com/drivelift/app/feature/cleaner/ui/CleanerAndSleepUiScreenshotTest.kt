@@ -21,7 +21,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -543,6 +542,8 @@ class CleanerAndSleepUiScreenshotTest {
         )
         RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
         RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        // Tall screen: the category bars sit above the accordions, and scrolling never ends with a frozen clock.
+        RuntimeEnvironment.setQualifiers("+h2000dp")
         compose.mainClock.autoAdvance = false
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -580,15 +581,8 @@ class CleanerAndSleepUiScreenshotTest {
                 compose.onAllNodesWithTag("cleaner-item-HIDDEN_CACHE:com.example.browser")
                     .fetchSemanticsNodes().isEmpty(),
             )
-            // The category bars now sit above the accordions, so scroll the list to them first.
-            compose.onNodeWithTag("cleaner-dashboard-list")
-                .performScrollToNode(androidx.compose.ui.test.hasTestTag("cleaner-accordion-header-hidden_cache"))
-            pump(6)
             compose.onNodeWithTag("cleaner-accordion-header-hidden_cache").performClick()
             pump(10)
-            compose.onNodeWithTag("cleaner-dashboard-list")
-                .performScrollToNode(androidx.compose.ui.test.hasTestTag("cleaner-item-HIDDEN_CACHE:com.example.browser"))
-            pump(6)
             compose.onNodeWithTag("cleaner-item-HIDDEN_CACHE:com.example.browser").assertIsDisplayed()
         }
     }
