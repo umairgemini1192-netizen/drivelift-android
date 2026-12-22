@@ -56,6 +56,8 @@ enum class ProtectionReason {
     SELF_APP,
     DIALER,
     CLOCK_OR_ALARM,
+    /** Messages, calls and mail: sleeping them delays messages (owner report, 23 December 2026 PKT). */
+    MESSENGER,
     SYSTEM_APP,
     USER_WHITELIST,
 }

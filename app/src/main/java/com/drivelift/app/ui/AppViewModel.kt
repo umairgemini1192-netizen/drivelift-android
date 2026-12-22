@@ -273,12 +273,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     /** A Drive folder to show next in the Drive tab, set when a favorite folder is opened. */
-    data class DriveFolderRequest(val id: String, val name: String)
+    data class DriveFolderRequest(
+        val id: String,
+        val name: String,
+        /** A file to show ticked in that folder (Storage intelligence's folder arrow). */
+        val highlightId: String? = null,
+        /** A file to open in the viewer once the folder is shown (Storage intelligence's tap). */
+        val openFile: com.drivelift.app.drive.DriveFile? = null,
+    )
 
     val driveFolderRequest = MutableStateFlow<DriveFolderRequest?>(null)
 
-    fun openDriveFolder(file: com.drivelift.app.drive.DriveFile) {
-        driveFolderRequest.value = DriveFolderRequest(file.id, file.name)
+    fun openDriveFolder(
+        file: com.drivelift.app.drive.DriveFile,
+        highlightId: String? = null,
+        openFile: com.drivelift.app.drive.DriveFile? = null,
+    ) {
+        driveFolderRequest.value = DriveFolderRequest(file.id, file.name, highlightId, openFile)
         tab.value = TAB_DRIVE
     }
 

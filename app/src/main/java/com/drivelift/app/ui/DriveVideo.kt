@@ -117,6 +117,9 @@ internal sealed interface VideoProblem {
  * What the shared player plays: a Drive stream (with the account's authorized connection) or a
  * video on this phone (read through its content URI, no account or network involved).
  */
+/** How often the editor's preview is prepared again after a playback error before it stops trying. */
+private const val EDITOR_PREVIEW_RETRIES = 2
+
 internal class VideoSource(
     /** Stable identity for saved position, speed and zoom. */
     val key: String,
@@ -139,6 +142,8 @@ internal class VideoSource(
     val sizeBytes: Long? = null,
     /** Optional seekable [android.media.MediaDataSource] factory for restricted sources (vault). */
     val openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
+    /** The vault's own encrypted editor drafts; null uses the app's drafts (or none for restricted sources). */
+    val editorDrafts: com.drivelift.app.feature.editor.EditorDraftStore? = null,
 )
 
 /** Turns a player error into what the viewer shows. */
@@ -479,6 +484,8 @@ internal fun VideoPlayer(
     // through this same player, so nothing else of the player's runs while it is open.
     val initialEditor = remember(source.key) { vm.activeEditorFor(source.key) }
     var editing by remember(source.key) { mutableStateOf<com.drivelift.app.feature.editor.EditorSession?>(initialEditor?.session) }
+    var editorPreviewRetries by remember(source.key) { mutableIntStateOf(0) }
+    LaunchedEffect(editing == null) { editorPreviewRetries = 0 }
     var editorNavState by remember(source.key) { mutableStateOf(initialEditor?.navState ?: com.drivelift.app.feature.editor.EditorUiNavState()) }
     var abActive by remember(player) { mutableStateOf(false) }
     // Kept through a rotation with the rest of the playback state, so Exit review still has the
@@ -623,7 +630,22 @@ internal fun VideoPlayer(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) = currentOnProblem(videoProblemFor(error, source.local))
+            override fun onPlayerError(error: PlaybackException) {
+                // While the editor is open, a playback error never closes it or drops an edit
+                // (owner report, 23 December 2026 PKT: a vault edit was lost this way). The
+                // preview tries again twice; after that it says so and the edits stay.
+                if (editing != null) {
+                    if (editorPreviewRetries < EDITOR_PREVIEW_RETRIES) {
+                        editorPreviewRetries++
+                        say("The preview stopped for a moment. Your edits are kept; trying again.")
+                        player.prepare()
+                    } else {
+                        say("The preview can't play this part right now. Your edits are kept and saved.")
+                    }
+                    return
+                }
+                currentOnProblem(videoProblemFor(error, source.local))
+            }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 savedPlay = playWhenReady
@@ -977,7 +999,11 @@ internal fun VideoPlayer(
     }
 
     // The editor (owner request, 20 December 2026): drafts, and what to restore when it closes.
-    val drafts = remember(context) { com.drivelift.app.feature.editor.EditorDraftStore(context.applicationContext) }
+    val drafts = remember(context, source.editorDrafts) {
+        source.editorDrafts ?: com.drivelift.app.feature.editor.EditorDraftStore(context.applicationContext)
+    }
+    // Vault videos keep encrypted drafts inside the vault (owner report, 23 December 2026 PKT).
+    val vaultDrafts = vaultMode && source.editorDrafts != null
     val draftId = remember(source.uri) { com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(source.uri) }
     var draftAvailable by remember(source.key) { mutableStateOf(false) }
     var editorReturnMs by remember(player) { mutableLongStateOf(0L) }
@@ -1017,6 +1043,8 @@ internal fun VideoPlayer(
             draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
         } else if (driveDraftId != null) {
             draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(driveDraftId) }
+        } else if (vaultDrafts) {
+            draftAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { drafts.has(draftId) }
         }
     }
 
@@ -1195,9 +1223,9 @@ internal fun VideoPlayer(
             modifiedMs = if (vaultMode) 0L else sourceModifiedMs(),
             frameUs = (1_000_000.0 / fps).toLong(),
         )
-        // Vault mode never reads or writes drafts on disk.
-        val effectiveResume = resume && !vaultMode
-        val projectId = if (vaultMode) "vault-session" else draftId
+        // Vault drafts are read and written only through the vault's encrypted store.
+        val effectiveResume = resume && (!vaultMode || vaultDrafts)
+        val projectId = if (vaultMode && !vaultDrafts) "vault-session" else draftId
         val draft = if (effectiveResume) drafts.load(draftId) else null
         val usable = draft?.takeIf { d -> d.mediaById("m1")?.sameRevisionAs(media) == true }
         if (effectiveResume && usable == null) say("The draft no longer matches this video, so the editor starts fresh.")
@@ -1247,7 +1275,7 @@ internal fun VideoPlayer(
         player.repeatMode = editorRepeat
         player.setPlaybackSpeed(editorSpeed)
         textureView?.let { player.setVideoTextureView(it) }
-        if (!vaultMode) draftAvailable = true
+        if (!vaultMode || vaultDrafts) draftAvailable = true
         touched()
     }
 
@@ -2091,7 +2119,7 @@ internal fun VideoPlayer(
                     } else {
                         null
                     },
-                    if (!source.restricted && draftAvailable) {
+                    if ((!source.restricted || vaultDrafts) && draftAvailable) {
                         ProAction(ProTab.EDITING, "Resume draft", "video-pro-edit-resume", androidx.compose.material.icons.Icons.Outlined.History, enabled = duration > 0) {
                             openEditor(resume = true)
                         }
@@ -2265,7 +2293,7 @@ internal fun VideoPlayer(
                 sourceBytes = downloadedFile?.length() ?: sourceBytes(),
                 landscape = landscape,
                 exporter = clipper,
-                drafts = if (vaultMode) null else drafts,
+                drafts = if (vaultMode && !vaultDrafts) null else drafts,
                 say = { say(it) },
                 onExit = { exitEditor() },
                 modifier = Modifier.zIndex(4.6f),

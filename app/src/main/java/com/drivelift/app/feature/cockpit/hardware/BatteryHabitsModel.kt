@@ -318,7 +318,7 @@ object BatteryHabitsModel {
             candidates += 90 to BatteryHabitTip(
                 id = "keep-cool",
                 title = "Avoid charging when warm",
-                subtitle = "Check apps using power in Android Settings",
+                subtitle = "Charge out of a case and away from blankets; opens Battery settings",
                 target = BatterySettingsTarget.BATTERY_SETTINGS,
             )
         }

@@ -385,7 +385,9 @@ private fun LegendDot(color: Color, label: String) {
 internal fun WeekPanel(days: List<DayBucket>, today: LocalDate) {
     val hasAny = days.any { it.hasData }
     val maxDay = remember(days) {
-        days.maxOfOrNull { maxOf(it.drainedPercent, it.chargedPercent) }?.coerceAtLeast(100) ?: 100
+        // A round top for the axis: 100, 150, 200 ... never 190, 95 (owner report, 23 December 2026 PKT).
+        val top = days.maxOfOrNull { maxOf(it.drainedPercent, it.chargedPercent) }?.coerceAtLeast(100) ?: 100
+        ((top + 49) / 50) * 50
     }
     var selectedIdx by remember(days) {
         mutableStateOf(days.lastIndex.takeIf { it >= 0 })
@@ -460,7 +462,9 @@ internal fun ChargeHistorySection(
             )
         } else {
             val stripCols = remember(recent, zone) {
-                val dayFmt = DateTimeFormatter.ofPattern("EEE", Locale.US)
+                // The time each charge started, so bars on the same day can be told apart (owner
+                // report, 23 December 2026 PKT); the day is in the summary under the strip.
+                val dayFmt = DateTimeFormatter.ofPattern("h a", Locale.US)
                 recent.asReversed().map { s ->
                     val gain = (s.endPercent - s.startPercent).coerceIn(0, 100)
                     val dayLabel = Instant.ofEpochMilli(s.startMs).atZone(zone).format(dayFmt)

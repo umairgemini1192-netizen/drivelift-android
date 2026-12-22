@@ -1,7 +1,6 @@
 package com.drivelift.app.feature.editor
 
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -21,7 +20,6 @@ object TimelineRulerModel {
     private const val US_PER_SEC = 1_000_000L
     const val FRAME_MODE_MIN_PX_PER_SECOND = 140f
     private val SECOND_STEPS = intArrayOf(1, 2, 5, 10, 15, 30, 60)
-    private val FRAME_STEPS = intArrayOf(1, 2, 5, 10, 20)
 
     /** Computes the pixels-per-second zoom that fits [durationUs] across ~88% of [viewportWidthPx]. */
     fun fitPxPerSecond(
@@ -56,26 +54,33 @@ object TimelineRulerModel {
         val startUs = max(0L, visibleStartUs)
 
         if (pxPerSecond >= FRAME_MODE_MIN_PX_PER_SECOND) {
-            val frameStep = FRAME_STEPS.firstOrNull { (it / safeFps) * pxPerSecond >= safeMinLabelPx }
-                ?: ceil(safeFps).toInt()
+            // Frames count up from 0 inside each second and start again at the next one, and the
+            // step always divides the second, so labels read 0:01, 5f, 10f ... never backwards
+            // (owner report, 23 December 2026 PKT: the ruler read 20f, 15f, 9f, 4f).
+            val wholeFps = safeFps.roundToInt().coerceAtLeast(1)
             val frameUs = US_PER_SEC.toDouble() / safeFps.toDouble()
-            val firstFrame = (startUs / frameUs).toLong().let { it - (it % frameStep) }.coerceAtLeast(0L)
-            val lastFrame = (visibleEndUs / frameUs).toLong() + frameStep
+            val frameStep = (1..wholeFps).firstOrNull { step ->
+                wholeFps % step == 0 && (step / safeFps) * pxPerSecond >= safeMinLabelPx
+            } ?: wholeFps
             val out = ArrayList<TimelineRulerTick>()
             var lastLabelX = Float.NEGATIVE_INFINITY
-            var f = firstFrame
-            while (f <= lastFrame) {
-                val timeUs = (f * frameUs).roundToLong()
-                val x = (timeUs - startUs) / 1_000_000f * pxPerSecond
-                val wholeFps = ceil(safeFps).toInt().coerceAtLeast(1)
-                val sec = timeUs / US_PER_SEC
-                val frameInSec = ((timeUs - sec * US_PER_SEC) / frameUs).roundToInt().coerceIn(0, wholeFps - 1)
-                val major = frameInSec == 0
-                val text = if (major) formatShortSecond(sec) else "${frameInSec}f"
-                val showLabel = x - lastLabelX >= safeMinLabelPx
-                if (showLabel) lastLabelX = x
-                out += TimelineRulerTick(timeUs = timeUs, label = if (showLabel) text else null, major = major)
-                f += frameStep
+            var sec = startUs / US_PER_SEC
+            val lastSec = visibleEndUs / US_PER_SEC
+            while (sec <= lastSec) {
+                var k = 0
+                while (k < wholeFps) {
+                    val timeUs = sec * US_PER_SEC + (k * frameUs).roundToLong()
+                    if (timeUs >= startUs && timeUs <= visibleEndUs + (frameStep * frameUs).roundToLong()) {
+                        val x = (timeUs - startUs) / 1_000_000f * pxPerSecond
+                        val major = k == 0
+                        val text = if (major) formatShortSecond(sec) else "${k}f"
+                        val showLabel = x - lastLabelX >= safeMinLabelPx
+                        if (showLabel) lastLabelX = x
+                        out += TimelineRulerTick(timeUs = timeUs, label = if (showLabel) text else null, major = major)
+                    }
+                    k += frameStep
+                }
+                sec++
             }
             return out
         }

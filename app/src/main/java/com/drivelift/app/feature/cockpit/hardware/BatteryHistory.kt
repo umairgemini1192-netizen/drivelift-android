@@ -65,6 +65,9 @@ data class BatteryHistoryState(
  * long the battery should last from the recent drain. Nothing here touches Android.
  */
 object BatteryHistoryModel {
+    /** A lithium-ion cell's typical voltage across a charge, for the energy a charge added. */
+    const val NOMINAL_VOLTS = 3.87
+
     const val MAX_SESSIONS = 50
     const val RECENT_COUNT = 7
 
@@ -255,11 +258,27 @@ object BatteryHistoryModel {
         return "$dayText ${at.format(time)}"
     }
 
+    /**
+     * The battery's size today, set from each live reading, so a charge's average can be worked out
+     * from what it actually added (owner report, 23 December 2026 PKT: 25% to 93% in 1 h showed
+     * 5.4 W, and 58% to 100% over 6 h showed 7.8 W, since the old figure averaged the readings).
+     */
+    @Volatile
+    var capacityHintMah: Int? = null
+
+    /** Average power into the battery: the energy the charge added over its whole length. */
+    fun averageWatts(session: ChargeSession, capacityMah: Int? = capacityHintMah): Double? {
+        val gained = session.endPercent - session.startPercent
+        val hours = (session.endMs - session.startMs) / 3_600_000.0
+        if (capacityMah == null || capacityMah <= 0 || gained <= 0 || hours <= 0.0) return session.averageWatts
+        return gained / 100.0 * capacityMah * NOMINAL_VOLTS / 1_000.0 / hours
+    }
+
     /** "23% to 100% in 1 h 35 min, 14.2 W average". */
     fun sessionSummary(session: ChargeSession): String = buildString {
         append("${session.startPercent}% to ${session.endPercent}% in ")
         append(BatteryDetailsModel.durationText(session.durationMinutes))
-        session.averageWatts?.let { append(String.format(Locale.US, ", %.1f W average", it)) }
+        averageWatts(session)?.let { append(String.format(Locale.US, ", %.1f W average", it)) }
     }
 
     /** "Peak 22.4 W from a 24 W charger", omitting a charger rating contradicted by the peak. */
@@ -284,7 +303,7 @@ object BatteryHistoryModel {
         append(whenText(session.startMs, nowMs, zone, is24Hour))
         append(" · ${session.startPercent}% to ${session.endPercent}%")
         append(" · ${BatteryDetailsModel.durationText(session.durationMinutes)}")
-        session.averageWatts?.let { append(String.format(Locale.US, " · %.1f W", it)) }
+        averageWatts(session)?.let { append(String.format(Locale.US, " · %.1f W", it)) }
     }
 
     /** "About 9 h at your current use", for the card while on battery. */

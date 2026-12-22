@@ -182,10 +182,11 @@ private fun VaultVideo(
             uri = vaultUri(entry).toString(),
             dataSourceFactory = VaultDataSource.Factory({ store.openSeekable(entry) }, entry.size),
             local = true,
-            // Fails closed: no bookmarks, drafts, Compare or PiP for vault files.
+            // Fails closed: no bookmarks, Compare or PiP for vault files; editor drafts stay encrypted in the vault.
             restricted = true,
             sizeBytes = entry.size,
             openMediaDataSource = { VaultMediaDataSource({ store.openSeekable(entry) }, entry.size) },
+            editorDrafts = store.editorDraftStore(),
         )
     }
     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack), contentAlignment = Alignment.Center) {

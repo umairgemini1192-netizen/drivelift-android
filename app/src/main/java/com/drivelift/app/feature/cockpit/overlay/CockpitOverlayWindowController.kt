@@ -754,6 +754,13 @@ internal class CockpitOverlayWindowController(
                                     }
                                 },
                                 onLongPressDns = { cockpit.quickControlsController.openPrivateDnsSettings() },
+                                onTapAndroidAuto = {
+                                    cockpit.quickControlsController.toggleAndroidAuto(onOpenedSettings = { cockpit.coordinator.setExpanded(false) })
+                                },
+                                onLongPressAndroidAuto = {
+                                    cockpit.coordinator.setExpanded(false)
+                                    cockpit.quickControlsController.openAndroidAutoAppInfo()
+                                },
                                 onToggleTorch = {
                                     CockpitHaptics.performClick(serviceContext)
                                     cockpit.torchController.toggleTorch()

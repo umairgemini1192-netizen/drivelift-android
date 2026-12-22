@@ -40,6 +40,9 @@ class BackgroundDrainerScorer(
         if (pkg in DEFAULT_CLOCK_PACKAGES || pkg in config.extraClockPackages) {
             return ProtectionReason.CLOCK_OR_ALARM
         }
+        if (pkg in DEFAULT_MESSENGER_PACKAGES) {
+            return ProtectionReason.MESSENGER
+        }
         if (snapshot.isSystemApp) {
             return ProtectionReason.SYSTEM_APP
         }
@@ -106,8 +109,7 @@ class BackgroundDrainerScorer(
                 add("Currently active in background")
             }
             if (snapshot.backgroundTimeMs > 0L) {
-                val mins = (snapshot.backgroundTimeMs / 60_000L).coerceAtLeast(1L)
-                add("${mins}m background activity")
+                add("${formatBackgroundTime(snapshot.backgroundTimeMs)} in the background in the last 24 h")
             }
             when (snapshot.standbyBucket) {
                 StandbyBucket.ACTIVE,
@@ -167,7 +169,35 @@ class BackgroundDrainerScorer(
             "com.miui.clock",
         )
 
+        /**
+         * Messages, calls and mail are never put to sleep: a slept messenger delays its messages
+         * and calls (owner report, 23 December 2026 PKT: WhatsApp was ticked by default).
+         */
+        val DEFAULT_MESSENGER_PACKAGES: Set<String> = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "com.google.android.apps.messaging",
+            "org.telegram.messenger",
+            "org.thoughtcrime.securesms",
+            "com.facebook.orca",
+            "com.instagram.android",
+            "com.google.android.gm",
+            "com.microsoft.office.outlook",
+            "com.microsoft.teams",
+            "com.Slack",
+            "com.skype.raider",
+            "com.viber.voip",
+            "com.imo.android.imoim",
+            "com.google.android.apps.tachyon",
+        )
+
+        /** "45 min" or "2 h 10 min", never a bare count like "7230m". */
+        fun formatBackgroundTime(ms: Long): String {
+            val mins = (ms / 60_000L).coerceAtLeast(1L)
+            return if (mins < 60L) "$mins min" else if (mins % 60L == 0L) "${mins / 60L} h" else "${mins / 60L} h ${mins % 60L} min"
+        }
+
         val ALWAYS_PROTECTED_PACKAGES: Set<String> =
-            setOf(DEFAULT_SELF_PACKAGE) + DEFAULT_DIALER_PACKAGES + DEFAULT_CLOCK_PACKAGES
+            setOf(DEFAULT_SELF_PACKAGE) + DEFAULT_DIALER_PACKAGES + DEFAULT_CLOCK_PACKAGES + DEFAULT_MESSENGER_PACKAGES
     }
 }

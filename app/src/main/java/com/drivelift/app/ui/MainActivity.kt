@@ -505,14 +505,10 @@ fun AppRoot(vm: AppViewModel) {
                                 appViewModel = vm,
                                 onBack = { popPhoneRoute() },
                                 onRevealLocalFolder = { bucketId -> pushPhoneRoute(PhoneBackStack.folder(bucketId)) },
-                                onRevealDriveFolder = { file ->
-                                    setPhoneStack(
-                                        PhoneBackStack.remove(
-                                            PhoneBackStack.remove(phoneStack, PhoneBackStack.STORAGE_INTELLIGENCE),
-                                            PhoneBackStack.STORAGE,
-                                        ),
-                                    )
-                                    vm.openDriveFolder(file)
+                                onRevealDriveFolder = { folder, highlightId, openFile ->
+                                    // The Phone tab stays on Storage intelligence, so Back on the
+                                    // Drive tab's folder returns here one step at a time.
+                                    vm.openDriveFolder(folder, highlightId = highlightId, openFile = openFile)
                                 },
                             )
                             currentPhoneRoute == PhoneBackStack.INTELLIGENCE -> com.drivelift.app.feature.intelligence.ui.IntelligenceHubScreen(

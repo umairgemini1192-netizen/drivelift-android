@@ -45,23 +45,25 @@ object EditorTime {
 
     /** "00:05" on a whole second, "00:05.25" otherwise; hours only when needed. */
     fun format(us: Long): String {
+        // To the millisecond (owner report, 23 December 2026 PKT: "00:01.337991" was unreadable).
         val negative = us < 0
-        val abs = kotlin.math.abs(us)
-        val totalSeconds = abs / SECOND_US
-        val fraction = abs % SECOND_US
+        val ms = (kotlin.math.abs(us) + 500L) / 1_000L
+        val totalSeconds = ms / 1_000L
+        val fraction = ms % 1_000L
         val h = totalSeconds / 3600
         val m = (totalSeconds / 60) % 60
         val s = totalSeconds % 60
         val base = if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-        val frac = if (fraction == 0L) "" else "." + "%06d".format(fraction).trimEnd('0')
+        val frac = if (fraction == 0L) "" else "." + "%03d".format(fraction).trimEnd('0')
         return (if (negative) "-" else "") + base + frac
     }
 
     /** A length in words-free short form: "7s", "7.5s", "1m 05s". */
     fun formatDuration(us: Long): String {
-        val totalSeconds = us / SECOND_US
-        val fraction = us % SECOND_US
-        val frac = if (fraction == 0L) "" else "." + "%06d".format(fraction).trimEnd('0')
+        val ms = (us + 500L) / 1_000L
+        val totalSeconds = ms / 1_000L
+        val fraction = ms % 1_000L
+        val frac = if (fraction == 0L) "" else "." + "%03d".format(fraction).trimEnd('0')
         return if (totalSeconds >= 60) {
             "%dm %02d%ss".format(totalSeconds / 60, totalSeconds % 60, frac)
         } else {

@@ -31,6 +31,29 @@ class TimelineRulerModelTest {
         }
     }
 
+    /** Owner report, 23 December 2026 PKT: the ruler read 20f, 15f, 9f, 4f. */
+    @Test
+    fun frameLabelsCountUpInsideEachSecondAtOddFrameRates() {
+        for (fps in listOf(24.6f, 29.97f, 30f, 59.94f, 25f, 24f)) {
+            for (px in listOf(150f, 260f, 400f, 600f)) {
+                val ticks = TimelineRulerModel.ticks(0L, 4 * s, pxPerSecond = px, fps = fps)
+                var lastFrame = -1
+                for (t in ticks) {
+                    val label = t.label ?: continue
+                    if (label.contains(":")) {
+                        lastFrame = 0
+                    } else {
+                        val f = label.removeSuffix("f").toInt()
+                        assertTrue("fps=$fps px=$px went backwards at $label after ${lastFrame}f", f > lastFrame)
+                        lastFrame = f
+                    }
+                }
+                val times = ticks.map { it.timeUs }
+                assertEquals("fps=$fps px=$px ticks out of order", times.sorted(), times)
+            }
+        }
+    }
+
     @Test
     fun fitZoomAndClipBadgesFormatCorrectly() {
         val fit = TimelineRulerModel.fitPxPerSecond(durationUs = 30 * s, viewportWidthPx = 1000f)

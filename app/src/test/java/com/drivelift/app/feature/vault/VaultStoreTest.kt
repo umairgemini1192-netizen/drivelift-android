@@ -73,6 +73,31 @@ class VaultStoreTest {
         return (result as VaultImportResult.Verified).entry
     }
 
+    /** Vault editor drafts (owner report, 23 December 2026 PKT): kept, encrypted, bound to their id. */
+    @Test
+    fun vaultEditorDraftsAreEncryptedAndReopenExactly() {
+        val s = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://com.drivelift.vault/v/abc", "class.mp4", 30 * s, 1_000L, 0L, 33_366L)
+        val id = com.drivelift.app.feature.editor.EditorDraftStore.projectIdFor(media.uri)
+        val project = com.drivelift.app.feature.editor.EditorProject.startingWith(id, "class.mp4", media)
+            .copy(mark = com.drivelift.app.feature.editor.TimeRange(2 * s, 5 * s))
+        val drafts = store().editorDraftStore()
+        assertTrue(drafts.save(project))
+        assertEquals(project, drafts.load(id))
+        assertTrue(drafts.has(id))
+        // On disk it is not readable text, and nothing names the video.
+        val file = File(root, "editor-drafts/$id.json")
+        assertTrue(file.exists())
+        val raw = file.readBytes().toString(Charsets.ISO_8859_1)
+        assertFalse(raw.contains("class.mp4"))
+        assertFalse(raw.contains("\"tracks\""))
+        // A draft moved under another id does not open.
+        file.copyTo(File(root, "editor-drafts/other.json"))
+        assertNull(drafts.load("other"))
+        // A fresh store with the same key reads it back.
+        assertEquals(project, store().editorDraftStore().load(id))
+    }
+
     @Test
     fun importEncryptsReadsBackAndListsTheFile() {
         val store = store()

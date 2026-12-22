@@ -75,6 +75,8 @@
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.google.android.deskclock" />
+        <!-- The island's Android Auto switch reads whether it is on. -->
+        <package android:name="com.google.android.projection.gearhead" />
         <package android:name="com.android.deskclock" />
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />

@@ -862,7 +862,7 @@ class CleanerSleepModule(
         scope.launch {
             val status = adbSilentExecutor.inspectStatus()
             val hasUsage = statsSource.hasUsageStatsAccess()
-            val allRules = defaultProtectedRules() + userWhitelistPackages.value
+            val allRules = defaultProtectedRules() + installedMessengerRules() + userWhitelistPackages.value
             _sleepState.update {
                 it.copy(
                     isLoading = true,
@@ -909,6 +909,33 @@ class CleanerSleepModule(
                 }
             }
         }
+    }
+
+    /** Messengers on this phone, shown as always protected. */
+    private fun installedMessengerRules(): List<ProtectedAppRule> {
+        val pm = app.packageManager
+        return com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES.mapNotNull { pkg ->
+            val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
+            ProtectedAppRule(
+                packageName = pkg,
+                reason = ProtectionReason.MESSENGER,
+                label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg),
+                immutable = true,
+            )
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    /**
+     * Apps that were put to sleep leave the list, so the screen shows the work was done (owner
+     * report, 23 December 2026 PKT: "Slept 26 of 26" left the same 26 apps on screen).
+     */
+    private fun SleepModeUiState.withoutSlept(slept: Collection<String>): SleepModeUiState {
+        if (slept.isEmpty()) return this
+        val gone = slept.toSet()
+        return copy(
+            candidates = candidates.filterNot { it.packageName in gone },
+            selectedPackages = selectedPackages - gone,
+        )
     }
 
     fun toggleSleepCandidateSelection(packageName: String) {
@@ -1010,7 +1037,7 @@ class CleanerSleepModule(
                                     autoProgressMessage = null,
                                     lastReport = report,
                                     autoModeStatus = refreshed,
-                                )
+                                ).withoutSlept(report.sleptPackages)
                             }
                         }
                         is AutoSessionOutcome.FallbackToGuided -> {

@@ -190,7 +190,8 @@ object IslandPowerModel {
                 }
             }
             temperature?.let {
-                add(IslandReadout(degreesText(it), "C", "battery ${IslandBatteryChipModel.celsiusText(it)}", IslandReadout.Kind.TEMPERATURE))
+                // "38" over "°C", so the degree sign stays with its unit (owner report, 23 December 2026 PKT).
+                add(IslandReadout("${(it / 10.0).roundToInt().coerceIn(-9, 99)}", "\u00B0C", "battery ${IslandBatteryChipModel.celsiusText(it)}", IslandReadout.Kind.TEMPERATURE))
             }
             val minutes = when {
                 full -> null

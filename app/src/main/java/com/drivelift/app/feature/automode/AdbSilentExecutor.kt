@@ -392,14 +392,22 @@ class AdbSilentExecutor(
             )
         }.getOrElse { return Result.failure(it) }
 
+        // Each app is read back after the commands: one that does not report background as
+        // restricted did not sleep (owner report, 23 December 2026 PKT: there was no proof).
+        val verified: (Result<AdbCommandResult>) -> Result<List<String>> = { res ->
+            res.mapCatching { out ->
+                if (!sleepVerified(out.stdout)) error("${candidate.appLabel.ifBlank { candidate.packageName }} did not stay asleep")
+                listOf(command)
+            }
+        }
         if (activeAutoSession.get()) {
-            return executeInsideActiveSession(command).map { listOf(command) }
+            return verified(executeInsideActiveSession(command))
         }
         if (transport.isConnected()) {
-            return executeCheckedShell(command).map { listOf(command) }
+            return verified(executeCheckedShell(command))
         }
 
-        return when (val outcome = runWithAutoSession { executeInsideActiveSession(command).map { listOf(command) } }) {
+        return when (val outcome = runWithAutoSession { verified(executeInsideActiveSession(command)) }) {
             is AutoSessionOutcome.Completed -> outcome.value
             is AutoSessionOutcome.FallbackToGuided -> Result.failure(IllegalStateException(outcome.reason))
         }
@@ -409,6 +417,25 @@ class AdbSilentExecutor(
      * Trims application caches across the device via `pm trim-caches 999999999999`.
      * Uses the active ADB session if already connected, or opens and closes a scoped session.
      */
+    /**
+     * Turns Android Auto on or off for the owner (island tile, owner request 23 December 2026
+     * PKT). Only the two fixed commands for that one package can run here. The caller reads the
+     * package's state back from the phone before showing it. Wireless debugging is left as it was.
+     */
+    suspend fun setAndroidAutoEnabled(turnOn: Boolean): Result<Unit> {
+        val command = com.drivelift.app.feature.cockpit.hardware.AndroidAutoModel.commandFor(turnOn)
+        if (activeAutoSession.get()) {
+            return executeInsideActiveSession(command).map { }
+        }
+        if (transport.isConnected()) {
+            return executeCheckedShell(command).map { }
+        }
+        return when (val outcome = runWithAutoSession { executeInsideActiveSession(command).map { } }) {
+            is AutoSessionOutcome.Completed -> outcome.value
+            is AutoSessionOutcome.FallbackToGuided -> Result.failure(IllegalStateException(outcome.reason))
+        }
+    }
+
     suspend fun trimCachesSilent(): Result<String> {
         val command = CMD_TRIM_CACHES
         if (activeAutoSession.get()) {
@@ -611,6 +638,12 @@ class AdbSilentExecutor(
             return true
         }
 
+        /**
+         * One shell line that puts an app to sleep and reads it back: background running is
+         * restricted (it stays restricted until the app is opened or allowed again in its battery
+         * settings), the app is marked inactive, it is stopped, then its background setting is
+         * read so the result can be checked. Each step runs only if the one before worked.
+         */
         fun buildForceStopCommand(
             packageName: String,
             protectedPackages: Set<String> = emptySet(),
@@ -618,14 +651,24 @@ class AdbSilentExecutor(
             val specs = HibernationCommandBuilder.buildSleepSequence(
                 packageName = packageName,
                 options = com.drivelift.app.feature.hibernation.engine.HibernationCommandOptions(
-                    restrictBackgroundAppOp = false,
-                    setInactive = false,
+                    restrictBackgroundAppOp = true,
+                    setInactive = true,
                     forceStop = true,
                     suspendPackage = false,
                 ),
                 protectedPackages = protectedPackages,
             )
-            return specs.single().commandLine
+            val pkg = HibernationCommandBuilder.validatePackageName(packageName)
+            return (specs.map { it.commandLine } + "appops get $pkg RUN_ANY_IN_BACKGROUND").joinToString(" && ")
+        }
+
+        /**
+         * True unless the read-back names the background setting without "ignore". An empty
+         * answer counts as done, since the commands before it already exited cleanly.
+         */
+        fun sleepVerified(stdout: String): Boolean {
+            val line = stdout.lines().firstOrNull { it.contains("RUN_ANY_IN_BACKGROUND") } ?: return true
+            return line.contains("ignore")
         }
 
         fun buildGrantWriteSecureSettingsCommand(applicationId: String): String {

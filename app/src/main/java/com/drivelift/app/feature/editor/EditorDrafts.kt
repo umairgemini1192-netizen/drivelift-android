@@ -191,9 +191,24 @@ data class EditorDraftSummary(
     val modifiedMs: Long,
 )
 
-/** Where drafts live: the app's own files, one per source video. */
-class EditorDraftStore(context: Context) {
-    private val dir = File(context.applicationContext.filesDir, "editor-drafts")
+/**
+ * How a draft's text is written and read. Plain text for the app's own drafts; the vault passes
+ * one that encrypts with the vault's key, so a vault video's edits never sit on the phone in the
+ * clear (owner report, 23 December 2026 PKT: vault edits were lost because none were kept).
+ */
+interface EditorDraftIo {
+    fun write(file: File, projectId: String, text: String)
+    fun read(file: File, projectId: String): String
+
+    object Plain : EditorDraftIo {
+        override fun write(file: File, projectId: String, text: String) = file.writeText(text)
+        override fun read(file: File, projectId: String): String = file.readText()
+    }
+}
+
+/** Where drafts live: the app's own files, one per source video (the vault keeps its own, encrypted). */
+class EditorDraftStore(private val dir: File, private val io: EditorDraftIo = EditorDraftIo.Plain) {
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "editor-drafts"))
 
     private fun file(projectId: String) = File(dir, "$projectId.json")
     private fun previous(projectId: String) = File(dir, "$projectId.prev.json")
@@ -210,7 +225,7 @@ class EditorDraftStore(context: Context) {
             dir.mkdirs()
             val target = file(project.id)
             val temp = File(dir, "${project.id}.tmp")
-            temp.writeText(EditorDraftCodec.encode(project))
+            io.write(temp, project.id, EditorDraftCodec.encode(project))
             if (target.exists()) {
                 previous(project.id).delete()
                 target.renameTo(previous(project.id))
@@ -224,7 +239,7 @@ class EditorDraftStore(context: Context) {
     /** The latest draft, else the one before it, else null. */
     fun load(projectId: String): EditorProject? =
         listOf(file(projectId), previous(projectId)).firstNotNullOfOrNull { f ->
-            runCatching { f.takeIf { it.exists() }?.readText()?.let(EditorDraftCodec::decode) }.getOrNull()
+            runCatching { f.takeIf { it.exists() }?.let { io.read(it, projectId) }?.let(EditorDraftCodec::decode) }.getOrNull()
         }
 
     fun has(projectId: String): Boolean = load(projectId) != null
@@ -235,7 +250,7 @@ class EditorDraftStore(context: Context) {
         return entries
             .filter { it.isFile && it.name.endsWith(".json") && !it.name.endsWith(".prev.json") }
             .mapNotNull { f ->
-                val project = runCatching { f.readText().let(EditorDraftCodec::decode) }.getOrNull()
+                val project = runCatching { io.read(f, f.name.substringBefore('.')).let(EditorDraftCodec::decode) }.getOrNull()
                     ?: return@mapNotNull null
                 EditorDraftSummary(
                     id = project.id,

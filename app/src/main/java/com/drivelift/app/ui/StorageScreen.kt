@@ -315,6 +315,18 @@ fun StorageScreen(
                         shown = driveShown,
                         onOpen = vm::openDriveFolder,
                         onMore = vm::showMoreDriveFolders,
+                        onOpenInDrive = { id, name ->
+                            vm.openDriveFolder(
+                                com.drivelift.app.drive.DriveFile(
+                                    id = id,
+                                    name = name,
+                                    mimeType = com.drivelift.app.drive.DriveClient.FOLDER_MIME,
+                                    size = 0L,
+                                    md5 = null,
+                                    trashed = false,
+                                ),
+                            )
+                        },
                     )
                 }
                 item(key = "quota") {

@@ -91,7 +91,9 @@ class EditorDraftsTest {
         p = (EditorLayers.addKeyframe(p, clip.id, clip.startUs) as EditOutcome.Applied).project
         p = (EditorLayers.setTransform(p, clip.id, ClipTransform(scale = 1.8f, x = -0.25f, rotationDeg = 0.1f, opacity = 0.5f), clip.startUs + s) as EditOutcome.Applied).project
         val second = p.mainTrack.clips.last()
-        p = (EditorLayers.setTransform(p, second.id, EditorLayers.PIP, second.startUs) as EditOutcome.Applied).project
+        // The main video always fills the frame now, so a zoom with a move stands in for the old
+        // picture-in-picture size on this main-strip clip.
+        p = (EditorLayers.setTransform(p, second.id, ClipTransform(scale = 1.4f, x = 0.1f, y = -0.15f), second.startUs) as EditOutcome.Applied).project
         assertEquals(p, EditorDraftCodec.decode(EditorDraftCodec.encode(p)))
     }
 

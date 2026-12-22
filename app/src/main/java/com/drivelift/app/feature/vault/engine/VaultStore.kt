@@ -265,6 +265,26 @@ class VaultStore(
         false
     }
 
+    /**
+     * Editor drafts for vault videos, kept inside the vault and encrypted with its key (owner
+     * report, 23 December 2026 PKT: vault edits were lost because none were kept). Each draft is
+     * bound to its project id, so one cannot be swapped for another.
+     */
+    fun editorDraftStore(): com.drivelift.app.feature.editor.EditorDraftStore =
+        com.drivelift.app.feature.editor.EditorDraftStore(
+            File(root, DRAFTS_DIR),
+            object : com.drivelift.app.feature.editor.EditorDraftIo {
+                override fun write(file: File, projectId: String, text: String) {
+                    keys.streamingAead().newEncryptingStream(SyncOnClose(FileOutputStream(file)), aad(DRAFT_ROLE, projectId))
+                        .use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                }
+
+                override fun read(file: File, projectId: String): String =
+                    keys.streamingAead().newDecryptingStream(FileInputStream(file), aad(DRAFT_ROLE, projectId))
+                        .use { it.readBytes().toString(Charsets.UTF_8) }
+            },
+        )
+
     /** Callers hold [indexLock]. */
     private fun readIndex(): List<VaultEntry> {
         if (!indexFile.exists()) return emptyList()
@@ -367,6 +387,8 @@ class VaultStore(
         private const val BUFFER_BYTES = 64 * 1024
         private const val DATA_ROLE = "data"
         private const val THUMB_ROLE = "thumb"
+        private const val DRAFT_ROLE = "editor-draft"
+        private const val DRAFTS_DIR = "editor-drafts"
         private const val INDEX_ROLE = "index"
         private val ID_PATTERN = Regex("[A-Za-z0-9]{8,64}")
 

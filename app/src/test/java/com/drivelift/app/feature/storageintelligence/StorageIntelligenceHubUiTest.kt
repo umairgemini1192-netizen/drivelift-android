@@ -320,7 +320,7 @@ class StorageIntelligenceHubUiTest {
                                     appViewModel = appVm,
                                     onBack = {},
                                     onRevealLocalFolder = {},
-                                    onRevealDriveFolder = {},
+                                    onRevealDriveFolder = { _, _, _ -> },
                                 )
                             }
                         }

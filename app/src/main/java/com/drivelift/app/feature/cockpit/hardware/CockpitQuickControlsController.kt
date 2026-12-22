@@ -88,6 +88,7 @@ data class CockpitQuickControlsState(
     val bluetooth: BluetoothTileState = BluetoothTileState(),
     val ringer: RingerTileState = RingerTileState(),
     val privateDns: PrivateDnsTileState = PrivateDnsTileState(),
+    val androidAuto: AndroidAutoTileState = AndroidAutoTileState(),
     val statusConfirmation: String? = null,
 )
 
@@ -138,6 +139,11 @@ class CockpitQuickControlsController(
         }
     },
     private val privateDnsController: PrivateDnsController = PrivateDnsController(context),
+    private val androidAutoController: AndroidAutoController = AndroidAutoController(context),
+    private val androidAutoSwitcher: suspend (Boolean) -> Result<Unit> = { on ->
+        runCatching { com.drivelift.app.Graph.get(context).cleanerAndSleep }
+            .fold({ it.adbSilentExecutor.setAndroidAutoEnabled(on) }, { Result.failure(it) })
+    },
 ) {
     private val appContext = context.applicationContext
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
@@ -267,6 +273,48 @@ class CockpitQuickControlsController(
         refreshRingerState()
         refreshMonthlyMobileData()
         refreshPrivateDnsState()
+        refreshAndroidAutoState()
+    }
+
+    private fun refreshAndroidAutoState(): AndroidAutoTileState {
+        val busy = _state.value.androidAuto.busy
+        val read = runCatching { androidAutoController.read() }.getOrDefault(AndroidAutoTileState()).copy(busy = busy)
+        _state.update { it.copy(androidAuto = read) }
+        return read
+    }
+
+    /**
+     * Turns Android Auto off or on through Auto Mode's Wireless debugging connection, then shows
+     * the state read back from the phone. Without that connection, or when the switch fails, it
+     * opens Android Auto's App info page, where Disable and Enable are one tap; [onOpenedSettings]
+     * lets the island fold away first.
+     */
+    fun toggleAndroidAuto(onOpenedSettings: () -> Unit = {}) {
+        CockpitHaptics.performClick(appContext)
+        val before = refreshAndroidAutoState()
+        if (!before.installed || before.busy) return
+        val turnOn = !before.enabled
+        _state.update { it.copy(androidAuto = it.androidAuto.copy(busy = true)) }
+        postStatusConfirmation(if (turnOn) "Turning Android Auto on" else "Turning Android Auto off")
+        scope.launch {
+            val result = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { androidAutoSwitcher(turnOn) } }.getOrElse { Result.failure(it) }
+            _state.update { it.copy(androidAuto = it.androidAuto.copy(busy = false)) }
+            val after = refreshAndroidAutoState()
+            if (result.isSuccess && after.enabled == turnOn) {
+                postStatusConfirmation(AndroidAutoModel.confirmation(after))
+            } else {
+                postStatusConfirmation("Use Disable or Enable on Android Auto's App info page")
+                openAndroidAutoAppInfo()
+                onOpenedSettings()
+            }
+        }
+    }
+
+    fun openAndroidAutoAppInfo() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(android.net.Uri.parse("package:${AndroidAutoModel.PACKAGE}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(intent) }
     }
 
     /**
