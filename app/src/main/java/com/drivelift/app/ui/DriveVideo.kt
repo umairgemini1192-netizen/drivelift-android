@@ -523,7 +523,9 @@ internal fun VideoPlayer(
             say("A-B loop paused. Its ends are kept.")
         }
     }
+    var liveSeekSettleJob by remember(player) { mutableStateOf<Job?>(null) }
     fun beginLiveSeek(startMs: Long) {
+        liveSeekSettleJob?.cancel()
         liveSeek.begin(startMs)
     }
     fun previewSeek(target: Long): Boolean {
@@ -535,15 +537,28 @@ internal fun VideoPlayer(
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.seekTo(target)
         lastSeekTarget = target
+        // Settle to the exact frame if the finger pauses during scrubbing (not only on finger-up).
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = scope.launch {
+            delay(Tokens.EDITOR_EXACT_SETTLE_MS)
+            if (liveSeek.active && lastSeekTarget == target) {
+                player.setSeekParameters(SeekParameters.EXACT)
+                player.seekTo(target)
+            }
+        }
         return true
     }
     fun commitLiveSeek(target: Long) {
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = null
         val finalTarget = liveSeek.finish(target)
         player.setSeekParameters(SeekParameters.EXACT)
         noteUserSeek(finalTarget)
         seekTo(finalTarget)
     }
     fun cancelLiveSeek(): Long? {
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = null
         val restore = liveSeek.cancel()
         player.setSeekParameters(SeekParameters.EXACT)
         if (restore != null) seekTo(restore)

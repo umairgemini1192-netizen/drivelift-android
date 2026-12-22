@@ -141,7 +141,7 @@ internal fun formatPreciseTime(ms: Long): String =
 internal fun signedDelta(deltaMs: Long): String = (if (deltaMs < 0) "-" else "+") + formatPlaybackTime(abs(deltaMs))
 
 /** How often a live drag (seek bar scrub or picture swipe) asks the decoder for a nearby keyframe. */
-internal const val LIVE_SEEK_THROTTLE_MS = 120L
+internal const val LIVE_SEEK_THROTTLE_MS = 40L
 
 /**
  * Throttles live preview seeks while a finger drags across the seek bar or the picture so both

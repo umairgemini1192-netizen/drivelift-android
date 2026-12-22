@@ -64,6 +64,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -2794,6 +2795,63 @@ class ScreenshotTest {
                     compose.onNode(
                         androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Drafts")),
                     ).captureRoboImage("build/outputs/screenshots/video-editor-drafts-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun videoEditorTimelinePixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
+        var session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        )
+        session = session.seek(10 * second).split().setClipSpeed(50).on(
+            EditorAction.SaveTitle(null, "Class intro", "", 0.35f, 0.06f),
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            for ((name, pxPerSec) in listOf(
+                "video-editor-timeline-zoomout-pixel8pro" to 24f,
+                "video-editor-timeline-zoomin-pixel8pro" to 220f,
+            )) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                androidx.compose.foundation.layout.Box(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .background(GlassPalette.OledBlack)
+                                        .padding(Tokens.Edge),
+                                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                                ) {
+                                    EditorTimeline(
+                                        session = session,
+                                        thumbs = emptyMap(),
+                                        onAction = {},
+                                        initialPxPerSecond = pxPerSec,
+                                        modifier = androidx.compose.ui.Modifier
+                                            .fillMaxWidth()
+                                            .height(Tokens.EditorTimelineHeight),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    compose.onNodeWithTag("video-editor-timeline-fit").assertExists()
+                    compose.onNodeWithTag("video-editor-audio-strip-icon").assertExists()
+                    compose.onNodeWithTag("video-editor-text-strip-icon").assertExists()
+                    if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/$name-$suffix.png")
                 }
             }
         }
