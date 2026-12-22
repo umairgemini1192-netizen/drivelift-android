@@ -321,5 +321,10 @@ class EditorEditsTest {
         assertEquals("00:05", EditorTime.format(5 * s))
         assertEquals("00:12.5", EditorTime.format(12_500_000L))
         assertEquals("1:02:03.25", EditorTime.format(3_723_250_000L))
+        // To the millisecond (owner report, 23 December 2026 PKT).
+        assertEquals("00:01.338", EditorTime.format(1_337_991L))
+        assertEquals("00:00.104", EditorTime.format(104_166L))
+        assertEquals("00:04", EditorTime.format(3_999_800L))
+        assertEquals("3.859s", EditorTime.formatDuration(3_858_503L))
     }
 }

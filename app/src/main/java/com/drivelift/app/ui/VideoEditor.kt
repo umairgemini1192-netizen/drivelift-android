@@ -15,6 +15,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -47,6 +51,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -99,6 +104,11 @@ import androidx.compose.material.icons.outlined.Title
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
@@ -137,6 +147,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -397,6 +409,8 @@ internal fun VideoEditorWorkspace(
     onAiAction: (EditorAiAction) -> Unit = {},
     personState: EditorPersonUiState = EditorPersonUiState(),
     onPersonAction: (EditorPersonAction) -> Unit = {},
+    stepSeconds: Int = 5,
+    onStepSecondsChange: ((Int) -> Unit)? = null,
 ) {
     val project = session.project
     var localNav by remember { mutableStateOf(EditorUiNavState()) }
@@ -449,7 +463,7 @@ internal fun VideoEditorWorkspace(
                         Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
                         contentAlignment = Alignment.Center,
                     ) { monitor(Modifier.fillMaxSize()) }
-                    EditorStatusStrip(session, project.playheadUs, project.durationUs)
+                    EditorStatusStrip(session, project.playheadUs, project.durationUs, handleAction, stepSeconds, onStepSecondsChange)
                 }
                 Column(Modifier.weight(0.55f).fillMaxHeight()) {
                     EditorTransportBar(session, playing, handleAction)
@@ -490,7 +504,7 @@ internal fun VideoEditorWorkspace(
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Small),
                 contentAlignment = Alignment.Center,
             ) { monitor(Modifier.fillMaxSize()) }
-            EditorStatusStrip(session, project.playheadUs, project.durationUs)
+            EditorStatusStrip(session, project.playheadUs, project.durationUs, handleAction, stepSeconds, onStepSecondsChange)
             EditorTransportBar(session, playing, handleAction)
             EditorTimeline(session, thumbs, handleAction, Modifier.fillMaxWidth().height(Tokens.EditorTimelineHeight))
             if (activeNav.level == 3 && activeNav.category != null && activeNav.subToolId != null) {
@@ -539,19 +553,68 @@ internal fun VideoEditorWorkspace(
 
 /** Timecode, active range or live trim readout, and any message under the preview. */
 @Composable
-private fun EditorStatusStrip(session: EditorSession, playheadUs: Long, durationUs: Long) {
+private fun EditorStatusStrip(
+    session: EditorSession,
+    playheadUs: Long,
+    durationUs: Long,
+    onAction: (EditorAction) -> Unit = {},
+    stepSeconds: Int = 5,
+    onStepSecondsChange: ((Int) -> Unit)? = null,
+) {
     val rangeLine = session.activeRangeLabel() ?: session.activeTrimPreviewLabel()
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Small, vertical = Tokens.Hairline),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Hairline),
     ) {
-        Text(
-            "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.testTag("video-editor-time"),
-        )
+        // Step back and forward by a frame or by the chosen seconds, always in view beside the
+        // time (owner request, 23 December 2026 PKT). The seconds are the player's own skip setting.
+        Row(
+            Modifier.fillMaxWidth().testTag("video-editor-steps"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            EditorStepButton(Icons.Outlined.FastRewind, "Back $stepSeconds seconds", "video-editor-step-back-seconds") {
+                onAction(EditorAction.SeekBy(-stepSeconds * EditorTime.SECOND_US))
+            }
+            EditorStepButton(Icons.Outlined.SkipPrevious, "Back one frame", "video-editor-step-back-frame") {
+                onAction(EditorAction.Frame(forward = false))
+            }
+            Text(
+                "${EditorTime.format(playheadUs)} / ${EditorTime.format(durationUs)}",
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_DIGITS),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).wrapContentWidth(Alignment.CenterHorizontally).testTag("video-editor-time"),
+            )
+            EditorStepButton(Icons.Outlined.SkipNext, "Forward one frame", "video-editor-step-forward-frame") {
+                onAction(EditorAction.Frame(forward = true))
+            }
+            EditorStepButton(Icons.Outlined.FastForward, "Forward $stepSeconds seconds", "video-editor-step-forward-seconds") {
+                onAction(EditorAction.SeekBy(stepSeconds * EditorTime.SECOND_US))
+            }
+            if (onStepSecondsChange != null) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(
+                        onClick = { menu = true },
+                        modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("video-editor-step-seconds"),
+                    ) { Text("${stepSeconds}s", style = MaterialTheme.typography.labelLarge) }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        for (choice in EDITOR_STEP_SECONDS) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Step $choice s") },
+                                onClick = {
+                                    menu = false
+                                    onStepSecondsChange(choice)
+                                },
+                                modifier = Modifier.testTag("video-editor-step-seconds-$choice"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         rangeLine?.let {
             Text(
                 it,
@@ -568,6 +631,19 @@ private fun EditorStatusStrip(session: EditorSession, playheadUs: Long, duration
                 modifier = Modifier.padding(horizontal = Tokens.Gutter).testTag("video-editor-message"),
             )
         }
+    }
+}
+
+/** The step lengths offered beside the editor's time. */
+private val EDITOR_STEP_SECONDS = listOf(1, 2, 3, 5, 10, 15, 30, 60)
+
+@Composable
+private fun EditorStepButton(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+    androidx.compose.material3.IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(Tokens.TouchTarget).testTag(tag).semantics { contentDescription = label },
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(Tokens.EditorBarIconSize))
     }
 }
 
@@ -1813,7 +1889,26 @@ internal fun EditorTimeline(
         (if (project.mainTrack.locked) ", locked" else "") +
         (if (emptyRanges.isNotEmpty()) ", ${emptyRanges.size} parts without a person highlighted" else "")
     BoxWithConstraints(
-        modifier.testTag("video-editor-timeline").semantics {
+        modifier
+            // Pinch anywhere on the timeline zooms it, over clips and handles too, and two fingers
+            // never move the playhead (owner report, 23 December 2026 PKT: zoom was hard to do).
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val down = event.changes.filter { it.pressed }
+                        if (down.size >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (zoom.isFinite() && zoom > 0f && zoom != 1f) {
+                                pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+            .testTag("video-editor-timeline").semantics {
             contentDescription = describe
             customActions = listOf(
                 CustomAccessibilityAction("Split at the playhead") { currentOnAction(EditorAction.Split); true },
@@ -1838,10 +1933,8 @@ internal fun EditorTimeline(
                 .clipToBounds()
                 .pointerInput(project.durationUs) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f) {
-                            pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
-                        }
-                        if (pan.x != 0f) {
+                        // Pinch is handled for the whole timeline above; one finger scrubs.
+                        if (zoom == 1f && pan.x != 0f) {
                             val rawUs = (currentPlayhead + (-pan.x / pxPerSecond * 1_000_000f).toLong())
                                 .coerceIn(0L, project.durationUs)
                             val snapUs = if (session.snapping) {
@@ -2106,6 +2199,17 @@ internal fun EditorTimeline(
                 Icon(Icons.Outlined.Title, contentDescription = "Text track", tint = GlassPalette.SecondaryViolet, modifier = Modifier.size(Tokens.IconSmall))
             }
         }
+        // Zoom out and in beside Fit (owner request, 23 December 2026 PKT).
+        Row(Modifier.align(Alignment.TopEnd).padding(end = Tokens.TouchTarget)) {
+            androidx.compose.material3.IconButton(
+                onClick = { pxPerSecond = (pxPerSecond / 1.6f).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND) },
+                modifier = Modifier.size(Tokens.TouchTarget).testTag("video-editor-timeline-zoom-out"),
+            ) { Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom timeline out", tint = ink, modifier = Modifier.size(Tokens.IconSmall)) }
+            androidx.compose.material3.IconButton(
+                onClick = { pxPerSecond = (pxPerSecond * 1.6f).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND) },
+                modifier = Modifier.size(Tokens.TouchTarget).testTag("video-editor-timeline-zoom-in"),
+            ) { Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom timeline in", tint = ink, modifier = Modifier.size(Tokens.IconSmall)) }
+        }
         // Fit button in top-right corner of the timeline to fit the whole video in view.
         androidx.compose.material3.IconButton(
             onClick = {
@@ -2139,9 +2243,16 @@ internal fun EditorTimeline(
         } else {
             trimClip?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
         }
+        // Thin handles at clip height with a full 48 dp touch area that sits outside the clip, so
+        // short clips stay visible between them (owner report, 23 December 2026 PKT).
+        val subStrip = Tokens.EditorSubStripHeight
+        val subGapDp = Tokens.EditorSubStripGap
+        val gripTop = Tokens.EditorTrackTop + Tokens.EditorLayerRow * layerIds.size
+        val gripBottom = maxOf(maxHeight - subStrip * 2 - subGapDp * 3, gripTop + subStrip)
         for ((handle, atUs) in handles) {
             val x = timelineX(atUs, playhead, center, pxPerSecond)
             val active = handle == session.handle
+            val boxLeft = if (handle == EditorHandle.IN) x - handleWidth else x
             EditorHandleGrip(
                 handle = handle,
                 active = active,
@@ -2152,9 +2263,9 @@ internal fun EditorTimeline(
                     else -> "Clip end handle"
                 },
                 modifier = Modifier
-                    .offset { IntOffset((x - handleWidth / 2f).roundToInt(), 0) }
+                    .offset { IntOffset(boxLeft.roundToInt(), gripTop.roundToPx()) }
                     .width(Tokens.TouchTarget)
-                    .fillMaxHeight(),
+                    .height(gripBottom - gripTop),
                 onDrag = { dxPx, startUs ->
                     val scale = currentPxPerSecond
                     val deltaUs = (dxPx / scale * 1_000_000f).toLong()
@@ -2272,20 +2383,19 @@ private fun EditorHandleGrip(
                     currentDrag(moved, start)
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (handle == EditorHandle.IN) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Canvas(Modifier.width(Tokens.EditorThumbGripWidth).fillMaxHeight().padding(vertical = Tokens.EditorGripInset)) {
+        // A thin bar on the clip's edge with a small grip notch; the rest of the box is touch area.
+        Canvas(Modifier.width(Tokens.EditorThinGripWidth).fillMaxHeight()) {
             val bg = if (active) GlassPalette.PrimaryCyan else inactive
-            val bar = GlassPalette.OledBlack
-            val radius = CornerRadius(Tokens.EditorClipCorner.toPx())
-            drawRoundRect(color = bg, topLeft = Offset.Zero, size = size, cornerRadius = radius)
-            val barW = Tokens.EditorThumbGripBarWidth.toPx()
-            val insetY = Tokens.EditorThumbGripBarInset.toPx().coerceAtMost(size.height * 0.3f)
+            drawRoundRect(color = bg, topLeft = Offset.Zero, size = size, cornerRadius = CornerRadius(size.width / 2f))
+            val notchH = (size.height * 0.3f).coerceAtMost(Tokens.EditorThumbGripBarInset.toPx() * 4f)
+            val notchW = (size.width / 3f).coerceAtLeast(1f)
             drawRoundRect(
-                color = bar,
-                topLeft = Offset((size.width - barW) / 2f, insetY),
-                size = Size(barW, (size.height - insetY * 2f).coerceAtLeast(barW)),
-                cornerRadius = CornerRadius(barW / 2f),
+                color = GlassPalette.OledBlack,
+                topLeft = Offset((size.width - notchW) / 2f, (size.height - notchH) / 2f),
+                size = Size(notchW, notchH),
+                cornerRadius = CornerRadius(notchW / 2f),
             )
         }
     }
@@ -2794,6 +2904,10 @@ internal fun VideoEditorHost(
         onDispose { isMounted = false }
     }
     var cropOpen by remember { mutableStateOf(false) }
+    // The monitor's surface, read once when Crop opens so the crop screen shows the real frame.
+    var monitorTexture by remember { mutableStateOf<TextureView?>(null) }
+    var cropFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val stepSeconds by (vm?.skipSeconds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(5) }).collectAsState()
     // Asks before Back drops edits that no draft keeps.
     var confirmLeave by remember { mutableStateOf(false) }
     var showingOriginal by remember { mutableStateOf(false) }
@@ -3455,6 +3569,11 @@ internal fun VideoEditorHost(
             is EditorAction.Frame -> stepFrame(action.forward)
             EditorAction.OpenCrop -> {
                 player.pause()
+                cropFrame = runCatching { monitorTexture?.bitmap?.asImageBitmap() }.getOrNull()
+                    ?: session.activeClip?.let { clip ->
+                        val source = clip.sourceAt(session.project.playheadUs.coerceIn(clip.startUs, clip.endUs - 1))
+                        thumbs[clip.mediaId].orEmpty().minByOrNull { kotlin.math.abs(it.first - source) }?.second
+                    }
                 cropOpen = true
             }
             EditorAction.OpenDrafts -> {
@@ -3554,20 +3673,52 @@ internal fun VideoEditorHost(
                         )
                     }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, rotation ->
-                            val clip = currentSession.activeClip ?: return@detectTransformGestures
-                            if (pan == Offset.Zero && zoom == 1f && rotation == 0f) return@detectTransformGestures
-                            val cur = com.drivelift.app.feature.editor.EditorLayers.transformAt(clip, currentSession.project.playheadUs)
-                            val (rotSnapped, entered) = EditorDetents.rotation(cur.rotationDeg + rotation, cur.rotationDeg)
-                            if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val next = cur.copy(
-                                scale = (cur.scale * zoom).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
-                                x = (cur.x + pan.x / size.width.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
-                                y = (cur.y + pan.y / size.height.coerceAtLeast(1)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
-                                rotationDeg = rotSnapped,
-                            )
-                            act(EditorAction.PreviewTransform(next))
-                            gestureTransformSeq++
+                        // One gesture works from the picture as it was when the fingers went down,
+                        // so dragging after a zoom moves the picture with the finger and never
+                        // makes it shrink or drift (owner report, 23 December 2026 PKT). The main
+                        // video always fills the frame; see EditorLayers.coverFrame.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var base: ClipTransform? = null
+                            var panTotal = Offset.Zero
+                            var zoomTotal = 1f
+                            var turnTotal = 0f
+                            var moving = false
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.any { it.isConsumed }) break
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val turn = event.calculateRotation()
+                                panTotal += pan
+                                zoomTotal *= zoom
+                                turnTotal += turn
+                                if (!moving) {
+                                    val span = event.calculateCentroidSize(useCurrent = false)
+                                    moving = panTotal.getDistance() > viewConfiguration.touchSlop ||
+                                        kotlin.math.abs(1f - zoomTotal) * span > viewConfiguration.touchSlop
+                                }
+                                if (moving) {
+                                    if (base == null) {
+                                        val clip = currentSession.activeClip ?: break
+                                        base = com.drivelift.app.feature.editor.EditorLayers.transformAt(clip, currentSession.project.playheadUs)
+                                    }
+                                    val start = base!!
+                                    val frameW = if (aspect > size.width.toFloat() / size.height.coerceAtLeast(1)) size.width.toFloat() else size.height * aspect
+                                    val frameH = frameW / aspect
+                                    val (rotSnapped, entered) = EditorDetents.rotation(start.rotationDeg + turnTotal, start.rotationDeg)
+                                    if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val next = start.copy(
+                                        scale = (start.scale * zoomTotal).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
+                                        x = (start.x + panTotal.x / frameW.coerceAtLeast(1f)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                        y = (start.y + panTotal.y / frameH.coerceAtLeast(1f)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                        rotationDeg = rotSnapped,
+                                    )
+                                    act(EditorAction.PreviewTransform(next))
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (base != null) gestureTransformSeq++
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -3589,13 +3740,17 @@ internal fun VideoEditorHost(
                 val cropCy = if (mainCrop.isNone) 0f else (mainCrop.top + mainCrop.bottom) / 2f - 0.5f
                 EditorMonitor(
                     aspect,
-                    onTexture = { player.setVideoTextureView(it) },
+                    onTexture = {
+                        monitorTexture = it
+                        player.setVideoTextureView(it)
+                    },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = mainPicture.scale * cropZoom
                         scaleY = mainPicture.scale * cropZoom
                         val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
-                        translationX = (mainPicture.x - cropCx) * fitWidth
-                        translationY = (mainPicture.y - cropCy) * (fitWidth / aspect)
+                        // Same order as the export's matrix: the crop's offset is zoomed with the picture.
+                        translationX = (mainPicture.x - cropCx * cropZoom * mainPicture.scale) * fitWidth
+                        translationY = (mainPicture.y - cropCy * cropZoom * mainPicture.scale) * (fitWidth / aspect)
                         rotationZ = mainPicture.rotationDeg + mainCrop.rotationDeg
                         alpha = mainPicture.opacity
                     },
@@ -3684,6 +3839,8 @@ internal fun VideoEditorHost(
         },
         onAction = ::act,
         modifier = modifier,
+        stepSeconds = stepSeconds,
+        onStepSecondsChange = vm?.let { v -> { sec: Int -> v.setSkipSeconds(sec) } },
         vaultMode = vaultMode,
         vaultDrafts = vaultMode && drafts != null,
         canCompare = !vaultMode && onCompare != null,
@@ -3747,14 +3904,30 @@ internal fun VideoEditorHost(
             initialCrop = activeClip?.crop ?: ClipCrop.NONE,
             sourceAspect = aspect,
             previewContent = { pm ->
-                Box(pm.background(GlassPalette.Well))
+                val frame = cropFrame
+                if (frame != null) {
+                    androidx.compose.foundation.Image(
+                        frame,
+                        contentDescription = "Frame to crop",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = pm.testTag("video-editor-crop-frame"),
+                    )
+                } else {
+                    Box(pm.background(GlassPalette.Well))
+                }
             },
             onConfirm = { newCrop ->
                 cropOpen = false
+                cropFrame = null
                 session = session.on(EditorAction.SetCrop(newCrop))
             },
-            onCancel = { cropOpen = false },
-            modifier = Modifier.fillMaxSize(),
+            onCancel = {
+                cropOpen = false
+                cropFrame = null
+            },
+            // Drawn above the editor, not behind it (owner report, 23 December 2026 PKT: Crop
+            // opened nothing because the screen sat under the editor).
+            modifier = modifier.fillMaxSize().zIndex(1f).testTag("video-editor-crop-screen"),
         )
     }
     if (typing) {
@@ -3896,7 +4069,10 @@ internal fun readEditorThumbs(
                 if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, uri)
                 (0 until count).mapNotNull { i ->
                     val at = durationUs * i / count
-                    r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
+                    // The frame at that time, not the nearest key frame: a short or screen-recorded
+                    // video can have one key frame, so every tile showed the same picture (owner
+                    // report, 23 December 2026 PKT).
+                    r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST, Tokens.EDITOR_THUMB_PX, Tokens.EDITOR_THUMB_PX)
                         ?.let { at to it.asImageBitmap() }
                 }
             }

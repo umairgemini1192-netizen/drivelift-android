@@ -610,4 +610,93 @@ class VideoEditorTest {
         org.junit.Assert.assertTrue(Regex("drive_edit_\\d{8}_\\d{6}\\.mp4").matches(editorExportName("drive.mp4", selection = false, nowMs = 0L)))
         org.junit.Assert.assertTrue(Regex("my_clip_part_\\d{8}_\\d{6}\\.mp4").matches(editorExportName("my clip.mov", selection = true, nowMs = 0L)))
     }
+
+    /**
+     * Every button on every editor tab is tapped once (owner report, 23 December 2026 PKT: Crop and
+     * Keyframe opened nothing). Each tap must keep the editor on screen, and Crop, Keyframe, the
+     * frame and second steps and the zoom buttons must each do something.
+     */
+    @Test
+    fun everyEditorButtonCanBeTapped() {
+        val base = EditorSession.open(EditorProject.startingWith("p1", "drive.mp4", media))
+            .seek(10 * s).split().seek(5 * s).selectAt(5 * s)
+        var session by mutableStateOf(base)
+        var nav by mutableStateOf(com.drivelift.app.feature.editor.EditorUiNavState())
+        val seen = mutableListOf<EditorAction>()
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "drive.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onAction = { a ->
+                                seen += a
+                                session = session.on(a)
+                            },
+                            navState = nav,
+                            onNavStateChange = { n -> nav = n },
+                            stepSeconds = 5,
+                            onStepSecondsChange = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            var tapped = 0
+            for (cat in com.drivelift.app.feature.editor.EditorBarCategory.entries) {
+                session = base
+                nav = com.drivelift.app.feature.editor.EditorUiNavState().enterCategory(cat)
+                pump()
+                val row = "video-editor-level-2-${cat.name.lowercase()}"
+                val tags = compose.onAllNodes(androidx.compose.ui.test.hasParent(androidx.compose.ui.test.hasTestTag(row)), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .mapNotNull { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) }
+                    .filter { it != "video-editor-bar-back" }
+                assertTrue("No buttons on $cat", tags.isNotEmpty())
+                for (tag in tags) {
+                    session = base
+                    nav = com.drivelift.app.feature.editor.EditorUiNavState().enterCategory(cat)
+                    pump()
+                    val node = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+                    if (node.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)) continue
+                    compose.onNodeWithTag(tag, useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
+                    pump()
+                    compose.onNodeWithTag("video-editor").assertExists()
+                    tapped++
+                }
+            }
+            assertTrue("Only $tapped buttons were tapped", tapped >= 30)
+            assertTrue(seen.any { it == EditorAction.OpenCrop })
+            assertTrue(seen.any { it == EditorAction.AddKeyframe })
+            // Keyframe says what it did.
+            session = base
+            nav = com.drivelift.app.feature.editor.EditorUiNavState().enterCategory(com.drivelift.app.feature.editor.EditorBarCategory.LAYERS)
+            pump()
+            tap("video-editor-keyframe-add")
+            compose.onNodeWithTag("video-editor-message").assertExists()
+            // Frame and second steps beside the time, and the timeline's zoom buttons.
+            session = base
+            nav = com.drivelift.app.feature.editor.EditorUiNavState()
+            pump()
+            seen.clear()
+            tap("video-editor-step-back-frame")
+            tap("video-editor-step-forward-frame")
+            tap("video-editor-step-forward-seconds")
+            assertEquals(10 * s, session.project.playheadUs)
+            tap("video-editor-step-back-seconds")
+            assertEquals(5 * s, session.project.playheadUs)
+            assertTrue(seen.contains(EditorAction.Frame(forward = false)))
+            assertTrue(seen.contains(EditorAction.Frame(forward = true)))
+            tap("video-editor-timeline-zoom-in")
+            tap("video-editor-timeline-zoom-out")
+            compose.onNodeWithTag("video-editor-timeline").assertExists()
+        }
+    }
 }

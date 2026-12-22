@@ -63,6 +63,18 @@ class EditorLayersTest {
         assertEquals(EditOutcome.NoChange, EditorLayers.resetTransform(base, "c1"))
     }
 
+    /** Owner request, 23 December 2026 PKT: the frame stays fixed and the picture always fills it. */
+    @Test
+    fun theMainVideoAlwaysFillsTheFrame() {
+        val shrunk = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 0.6f, x = 0.3f), 0L).project()
+        assertEquals(ClipTransform.NONE, shrunk.mainTrack.clips.single().transform)
+        val moved = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 1.5f, x = 0.4f, y = -0.4f), 0L).project()
+        val t = moved.mainTrack.clips.single().transform
+        assertEquals(1.5f, t.scale, 1e-4f)
+        assertEquals(0.25f, t.x, 1e-4f)
+        assertEquals(-0.25f, t.y, 1e-4f)
+    }
+
     @Test
     fun keyframesStayOnTheirContentThroughTrimSplitAndCopy() {
         // ED-16: a ramp, then trim, split and a pasted copy that is changed on its own.

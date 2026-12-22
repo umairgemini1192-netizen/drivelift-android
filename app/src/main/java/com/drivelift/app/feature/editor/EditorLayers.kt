@@ -69,6 +69,18 @@ object EditorLayers {
     )
 
     /**
+     * The main video always fills the frame (owner request, 23 December 2026 PKT: "once done it
+     * should allow me what should be in the frame"). The frame stays fixed; the picture is never
+     * smaller than it, and it moves only as far as its own edges allow, so no black gap opens.
+     * Preview and export both read this, so they match.
+     */
+    fun coverFrame(t: ClipTransform): ClipTransform {
+        val scale = t.scale.coerceIn(1f, ClipTransform.MAX_SCALE)
+        val room = (scale - 1f) / 2f
+        return t.copy(scale = scale, x = t.x.coerceIn(-room, room), y = t.y.coerceIn(-room, room))
+    }
+
+    /**
      * Sets the clip's transform. Without keyframes it is the clip's one transform; with keyframes
      * it sets (or adds) the keyframe at the playhead, so an animated clip is changed where the
      * viewer is, never everywhere at once.
@@ -77,7 +89,7 @@ object EditorLayers {
         val clip = project.clip(clipId) ?: return EditOutcome.Refused("Select a clip first.")
         val track = project.trackOf(clipId)!!
         if (track.locked) return EditOutcome.Refused(lockedReason(track))
-        val t = clamp(transform)
+        val t = if (track.kind == TrackKind.MAIN) coverFrame(clamp(transform)) else clamp(transform)
         val changed = if (clip.keyframes.isEmpty()) {
             if (clip.transform == t) return EditOutcome.NoChange
             clip.copy(transform = t)

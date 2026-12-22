@@ -908,7 +908,17 @@ data class EditorSession(
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
         return apply(EditorLayers.addKeyframe(history.current, clip.id, history.current.playheadUs))
-            .let { if (it.history === history && it.message == null) it.copy(message = "There is a keyframe here already.") else it }
+            .let {
+                when {
+                    it.history === history && it.message == null -> it.copy(message = "There is a keyframe here already.")
+                    // Says what happened and what to do next (owner report, 23 December 2026 PKT:
+                    // "Keyframe opens nothing").
+                    it.history !== history && it.message == null -> it.copy(
+                        message = "Keyframe added at ${EditorTime.format(history.current.playheadUs)}. Move the playhead, then scale or move the picture to animate it.",
+                    )
+                    else -> it
+                }
+            }
     }
 
     fun removeKeyframeHere(): EditorSession {

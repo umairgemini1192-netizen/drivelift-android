@@ -178,6 +178,8 @@ object Tokens {
     val EditorSubStripGap = 4.dp
     val EditorBadgeCorner = 4.dp
     val EditorThumbGripWidth = 24.dp
+    /** The visible width of a trim handle; its touch area stays [TouchTarget] wide. */
+    val EditorThinGripWidth = 6.dp
     val EditorThumbGripBarWidth = 3.dp
     val EditorThumbGripBarInset = 18.dp
     val EditorTick = 6.dp
