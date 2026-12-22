@@ -37,6 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Speed
@@ -82,7 +84,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import com.drivelift.app.feature.editor.TimelineRulerModel
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -1143,22 +1151,54 @@ internal fun rulerStepSeconds(pxPerSecond: Float, minGapPx: Float): Int = when {
 }
 
 @Composable
-internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onAction: (EditorAction) -> Unit, modifier: Modifier = Modifier) {
+internal fun EditorTimeline(
+    session: EditorSession,
+    thumbs: EditorThumbs,
+    onAction: (EditorAction) -> Unit,
+    modifier: Modifier = Modifier,
+    initialPxPerSecond: Float = Tokens.EDITOR_PX_PER_SECOND,
+) {
     val project = session.project
-    var pxPerSecond by remember { mutableStateOf(Tokens.EDITOR_PX_PER_SECOND) }
+    var pxPerSecond by remember(initialPxPerSecond) { mutableStateOf(initialPxPerSecond) }
+    var snappedGuideUs by remember { mutableStateOf<Long?>(null) }
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
     val minGap = with(density) { Tokens.SeekTickMinGap.toPx() * 2 }
     val handleWidth = with(density) { Tokens.TouchTarget.toPx() }
     val snapPx = with(density) { Tokens.EditorSnapReach.toPx() }
     val cyan = GlassPalette.PrimaryCyan
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    // The gesture handlers outlive recompositions, so they read the latest playhead and callback.
+    val rulerLabelStyle = MaterialTheme.typography.labelSmall.copy(
+        fontFeatureSettings = TABULAR_DIGITS,
+        color = muted,
+    )
+    val badgeStyle = MaterialTheme.typography.labelSmall.copy(
+        fontFeatureSettings = TABULAR_DIGITS,
+        color = ink,
+    )
+    val fps = remember(project.media) {
+        val frameUs = project.media.firstOrNull()?.frameUs?.takeIf { it > 0L } ?: 33_333L
+        (1_000_000f / frameUs.toFloat()).coerceIn(12f, 120f)
+    }
+    val snapTargets = remember(project.mainTrack.clips, project.markers, project.playheadUs) {
+        buildList {
+            add(0L)
+            add(project.durationUs)
+            add(project.playheadUs)
+            for (c in project.mainTrack.clips) {
+                add(c.startUs)
+                add(c.endUs)
+            }
+            for (m in project.markers) add(m.timeUs)
+        }
+    }
     val currentPlayhead by rememberUpdatedState(project.playheadUs)
+    val currentSnapTargets by rememberUpdatedState(snapTargets)
     val layerIds = project.tracks.filter { it.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY }.map { it.id }.reversed()
     val currentLayers by rememberUpdatedState(layerIds)
     val currentOnAction by rememberUpdatedState(onAction)
-    // For screen readers: what the timeline holds, and its main moves as actions.
     val describe = "Timeline, ${project.mainTrack.clips.size} clips, ${project.markers.size} markers, " +
         "playhead at ${EditorTime.format(project.playheadUs)} of ${EditorTime.format(project.durationUs)}" +
         (if (project.mainTrack.locked) ", locked" else "")
@@ -1172,7 +1212,6 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 CustomAccessibilityAction("Next marker") { currentOnAction(EditorAction.JumpMarker(true)); true },
                 CustomAccessibilityAction("Previous marker") { currentOnAction(EditorAction.JumpMarker(false)); true },
             ) + layerIds.map { id ->
-                // Each picture layer can be picked without touching its thin row (Codex P1).
                 CustomAccessibilityAction("Select the clip at the playhead on layer $id") {
                     currentOnAction(EditorAction.SelectAt(currentPlayhead, trackId = id)); true
                 }
@@ -1182,13 +1221,36 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
         val width = with(density) { maxWidth.toPx() }
         val center = width / 2f
         val playhead = project.playheadUs
+        val fontScale = density.fontScale
         Canvas(
             Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .pointerInput(project.durationUs) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f) pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
-                        if (pan.x != 0f) currentOnAction(EditorAction.SeekBy((-pan.x / pxPerSecond * 1_000_000f).toLong()))
+                        if (zoom != 1f) {
+                            pxPerSecond = (pxPerSecond * zoom).coerceIn(Tokens.EDITOR_MIN_PX_PER_SECOND, Tokens.EDITOR_MAX_PX_PER_SECOND)
+                        }
+                        if (pan.x != 0f) {
+                            val rawUs = (currentPlayhead + (-pan.x / pxPerSecond * 1_000_000f).toLong())
+                                .coerceIn(0L, project.durationUs)
+                            val snapUs = if (session.snapping) {
+                                TimelineRulerModel.findSnapPoint(
+                                    rawUs,
+                                    currentSnapTargets.filter { it != currentPlayhead },
+                                    (snapPx / pxPerSecond * 1_000_000f).toLong(),
+                                )
+                            } else {
+                                null
+                            }
+                            if (snapUs != null && snapUs != snappedGuideUs) {
+                                snappedGuideUs = snapUs
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (snapUs == null) {
+                                snappedGuideUs = null
+                            }
+                            currentOnAction(EditorAction.Seek(snapUs ?: rawUs))
+                        }
                     }
                 }
                 .pointerInput(project.durationUs) {
@@ -1198,18 +1260,30 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                             currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
                         },
                     ) { at ->
-                        // A tap on a picture layer's row selects on that layer; elsewhere, the main strip.
+                        val textStripTop = size.height - Tokens.EditorSubStripHeight.toPx() - Tokens.EditorSubStripGap.toPx()
+                        if (at.y >= textStripTop) {
+                            val tappedUs = timelineTime(at.x, currentPlayhead, center, pxPerSecond)
+                            val titleHit = project.titles.firstOrNull { tappedUs in it.startUs..it.endUs }
+                            if (titleHit != null) {
+                                currentOnAction(EditorAction.SelectTitle(titleHit.id))
+                                return@detectTapGestures
+                            }
+                        }
                         val row = timelineRowAt(at.y, Tokens.EditorTrackTop.toPx(), Tokens.EditorLayerRow.toPx(), currentLayers)
                         currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
                     }
                 },
         ) {
             val rulerBottom = Tokens.EditorRulerBottom.toPx()
-            // Picture layers (stage 4) sit in thin rows above the main strip, the top layer first.
             val layersTop = Tokens.EditorTrackTop.toPx()
             val rowPx = Tokens.EditorLayerRow.toPx()
+            val subH = Tokens.EditorSubStripHeight.toPx()
+            val subGap = Tokens.EditorSubStripGap.toPx()
+            val textTop = size.height - subH - subGap
+            val audioTop = textTop - subH - subGap
             val trackTop = layersTop + layerIds.size * rowPx
-            val trackBottom = size.height - Tokens.EditorTrackBottomInset.toPx()
+            val trackBottom = (audioTop - subGap).coerceAtLeast(trackTop + Tokens.EditorSubStripHeight.toPx())
+            // Overlay picture layers above main strip.
             layerIds.forEachIndexed { row, id ->
                 val top = layersTop + row * rowPx
                 val track = project.track(id) ?: return@forEachIndexed
@@ -1223,41 +1297,66 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     if (clip.id in project.selectedClipIds) {
                         drawRoundRect(cyan, Offset(left, top + inset), Size(right - left, rowPx - 2 * inset), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                     }
-                    // Keyframes: small dots along the row.
                     for (key in clip.keyframes) {
                         val seq = clip.sequenceAt(key.sourceUs)
                         drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), top + rowPx / 2f))
                     }
                 }
             }
-            // Ruler: a mark every step, a taller one every five seconds anchored at zero.
-            val step = rulerStepSeconds(pxPerSecond, minGap)
-            val firstSecond = ((timelineTime(0f, playhead, center, pxPerSecond) / 1_000_000L) - 1).coerceAtLeast(0L)
-            val lastSecond = timelineTime(size.width, playhead, center, pxPerSecond) / 1_000_000L + 1
-            var sec = firstSecond - firstSecond % step
-            while (sec <= lastSecond) {
-                val x = timelineX(sec * 1_000_000L, playhead, center, pxPerSecond)
-                val major = sec % 5L == 0L
-                drawLine(if (major) ink else muted, Offset(x, rulerBottom - (if (major) Tokens.EditorTickMajor else Tokens.EditorTick).toPx()), Offset(x, rulerBottom), strokeWidth = Tokens.SeekTickWidth.toPx())
-                sec += step
+            // Dynamic ruler: seconds zoomed out, frames (10f, 20f) zoomed in, never overlapping.
+            val visStart = timelineTime(0f, playhead, center, pxPerSecond)
+            val visEnd = timelineTime(size.width, playhead, center, pxPerSecond)
+            val ticks = TimelineRulerModel.ticks(visStart, visEnd, pxPerSecond, fontScale, fps, minLabelSpacingPx = minGap)
+            for (tick in ticks) {
+                val x = timelineX(tick.timeUs, playhead, center, pxPerSecond)
+                if (x < 0f || x > size.width) continue
+                val tickH = (if (tick.major) Tokens.EditorTickMajor else Tokens.EditorTick).toPx()
+                drawLine(if (tick.major) ink else muted, Offset(x, rulerBottom - tickH), Offset(x, rulerBottom), strokeWidth = Tokens.SeekTickWidth.toPx())
+                tick.label?.let { txt ->
+                    val measured = textMeasurer.measure(txt, style = rulerLabelStyle, maxLines = 1)
+                    val labelX = (x - measured.size.width / 2f).coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
+                    drawText(measured, topLeft = Offset(labelX, (rulerBottom - tickH - measured.size.height).coerceAtLeast(0f)))
+                }
             }
-            // Clips on the main strip, with their frames.
+            // Main video strip with frames, cut lines, length badge, and speed badge.
             val shown = project.mainTrack.clips
             for (clip in shown) {
                 val left = timelineX(clip.startUs, playhead, center, pxPerSecond)
                 val right = timelineX(clip.endUs, playhead, center, pxPerSecond)
                 if (right < 0f || left > size.width) continue
+                val clipW = (right - left).coerceAtLeast(1f)
                 val selected = clip.id in project.selectedClipIds
-                drawRoundRect(GlassPalette.Well, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()))
+                drawRoundRect(GlassPalette.Well, Offset(left, trackTop), Size(clipW, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()))
                 drawClipFrames(clip, thumbs[clip.mediaId].orEmpty(), left, right, trackTop, trackBottom, playhead, center, pxPerSecond)
-                // The cut line between clips.
                 drawLine(ink, Offset(left, trackTop), Offset(left, trackBottom), strokeWidth = Tokens.EditorCutLine.toPx())
                 if (selected) {
-                    drawRoundRect(cyan, Offset(left, trackTop), Size(right - left, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
+                    drawRoundRect(cyan, Offset(left, trackTop), Size(clipW, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                 }
                 for (key in clip.keyframes) {
                     val seq = clip.sequenceAt(key.sourceUs)
                     drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), trackBottom - Tokens.EditorMarkerDot.toPx() * 2))
+                }
+                // Compact clip length & speed badges (e.g. "0.2s", "0.1x"), clipped to clip bounds.
+                val lenBadge = TimelineRulerModel.formatClipBadgeLength(clip.durationUs)
+                val spdBadge = TimelineRulerModel.formatClipBadgeSpeed(clip.speedHundredths)
+                val badgeText = if (spdBadge != null) "$lenBadge  $spdBadge" else lenBadge
+                val badgeMeasured = textMeasurer.measure(badgeText, style = badgeStyle, maxLines = 1)
+                val padX = Tokens.Tiny.toPx()
+                val padY = Tokens.Hairline.toPx()
+                val badgeW = badgeMeasured.size.width + padX * 2f
+                val badgeH = badgeMeasured.size.height + padY * 2f
+                if (clipW >= badgeW + padX) {
+                    clipRect(left, trackTop, right, trackBottom) {
+                        val bx = left.coerceAtLeast(0f) + padX
+                        val by = trackTop + padX
+                        drawRoundRect(
+                            color = GlassPalette.OledBlack.copy(alpha = 0.72f),
+                            topLeft = Offset(bx, by),
+                            size = Size(badgeW, badgeH),
+                            cornerRadius = CornerRadius(Tokens.EditorBadgeCorner.toPx()),
+                        )
+                        drawText(badgeMeasured, topLeft = Offset(bx + padX, by + padY))
+                    }
                 }
             }
             // Grouped clips carry a line along their top; a locked strip is dimmed.
@@ -1270,14 +1369,51 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
             if (project.mainTrack.locked) {
                 drawRect(GlassPalette.OledBlack.copy(alpha = Tokens.EDITOR_LOCK_ALPHA), Offset(0f, trackTop), Size(size.width, trackBottom - trackTop))
             }
-            // Markers: a short line down from the ruler with a dot.
+            // Thinner Audio strip below main video strip.
+            drawRoundRect(GlassPalette.Well, Offset(0f, audioTop), Size(size.width, subH), CornerRadius(Tokens.EditorBadgeCorner.toPx()))
+            for (clip in shown) {
+                val l = timelineX(clip.startUs, playhead, center, pxPerSecond).coerceAtLeast(0f)
+                val r = timelineX(clip.endUs, playhead, center, pxPerSecond).coerceAtMost(size.width)
+                if (r <= l) continue
+                drawRoundRect(
+                    GlassPalette.PrimaryCyan.copy(alpha = 0.22f),
+                    Offset(l, audioTop + Tokens.Hairline.toPx()),
+                    Size(r - l, subH - Tokens.Hairline.toPx() * 2f),
+                    CornerRadius(Tokens.EditorBadgeCorner.toPx()),
+                )
+            }
+            // Thinner Text strip below audio strip with tappable title capsules.
+            drawRoundRect(GlassPalette.Well, Offset(0f, textTop), Size(size.width, subH), CornerRadius(Tokens.EditorBadgeCorner.toPx()))
+            for (title in project.titles) {
+                val l = timelineX(title.startUs, playhead, center, pxPerSecond)
+                val r = timelineX(title.endUs, playhead, center, pxPerSecond)
+                if (r < 0f || l > size.width) continue
+                val cl = l.coerceAtLeast(0f)
+                val cr = r.coerceAtMost(size.width)
+                val w = (cr - cl).coerceAtLeast(Tokens.Small.toPx())
+                val sel = title.id == session.selectedTitleId
+                drawRoundRect(
+                    if (sel) GlassPalette.SecondaryViolet else GlassPalette.SecondaryViolet.copy(alpha = 0.45f),
+                    Offset(cl, textTop + Tokens.Hairline.toPx()),
+                    Size(w, subH - Tokens.Hairline.toPx() * 2f),
+                    CornerRadius(Tokens.EditorBadgeCorner.toPx()),
+                )
+                val tLabel = EditorLookRender.titleLines(title).firstOrNull()?.take(16)
+                if (tLabel != null && w > Tokens.TouchTarget.toPx()) {
+                    val tMeas = textMeasurer.measure(tLabel, style = badgeStyle, maxLines = 1)
+                    clipRect(cl, textTop, cr, textTop + subH) {
+                        drawText(tMeas, topLeft = Offset(cl + Tokens.Tiny.toPx(), textTop + (subH - tMeas.size.height) / 2f))
+                    }
+                }
+            }
+            // Markers.
             for (marker in project.markers) {
                 val x = timelineX(marker.timeUs, playhead, center, pxPerSecond)
                 if (x < 0f || x > size.width) continue
                 drawLine(cyan, Offset(x, 0f), Offset(x, trackTop), strokeWidth = Tokens.EditorMarkLine.toPx())
                 drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(x, Tokens.EditorMarkerDot.toPx()))
             }
-            // The active range set with Start here / End here.
+            // Active marked range.
             if (session.hasActiveRange) {
                 project.mark?.let { m ->
                     val l = timelineX(m.startUs, playhead, center, pxPerSecond)
@@ -1286,40 +1422,77 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                     drawLine(cyan, Offset(l, trackBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, trackBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
                 }
             }
-            // Stage 5: title bars along the top edge of the track, and small markers at dissolve cuts.
-            for (title in project.titles) {
-                val l = timelineX(title.startUs, playhead, center, pxPerSecond)
-                val r = timelineX(title.endUs, playhead, center, pxPerSecond)
-                if (r < 0f || l > size.width) continue
-                val lineColor = if (title.id == session.selectedTitleId) cyan else ink
-                drawLine(lineColor, Offset(l, rulerBottom + Tokens.EditorMarkLineGap.toPx()), Offset(r, rulerBottom + Tokens.EditorMarkLineGap.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx() * 2f)
-            }
             for (tr in project.transitions) {
                 val leftClip = project.clip(tr.leftClipId) ?: continue
                 val x = timelineX(leftClip.endUs, playhead, center, pxPerSecond)
                 if (x < 0f || x > size.width) continue
                 drawCircle(cyan, Tokens.EditorMarkerDot.toPx() * 1.4f, Offset(x, (trackTop + trackBottom) / 2f))
             }
-            // Stage 5: subtle color dot and speed strip on edited clips.
-            for (clip in shown) {
-                val l = timelineX(clip.startUs, playhead, center, pxPerSecond)
-                val r = timelineX(clip.endUs, playhead, center, pxPerSecond)
-                if (r < 0f || l > size.width) continue
-                if (clip.speedHundredths != 100) {
-                    drawLine(GlassPalette.HudAmber, Offset(l, trackBottom - Tokens.EditorMarkLine.toPx()), Offset(r, trackBottom - Tokens.EditorMarkLine.toPx()), strokeWidth = Tokens.EditorMarkLine.toPx())
-                }
-                if (!clip.color.isNone) {
-                    drawCircle(GlassPalette.HudAmber, Tokens.EditorMarkerDot.toPx(), Offset(l + Tokens.EditorMarkerDot.toPx() * 2f, trackTop + Tokens.EditorMarkerDot.toPx() * 2f))
+            // Snap guide line while magnetically snapped.
+            snappedGuideUs?.let { guide ->
+                val gx = timelineX(guide, playhead, center, pxPerSecond)
+                if (gx in 0f..size.width) {
+                    drawLine(cyan, Offset(gx, rulerBottom), Offset(gx, size.height), strokeWidth = Tokens.EditorCutLine.toPx())
                 }
             }
-            // The fixed I playhead: a stem with short caps.
+            // Fixed center playhead.
             val cap = Tokens.SeekCap.toPx() / 2f
             val stem = Tokens.SeekStem.toPx()
             drawLine(ink, Offset(center, rulerBottom), Offset(center, size.height), strokeWidth = stem)
             drawLine(ink, Offset(center - cap, rulerBottom), Offset(center + cap, rulerBottom), strokeWidth = Tokens.SeekCapThickness.toPx())
             drawLine(ink, Offset(center - cap, size.height - 1f), Offset(center + cap, size.height - 1f), strokeWidth = Tokens.SeekCapThickness.toPx())
         }
-        // Drag handles: the active range's ends, or the active clip's ends directly on the timeline.
+        // Track icon badges for Audio and Text sub-strips on the left edge.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = Tokens.Tiny, bottom = Tokens.EditorSubStripGap),
+            verticalArrangement = Arrangement.spacedBy(Tokens.EditorSubStripGap),
+        ) {
+            Box(
+                Modifier
+                    .size(Tokens.EditorSubStripHeight)
+                    .clip(Tokens.PanelShape)
+                    .background(GlassPalette.OledBlack.copy(alpha = 0.72f))
+                    .testTag("video-editor-audio-strip-icon"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.GraphicEq, contentDescription = "Audio track", tint = GlassPalette.PrimaryCyan, modifier = Modifier.size(Tokens.IconSmall))
+            }
+            Box(
+                Modifier
+                    .size(Tokens.EditorSubStripHeight)
+                    .clip(Tokens.PanelShape)
+                    .background(GlassPalette.OledBlack.copy(alpha = 0.72f))
+                    .testTag("video-editor-text-strip-icon"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Title, contentDescription = "Text track", tint = GlassPalette.SecondaryViolet, modifier = Modifier.size(Tokens.IconSmall))
+            }
+        }
+        // Fit button in top-right corner of the timeline to fit the whole video in view.
+        androidx.compose.material3.IconButton(
+            onClick = {
+                pxPerSecond = TimelineRulerModel.fitPxPerSecond(
+                    durationUs = project.durationUs,
+                    viewportWidthPx = width,
+                    minPx = Tokens.EDITOR_MIN_PX_PER_SECOND,
+                    maxPx = Tokens.EDITOR_MAX_PX_PER_SECOND,
+                )
+            },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(Tokens.TouchTarget)
+                .testTag("video-editor-timeline-fit"),
+        ) {
+            Icon(
+                Icons.Outlined.FitScreen,
+                contentDescription = "Fit timeline",
+                tint = ink,
+                modifier = Modifier.size(Tokens.IconSmall),
+            )
+        }
+        // Thumb-sized drag handles with snapping + short haptic tick.
         val rangeMode = session.hasActiveRange
         val trimClip = if (rangeMode) null else session.activeClip
         val currentRangeMode by rememberUpdatedState(rangeMode)
@@ -1349,10 +1522,21 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                 onDrag = { dxPx, startUs ->
                     val scale = currentPxPerSecond
                     val deltaUs = (dxPx / scale * 1_000_000f).toLong()
+                    val snapUs = (snapPx / scale * 1_000_000f).toLong()
                     if (currentRangeMode) {
-                        // Snapping reaches a fixed distance on screen, whatever the zoom.
-                        val snapUs = (snapPx / scale * 1_000_000f).toLong()
-                        onAction(EditorAction.DragHandle(handle, startUs + deltaUs, snapUs))
+                        val candidate = startUs + deltaUs
+                        val snapped = if (session.snapping) {
+                            TimelineRulerModel.findSnapPoint(candidate, currentSnapTargets, snapUs)
+                        } else {
+                            null
+                        }
+                        if (snapped != null && snapped != snappedGuideUs) {
+                            snappedGuideUs = snapped
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else if (snapped == null) {
+                            snappedGuideUs = null
+                        }
+                        onAction(EditorAction.DragHandle(handle, snapped ?: candidate, snapUs))
                     } else {
                         val clip = currentTrimClip ?: return@EditorHandleGrip
                         val sourceDelta = deltaUs * clip.speedHundredths / 100L
@@ -1366,7 +1550,10 @@ internal fun EditorTimeline(session: EditorSession, thumbs: EditorThumbs, onActi
                         currentTrimClip?.let { if (handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs } ?: 0L
                     }
                 },
-                onRelease = { onAction(EditorAction.ReleaseHandle) },
+                onRelease = {
+                    snappedGuideUs = null
+                    onAction(EditorAction.ReleaseHandle)
+                },
                 onChoose = { onAction(EditorAction.Handle(handle)) },
             )
         }
@@ -1451,14 +1638,19 @@ private fun EditorHandleGrip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.width(Tokens.EditorGripWidth).fillMaxHeight().padding(vertical = Tokens.EditorGripInset)) {
-            val color = if (active) GlassPalette.PrimaryCyan else inactive
-            val w = size.width
-            val bracket = Tokens.EditorGripStroke.toPx()
-            drawRect(color, Offset(w / 2f - bracket / 2f, 0f), Size(bracket, size.height))
-            val inward = if (handle == EditorHandle.IN) 1f else -1f
-            drawLine(color, Offset(w / 2f, 0f), Offset(w / 2f + inward * w, 0f), strokeWidth = bracket)
-            drawLine(color, Offset(w / 2f, size.height), Offset(w / 2f + inward * w, size.height), strokeWidth = bracket)
+        Canvas(Modifier.width(Tokens.EditorThumbGripWidth).fillMaxHeight().padding(vertical = Tokens.EditorGripInset)) {
+            val bg = if (active) GlassPalette.PrimaryCyan else inactive
+            val bar = GlassPalette.OledBlack
+            val radius = CornerRadius(Tokens.EditorClipCorner.toPx())
+            drawRoundRect(color = bg, topLeft = Offset.Zero, size = size, cornerRadius = radius)
+            val barW = Tokens.EditorThumbGripBarWidth.toPx()
+            val insetY = Tokens.EditorThumbGripBarInset.toPx().coerceAtMost(size.height * 0.3f)
+            drawRoundRect(
+                color = bar,
+                topLeft = Offset((size.width - barW) / 2f, insetY),
+                size = Size(barW, (size.height - insetY * 2f).coerceAtLeast(barW)),
+                cornerRadius = CornerRadius(barW / 2f),
+            )
         }
     }
 }
@@ -1811,9 +2003,30 @@ internal fun VideoEditorHost(
     }
     colorMatrixRef.set(EditorLookRender.openGlRgbMatrix(activeMainColor))
 
-    fun seekPlayer(us: Long) {
+    var lastScrubSeekMs by remember(player) { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var scrubSettleJob by remember(player) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun seekPlayer(us: Long, livePreview: Boolean = false) {
         val (index, ms) = editorLocate(session.history.current, us)
-        if (index < player.mediaItemCount) player.seekTo(index, ms)
+        if (index >= player.mediaItemCount) return
+        if (livePreview) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (nowMs - lastScrubSeekMs < Tokens.EDITOR_SCRUB_THROTTLE_MS) return
+            lastScrubSeekMs = nowMs
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+            player.seekTo(index, ms)
+            scrubSettleJob?.cancel()
+            scrubSettleJob = scope.launch {
+                kotlinx.coroutines.delay(Tokens.EDITOR_EXACT_SETTLE_MS)
+                player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                player.seekTo(index, ms)
+            }
+        } else {
+            scrubSettleJob?.cancel()
+            scrubSettleJob = null
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+            player.seekTo(index, ms)
+        }
     }
 
     // The player plays the main strip: one clipped item per clip, and for a gap left by Lift a
@@ -2170,11 +2383,21 @@ internal fun VideoEditorHost(
                 if (moves) player.pause()
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
-                    moves -> seekPlayer(session.project.playheadUs)
+                    action is EditorAction.SeekBy || action is EditorAction.Seek ->
+                        seekPlayer(session.project.playheadUs, livePreview = true)
+                    moves -> seekPlayer(session.project.playheadUs, livePreview = false)
+                    action is EditorAction.DragClipTrim ->
+                        session.pending?.let { p ->
+                            p.clip(action.clipId)?.let { c ->
+                                val edgeSeq = if (action.handle == EditorHandle.IN) c.startUs else (c.endUs - 1L).coerceAtLeast(c.startUs)
+                                seekPlayer(edgeSeq, livePreview = true)
+                            }
+                        }
+                    action is EditorAction.ReleaseHandle -> seekPlayer(session.project.playheadUs, livePreview = false)
                     // Dragging a range edge shows the frame there.
                     // Codex P2: at the edge as it was set, after any snap, so the picture matches the range.
                     action is EditorAction.DragHandle && session.hasActiveRange ->
-                        session.project.mark?.let { seekPlayer(if (action.handle == EditorHandle.IN) it.startUs else it.endUs) }
+                        session.project.mark?.let { seekPlayer(if (action.handle == EditorHandle.IN) it.startUs else it.endUs, livePreview = true) }
                     action is EditorAction.MarkHere -> Unit
                 }
             }
