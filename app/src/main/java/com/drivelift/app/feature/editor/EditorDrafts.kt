@@ -61,6 +61,20 @@ object EditorDraftCodec {
                                 put("keys", JSONArray(c.keyframes.map { k -> transformJson(k.transform).put("at", k.sourceUs) }))
                             }
                         }
+                        .apply {
+                            if (!c.crop.isNone) {
+                                put(
+                                    "crop",
+                                    JSONObject()
+                                        .put("l", c.crop.left.toDouble())
+                                        .put("t", c.crop.top.toDouble())
+                                        .put("r", c.crop.right.toDouble())
+                                        .put("b", c.crop.bottom.toDouble())
+                                        .put("rot", c.crop.rotationDeg.toDouble())
+                                        .put("a", c.crop.aspect.name),
+                                )
+                            }
+                        }
                 }))
         }))
     }.toString()
@@ -94,6 +108,17 @@ object EditorDraftCodec {
                         } ?: ClipColor.NONE,
                         keyframes = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
                             ?.sortedBy { it.sourceUs } ?: emptyList(),
+                        crop = c.optJSONObject("crop")?.let {
+                            val asp = runCatching { CropAspect.valueOf(it.optString("a", "CUSTOM")) }.getOrDefault(CropAspect.CUSTOM)
+                            ClipCrop(
+                                left = it.optDouble("l", 0.0).toFloat().coerceIn(0f, 0.9f),
+                                top = it.optDouble("t", 0.0).toFloat().coerceIn(0f, 0.9f),
+                                right = it.optDouble("r", 1.0).toFloat().coerceIn(0.1f, 1f),
+                                bottom = it.optDouble("b", 1.0).toFloat().coerceIn(0.1f, 1f),
+                                rotationDeg = it.optDouble("rot", 0.0).toFloat().coerceIn(-45f, 45f),
+                                aspect = asp,
+                            )
+                        } ?: ClipCrop.NONE,
                     )
                 }.sortedBy { it.startUs },
             )
@@ -157,6 +182,15 @@ object EditorDraftCodec {
     )
 }
 
+/** Lightweight summary of one saved editor draft for the Drafts list sheet. */
+data class EditorDraftSummary(
+    val id: String,
+    val name: String,
+    val durationUs: Long,
+    val clipCount: Int,
+    val modifiedMs: Long,
+)
+
 /** Where drafts live: the app's own files, one per source video. */
 class EditorDraftStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, "editor-drafts")
@@ -194,6 +228,25 @@ class EditorDraftStore(context: Context) {
         }
 
     fun has(projectId: String): Boolean = load(projectId) != null
+
+    /** Lists all readable saved drafts (ignoring backups/temp files), newest modified first. */
+    fun listAll(): List<EditorDraftSummary> {
+        val entries = dir.listFiles() ?: return emptyList()
+        return entries
+            .filter { it.isFile && it.name.endsWith(".json") && !it.name.endsWith(".prev.json") }
+            .mapNotNull { f ->
+                val project = runCatching { f.readText().let(EditorDraftCodec::decode) }.getOrNull()
+                    ?: return@mapNotNull null
+                EditorDraftSummary(
+                    id = project.id,
+                    name = project.name,
+                    durationUs = project.durationUs,
+                    clipCount = project.tracks.sumOf { it.clips.size },
+                    modifiedMs = f.lastModified(),
+                )
+            }
+            .sortedByDescending { it.modifiedMs }
+    }
 
     /** Removes the draft only; the source video and any exported video stay. */
     fun delete(projectId: String): Unit = synchronized(lockFor(projectId)) {

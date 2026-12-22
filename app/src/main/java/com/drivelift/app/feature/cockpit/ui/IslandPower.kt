@@ -29,8 +29,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import com.drivelift.app.feature.cockpit.hardware.BatteryChargeStatus
@@ -400,18 +402,27 @@ internal fun IslandMiddleReadout(
         if (shown.kind == IslandReadout.Kind.PRAYER) {
             PrayerReadoutChip(shown = shown, tint = tint, leadingGap = leadingGap)
         } else {
+            val density = LocalDensity.current
+            val readoutSize = with(density) { Tokens.Cockpit.IslandReadoutTextDp.toSp() }
+            val readoutLineHeight = with(density) { Tokens.Cockpit.IslandReadoutLineHeightDp.toSp() }
+            val noPadStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both,
+            )
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Hairline, Alignment.CenterVertically),
                 modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = shown.spoken },
             ) {
                 Text(
                     text = shown.value,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
-                        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                        fontSize = readoutSize,
+                        lineHeight = readoutLineHeight,
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = TABULAR_DIGITS,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = noPadStyle,
                     ),
                     color = tint,
                     maxLines = 1,
@@ -422,9 +433,11 @@ internal fun IslandMiddleReadout(
                 Text(
                     text = shown.unit,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
-                        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+                        fontSize = readoutSize,
+                        lineHeight = readoutLineHeight,
                         fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = noPadStyle,
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

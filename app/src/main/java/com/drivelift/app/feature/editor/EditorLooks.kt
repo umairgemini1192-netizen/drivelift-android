@@ -55,6 +55,56 @@ object EditorLooks {
         return EditOutcome.Applied(project.withTrack(track.copy(clips = track.clips.map { if (it.id == clipId) it.copy(color = c) else it })), "Color")
     }
 
+    /** Copies [color] onto every clip on the main strip as one Undo-able edit. */
+    fun applyColorToAll(project: EditorProject, color: ClipColor): EditOutcome {
+        val track = project.mainTrack
+        if (track.locked) return EditOutcome.Refused(lockedReason(track))
+        val c = ClipColor(color.brightness.coerceIn(-1f, 1f), color.contrast.coerceIn(-1f, 1f), color.saturation.coerceIn(-1f, 1f))
+        val updated = track.clips.map { it.copy(color = c) }
+        if (updated == track.clips) return EditOutcome.NoChange
+        return EditOutcome.Applied(project.withTrack(track.copy(clips = updated)), "Color to all")
+    }
+
+    /** Copies [hundredths] speed onto every clip on the main strip (rippling positions) as one Undo-able edit. */
+    fun applySpeedToAll(project: EditorProject, hundredths: Int): EditOutcome {
+        val track = project.mainTrack
+        if (hundredths !in MIN_SPEED..MAX_SPEED) return EditOutcome.Refused("Speed goes from 0.05x to 2.00x.")
+        if (track.locked) return EditOutcome.Refused(lockedReason(track))
+        var cursor = 0L
+        var changed = false
+        val sorted = track.clips.sortedBy { it.startUs }
+        val updated = ArrayList<EditorClip>(sorted.size)
+        for (clip in sorted) {
+            if (clip.startUs > cursor) cursor = clip.startUs
+            val next = clip.copy(speedHundredths = hundredths, startUs = cursor)
+            if (next != clip) changed = true
+            updated += next
+            cursor = next.endUs
+        }
+        if (!changed) return EditOutcome.NoChange
+        val moved = project.withTrack(track.copy(clips = updated))
+        return EditOutcome.Applied(moved.copy(transitions = fitTransitions(moved)), "Speed to all")
+    }
+
+    /** Updates normalized crop and straightening angle for [clipId]. */
+    fun setCrop(project: EditorProject, clipId: String, crop: ClipCrop): EditOutcome {
+        val clip = project.clip(clipId) ?: return EditOutcome.Refused("Select a clip first.")
+        val track = project.trackOf(clipId)!!
+        if (track.locked) return EditOutcome.Refused(lockedReason(track))
+        val safe = crop.copy(
+            left = crop.left.coerceIn(0f, 0.9f),
+            top = crop.top.coerceIn(0f, 0.9f),
+            right = crop.right.coerceIn((crop.left + 0.1f).coerceAtMost(1f), 1f),
+            bottom = crop.bottom.coerceIn((crop.top + 0.1f).coerceAtMost(1f), 1f),
+            rotationDeg = crop.rotationDeg.coerceIn(-45f, 45f),
+        )
+        if (safe == clip.crop) return EditOutcome.NoChange
+        return EditOutcome.Applied(
+            project.withTrack(track.copy(clips = track.clips.map { if (it.id == clipId) it.copy(crop = safe) else it })),
+            "Crop",
+        )
+    }
+
     // --- Titles --------------------------------------------------------------------------------
 
     /** Adds a title from [atUs] for [lengthUs] (cut to the timeline's end), selected for editing. */

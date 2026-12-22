@@ -29,8 +29,13 @@ data class VaultFilterState(
     val date: VaultDateFilter = VaultDateFilter.ALL,
     val sort: VaultSortOrder = VaultSortOrder.NEWEST,
 ) {
+    val activeFilterCount: Int
+        get() = (if (media != VaultMediaFilter.ALL) 1 else 0) +
+            (if (sourceApp != null) 1 else 0) +
+            (if (date != VaultDateFilter.ALL) 1 else 0)
+
     val hasActiveFilter: Boolean
-        get() = media != VaultMediaFilter.ALL || sourceApp != null || date != VaultDateFilter.ALL
+        get() = activeFilterCount > 0
 }
 
 /** Pure filter and sort logic over [VaultEntry] items (no Android UI dependencies). */

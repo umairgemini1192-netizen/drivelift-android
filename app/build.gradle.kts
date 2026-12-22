@@ -183,6 +183,8 @@ dependencies {
     // On-Device Intelligence: bundled ML Kit Latin OCR, Tesseract (Arabic + Urdu, standard
     // non-OpenMP build) and PdfBox for digital PDF text layers. All run offline on the phone.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // On-device AI editor: face-following 9:16 auto reframe (~6.9 MB bundled, zero network).
+    implementation("com.google.mlkit:face-detection:16.1.7")
     // On-device person-only clip filter: Pose Detection + Selfie Segmentation (zero network).
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")

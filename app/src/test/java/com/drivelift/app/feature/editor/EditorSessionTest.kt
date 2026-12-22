@@ -503,4 +503,37 @@ class EditorSessionTest {
         e = e.previewDissolve(0L).commitPreview("Dissolve")
         assertEquals(0L, e.activeDissolveDurationUs())
     }
+
+    @Test
+    fun cancelPreviewAndThreeLevelNavStateTransitions() {
+        var e = EditorSession.open(project)
+        e = e.previewColor(ClipColor(brightness = 0.4f))
+        assertEquals(0.4f, e.activeClip!!.color.brightness, 1e-4f)
+        assertFalse(e.history.canUndo)
+        e = e.cancelPreview()
+        assertNull(e.pending)
+        assertEquals(0f, e.activeClip!!.color.brightness, 1e-4f)
+        assertFalse(e.history.canUndo)
+
+        // Exact Level 1 category order matching CapCut brief.
+        assertEquals(
+            listOf("Advanced", "Speed", "Color", "Text", "Transitions", "Layers"),
+            EditorBarCategory.entries.map { it.label },
+        )
+
+        var nav = EditorUiNavState()
+        assertEquals(1, nav.level)
+        nav = nav.onClipSelected(true)
+        assertEquals(2, nav.level)
+        assertEquals(EditorBarCategory.LAYERS, nav.category)
+        nav = nav.enterSubTool(EditorBarCategory.COLOR, "brightness")
+        assertEquals(3, nav.level)
+        assertEquals("brightness", nav.subToolId)
+        nav = nav.back()
+        assertEquals(2, nav.level)
+        assertEquals(EditorBarCategory.COLOR, nav.category)
+        nav = nav.back()
+        assertEquals(1, nav.level)
+        assertNull(nav.category)
+    }
 }

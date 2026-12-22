@@ -417,12 +417,12 @@ internal fun VideoPlayer(
                 )
                 setPlaybackSpeed(savedSpeed)
                 prepare()
-                playWhenReady = savedPlay && !startPaused && !privacyLocked
+                playWhenReady = savedPlay && !startPaused && !privacyLocked && vm.activeEditorFor(source.key) == null
             }
     }
     var playing by remember(player) { mutableStateOf(false) }
     // What the user asked for, which stays true while a playing stream buffers.
-    var wantPlay by remember(player) { mutableStateOf(savedPlay && !startPaused && !privacyLocked) }
+    var wantPlay by remember(player) { mutableStateOf(savedPlay && !startPaused && !privacyLocked && vm.activeEditorFor(source.key) == null) }
     var ended by remember(player) { mutableStateOf(false) }
     var position by remember(player) { mutableLongStateOf(0L) }
     var duration by remember(player) { mutableLongStateOf(0L) }
@@ -477,7 +477,9 @@ internal fun VideoPlayer(
     var bMs by remember(player) { mutableStateOf<Long?>(null) }
     // The video editor (Pro > Editing > Edit timeline; see VideoEditor.kt), open while set. It plays
     // through this same player, so nothing else of the player's runs while it is open.
-    var editing by remember(player) { mutableStateOf<com.drivelift.app.feature.editor.EditorSession?>(null) }
+    val initialEditor = remember(source.key) { vm.activeEditorFor(source.key) }
+    var editing by remember(source.key) { mutableStateOf<com.drivelift.app.feature.editor.EditorSession?>(initialEditor?.session) }
+    var editorNavState by remember(source.key) { mutableStateOf(initialEditor?.navState ?: com.drivelift.app.feature.editor.EditorUiNavState()) }
     var abActive by remember(player) { mutableStateOf(false) }
     // Kept through a rotation with the rest of the playback state, so Exit review still has the
     // place, speed and play state to go back to.
@@ -521,7 +523,9 @@ internal fun VideoPlayer(
             say("A-B loop paused. Its ends are kept.")
         }
     }
+    var liveSeekSettleJob by remember(player) { mutableStateOf<Job?>(null) }
     fun beginLiveSeek(startMs: Long) {
+        liveSeekSettleJob?.cancel()
         liveSeek.begin(startMs)
     }
     fun previewSeek(target: Long): Boolean {
@@ -533,15 +537,28 @@ internal fun VideoPlayer(
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.seekTo(target)
         lastSeekTarget = target
+        // Settle to the exact frame if the finger pauses during scrubbing (not only on finger-up).
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = scope.launch {
+            delay(Tokens.EDITOR_EXACT_SETTLE_MS)
+            if (liveSeek.active && lastSeekTarget == target) {
+                player.setSeekParameters(SeekParameters.EXACT)
+                player.seekTo(target)
+            }
+        }
         return true
     }
     fun commitLiveSeek(target: Long) {
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = null
         val finalTarget = liveSeek.finish(target)
         player.setSeekParameters(SeekParameters.EXACT)
         noteUserSeek(finalTarget)
         seekTo(finalTarget)
     }
     fun cancelLiveSeek(): Long? {
+        liveSeekSettleJob?.cancel()
+        liveSeekSettleJob = null
         val restore = liveSeek.cancel()
         player.setSeekParameters(SeekParameters.EXACT)
         if (restore != null) seekTo(restore)
@@ -987,7 +1004,7 @@ internal fun VideoPlayer(
         onDispose {
             ++downloadAttemptId
             downloadJob?.cancel()
-            if (activity?.isChangingConfigurations != true) {
+            if (activity?.isChangingConfigurations != true && vm.activeEditorFor(source.key) == null) {
                 cleanupDriveEditFile(downloadedFile)
                 sweepDriveEditCache(context.cacheDir, keep = null)
                 savedDownloadPath = null
@@ -1070,7 +1087,10 @@ internal fun VideoPlayer(
             player.setPlaybackSpeed(1f)
             controlsExpanded = false
             menuOpen = false
-            editing = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+            editorNavState = com.drivelift.app.feature.editor.EditorUiNavState()
+            val opened = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+            editing = opened
+            vm.updateActiveEditor(source.key, opened, editorNavState)
         }
     }
 
@@ -1198,11 +1218,16 @@ internal fun VideoPlayer(
         player.setPlaybackSpeed(1f)
         controlsExpanded = false
         menuOpen = false
-        editing = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+        editorNavState = com.drivelift.app.feature.editor.EditorUiNavState()
+        val opened = com.drivelift.app.feature.editor.EditorSession.open(project, if (usable == null) range else null)
+        editing = opened
+        vm.updateActiveEditor(source.key, opened, editorNavState)
     }
 
     fun exitEditor() {
         editing = null
+        editorNavState = com.drivelift.app.feature.editor.EditorUiNavState()
+        vm.clearActiveEditor(source.key)
         // Stop/reset before clearing editor effects so Media3 1.8 tears down the effects sink
         // synchronously before re-preparing normal playback (VideoEditorHost dispose skips stop()).
         player.stop()
@@ -2232,6 +2257,11 @@ internal fun VideoPlayer(
             VideoEditorHost(
                 player = player,
                 initial = session,
+                initialNavState = editorNavState,
+                onSessionSnapshot = { nextSession, nextNav ->
+                    editorNavState = nextNav
+                    vm.updateActiveEditor(source.key, nextSession, nextNav)
+                },
                 sourceBytes = downloadedFile?.length() ?: sourceBytes(),
                 landscape = landscape,
                 exporter = clipper,
@@ -2253,12 +2283,13 @@ internal fun VideoPlayer(
                     null
                 },
                 driveSourceFolder = driveEdit?.sourceFolder,
-                onMoveExportedToDrive = if (driveEdit != null) {
+                vm = vm,
+                onMoveExportedToDrive = if (!vaultMode) {
                     { uri, name, sizeBytes, dest ->
                         val row = driveExportTransferRow(uri, name, sizeBytes, dest)
                         vm.startFileTransfer(listOf(row), unreachable = 0)
                         exitEditor()
-                        driveEdit.onCloseViewer()
+                        driveEdit?.onCloseViewer()
                     }
                 } else {
                     null
