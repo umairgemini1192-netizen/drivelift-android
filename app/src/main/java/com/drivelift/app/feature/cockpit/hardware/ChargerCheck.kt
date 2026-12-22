@@ -63,12 +63,24 @@ object ChargerCheckModel {
         return BatteryDetailsModel.powerWatts(details)
     }
 
+    /**
+     * A reported rating more than 0.5 W below measured power contradicts reality (for example
+     * Pixel PPS reporting 5 V x 1 A = 5 W while delivering 27.3 W). Treat it as unreported.
+     */
+    fun effectiveRatingWatts(ratingWatts: Double?, measuredWatts: Double?): Double? {
+        val r = ratingWatts?.takeIf { it > 0.0 } ?: return null
+        if (measuredWatts != null && r < measuredWatts - RATING_TOLERANCE_WATTS) return null
+        return r
+    }
+
+    private const val RATING_TOLERANCE_WATTS = 0.5
+
     /** Null when the phone is not plugged in. [peakWatts] is the highest this charge, if known. */
     fun check(details: BatteryDetails, peakWatts: Double?): ChargerCheck? {
         if (!details.isPluggedIn && details.status != BatteryChargeStatus.CHARGING) return null
-        val rating = ratingWatts(details)
         val now = nowWatts(details)
         val peak = listOfNotNull(peakWatts, now).maxOrNull()
+        val rating = effectiveRatingWatts(ratingWatts(details), peak)
         fun make(speed: ChargerSpeed, title: String, detail: String) =
             ChargerCheck(speed, title, detail, now, rating, peak)
 

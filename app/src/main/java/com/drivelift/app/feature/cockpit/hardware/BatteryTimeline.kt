@@ -14,6 +14,9 @@ data class LevelSample(
     val percent: Int,
     val charging: Boolean,
     val screenOn: Boolean,
+    val temperatureTenthsC: Int? = null,
+    val manualBrightness: Boolean? = null,
+    val network: BatteryNetworkTransport? = null,
 )
 
 /** What happened to the battery in one clock hour. All figures are percentage points. */
@@ -75,28 +78,53 @@ object BatteryTimelineModel {
      */
     const val CLOCK_RESET_MS = 10L * 60_000L
 
-    /** Adds a reading to [levels] when the level, charger or screen state changed. Oldest first. */
+    /** Adds a reading to [levels] when the level, charger, screen, brightness, network, or >= 40 C state changed. Oldest first. */
     fun onLevel(
         levels: List<LevelSample>,
         nowMs: Long,
         percent: Int,
         charging: Boolean,
         screenOn: Boolean,
+        temperatureTenthsC: Int? = null,
+        manualBrightness: Boolean? = null,
+        network: BatteryNetworkTransport? = null,
     ): List<LevelSample> {
         val safe = percent.coerceIn(0, 100)
         val last = levels.lastOrNull()
+        val sample = LevelSample(
+            timeMs = nowMs,
+            percent = safe,
+            charging = charging,
+            screenOn = screenOn,
+            temperatureTenthsC = temperatureTenthsC,
+            manualBrightness = manualBrightness,
+            network = network,
+        )
         if (last != null && nowMs < last.timeMs) {
             // A reading that arrived after a newer one: keep the record as it is.
             if (last.timeMs - nowMs <= CLOCK_RESET_MS) return levels
             // A clock set well back would make intervals negative: start the record again from here.
-            return listOf(LevelSample(nowMs, safe, charging, screenOn))
+            return listOf(sample)
         }
         val kept = levels.filter { nowMs - it.timeMs <= KEEP_MS }
-        if (last != null && last.percent == safe && last.charging == charging && last.screenOn == screenOn) {
+        val lastHot = (last?.temperatureTenthsC ?: 0) >= HOT_SAMPLE_TENTHS_C
+        val nowHot = (temperatureTenthsC ?: 0) >= HOT_SAMPLE_TENTHS_C
+        val tempPresenceChanged = (last?.temperatureTenthsC != null) != (temperatureTenthsC != null)
+        val unchanged = last != null &&
+            last.percent == safe &&
+            last.charging == charging &&
+            last.screenOn == screenOn &&
+            last.manualBrightness == manualBrightness &&
+            last.network == network &&
+            lastHot == nowHot &&
+            !tempPresenceChanged
+        if (unchanged) {
             return if (kept.size == levels.size) levels else kept
         }
-        return (kept + LevelSample(nowMs, safe, charging, screenOn)).takeLast(MAX_SAMPLES)
+        return (kept + sample).takeLast(MAX_SAMPLES)
     }
+
+    const val HOT_SAMPLE_TENTHS_C = 400
 
     /** Start of the clock hour that holds [timeMs]. */
     fun hourStart(timeMs: Long, zone: ZoneId): Long =

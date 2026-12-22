@@ -8,16 +8,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -73,6 +78,8 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.hardware.AppBatteryModel
 import com.drivelift.app.feature.cockpit.hardware.AppUsageReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHabitsModel
+import com.drivelift.app.feature.cockpit.hardware.BatterySettingsTarget
 import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
 import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +91,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
 import com.drivelift.app.feature.cockpit.hardware.BatteryLiquidTone
 import com.drivelift.app.ui.AppMotion
+import com.drivelift.app.ui.DashboardAccent
+import com.drivelift.app.ui.DashboardCard
+import com.drivelift.app.ui.DashboardPartState
+import com.drivelift.app.ui.DashboardRingGauge
+import com.drivelift.app.ui.DashboardStatTile
 import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
@@ -156,6 +168,7 @@ fun BatteryDetailsScreen(
         apps = apps,
         is24Hour = android.text.format.DateFormat.is24HourFormat(context),
         onAllowUsageAccess = { runCatching { context.startActivity(AppUsageReader.usageAccessIntent(context)) } },
+        onOpenSettings = { target -> openBatterySystemSettings(context, target) },
         onReadAndroidFigures = {
             if (apps.androidFigures != AndroidFiguresState.Loading) {
                 apps = apps.copy(androidFigures = AndroidFiguresState.Loading)
@@ -188,6 +201,31 @@ private suspend fun readAndroidFigures(context: android.content.Context): Androi
     return AndroidFiguresState.Loaded(androidFigureRows(stats, labelFor = { AppUsageReader.labelForUid(context, it) }))
 }
 
+/** Opens Android's own Settings screen for a habit tip. Never changes any setting directly. */
+private fun openBatterySystemSettings(context: Context, target: BatterySettingsTarget) {
+    val actions = when (target) {
+        BatterySettingsTarget.DISPLAY_BRIGHTNESS -> listOf(
+            Settings.ACTION_DISPLAY_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        BatterySettingsTarget.BATTERY_SETTINGS -> listOf(
+            Intent.ACTION_POWER_USAGE_SUMMARY,
+            Settings.ACTION_BATTERY_SAVER_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        BatterySettingsTarget.NETWORK_SETTINGS -> listOf(
+            Settings.ACTION_WIRELESS_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+    }
+    for (action in actions) {
+        val launched = runCatching {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (launched) return
+    }
+}
+
 /** The Battery screen for given figures, without reading the phone (screenshots and tests). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,10 +240,14 @@ fun BatteryDetailsContent(
     apps: AppsSectionState? = null,
     onAllowUsageAccess: () -> Unit = {},
     onReadAndroidFigures: () -> Unit = {},
+    onOpenSettings: (BatterySettingsTarget) -> Unit = {},
     zone: ZoneId = ZoneId.systemDefault(),
     is24Hour: Boolean = false,
     designCapacityMilliAmpHours: Int? = BatteryDetailsModel.designCapacityMilliAmpHours(android.os.Build.MODEL),
 ) {
+    val habits = remember(history, nowMs, zone) {
+        history?.let { BatteryHabitsModel.summarize(it, nowMs, zone) }
+    }
     Column(modifier = modifier.fillMaxSize().testTag("battery-screen")) {
         TopAppBar(
             colors = TopAppBarDefaults.topAppBarColors(
@@ -227,7 +269,7 @@ fun BatteryDetailsContent(
             contentPadding = PaddingValues(start = Tokens.Edge, end = Tokens.Edge, bottom = Tokens.Section),
             verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
         ) {
-            item(key = "hero") { ChargingLiquidCard(details) }
+            item(key = "hero") { ChargingRingHeroCard(details) }
             // Battery intelligence (owner request, 17 December 2026).
             ChargerCheckModel.check(details, history?.open?.peakWatts)?.let { check ->
                 item(key = "charger-check") { BatterySection("Charger check") { ChargerCheckPanel(check) } }
@@ -265,22 +307,34 @@ fun BatteryDetailsContent(
                     }
                 }
             }
+            if (habits != null) {
+                item(key = "brightness") {
+                    BatterySection("Brightness") {
+                        BrightnessPanel(habits)
+                    }
+                }
+                item(key = "habits") {
+                    BatterySection("Weekly habits") {
+                        WeeklyHabitsPanel(habits, onOpenSettings = onOpenSettings)
+                    }
+                }
+            }
             item(key = "power") {
                 BatterySection("Power") {
                     LabelValueRow(
                         title = "Current",
                         detail = "Into the battery while charging, out of it on battery",
-                        value = BatteryDetailsModel.currentText(details.currentMilliAmps),
+                        value = BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.currentText(details.currentMilliAmps)),
                     )
-                    LabelValueRow("Voltage", null, BatteryDetailsModel.voltageText(details.voltageMilliVolts))
-                    LabelValueRow("Power", BatteryDetailsModel.powerNote(details.currentMilliAmps), BatteryDetailsModel.powerText(details))
+                    LabelValueRow("Voltage", null, BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.voltageText(details.voltageMilliVolts)))
+                    LabelValueRow("Power", BatteryDetailsModel.powerNote(details.currentMilliAmps), BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.powerText(details)))
                 }
             }
             item(key = "charging") {
                 BatterySection("Charging") {
                     LabelValueRow("Status", null, BatteryDetailsModel.statusLabel(details))
                     LabelValueRow("Power source", null, BatteryDetailsModel.plugLabel(details.plug))
-                    BatteryDetailsModel.chargerRatingText(details)?.let { rating ->
+                    BatteryDetailsModel.chargerRatingText(details, history?.open?.peakWatts)?.let { rating ->
                         LabelValueRow("Charger rating", "As reported by the phone", rating)
                     }
                     val untilFull = BatteryDetailsModel.minutesUntilFull(details)
@@ -289,36 +343,38 @@ fun BatteryDetailsContent(
                         untilFull != null -> LabelValueRow(
                             "Time until full",
                             if (details.systemChargeTimeRemainingMs != null) "Android's estimate" else "At the current charging rate",
-                            BatteryDetailsModel.durationText(untilFull),
+                            BatteryDetailsModel.noBreakUnits("${BatteryDetailsModel.durationText(untilFull)} est."),
                         )
                         leftOnBattery != null -> LabelValueRow(
                             "Time left",
                             "At the current drain, so it changes with use",
-                            BatteryDetailsModel.durationText(leftOnBattery),
+                            BatteryDetailsModel.noBreakUnits("${BatteryDetailsModel.durationText(leftOnBattery)} est."),
                         )
                     }
                 }
             }
             item(key = "battery") {
                 BatterySection("Battery") {
-                    LabelValueRow("Charge now", null, BatteryDetailsModel.chargeText(details.chargeMilliAmpHours))
+                    LabelValueRow("Charge now", null, BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.chargeText(details.chargeMilliAmpHours)))
                     LabelValueRow(
                         "Capacity now",
                         "Worked out from the charge now and the percentage",
-                        BatteryDetailsModel.capacityText(details),
+                        BatteryDetailsModel.capacityText(details).let {
+                            if (it == BatteryDetailsModel.NOT_REPORTED) it else BatteryDetailsModel.noBreakUnits("$it est.")
+                        },
                     )
                     BatteryDetailsModel.healthEstimatePercent(details, designCapacityMilliAmpHours)?.let { percent ->
                         LabelValueRow(
                             "Health estimate",
                             String.format(
                                 Locale.US,
-                                "Capacity now against the %,d mAh it had new. A rough guide that moves a little with each reading.",
+                                "Capacity now against the %,d\u00A0mAh it had new. A rough guide that moves a little with each reading.",
                                 designCapacityMilliAmpHours,
                             ),
-                            "About $percent%",
+                            "About $percent% est.",
                         )
                     }
-                    LabelValueRow("Temperature", null, BatteryDetailsModel.temperatureText(details.temperatureTenthsC))
+                    LabelValueRow("Temperature", null, BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.temperatureText(details.temperatureTenthsC)))
                     LabelValueRow("Health", null, BatteryDetailsModel.healthLabel(details.health))
                     LabelValueRow(
                         "Charge cycles",
@@ -353,8 +409,10 @@ fun BatteryDetailsContent(
                             Icon(Icons.Outlined.Remove, contentDescription = "Lower the warning by 100 milliamps")
                         }
                         Text(
-                            "$drainWarningMilliAmps mA",
+                            "$drainWarningMilliAmps\u00A0mA",
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.testTag("battery-drain-warning-value"),
                         )
                         IconButton(
@@ -370,42 +428,7 @@ fun BatteryDetailsContent(
             if (history != null) {
                 item(key = "history") {
                     BatterySection("Charge history") {
-                        val sessions = history.sessions
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Tiny)
-                                .testTag("battery-charge-history"),
-                            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-                        ) {
-                            if (sessions.isEmpty()) {
-                                Text(
-                                    "No charges recorded yet. DriveLift records each charge from this version on.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            sessions.forEach { session ->
-                                Column {
-                                    Text(
-                                        BatteryHistoryModel.whenText(session.startMs, nowMs),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Text(
-                                        BatteryHistoryModel.sessionSummary(session),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    BatteryHistoryModel.sessionChargerText(session)?.let {
-                                        Text(
-                                            it,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        ChargeHistorySection(history.sessions, nowMs)
                     }
                 }
             }
@@ -432,6 +455,173 @@ private fun BatterySection(title: String, content: @Composable () -> Unit) {
         )
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(vertical = Tokens.Small)) { content() }
+        }
+    }
+}
+
+/** Mock 03a & 11a hero: shared ring gauge beside headline + 3 live stat tiles below. */
+@Composable
+internal fun ChargingRingHeroCard(details: BatteryDetails, modifier: Modifier = Modifier) {
+    val spoken = BatteryDetailsModel.spokenSummary(details)
+    val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
+    val percent = details.percent
+    val ringAccent = when (BatteryDetailsModel.liquidTone(details)) {
+        BatteryLiquidTone.HOT -> DashboardAccent.AMBER
+        BatteryLiquidTone.CHARGING -> DashboardAccent.GREEN
+        BatteryLiquidTone.LOW -> DashboardAccent.AMBER
+        BatteryLiquidTone.NORMAL -> DashboardAccent.CYAN
+    }
+    val headline = when {
+        BatteryDetailsModel.minutesUntilFull(details) != null ->
+            BatteryDetailsModel.noBreakUnits("${BatteryDetailsModel.durationText(BatteryDetailsModel.minutesUntilFull(details)!!)} until full est.")
+        BatteryDetailsModel.minutesLeftOnBattery(details) != null ->
+            BatteryDetailsModel.noBreakUnits("${BatteryDetailsModel.durationText(BatteryDetailsModel.minutesLeftOnBattery(details)!!)} left est.")
+        else -> BatteryDetailsModel.headlineDetail(details)
+    }
+    val currentVal = details.currentMilliAmps?.let { BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.currentText(it)) }
+    val powerVal = BatteryDetailsModel.powerWatts(details)?.let { BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.powerText(details)) }
+    val tempVal = details.temperatureTenthsC?.let {
+        BatteryDetailsModel.temperatureText(it).takeIf { s -> s != BatteryDetailsModel.NOT_REPORTED }?.let(BatteryDetailsModel::noBreakUnits)
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+        DashboardCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("battery-hero")
+                .clearAndSetSemantics { contentDescription = spoken },
+        ) {
+            if (stacked) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    DashboardRingGauge(
+                        centerLabel = BatteryDetailsModel.percentText(details),
+                        fraction = percent?.let { (it / 100f).coerceIn(0f, 1f) },
+                        accent = ringAccent,
+                        state = if (percent != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                        size = Tokens.Dashboard.RingHero,
+                        strokeWidth = Tokens.Dashboard.RingStroke,
+                        centerTextModifier = Modifier.testTag("battery-percent"),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                            contentDescription = null,
+                            tint = if (details.isCharging) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan,
+                            modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
+                        )
+                        Spacer(Modifier.width(Tokens.Snug))
+                        Text(BatteryDetailsModel.statusLabel(details), style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("battery-headline"),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
+                ) {
+                    DashboardRingGauge(
+                        centerLabel = BatteryDetailsModel.percentText(details),
+                        fraction = percent?.let { (it / 100f).coerceIn(0f, 1f) },
+                        accent = ringAccent,
+                        state = if (percent != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                        size = Tokens.Dashboard.RingHero,
+                        strokeWidth = Tokens.Dashboard.RingStroke,
+                        centerTextModifier = Modifier.testTag("battery-percent"),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                                contentDescription = null,
+                                tint = if (details.isCharging) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan,
+                                modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
+                            )
+                            Spacer(Modifier.width(Tokens.Snug))
+                            Text(BatteryDetailsModel.statusLabel(details), style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("battery-headline"),
+                        )
+                        Text(
+                            text = BatteryDetailsModel.plugLabel(details.plug),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        val tempColor = if ((details.temperatureTenthsC ?: 0) >= ChargerCheckModel.WARM_TENTHS_C) {
+            GlassPalette.HudAmber
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+        if (stacked) {
+            DashboardStatTile(
+                value = currentVal ?: "No data",
+                label = "Current",
+                state = if (currentVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = powerVal ?: "No data",
+                label = "Power",
+                valueColor = GlassPalette.PrimaryCyan,
+                state = if (powerVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DashboardStatTile(
+                value = tempVal ?: "No data",
+                label = "Temperature",
+                valueColor = tempColor,
+                state = if (tempVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                DashboardStatTile(
+                    value = currentVal ?: "--",
+                    label = "Current",
+                    vertical = true,
+                    state = if (currentVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                DashboardStatTile(
+                    value = powerVal ?: "--",
+                    label = "Power",
+                    valueColor = GlassPalette.PrimaryCyan,
+                    vertical = true,
+                    state = if (powerVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                DashboardStatTile(
+                    value = tempVal ?: "--",
+                    label = "Temp",
+                    valueColor = tempColor,
+                    vertical = true,
+                    state = if (tempVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
         }
     }
 }
