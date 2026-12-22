@@ -134,4 +134,19 @@ class EditorDraftsTest {
         assertEquals(SpeedRamp.EASE_OUT, back.clip("c1")!!.ramp)
         assertEquals(p.durationUs, back.durationUs)
     }
+
+    @Test
+    fun listAllReturnsNewestDraftsIgnoringBackups() {
+        val store = EditorDraftStore(context)
+        val a = edited().copy(id = "list_a", name = "First.mp4")
+        val b = edited().copy(id = "list_b", name = "Second.mp4")
+        assertTrue(store.save(a))
+        Thread.sleep(20)
+        assertTrue(store.save(b))
+        store.save(b.copy(playheadUs = 5 * s)) // creates .prev.json which must be ignored
+        val summaries = store.listAll().filter { it.id == "list_a" || it.id == "list_b" }
+        assertEquals(listOf("list_b", "list_a"), summaries.map { it.id })
+        assertEquals("Second.mp4", summaries.first().name)
+        assertTrue(summaries.first().clipCount >= 1)
+    }
 }
