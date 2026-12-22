@@ -198,8 +198,7 @@ private fun VaultVideo(
                 onFullScreenChange = onFullScreen,
                 infoLine = "${entry.name}  ·  ${formatBytes(context, entry.size)}",
                 menuItems = listOf(
-                    VideoMenuItem("Move to Drive", "video-menu-move-to-drive", Icons.Outlined.CloudUpload, actions.onMoveToDrive),
-                    VideoMenuItem("Move to a phone folder", "video-menu-move-to-phone", Icons.AutoMirrored.Outlined.DriveFileMove, actions.onMoveToPhone),
+                    VideoMenuItem("Move", "video-menu-move-to-drive", Icons.AutoMirrored.Outlined.DriveFileMove, actions.onMoveToDrive),
                     VideoMenuItem("Export a copy", "video-menu-export", Icons.Outlined.Download, actions.onExport),
                     VideoMenuItem("Delete from vault", "video-menu-delete", Icons.Outlined.DeleteOutline, actions.onDelete),
                 ),
@@ -284,10 +283,7 @@ private fun VaultViewerBar(entry: VaultEntry, actions: VaultViewerActions) {
             )
         }
         IconButton(onClick = actions.onMoveToDrive, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-move")) {
-            Icon(Icons.Outlined.CloudUpload, contentDescription = "Move to Drive")
-        }
-        IconButton(onClick = actions.onMoveToPhone, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-move-to-phone")) {
-            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move to a phone folder")
+            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move")
         }
         IconButton(onClick = actions.onExport, modifier = Modifier.size(Tokens.TouchTarget).testTag("vault-viewer-export")) {
             Icon(Icons.Outlined.Download, contentDescription = "Export a copy")

@@ -29,12 +29,20 @@ data class VaultEntry(
     val driveBadFileId: String? = null,
     /** The Google account that confirmed the send; the upload goes only to this account's Drive. */
     val driveAccount: String? = null,
+    /** App or site where this file came from, when recorded; null displays as "Unknown". */
+    val sourceApp: String? = null,
 ) {
     val waitingForDrive: Boolean get() = driveQueuedAtMs > 0
 
     val sentToDrive: Boolean get() = driveFileId != null
 
     val kind: VaultKind get() = VaultKind.of(mime, name)
+
+    val displaySourceApp: String get() = sourceApp?.takeIf { it.isNotBlank() } ?: UNKNOWN_SOURCE
+
+    companion object {
+        const val UNKNOWN_SOURCE = "Unknown"
+    }
 }
 
 /** How a vault file can be shown inside the vault. */
