@@ -29,6 +29,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -81,8 +84,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -2514,6 +2517,146 @@ class ScreenshotTest {
                 thumbs = emptyMap(),
                 monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
                 onAction = {},
+            )
+        }
+    }
+
+    /** Shared dashboard chart components from mock 01 (rings, glow chart, pill bars, segmented arc). */
+    @Test
+    fun dashboardPartsCharts() {
+        eachVariant("dashboard-parts-charts", expect = "68%") { _ ->
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(Tokens.Edge),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    androidx.compose.ui.Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                ) {
+                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, size = Tokens.Dashboard.RingCompact)
+                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, state = DashboardPartState.HIGHLIGHTED, size = Tokens.Dashboard.RingCompact)
+                    DashboardRingGauge(centerLabel = "0%", state = DashboardPartState.EMPTY, size = Tokens.Dashboard.RingCompact)
+                }
+                DashboardCard(highlighted = true) {
+                    DashboardGlowChart(
+                        series = listOf(
+                            GlowSeries("Drain", DashboardAccent.CYAN, listOf(0.85f, 0.72f, 0.60f, 0.55f, 0.48f)),
+                            GlowSeries("Charge", DashboardAccent.GREEN, listOf(0.20f, 0.22f, 0.25f, 0.30f, 0.28f)),
+                        ),
+                        xLabels = listOf("10:00", "12:00", "14:00", "16:00", "18:00"),
+                        yLabels = listOf("10%", "5%", "0%"),
+                        selectedIndex = 2,
+                        bubbleText = { "14:00  6%" },
+                        state = DashboardPartState.HIGHLIGHTED,
+                    )
+                }
+                DashboardCard {
+                    DashboardVerticalPillBars(
+                        columns = listOf(
+                            PillBarColumn("M", 0.4f),
+                            PillBarColumn("T", 0.55f),
+                            PillBarColumn("W", 0.65f),
+                            PillBarColumn("T", 0.90f),
+                            PillBarColumn("F", 0.5f),
+                            PillBarColumn("S", 0.6f),
+                            PillBarColumn("S", 0.45f),
+                        ),
+                        selectedIndex = 3,
+                        state = DashboardPartState.HIGHLIGHTED,
+                    )
+                }
+                DashboardCard {
+                    DashboardSegmentedArc(
+                        centerLabel = "6.4 GB",
+                        segments = listOf(
+                            ArcSegment(2f, DashboardAccent.GREEN, "Safe"),
+                            ArcSegment(3f, DashboardAccent.CYAN, "Caches"),
+                            ArcSegment(1.4f, DashboardAccent.AMBER, "Review"),
+                        ),
+                        state = DashboardPartState.HIGHLIGHTED,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Shared dashboard controls from mock 01 (treemap, stat tiles, filter chips, sort control). */
+    @Test
+    fun dashboardPartsControls() {
+        eachVariant("dashboard-parts-controls", expect = "Photos") { _ ->
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(Tokens.Edge),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                DashboardTreemap(
+                    items = listOf(
+                        TreemapItem("photos", "Photos", "62%", 62L, DashboardAccent.CYAN),
+                        TreemapItem("video", "Video", "38%", 38L, DashboardAccent.MUTED),
+                    ),
+                    onItemClick = {},
+                    state = DashboardPartState.HIGHLIGHTED,
+                )
+                androidx.compose.foundation.layout.Row(
+                    androidx.compose.ui.Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    DashboardStatTile(value = "32 °C", modifier = androidx.compose.ui.Modifier.weight(1f))
+                    DashboardStatTile(value = "--", state = DashboardPartState.EMPTY, modifier = androidx.compose.ui.Modifier.weight(1f))
+                }
+                DashboardFilterChips(
+                    options = listOf(
+                        DashboardFilterOption("photos", "Photos", selected = true),
+                        DashboardFilterOption("videos", "Videos", selected = false),
+                    ),
+                    onToggle = {},
+                    columns = 2,
+                )
+                DashboardSortControl(
+                    options = listOf(
+                        DashboardSortOption("newest", "Newest"),
+                        DashboardSortOption("oldest", "Oldest"),
+                        DashboardSortOption("largest", "Largest"),
+                        DashboardSortOption("name", "Name"),
+                    ),
+                    selectedId = "newest",
+                    onSelect = {},
+                )
+            }
+        }
+    }
+
+    /** Shared Phone + Google Drive move sheet from mocks 01 and 08c. */
+    @Test
+    fun dashboardMoveSheet() {
+        eachVariant(
+            "dashboard-move-sheet",
+            expect = "Files will leave Vault encryption.",
+            overlay = true,
+        ) { _ ->
+            MoveDestinationSheet(
+                title = "Move to",
+                subtitle = "2 files",
+                warningText = "Files will leave Vault encryption.",
+                phoneFolders = listOf(
+                    MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary"),
+                    MovePhoneFolderItem("dl", "Downloads", "Download", "external_primary"),
+                ),
+                driveOptions = listOf(
+                    MoveDriveOption("root", "My Drive", com.drivelift.app.transfer.Destination("root", "My Drive")),
+                    MoveDriveOption("trips", "Trips", com.drivelift.app.transfer.Destination("trips", "My Drive / Trips")),
+                ),
+                selectedTarget = MoveDestinationTarget.DriveFolder(
+                    com.drivelift.app.transfer.Destination("trips", "My Drive / Trips"),
+                ),
+                onSelectTarget = {},
+                onConfirm = {},
+                onDismiss = {},
             )
         }
     }
