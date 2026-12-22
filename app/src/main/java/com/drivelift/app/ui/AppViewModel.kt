@@ -72,6 +72,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Persists lazy list and grid scroll offsets per route and folder path across tab switches and Back. */
     val scrollPositions = ScrollPositionStore()
 
+    /**
+     * In-memory active video editor snapshot preserved across app switches, share sheets,
+     * configuration changes, and lock-gate unmounts. Never writes Vault drafts to disk.
+     */
+    data class ActiveEditorSnapshot(
+        val sourceKey: String,
+        val session: com.drivelift.app.feature.editor.EditorSession,
+        val navState: com.drivelift.app.feature.editor.EditorUiNavState = com.drivelift.app.feature.editor.EditorUiNavState(),
+    )
+
+    private var activeEditor: ActiveEditorSnapshot? = null
+
+    fun activeEditorFor(sourceKey: String): ActiveEditorSnapshot? =
+        activeEditor?.takeIf { it.sourceKey == sourceKey }
+
+    fun updateActiveEditor(
+        sourceKey: String,
+        session: com.drivelift.app.feature.editor.EditorSession,
+        navState: com.drivelift.app.feature.editor.EditorUiNavState,
+    ) {
+        activeEditor = ActiveEditorSnapshot(sourceKey = sourceKey, session = session, navState = navState)
+    }
+
+    fun clearActiveEditor(sourceKey: String? = null) {
+        if (sourceKey == null || activeEditor?.sourceKey == sourceKey) {
+            activeEditor = null
+        }
+    }
+
     // Phone media
     val media = graph.media.items
     val mediaLoaded = graph.media.loaded

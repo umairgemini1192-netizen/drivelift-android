@@ -669,4 +669,85 @@ class BatteryDetailsUiScreenshotTest {
             assertEquals(1, asked)
         }
     }
+
+    @Test
+    fun batteryFiguresAgreeAndReflowOnPixel8Pro() {
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val pixelVariants = listOf(
+            "standard" to 1f,
+            "large_font" to 1.5f,
+        )
+        val synced = BatteryDetails(
+            percent = 54,
+            status = BatteryChargeStatus.CHARGING,
+            plug = BatteryPlug.AC,
+            currentMilliAmps = 1_121,
+            voltageMilliVolts = 4_360,
+            temperatureTenthsC = 342,
+            health = BatteryHealth.GOOD,
+            technology = "Li-ion",
+            chargeMilliAmpHours = 2_720,
+            cycleCount = 128,
+            systemChargeTimeRemainingMs = 18L * 60_000L,
+            chargerMaxMilliAmps = 3_000,
+            chargerMaxMilliVolts = 8_000,
+        )
+        val emptyHistory = history.copy(open = intelligenceHistory.open, levels = intelligenceLevels)
+        for ((suffix, scale) in pixelVariants) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            show(
+                content = {
+                    BatteryDetailsContent(
+                        details = synced,
+                        onBack = {},
+                        history = emptyHistory,
+                        nowMs = nowMs,
+                        apps = intelligenceApps,
+                        zone = ZoneOffset.UTC,
+                        designCapacityMilliAmpHours = 5_050,
+                    )
+                },
+            ) {
+                // Hero + Charger check agree on 4.9 W (1,121 mA x 4.36 V), badge "Optimal" appears once.
+                compose.onNodeWithTag("battery-hero").assertIsDisplayed()
+                assertTrue(
+                    "Hero shows 4.9 W",
+                    compose.onAllNodesWithText("4.9\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+                )
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-battery-hero-pixel8pro-$suffix.png",
+                    )
+                }
+                scrollTo("charger-check")
+                compose.onNodeWithTag("battery-charger-badge", useUnmergedTree = true)
+                    .assert(androidx.compose.ui.test.hasText("Optimal"))
+                compose.onNodeWithText("The phone slowed charging", useUnmergedTree = true).assertExists()
+                assertTrue(
+                    "Charger check shows 4.9 W",
+                    compose.onAllNodesWithText("4.9 W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+                )
+                scrollTo("day")
+                compose.onNodeWithText("Battery % & hourly %", useUnmergedTree = true).assertExists()
+                compose.onNodeWithText("Battery level", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-battery-charts-pixel8pro-$suffix.png",
+                    )
+                }
+                scrollTo("habits")
+                compose.onAllNodesWithText("Collecting data", useUnmergedTree = true)
+                    .fetchSemanticsNodes().let { assertTrue("Network drain shows Collecting data", it.isNotEmpty()) }
+                compose.onNodeWithText("Screen-on (this week)", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-battery-habits-pixel8pro-$suffix.png",
+                    )
+                }
+                scrollTo("drain-warning")
+                compose.onNodeWithTag("battery-drain-warning").assertExists()
+            }
+        }
+    }
 }

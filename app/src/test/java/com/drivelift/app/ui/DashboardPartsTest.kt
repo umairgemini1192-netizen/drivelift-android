@@ -98,6 +98,34 @@ class DashboardPartsTest {
     }
 
     @Test
+    fun emptyStatTileAndPillBarPreserveCustomCollectingText() {
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            Column(
+                                Modifier.padding(Tokens.Medium),
+                                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                            ) {
+                                DashboardStatTile(value = "Collecting data", label = "Extra vs Auto", state = DashboardPartState.EMPTY)
+                                DashboardStatTile(value = "", label = "Blank", state = DashboardPartState.EMPTY)
+                                DashboardHorizontalPillBar(label = "Wi-Fi", valueText = "Collecting data", fraction = 0f, state = DashboardPartState.EMPTY)
+                                DashboardHorizontalPillBar(label = "Empty", valueText = "", fraction = 0f, state = DashboardPartState.EMPTY)
+                            }
+                        }
+                    }
+                }
+            }
+            pump()
+            assertEquals(2, compose.onAllNodesWithText("Collecting data").fetchSemanticsNodes().size)
+            compose.onNodeWithText("--").assertExists()
+            compose.onNodeWithText("No data").assertExists()
+        }
+    }
+
+    @Test
     fun treemapFiltersSortAndListModeHandleInteractions() {
         var clicked: String? = null
         var toggled: String? = null
@@ -229,6 +257,32 @@ class DashboardPartsTest {
             }
         } finally {
             RuntimeEnvironment.setFontScale(1.0f)
+        }
+    }
+
+    @Test
+    fun treemapShowsNameAndSizeOnSmallWhatsAppTile() {
+        val items = listOf(
+            TreemapItem("cam", "Camera", "60 GB", 60_000_000_000L, DashboardAccent.CYAN),
+            TreemapItem("sc", "Screenshots", "12 GB", 12_000_000_000L, DashboardAccent.VIOLET),
+            TreemapItem("wa", "WhatsApp Images", "2.4 GB", 2_400_000_000L, DashboardAccent.GREEN),
+        )
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            Column(Modifier.padding(Tokens.Medium)) {
+                                DashboardTreemap(items = items, onItemClick = {})
+                            }
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithText("WhatsApp Images").assertExists()
+            compose.onNodeWithText("2.4 GB").assertExists()
         }
     }
 }

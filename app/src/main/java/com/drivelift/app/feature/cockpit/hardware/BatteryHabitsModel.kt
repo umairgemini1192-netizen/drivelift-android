@@ -29,6 +29,8 @@ data class BatteryHabitsSummary(
     val extraDrainVsAutoPercentEst: Int?,
     val screenOnDrainPerHour: Double?,
     val standbyDrainPerHour: Double?,
+    val screenOnWindowLabel: String = "this week",
+    val standbyWindowLabel: String = "this week",
     val above40CMs: Long,
     val hasTemperatureData: Boolean,
     val nightsChargedTo100: Int,
@@ -60,6 +62,8 @@ object BatteryHabitsModel {
         val dayDrain = BatteryTimelineModel.screenDrain(levels, nowMs, windowMs = BatteryTimelineModel.DAY_MS)
         val screenOnRate = weekDrain.screenOnPerHour ?: dayDrain.screenOnPerHour
         val standbyRate = weekDrain.screenOffPerHour ?: dayDrain.screenOffPerHour
+        val screenOnWindow = if (weekDrain.screenOnPerHour != null) "this week" else if (dayDrain.screenOnPerHour != null) "last 24 h" else "this week"
+        val standbyWindow = if (weekDrain.screenOffPerHour != null) "this week" else if (dayDrain.screenOffPerHour != null) "last 24 h" else "this week"
 
         var manualMs = 0L
         var autoMs = 0L
@@ -202,6 +206,8 @@ object BatteryHabitsModel {
             extraDrainVsAutoPercentEst = extraDrainEst,
             screenOnDrainPerHour = screenOnRate,
             standbyDrainPerHour = standbyRate,
+            screenOnWindowLabel = screenOnWindow,
+            standbyWindowLabel = standbyWindow,
             above40CMs = above40Ms,
             hasTemperatureData = hasTemp,
             nightsChargedTo100 = nightsAt100,
@@ -331,13 +337,13 @@ object BatteryHabitsModel {
         if (!hasData) "No data" else BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.durationText(ms / 60_000L))
 
     fun extraDrainText(extraPercentEst: Int?): String =
-        extraPercentEst?.let { "+$it% est." } ?: "No data"
+        extraPercentEst?.let { "+$it% est." } ?: "Collecting data"
 
     fun rateText(ratePerHour: Double?): String =
         ratePerHour?.let { String.format(Locale.US, "%.1f\u00A0%%/h", it) } ?: "No data"
 
     fun rateEstText(ratePerHour: Double?): String =
-        ratePerHour?.let { String.format(Locale.US, "%.1f\u00A0%%/h est.", it) } ?: "No data"
+        ratePerHour?.let { String.format(Locale.US, "%.1f\u00A0%%/h est.", it) } ?: "Collecting data"
 
     fun above40CText(ms: Long, hasTempData: Boolean): String =
         if (!hasTempData) "No data" else BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.durationText(ms / 60_000L))

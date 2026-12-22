@@ -170,18 +170,24 @@ object Tokens {
 
     /** Durations in milliseconds. */
     // Video editor (owner request, 20 December 2026): the timeline and its handles.
-    val EditorTimelineHeight = 132.dp
-    val EditorRulerBottom = 22.dp
-    val EditorTrackTop = 30.dp
-    val EditorTrackBottomInset = 14.dp
+    val EditorTimelineHeight = 196.dp
+    val EditorRulerBottom = 28.dp
+    val EditorTrackTop = 32.dp
+    val EditorTrackBottomInset = 54.dp
+    val EditorSubStripHeight = 20.dp
+    val EditorSubStripGap = 4.dp
+    val EditorBadgeCorner = 4.dp
+    val EditorThumbGripWidth = 24.dp
+    val EditorThumbGripBarWidth = 3.dp
+    val EditorThumbGripBarInset = 18.dp
     val EditorTick = 6.dp
     val EditorTickMajor = 12.dp
     val EditorClipCorner = 6.dp
     val EditorCutLine = 2.dp
     val EditorMarkLine = 3.dp
     val EditorMarkLineGap = 4.dp
-    val EditorGripWidth = 10.dp
-    val EditorGripInset = 26.dp
+    val EditorGripWidth = 24.dp
+    val EditorGripInset = 14.dp
     val EditorGripStroke = 3.dp
     /** Stage 3: how far a dragged edge reaches to snap, and the marker dot on the ruler. */
     val EditorSnapReach = 12.dp
@@ -189,10 +195,18 @@ object Tokens {
     /** Stage 4: a picture layer's row above the main strip, and the space inside it. */
     val EditorLayerRow = 14.dp
     val EditorLayerGap = 1.dp
+    /** CapCut-style single bottom bar and quarter-screen adjustment panel. */
+    val EditorBarHeight = 64.dp
+    val EditorBarItemMinWidth = 60.dp
+    val EditorBarIconSize = 20.dp
+    val EditorPanelMaxHeight = 220.dp
+    val EditorTransportHeight = 48.dp
     /** Timeline scale: pixels per second at the editing zoom, and the pinch limits. */
     const val EDITOR_PX_PER_SECOND = 48f
     const val EDITOR_MIN_PX_PER_SECOND = 4f
     const val EDITOR_MAX_PX_PER_SECOND = 600f
+    const val EDITOR_SCRUB_THROTTLE_MS = 40L
+    const val EDITOR_EXACT_SETTLE_MS = 90L
     const val EDITOR_MARK_ALPHA = 0.22f
     /** A locked strip is dimmed by this much. */
     const val EDITOR_LOCK_ALPHA = 0.45f
@@ -333,6 +347,8 @@ object Tokens {
         val IdleStackedSpeedArrow = 8.dp
         val IdleRateCharWidth = 7.dp
         val IdleStackedRateCharWidth = 6.dp
+        val IslandReadoutTextDp = 9.5.dp
+        val IslandReadoutLineHeightDp = 10.5.dp
         val IdleStackedRateTextSize = 10.sp
         val IdleStackedRateLineHeight = 11.sp
         /** Mosque icon beside the prayer countdown in the collapsed island's middle readout. */
@@ -508,6 +524,8 @@ object Tokens {
 
         /** How often the Battery screen reads the battery again while it is open. */
         const val BATTERY_REFRESH_MS = 2_000L
+        /** Minimum interval between shared live battery reads so all tiles, sections and island agree. */
+        const val BATTERY_SHARED_MIN_INTERVAL_MS = 1_500L
         /** The main screen's Battery tile swaps its second line this often. */
         const val BATTERY_TILE_SWAP_MS = 5_000L
 
@@ -629,7 +647,8 @@ object Tokens {
         val ArcWidth = 188.dp
         val ArcHeight = 104.dp
         val ArcStroke = 14.dp
-        val TreemapHeight = 168.dp
+        val TreemapHeight = 220.dp
+        val TreemapHeightLarge = 264.dp
         val TreemapGap = 8.dp
         val CardPadding = 14.dp
         val InnerCorner = 14.dp

@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -140,7 +141,7 @@ internal fun formatPreciseTime(ms: Long): String =
 internal fun signedDelta(deltaMs: Long): String = (if (deltaMs < 0) "-" else "+") + formatPlaybackTime(abs(deltaMs))
 
 /** How often a live drag (seek bar scrub or picture swipe) asks the decoder for a nearby keyframe. */
-internal const val LIVE_SEEK_THROTTLE_MS = 120L
+internal const val LIVE_SEEK_THROTTLE_MS = 40L
 
 /**
  * Throttles live preview seeks while a finger drags across the seek bar or the picture so both
@@ -319,6 +320,7 @@ internal fun VideoSeekBar(
             Modifier
                 .fillMaxWidth()
                 .height(Tokens.TouchTarget)
+                .clipToBounds()
                 .onSizeChanged { size = it }
                 .testTag("video-scrubber")
                 .semantics {
