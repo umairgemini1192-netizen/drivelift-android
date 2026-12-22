@@ -55,6 +55,7 @@ import com.drivelift.app.ui.formatBytes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -63,7 +64,9 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = Graph.get(app).saveLinks
 
     val items: StateFlow<List<DownloadEntity>> =
-        repo.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        repo.observe()
+            .map { list -> list.filterNot(SaveVaultRule::isSavedInVault) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val batchItems: StateFlow<List<DownloadEntity>> =
         repo.observeBatch().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val progress: StateFlow<SaveProgress.State> = SaveProgress.state
@@ -86,7 +89,10 @@ class SaveLinkViewModel(app: Application) : AndroidViewModel(app) {
     fun retry(id: Long) = viewModelScope.launch { repo.retry(id) }
     fun remove(id: Long) = viewModelScope.launch { repo.remove(id) }
     fun retryFailed() = viewModelScope.launch { repo.retryFailed() }
-    fun clearFinished() = viewModelScope.launch { repo.clearFinished() }
+    fun clearFinished() = viewModelScope.launch {
+        // Only clear visible phone-saved rows so hidden Vault history rows stay untouched.
+        items.value.filter { it.status in SaveTiles.REMOVABLE }.forEach { repo.remove(it.id) }
+    }
     fun setSize(id: Long, width: Int, height: Int) = viewModelScope.launch { repo.setSize(id, width, height) }
 
     companion object {
