@@ -691,10 +691,13 @@ object Tokens {
         val GlowStrokeWidth = 10.dp
         val SmokyDriftWidth = 28.dp
         val CutoutClearance = 6.dp
+        val NotchTouchThreshold = 2.dp
         val SparkRadius = 44.dp
         const val SPARK_CIRCLE_MS = 1000L
         const val BLOOM_STRETCH_MS = 600L
         const val SMOKY_DRIFT_MS = 3200L
+        const val STILL_GLOW_MS = 1000L
+        const val SMOKE_INWARD_FRACTION = 0.20f
         const val CLOSE_FADE_MS = 1200L
         const val CALL_PULSE_PERIOD_MS = 1400L
         const val MESSAGE_SWEEP_MS = 1800L

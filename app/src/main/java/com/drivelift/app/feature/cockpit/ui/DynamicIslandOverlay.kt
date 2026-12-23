@@ -101,6 +101,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -279,6 +280,12 @@ internal fun formatTransferActivitySubtitle(subtitle: String, speedText: String)
  *   Bluetooth device count, 3-state Ringer Mode, icon-only Flash -> Liquid-Glass slider + SOS)
  * - Real cached app icons in the quick dock and live activity actions
  */
+/** Battery/heat/prayer alerts on the island always keep priority over mirrored Edge Light glow. */
+internal fun resolveIslandBorderGlow(
+    islandAlertGlow: Color?,
+    edgeLightGlow: Color?,
+): Color? = islandAlertGlow ?: edgeLightGlow
+
 @Composable
 fun DynamicIslandOverlay(
     slotState: CockpitSlotState,
@@ -1225,7 +1232,8 @@ fun CollapsedSplitIslandRow(
     val batteryNow = if (readsBattery) rememberIslandBatteryNow() else null
     val power = batteryNow?.power
     // Alerts (owner request, 18 December 2026): red for heat over 40 °C, amber for low battery,
-    // green in the last 10 minutes before a prayer.
+    // green in the last 10 minutes before a prayer. When no island alert is active, mirror the
+    // live Edge Light colour onto the island border using the same islandAlertGlow modifier.
     val alertGlow = when {
         power == null -> null
         power.mode == IslandPowerMode.HEAT -> GlassPalette.DestructiveRed
@@ -1233,6 +1241,15 @@ fun CollapsedSplitIslandRow(
         power.readout?.kind == IslandReadout.Kind.PRAYER -> CockpitLivePalette.Emerald
         else -> null
     }
+    val edgeLightState = remember(context) {
+        runCatching { com.drivelift.app.Graph.get(context).cockpit.edgeLightController.state }.getOrNull()
+    }?.collectAsState()?.value
+    val effectiveAlertGlow = resolveIslandBorderGlow(
+        islandAlertGlow = alertGlow,
+        edgeLightGlow = edgeLightState?.takeIf {
+            it.active && it.phase != com.drivelift.app.feature.edgelight.EdgeLightPhase.IDLE
+        }?.color,
+    )
     // The download's progress traces the pill's edge.
     val downloadFigures = (primary as? CockpitLiveActivity.TransferActivity)?.download?.takeIf { alert == null }
     val ringFraction = downloadFigures?.fraction ?: (primary as? CockpitLiveActivity.TransferActivity)
@@ -1336,7 +1353,7 @@ fun CollapsedSplitIslandRow(
                             animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
                             restartKey = primary::class,
                         )
-                        .islandAlertGlow(color = alertGlow, strokeWidthPx = with(density) { Tokens.Cockpit.AlertGlowStroke.toPx() })
+                        .islandAlertGlow(color = effectiveAlertGlow, strokeWidthPx = with(density) { Tokens.Cockpit.AlertGlowStroke.toPx() })
                         .lightFillIslandEdge(
                             fraction = ringFraction,
                             running = ringRunning,

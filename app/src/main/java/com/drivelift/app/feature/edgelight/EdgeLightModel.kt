@@ -49,8 +49,9 @@ data class EdgeLightState(
 
 /**
  * Pure phase transition helper so timeline staging stays deterministic and unit-testable.
- * When [stillMode] is true (reduced motion or Battery Saver), intro motion is skipped and a
- * steady thin line is shown directly.
+ * When [stillMode] is true (reduced motion or Battery Saver), intro motion is replaced by a
+ * single still soft glow ([EdgeLightPhase.SMOKY_DRIFT]) for [Tokens.EdgeLight.STILL_GLOW_MS]
+ * before settling to a steady thin line.
  */
 fun computeEdgeLightPhase(
     elapsedMs: Long,
@@ -65,8 +66,14 @@ fun computeEdgeLightPhase(
             EdgeLightPhase.CLOSE_AND_FADE
         }
     }
-    if (stillMode) return EdgeLightPhase.THIN_LINE
     val safeElapsed = elapsedMs.coerceAtLeast(0L)
+    if (stillMode) {
+        return if (safeElapsed < Tokens.EdgeLight.STILL_GLOW_MS) {
+            EdgeLightPhase.SMOKY_DRIFT
+        } else {
+            EdgeLightPhase.THIN_LINE
+        }
+    }
     val bloomStart = Tokens.EdgeLight.SPARK_CIRCLE_MS
     val smokyStart = bloomStart + Tokens.EdgeLight.BLOOM_STRETCH_MS
     val thinStart = smokyStart + Tokens.EdgeLight.SMOKY_DRIFT_MS

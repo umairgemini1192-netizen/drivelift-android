@@ -47,9 +47,84 @@ class EdgeLightTest {
     }
 
     @Test
-    fun stillModeSkipsIntroAndCloseAnimation() {
-        assertEquals(EdgeLightPhase.THIN_LINE, computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = true))
+    fun stillModeShowsSoftGlowForOneSecondBeforeSettlingAndSkipsCloseAnimation() {
+        assertEquals(EdgeLightPhase.SMOKY_DRIFT, computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = true))
+        assertEquals(
+            EdgeLightPhase.SMOKY_DRIFT,
+            computeEdgeLightPhase(Tokens.EdgeLight.STILL_GLOW_MS - 1L, finishing = false, finishElapsedMs = 0L, stillMode = true),
+        )
+        assertEquals(
+            EdgeLightPhase.THIN_LINE,
+            computeEdgeLightPhase(Tokens.EdgeLight.STILL_GLOW_MS, finishing = false, finishElapsedMs = 0L, stillMode = true),
+        )
         assertEquals(EdgeLightPhase.IDLE, computeEdgeLightPhase(500L, finishing = true, finishElapsedMs = 0L, stillMode = true))
+    }
+
+    @Test
+    fun punchHoleStaysStraightAndTouchingNotchDips() {
+        val punchHole = EdgeLightMetrics(
+            widthPx = 1080f,
+            heightPx = 2400f,
+            topLeftRadiusPx = 96f,
+            topRightRadiusPx = 96f,
+            bottomRightRadiusPx = 96f,
+            bottomLeftRadiusPx = 96f,
+            topCutoutRect = RectF(500f, 36f, 580f, 116f),
+        )
+        val teardropNotch = punchHole.copy(topCutoutRect = RectF(480f, 0f, 600f, 88f))
+        val touchThresholdPx = 6f // 2 dp at 3x density
+
+        assertFalse(shouldDipForTopCutout(punchHole, insetPx = 4f, cutoutClearancePx = 12f, edgeTouchThresholdPx = touchThresholdPx))
+        assertTrue(shouldDipForTopCutout(teardropNotch, insetPx = 4f, cutoutClearancePx = 12f, edgeTouchThresholdPx = touchThresholdPx))
+
+        val straightPath = buildEdgeLightPath(punchHole, insetPx = 4f, cutoutClearancePx = 12f, edgeTouchThresholdPx = touchThresholdPx)
+        val dipPath = buildEdgeLightPath(teardropNotch, insetPx = 4f, cutoutClearancePx = 12f, edgeTouchThresholdPx = touchThresholdPx)
+        val straightPm = android.graphics.PathMeasure(straightPath, false)
+        val dipPm = android.graphics.PathMeasure(dipPath, false)
+        assertTrue("Touching notch must detour further than straight top line", dipPm.length > straightPm.length + 50f)
+    }
+
+    @Test
+    fun morphStretchesSparkCircleContinuouslyIntoScreenEdge() {
+        val metrics = EdgeLightMetrics(
+            widthPx = 1080f,
+            heightPx = 2400f,
+            topLeftRadiusPx = 96f,
+            topRightRadiusPx = 96f,
+            bottomRightRadiusPx = 96f,
+            bottomLeftRadiusPx = 96f,
+            topCutoutRect = RectF(500f, 36f, 580f, 116f),
+        )
+        val circle = buildSparkCirclePath(metrics, cutoutClearancePx = 18f, sparkRadiusPx = 132f)
+        val perimeter = buildEdgeLightPath(metrics, insetPx = 5f, cutoutClearancePx = 18f, edgeTouchThresholdPx = 6f)
+        val atStart = buildMorphedEdgePath(circle, perimeter, fraction = 0f)
+        val atMid = buildMorphedEdgePath(circle, perimeter, fraction = 0.5f)
+        val atEnd = buildMorphedEdgePath(circle, perimeter, fraction = 1f)
+
+        val lenStart = android.graphics.PathMeasure(atStart, false).length
+        val lenMid = android.graphics.PathMeasure(atMid, false).length
+        val lenEnd = android.graphics.PathMeasure(atEnd, false).length
+        assertTrue("Morph length must grow smoothly: $lenStart < $lenMid < $lenEnd", lenStart < lenMid && lenMid < lenEnd)
+    }
+
+    @Test
+    fun islandBorderGlowKeepsAlertPriorityOverEdgeLight() {
+        assertEquals(
+            GlassPalette.DestructiveRed,
+            com.drivelift.app.feature.cockpit.ui.resolveIslandBorderGlow(GlassPalette.DestructiveRed, GlassPalette.PrimaryCyan),
+        )
+        assertEquals(
+            GlassPalette.HudAmber,
+            com.drivelift.app.feature.cockpit.ui.resolveIslandBorderGlow(GlassPalette.HudAmber, GlassPalette.EdgeWhatsAppGreen),
+        )
+        assertEquals(
+            GlassPalette.PrimaryCyan,
+            com.drivelift.app.feature.cockpit.ui.resolveIslandBorderGlow(null, GlassPalette.PrimaryCyan),
+        )
+        assertEquals(
+            null,
+            com.drivelift.app.feature.cockpit.ui.resolveIslandBorderGlow(null, null),
+        )
     }
 
     @Test

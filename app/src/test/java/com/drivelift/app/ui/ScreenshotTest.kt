@@ -64,10 +64,13 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -2647,6 +2650,95 @@ class ScreenshotTest {
                 compose.onNodeWithText("WhatsApp sweep").assertExists()
                 if (record) {
                     compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-overlay-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun edgeLightPhasesPixel8Pro() {
+        val phases = listOf(
+            Triple("spark", com.drivelift.app.feature.edgelight.EdgeLightPhase.SPARK_CIRCLE, 700L),
+            Triple("stretch", com.drivelift.app.feature.edgelight.EdgeLightPhase.BLOOM_STRETCH, 300L),
+            Triple("smoke", com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT, 1400L),
+            Triple("thin", com.drivelift.app.feature.edgelight.EdgeLightPhase.THIN_LINE, 400L),
+        )
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            for ((slug, phase, elapsedMs) in phases) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                GlassBackdrop {
+                                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                        val density = androidx.compose.ui.platform.LocalDensity.current.density
+                                        val edgeColor = GlassPalette.PrimaryCyan
+                                        com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
+                                            state = com.drivelift.app.feature.edgelight.EdgeLightState(
+                                                active = true,
+                                                phase = phase,
+                                                source = com.drivelift.app.feature.edgelight.EdgeLightSource.UPLOAD,
+                                                progress = 0.72f,
+                                                status = LightFillStatus.RUNNING,
+                                                color = edgeColor,
+                                                phaseElapsedMs = elapsedMs,
+                                                stillMode = phase == com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT,
+                                            ),
+                                            metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
+                                                widthPx = 448f * density,
+                                                heightPx = 997f * density,
+                                                topLeftRadiusPx = 40f * density,
+                                                topRightRadiusPx = 40f * density,
+                                                bottomRightRadiusPx = 40f * density,
+                                                bottomLeftRadiusPx = 40f * density,
+                                                // Pixel 8 Pro punch-hole sits below the top edge (> 2 dp): top line stays straight.
+                                                topCutoutRect = android.graphics.RectF(204f * density, 14f * density, 244f * density, 40f * density),
+                                            ),
+                                            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                        )
+                                        // Island pill showing the mirrored Edge Light border glow.
+                                        androidx.compose.foundation.layout.Row(
+                                            modifier = androidx.compose.ui.Modifier
+                                                .align(androidx.compose.ui.Alignment.TopCenter)
+                                                .padding(top = Tokens.Small)
+                                                .width(Tokens.Cockpit.PillMinWidth)
+                                                .height(Tokens.Cockpit.PillHeight)
+                                                .clip(Tokens.PillShape)
+                                                .background(GlassPalette.OledBlack)
+                                                .border(Tokens.Cockpit.AlertGlowStroke, edgeColor, Tokens.PillShape),
+                                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                                        ) {
+                                            androidx.compose.material3.Text(
+                                                "72%",
+                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                color = GlassPalette.HudGaugeTextPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        androidx.compose.material3.Text(
+                                            "Edge light $slug",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    compose.onNodeWithText("Edge light $slug").assertExists()
+                    if (record) {
+                        compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-phase-$slug-${variant.fileSuffix}.png")
+                    }
                 }
             }
         }

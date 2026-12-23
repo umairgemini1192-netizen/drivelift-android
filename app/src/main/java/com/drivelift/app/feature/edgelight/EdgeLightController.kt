@@ -53,6 +53,7 @@ class EdgeLightController(
     private var previewUntilMs = 0L
     private var finishJob: Job? = null
     private var sweepJob: Job? = null
+    private var stillGlowJob: Job? = null
     private var screenInteractive = true
     private var started = false
     private var lastBaseCandidate: Candidate? = null
@@ -101,6 +102,7 @@ class EdgeLightController(
         finishing = false
         finishStartedAtMs = 0L
         finishJob?.cancel()
+        stillGlowJob?.cancel()
         val still = isStillMode()
         _state.value = EdgeLightState(
             active = true,
@@ -113,6 +115,7 @@ class EdgeLightController(
             phaseElapsedMs = 0L,
             stillMode = still,
         )
+        if (still) scheduleStillGlowSettle()
         finishJob = scope.launch {
             delay((previewUntilMs - now).coerceAtLeast(100L))
             if (lastSource == EdgeLightSource.PREVIEW) {
@@ -386,7 +389,13 @@ class EdgeLightController(
                 phaseElapsedMs = elapsed,
                 stillMode = still,
             )
+            if (still && phase == EdgeLightPhase.SMOKY_DRIFT && isNew) {
+                scheduleStillGlowSettle()
+            } else if (!still) {
+                stillGlowJob?.cancel()
+            }
         } else if (lastSource != EdgeLightSource.NONE && _state.value.active && !finishing) {
+            stillGlowJob?.cancel()
             if (still) {
                 lastSource = EdgeLightSource.NONE
                 _state.value = EdgeLightState()
@@ -415,7 +424,23 @@ class EdgeLightController(
         } else if (candidate == null && lastSource == EdgeLightSource.NONE && !finishing && _state.value.active) {
             // A call or message light that just ended with nothing else running: turn it off,
             // so a call pulse never keeps glowing after the call is answered or ends.
+            stillGlowJob?.cancel()
             _state.value = EdgeLightState()
+        }
+    }
+
+    /** One-shot timer so still mode shows one soft glow for 1 s then settles without a 30fps loop. */
+    private fun scheduleStillGlowSettle() {
+        stillGlowJob?.cancel()
+        stillGlowJob = scope.launch {
+            delay(Tokens.EdgeLight.STILL_GLOW_MS)
+            val cur = _state.value
+            if (cur.active && cur.stillMode && cur.phase == EdgeLightPhase.SMOKY_DRIFT) {
+                _state.value = cur.copy(
+                    phase = EdgeLightPhase.THIN_LINE,
+                    phaseElapsedMs = Tokens.EdgeLight.STILL_GLOW_MS,
+                )
+            }
         }
     }
 
