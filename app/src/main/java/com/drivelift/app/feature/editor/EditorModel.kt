@@ -304,6 +304,8 @@ data class EditorClipboard(
         val color: ClipColor = ClipColor.NONE,
         /** A whole copied clip keeps its speed ramp (stage 5c). */
         val ramp: SpeedRamp = SpeedRamp.NONE,
+        /** Normalized frame crop and straightening angle preserved on copy/paste and export. */
+        val crop: ClipCrop = ClipCrop.NONE,
     ) {
         /** How long the entry lasts on the timeline. */
         val durationUs: Long get() = EditorRamps.durationUs(sourceInUs, sourceOutUs, speedHundredths, ramp)

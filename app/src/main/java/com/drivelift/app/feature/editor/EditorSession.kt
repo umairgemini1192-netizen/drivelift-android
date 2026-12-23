@@ -1217,18 +1217,167 @@ data class EditorSession(
         "In ${EditorTime.format(inUs)} · Out ${EditorTime.format(outUs)} · Duration ${EditorTime.formatDuration(lengthUs)}"
 
     /**
+     * Builds the timeline project that an export renders. For Whole this is the current project;
+     * for Part (`selectionOnly = true`) it slices the marked range or selected clips along with
+     * every overlapping overlay layer, title, and dissolve, shifting all times so the part starts
+     * at 0 while keeping keyframes in source time so preview and export match at every moment.
+     */
+    fun exportProject(selectionOnly: Boolean): EditorProject? {
+        val p = history.current
+        if (!selectionOnly) return p
+        val mark = p.mark
+        if (tool == EditorTool.MARK && mark != null) {
+            if (mark.isEmpty) return null
+            val mainTouched = p.mainTrack.clips.filter { it.startUs < mark.endUs && it.endUs > mark.startUs }
+            if (mainTouched.any { it.ramp != SpeedRamp.NONE && (it.startUs < mark.startUs || it.endUs > mark.endUs) }) {
+                return null
+            }
+            fun sliceInMark(clips: List<EditorClip>): List<EditorClip> =
+                clips.filter { it.startUs < mark.endUs && it.endUs > mark.startUs }
+                    .mapNotNull { c ->
+                        val partStart = maxOf(c.startUs, mark.startUs)
+                        val partEnd = minOf(c.endUs, mark.endUs)
+                        val srcIn = c.sourceAt(partStart)
+                        val srcOut = if (partEnd == c.endUs) c.sourceOutUs else c.sourceAt(partEnd)
+                        if (srcOut <= srcIn) return@mapNotNull null
+                        val keepRamp = if (c.ramp != SpeedRamp.NONE && (c.startUs < mark.startUs || c.endUs > mark.endUs)) {
+                            SpeedRamp.NONE
+                        } else {
+                            c.ramp
+                        }
+                        c.copy(sourceInUs = srcIn, sourceOutUs = srcOut, startUs = partStart, ramp = keepRamp)
+                    }
+            val mainSliced = sliceInMark(p.mainTrack.clips)
+            val overlayTracksSliced = p.tracks
+                .filter { it.kind == TrackKind.OVERLAY }
+                .map { t -> t to sliceInMark(t.clips) }
+            val titleMatches = p.titles.filter { it.startUs < mark.endUs && it.endUs > mark.startUs }
+            if (mainSliced.isEmpty() && overlayTracksSliced.all { it.second.isEmpty() }) return null
+            val originCandidates = buildList {
+                mainSliced.minOfOrNull { it.startUs }?.let(::add)
+                overlayTracksSliced.mapNotNull { (_, clips) -> clips.minOfOrNull { it.startUs } }.forEach(::add)
+                if (titleMatches.isNotEmpty()) {
+                    titleMatches.minOfOrNull { maxOf(it.startUs, mark.startUs) }?.let(::add)
+                }
+            }
+            val originUs = originCandidates.minOrNull() ?: mark.startUs
+            val shiftedMain = mainSliced.map { it.copy(startUs = it.startUs - originUs) }.sortedBy { it.startUs }
+            val shiftedOverlays = overlayTracksSliced.map { (t, clips) ->
+                t.copy(clips = clips.map { it.copy(startUs = it.startUs - originUs) }.sortedBy { it.startUs })
+            }
+            val partEndShifted = maxOf(
+                shiftedMain.maxOfOrNull { it.endUs } ?: 0L,
+                shiftedOverlays.maxOfOrNull { it.endUs } ?: 0L,
+            )
+            val shiftedTitles = titleMatches.mapNotNull { t ->
+                val st = (maxOf(t.startUs, mark.startUs) - originUs).coerceAtLeast(0L)
+                val en = (minOf(t.endUs, mark.endUs) - originUs).coerceAtMost(partEndShifted)
+                if (en <= st) null else t.copy(startUs = st, endUs = en)
+            }
+            val shiftedTransitions = p.transitions.mapNotNull { tr ->
+                val l = shiftedMain.firstOrNull { it.id == tr.leftClipId } ?: return@mapNotNull null
+                val r = shiftedMain.firstOrNull { it.id == tr.rightClipId } ?: return@mapNotNull null
+                if (l.endUs != r.startUs) return@mapNotNull null
+                val dur = tr.durationUs.coerceAtMost(minOf(l.durationUs, r.durationUs) * 2L)
+                if (dur < EditorEdits.MIN_CLIP_US) null else tr.copy(durationUs = dur)
+            }
+            return p.copy(
+                tracks = listOf(p.mainTrack.copy(clips = shiftedMain)) + shiftedOverlays,
+                playheadUs = 0L,
+                selectedClipIds = emptySet(),
+                mark = null,
+                titles = shiftedTitles,
+                transitions = shiftedTransitions,
+            )
+        }
+        val selectedClips: List<EditorClip> = when {
+            p.selectedClipIds.isNotEmpty() -> p.selectedClipIds.mapNotNull { p.clip(it) }.sortedBy { it.startUs }
+            else -> listOfNotNull(p.mainAt(p.playheadUs)?.first)
+        }
+        if (selectedClips.isEmpty()) return null
+        val trackIds = selectedClips.mapNotNull { p.trackOf(it.id)?.id }.distinct()
+        if (trackIds.size > 1) return null
+        val sourceTrack = p.track(trackIds.single()) ?: return null
+        val originUs = selectedClips.minOf { it.startUs }
+        val shiftedSelected = selectedClips.map { it.copy(startUs = it.startUs - originUs) }.sortedBy { it.startUs }
+        val intervals = selectedClips.map { it.startUs to it.endUs }
+        val shiftedTitles = p.titles.flatMap { t ->
+            intervals.mapNotNull { (a, b) ->
+                if (t.startUs >= b || t.endUs <= a) return@mapNotNull null
+                val st = maxOf(t.startUs, a) - originUs
+                val en = minOf(t.endUs, b) - originUs
+                if (en <= st) null else t.copy(id = if (intervals.size == 1) t.id else "${t.id}_$st", startUs = st, endUs = en)
+            }
+        }
+        if (sourceTrack.kind == TrackKind.OVERLAY) {
+            return p.copy(
+                tracks = listOf(p.mainTrack.copy(clips = shiftedSelected)),
+                playheadUs = 0L,
+                selectedClipIds = emptySet(),
+                mark = null,
+                titles = shiftedTitles,
+                transitions = emptyList(),
+            )
+        }
+        val shiftedOverlays = p.tracks
+            .filter { it.kind == TrackKind.OVERLAY }
+            .map { t ->
+                val sliced = t.clips.flatMap { c ->
+                    intervals.mapNotNull { (a, b) ->
+                        if (c.startUs >= b || c.endUs <= a) return@mapNotNull null
+                        val partStart = maxOf(c.startUs, a)
+                        val partEnd = minOf(c.endUs, b)
+                        val srcIn = c.sourceAt(partStart)
+                        val srcOut = if (partEnd == c.endUs) c.sourceOutUs else c.sourceAt(partEnd)
+                        if (srcOut <= srcIn) return@mapNotNull null
+                        val keepRamp = if (c.ramp != SpeedRamp.NONE && (c.startUs < a || c.endUs > b)) {
+                            SpeedRamp.NONE
+                        } else {
+                            c.ramp
+                        }
+                        c.copy(
+                            id = "${c.id}_${partStart - originUs}",
+                            sourceInUs = srcIn,
+                            sourceOutUs = srcOut,
+                            startUs = partStart - originUs,
+                            ramp = keepRamp,
+                        )
+                    }
+                }.sortedBy { it.startUs }
+                t.copy(clips = sliced)
+            }
+        val shiftedTransitions = p.transitions.mapNotNull { tr ->
+            val l = shiftedSelected.firstOrNull { it.id == tr.leftClipId } ?: return@mapNotNull null
+            val r = shiftedSelected.firstOrNull { it.id == tr.rightClipId } ?: return@mapNotNull null
+            if (l.endUs != r.startUs) return@mapNotNull null
+            val dur = tr.durationUs.coerceAtMost(minOf(l.durationUs, r.durationUs) * 2L)
+            if (dur < EditorEdits.MIN_CLIP_US) null else tr.copy(durationUs = dur)
+        }
+        return p.copy(
+            tracks = listOf(p.mainTrack.copy(clips = shiftedSelected)) + shiftedOverlays,
+            playheadUs = 0L,
+            selectedClipIds = emptySet(),
+            mark = null,
+            titles = shiftedTitles,
+            transitions = shiftedTransitions,
+        )
+    }
+
+    /** Returns the [ExportLayerPlan] for Whole or Part export, or null when the fast trim path applies. */
+    fun exportLayerPlan(selectionOnly: Boolean): ExportLayerPlan? =
+        exportProject(selectionOnly)?.let { ExportLayerPlan.of(it) }
+
+    /**
      * What an export renders, in order: for the whole video every main-strip clip, for a
      * selection the marked range or the selected clips (the clip exporter). Null with a reason
      * in [message] when there is nothing to export.
      */
     fun exportPieces(selectionOnly: Boolean): List<ExportPiece>? {
-        val p = history.current
-        val clips: List<EditorClipboard.Entry> = if (!selectionOnly) {
-            p.mainTrack.clips.map {
-                EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths, color = it.color, ramp = it.ramp)
-            }
-        } else {
-            copySource(p).getOrNull()?.entries ?: return null
+        val target = exportProject(selectionOnly) ?: return null
+        ExportLayerPlan.of(target)?.let { return it.main }
+        val p = target
+        val clips: List<EditorClipboard.Entry> = p.mainTrack.clips.map {
+            EditorClipboard.Entry(it.mediaId, it.startUs, it.sourceInUs, it.sourceOutUs, it.speedHundredths, color = it.color, ramp = it.ramp, crop = it.crop)
         }
         // A gap left by Lift exports as a stretch of black with silence, at its own length.
         val pieces = ArrayList<ExportPiece>()

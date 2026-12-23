@@ -344,7 +344,7 @@ internal class ClipExporter(private val context: Context) {
             })
             .build()
         transformer = t
-        if (items.isEmpty()) {
+        if (items.isEmpty() && layers?.hasOverlays != true) {
             transformer = null
             out.delete()
             store.cleanupJob(dir)
@@ -611,8 +611,28 @@ internal class ClipExporter(private val context: Context) {
             )
             val rightTransform = com.drivelift.app.feature.editor.EditorLayers.transformAt(right, right.startUs)
             currentTransition = tr
-            currentLeft = scaledFrameWithColor(leftUri, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), frame.width, frame.height, left.color, leftTransform, openMediaDataSource)
-            currentRight = scaledFrameWithColor(rightUri, right.sourceInUs, frame.width, frame.height, right.color, rightTransform, openMediaDataSource)
+            currentLeft = scaledFrameWithColor(
+                leftUri,
+                (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs),
+                frame.width,
+                frame.height,
+                left.color,
+                leftTransform,
+                left.crop,
+                project.aspectOf(left.id),
+                openMediaDataSource,
+            )
+            currentRight = scaledFrameWithColor(
+                rightUri,
+                right.sourceInUs,
+                frame.width,
+                frame.height,
+                right.color,
+                rightTransform,
+                right.crop,
+                project.aspectOf(right.id),
+                openMediaDataSource,
+            )
             return currentLeft!! to currentRight!!
         }
 
@@ -700,6 +720,8 @@ internal class ClipExporter(private val context: Context) {
         height: Int,
         color: com.drivelift.app.feature.editor.ClipColor,
         transform: com.drivelift.app.feature.editor.ClipTransform = com.drivelift.app.feature.editor.ClipTransform.NONE,
+        crop: com.drivelift.app.feature.editor.ClipCrop = com.drivelift.app.feature.editor.ClipCrop.NONE,
+        aspect: Float = 1f,
         openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     ): android.graphics.Bitmap {
         val out = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
@@ -715,17 +737,27 @@ internal class ClipExporter(private val context: Context) {
             }
         }.getOrNull() ?: return out
         val coloredRaw = if (color.isNone) raw else com.drivelift.app.feature.editor.EditorLookRender.applyLinearColor(raw, color)
+        val effective = com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform, crop, aspect)
+        val cropW = (crop.right - crop.left).coerceIn(0.1f, 1f)
+        val cropH = (crop.bottom - crop.top).coerceIn(0.1f, 1f)
+        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
+        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
+        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
         val canvas = android.graphics.Canvas(out)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            alpha = (transform.opacity.coerceIn(0f, 1f) * 255f).toInt()
+            alpha = (effective.opacity.coerceIn(0f, 1f) * 255f).toInt()
         }
         val scale = minOf(width.toFloat() / coloredRaw.width.coerceAtLeast(1), height.toFloat() / coloredRaw.height.coerceAtLeast(1))
         val drawW = coloredRaw.width * scale
         val drawH = coloredRaw.height * scale
         canvas.save()
-        canvas.translate(width / 2f + transform.x * width, height / 2f + transform.y * height)
-        canvas.rotate(transform.rotationDeg)
-        canvas.scale(transform.scale, transform.scale)
+        canvas.translate(width / 2f + effective.x * width, height / 2f + effective.y * height)
+        canvas.scale(effective.scale, effective.scale)
+        if (!crop.isNone) {
+            canvas.scale(cropZoom, cropZoom)
+            canvas.translate(-cropCx * drawW, -cropCy * drawH)
+        }
+        canvas.rotate(effective.rotationDeg + crop.rotationDeg)
         canvas.drawBitmap(coloredRaw, null, android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f), paint)
         canvas.restore()
         if (coloredRaw !== raw) coloredRaw.recycle()
