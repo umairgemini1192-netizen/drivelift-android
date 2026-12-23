@@ -102,6 +102,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1241,14 +1243,18 @@ fun CollapsedSplitIslandRow(
         power.readout?.kind == IslandReadout.Kind.PRAYER -> CockpitLivePalette.Emerald
         else -> null
     }
-    val edgeLightState = remember(context) {
-        runCatching { com.drivelift.app.Graph.get(context).cockpit.edgeLightController.state }.getOrNull()
-    }?.collectAsState()?.value
+    // Only the lit colour is collected (not every animation frame), so the island recomposes once
+    // when the edge light starts, changes colour or stops.
+    val edgeLightGlow = remember(context) {
+        runCatching {
+            com.drivelift.app.Graph.get(context).cockpit.edgeLightController.state
+                .map { s -> s.color.takeIf { s.active && s.phase != com.drivelift.app.feature.edgelight.EdgeLightPhase.IDLE } }
+                .distinctUntilChanged()
+        }.getOrNull()
+    }?.collectAsState(initial = null)?.value
     val effectiveAlertGlow = resolveIslandBorderGlow(
         islandAlertGlow = alertGlow,
-        edgeLightGlow = edgeLightState?.takeIf {
-            it.active && it.phase != com.drivelift.app.feature.edgelight.EdgeLightPhase.IDLE
-        }?.color,
+        edgeLightGlow = edgeLightGlow,
     )
     // The download's progress traces the pill's edge.
     val downloadFigures = (primary as? CockpitLiveActivity.TransferActivity)?.download?.takeIf { alert == null }

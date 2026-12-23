@@ -84,7 +84,9 @@ class EdgeLightTest {
         assertTrue("Touching notch must detour further than straight top line", dipPm.length > straightPm.length + 50f)
     }
 
+    // Arcs need real path geometry; the legacy Robolectric path shadow drops them.
     @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun morphStretchesSparkCircleContinuouslyIntoScreenEdge() {
         val metrics = EdgeLightMetrics(
             widthPx = 1080f,
