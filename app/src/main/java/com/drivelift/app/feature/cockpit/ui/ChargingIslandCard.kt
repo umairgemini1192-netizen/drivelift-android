@@ -55,7 +55,6 @@ import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardGlowChart
 import com.drivelift.app.ui.DashboardPartState
-import com.drivelift.app.ui.DashboardRingGauge
 import com.drivelift.app.ui.DashboardVerticalPillBars
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlowSeries
@@ -243,7 +242,7 @@ fun ChargingIslandCard(
         color = CockpitLivePalette.White,
         shadow = Shadow(color = GlassPalette.ChargeTextShadow, blurRadius = 8f),
     )
-    Box(
+    Column(
         modifier = modifier
             .width(width)
             .defaultMinSize(minHeight = Tokens.Cockpit.ChargingIslandMinHeight)
@@ -252,43 +251,19 @@ fun ChargingIslandCard(
             .clickable(onClickLabel = "Close the battery card", onClick = onCollapse)
             .testTag("cockpit-charging-card"),
     ) {
-        // Same liquid as the Battery screen: level and colour from the charge, still with reduced motion.
-        ChargingLiquid(details = card, modifier = Modifier.matchParentSize().testTag("cockpit-charging-card-liquid"))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = Tokens.Gutter, end = Tokens.Tiny, top = Tokens.Medium, bottom = Tokens.Medium),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clearAndSetSemantics { contentDescription = figures.spokenSummary },
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Hairline),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.BatteryChargingFull,
-                            contentDescription = null,
-                            tint = GlassPalette.SuccessGreen,
-                            modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
-                        )
-                        Spacer(Modifier.width(Tokens.Snug))
-                        Text(
-                            text = figures.title,
-                            style = MaterialTheme.typography.titleSmall.merge(onLiquid),
-                            modifier = Modifier.testTag("cockpit-charging-card-title"),
-                        )
-                    }
-                    figures.untilFullText?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall.merge(onLiquid),
-                            modifier = Modifier.testTag("cockpit-charging-card-until-full"),
-                        )
-                    }
-                }
+        // Shared LightFill progress card replaces ChargingLiquid + DashboardRingGauge.
+        val fillColor = if (card.isCharging) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan
+        val fillStatus = if (card.isCharging) com.drivelift.app.ui.LightFillStatus.RUNNING else com.drivelift.app.ui.LightFillStatus.DONE
+        com.drivelift.app.ui.LightFillCard(
+            fraction = BatteryDetailsModel.liquidLevel(card),
+            label = figures.percentText,
+            status = fillStatus,
+            accentColor = fillColor,
+            active = card.isCharging && (card.percent ?: 100) < 100,
+            compact = true,
+            labelModifier = Modifier.testTag("cockpit-charging-card-percent"),
+            modifier = Modifier.fillMaxWidth().testTag("cockpit-charging-card-liquid"),
+            trailingContent = {
                 IconButton(
                     onClick = onOpenDetails,
                     modifier = Modifier.size(Tokens.TouchTarget).testTag("cockpit-charging-card-open"),
@@ -299,42 +274,64 @@ fun ChargingIslandCard(
                         tint = CockpitLivePalette.White,
                     )
                 }
-            }
-            // Mock 04 top 2-col row: compact ring gauge beside 6-hour glow chart.
-            val sixHourLevels = remember(history, nowMs) {
-                val start = nowMs - 6L * BatteryTimelineModel.HOUR_MS
-                val line = history?.let { BatteryTimelineModel.levelLine(it.levels, start, nowMs) }.orEmpty()
-                if (line.isEmpty()) emptyList()
-                else (0..6).map { offset ->
-                    val t = start + offset * BatteryTimelineModel.HOUR_MS
-                    BatteryTimelineModel.levelAt(line, t)?.let { (it / 100f).coerceIn(0f, 1f) }
+            },
+            bottomContent = {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    Column(
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = figures.spokenSummary },
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Hairline),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = GlassPalette.SuccessGreen,
+                                modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
+                            )
+                            Spacer(Modifier.width(Tokens.Snug))
+                            Text(
+                                text = figures.title,
+                                style = MaterialTheme.typography.titleSmall.merge(onLiquid),
+                                modifier = Modifier.testTag("cockpit-charging-card-title"),
+                            )
+                        }
+                        figures.untilFullText?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall.merge(onLiquid),
+                                modifier = Modifier.testTag("cockpit-charging-card-until-full"),
+                            )
+                        }
+                    }
+                    val sixHourLevels = remember(history, nowMs) {
+                        val start = nowMs - 6L * BatteryTimelineModel.HOUR_MS
+                        val line = history?.let { BatteryTimelineModel.levelLine(it.levels, start, nowMs) }.orEmpty()
+                        if (line.isEmpty()) emptyList()
+                        else (0..6).map { offset ->
+                            val t = start + offset * BatteryTimelineModel.HOUR_MS
+                            BatteryTimelineModel.levelAt(line, t)?.let { (it / 100f).coerceIn(0f, 1f) }
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Hairline)) {
+                        Text("Last 6 h", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
+                        DashboardGlowChart(
+                            series = listOf(GlowSeries("Level", DashboardAccent.CYAN, sixHourLevels)),
+                            xLabels = emptyList(),
+                            yLabels = emptyList(),
+                            compact = true,
+                            onSelectIndex = null,
+                            state = if (sixHourLevels.any { it != null }) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+                        )
+                    }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(end = Tokens.Medium),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                DashboardRingGauge(
-                    centerLabel = figures.percentText,
-                    fraction = BatteryDetailsModel.liquidLevel(card),
-                    accent = if (card.isCharging) DashboardAccent.GREEN else DashboardAccent.CYAN,
-                    size = Tokens.Dashboard.RingCompact,
-                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
-                    centerTextModifier = Modifier.testTag("cockpit-charging-card-percent"),
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Hairline)) {
-                    Text("Last 6 h", style = MaterialTheme.typography.labelSmall.merge(onLiquid))
-                    DashboardGlowChart(
-                        series = listOf(GlowSeries("Level", DashboardAccent.CYAN, sixHourLevels)),
-                        xLabels = emptyList(),
-                        yLabels = emptyList(),
-                        compact = true,
-                        onSelectIndex = null,
-                        state = if (sixHourLevels.any { it != null }) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                    )
-                }
-            }
+            },
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
             val shown = listOfNotNull(
                 figures.currentText?.let { "Current" to it },
                 figures.voltageText?.let { "Voltage" to it },

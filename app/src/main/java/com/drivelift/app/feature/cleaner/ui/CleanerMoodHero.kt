@@ -46,11 +46,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import com.drivelift.app.feature.cleaner.engine.StorageCapacityBreakdown
 import com.drivelift.app.ui.AppMotion
-import com.drivelift.app.ui.ArcSegment
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardPartState
-import com.drivelift.app.ui.DashboardSegmentedArc
 import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassSurface
@@ -303,20 +301,24 @@ fun SegmentedCapacityBar(
     val cacheFraction = if (totalReclaimable > 0L) cacheBytes.toFloat() / totalReclaimable.toFloat() else 0f
     val reviewFraction = if (totalReclaimable > 0L) reviewBytes.toFloat() / totalReclaimable.toFloat() else 0f
 
-    val arcSegments = buildList {
-        if (safeFraction > 0f) add(ArcSegment(safeFraction, DashboardAccent.GREEN, "Safe"))
-        if (cacheFraction > 0f) add(ArcSegment(cacheFraction, DashboardAccent.CYAN, "Caches"))
-        if (reviewFraction > 0f) add(ArcSegment(reviewFraction, DashboardAccent.AMBER, "Review"))
+    val lightSegments = buildList {
+        if (safeFraction > 0f) add(com.drivelift.app.ui.LightFillSegment(safeFraction, GlassPalette.SuccessGreen, "Safe"))
+        if (cacheFraction > 0f) add(com.drivelift.app.ui.LightFillSegment(cacheFraction, GlassPalette.PrimaryCyan, "Caches"))
+        if (reviewFraction > 0f) add(com.drivelift.app.ui.LightFillSegment(reviewFraction, GlassPalette.HudAmber, "Review"))
     }
     Column(
         modifier = modifier.testTag("cleaner-segmented-capacity-bar"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
-        DashboardSegmentedArc(
-            centerLabel = if (totalReclaimable > 0L) formatBytes(context, totalReclaimable) else "No data",
-            subLabel = "Reclaimable",
-            segments = arcSegments,
-            state = if (totalReclaimable > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+        com.drivelift.app.ui.LightFillCard(
+            fraction = if (totalReclaimable > 0L) breakdown.healthSeverity.coerceIn(0f, 1f) else 0f,
+            label = if (totalReclaimable > 0L) formatBytes(context, totalReclaimable) else "No data",
+            subtitle = "Reclaimable",
+            status = com.drivelift.app.ui.LightFillStatus.DONE,
+            segments = lightSegments,
+            active = false,
+            compact = true,
+            empty = totalReclaimable <= 0L,
             modifier = Modifier.semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(
                     current = breakdown.healthSeverity.coerceIn(0f, 1f),

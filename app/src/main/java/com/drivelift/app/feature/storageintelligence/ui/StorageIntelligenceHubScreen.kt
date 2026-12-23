@@ -107,12 +107,11 @@ import com.drivelift.app.ui.AppViewModel
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardCard
 import com.drivelift.app.ui.DashboardPartState
-import com.drivelift.app.ui.DashboardRingGauge
 import com.drivelift.app.ui.FullScreenOverlay
+import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.LocalMediaViewer
-import com.drivelift.app.ui.RingSegment
 import com.drivelift.app.ui.RisingBar
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.formatBytes
@@ -556,9 +555,9 @@ private fun TelemetryHeader(
     val segments = remember(dupBytes, largeBytes, orphanBytes, ringTotal) {
         if (ringTotal <= 0L) emptyList()
         else buildList {
-            if (dupBytes > 0L) add(RingSegment(dupBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.GREEN, "Duplicates"))
-            if (largeBytes > 0L) add(RingSegment(largeBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.CYAN, "Large files"))
-            if (orphanBytes > 0L) add(RingSegment(orphanBytes.toFloat() / ringTotal.toFloat(), DashboardAccent.AMBER, "Orphans"))
+            if (dupBytes > 0L) add(com.drivelift.app.ui.LightFillSegment(dupBytes.toFloat() / ringTotal.toFloat(), GlassPalette.SuccessGreen, "Duplicates"))
+            if (largeBytes > 0L) add(com.drivelift.app.ui.LightFillSegment(largeBytes.toFloat() / ringTotal.toFloat(), GlassPalette.PrimaryCyan, "Large files"))
+            if (orphanBytes > 0L) add(com.drivelift.app.ui.LightFillSegment(orphanBytes.toFloat() / ringTotal.toFloat(), GlassPalette.HudAmber, "Orphans"))
         }
     }
     val statusText = when {
@@ -572,53 +571,27 @@ private fun TelemetryHeader(
             .fillMaxWidth()
             .padding(horizontal = Tokens.Edge, vertical = Tokens.Small),
     ) {
-        DashboardCard(modifier = Modifier.fillMaxWidth().testTag("si-hero-ring")) {
-            if (compact) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-                ) {
-                    DashboardRingGauge(
-                        centerLabel = if (ringTotal > 0L) formatBytes(context, state.totalReclaimableBytes) else "No data",
-                        segments = segments,
-                        state = if (ringTotal > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                        size = Tokens.Dashboard.RingHero,
-                        strokeWidth = Tokens.Dashboard.RingStroke,
-                    )
-                    Text(statusText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                    ) {
-                        RingLegendDot(GlassPalette.SuccessGreen, "Duplicates ${formatBytes(context, dupBytes)}")
-                        RingLegendDot(GlassPalette.PrimaryCyan, "Large ${formatBytes(context, largeBytes)}")
-                        RingLegendDot(GlassPalette.HudAmber, "Orphans ${formatBytes(context, orphanBytes)}")
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+        com.drivelift.app.ui.LightFillCard(
+            fraction = if (ringTotal > 0L) 1f else 0f,
+            label = if (ringTotal > 0L) formatBytes(context, state.totalReclaimableBytes) else "No data",
+            subtitle = statusText,
+            status = if (state.scanProgress.isRunning) com.drivelift.app.ui.LightFillStatus.RUNNING else com.drivelift.app.ui.LightFillStatus.DONE,
+            segments = segments,
+            active = state.scanProgress.isRunning,
+            empty = ringTotal <= 0L,
+            level = GlassLevel.Hero,
+            modifier = Modifier.fillMaxWidth().testTag("si-hero-ring"),
+            bottomContent = {
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
                 ) {
-                    DashboardRingGauge(
-                        centerLabel = if (ringTotal > 0L) formatBytes(context, state.totalReclaimableBytes) else "No data",
-                        segments = segments,
-                        state = if (ringTotal > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                        size = Tokens.Dashboard.RingHero,
-                        strokeWidth = Tokens.Dashboard.RingStroke,
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                        Text(formatBytes(context, state.totalReclaimableBytes), style = leadStyle)
-                        Text(statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        RingLegendDot(GlassPalette.SuccessGreen, "Duplicates ${formatBytes(context, dupBytes)}")
-                        RingLegendDot(GlassPalette.PrimaryCyan, "Large files ${formatBytes(context, largeBytes)}")
-                        RingLegendDot(GlassPalette.HudAmber, "Orphans ${formatBytes(context, orphanBytes)}")
-                    }
+                    RingLegendDot(GlassPalette.SuccessGreen, "Duplicates ${formatBytes(context, dupBytes)}")
+                    RingLegendDot(GlassPalette.PrimaryCyan, "Large files ${formatBytes(context, largeBytes)}")
+                    RingLegendDot(GlassPalette.HudAmber, "Orphans ${formatBytes(context, orphanBytes)}")
                 }
-            }
-        }
+            },
+        )
 
         Spacer(Modifier.height(Tokens.Medium))
 
@@ -720,13 +693,10 @@ private fun LiveScanProgressPanel(
                 "${progress.phase.label}: ${progress.activeSourceLabel ?: "Working"}",
                 style = MaterialTheme.typography.titleSmall,
             )
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = Tokens.Small)
-                    .height(Tokens.ProgressHeight),
-                color = MaterialTheme.colorScheme.tertiary,
-                trackColor = GlassPalette.Dim,
+            com.drivelift.app.ui.LightFillBar(
+                fraction = null,
+                status = com.drivelift.app.ui.LightFillStatus.RUNNING,
+                modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small),
             )
             val detail = "${progress.scannedCount} files · ${formatBytes(context, progress.bytesAnalyzed)} analyzed"
             Text(

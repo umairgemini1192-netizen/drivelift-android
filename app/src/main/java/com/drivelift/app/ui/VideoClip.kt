@@ -908,12 +908,14 @@ internal fun ClipDialog(
                 )
                 if (exporting) {
                     val fraction = (progress?.div(100f) ?: 0f).coerceIn(0f, 1f)
-                    DotArcGauge(
+                    LightFillCard(
                         fraction = fraction,
                         label = if (progress != null) "$progress%" else "...",
+                        status = LightFillStatus.RUNNING,
+                        compact = true,
                         active = true,
                         indeterminate = progress == null,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("video-clip-progress"),
+                        modifier = Modifier.testTag("video-clip-progress"),
                     )
                 }
             }

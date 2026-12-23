@@ -1373,12 +1373,13 @@ private fun DropTransferRow(transfer: DropTransferProgress, onOpen: () -> Unit =
             )
             if (transfer.status == DropTransferStatus.ACTIVE || transfer.status == DropTransferStatus.PAUSED) {
                 val fraction = transfer.fraction.coerceIn(0f, 1f)
-                com.drivelift.app.ui.DotArcGauge(
+                com.drivelift.app.ui.LightFillCard(
                     fraction = fraction,
                     label = "${(fraction * 100).toInt()}%",
+                    status = if (transfer.status == DropTransferStatus.ACTIVE) com.drivelift.app.ui.LightFillStatus.RUNNING else com.drivelift.app.ui.LightFillStatus.PAUSED,
+                    compact = true,
                     active = transfer.status == DropTransferStatus.ACTIVE,
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
                         .padding(top = Tokens.Small)
                         .testTag("dd-transfer-gauge-${transfer.transferId}"),
                 )

@@ -60,16 +60,19 @@ class DashboardPartsTest {
                                 Modifier.padding(Tokens.Medium),
                                 verticalArrangement = Arrangement.spacedBy(Tokens.Small),
                             ) {
-                                DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, state = DashboardPartState.NORMAL)
-                                DashboardRingGauge(centerLabel = "0%", fraction = 0f, state = DashboardPartState.EMPTY)
-                                DashboardSegmentedArc(
-                                    centerLabel = "6.4 GB",
-                                    subLabel = "Safe",
+                                LightFillCard(fraction = 0.68f, label = "68%", compact = true)
+                                LightFillCard(fraction = 0f, label = "", empty = true, compact = true)
+                                LightFillCard(
+                                    fraction = 1f,
+                                    label = "6.4 GB",
+                                    subtitle = "Safe",
+                                    status = LightFillStatus.DONE,
                                     segments = listOf(
-                                        ArcSegment(2f, DashboardAccent.GREEN, "Safe"),
-                                        ArcSegment(3f, DashboardAccent.CYAN, "Caches"),
-                                        ArcSegment(1.4f, DashboardAccent.AMBER, "Review"),
+                                        LightFillSegment(2f, GlassPalette.SuccessGreen, "Safe"),
+                                        LightFillSegment(3f, GlassPalette.PrimaryCyan, "Caches"),
+                                        LightFillSegment(1.4f, GlassPalette.HudAmber, "Review"),
                                     ),
+                                    compact = true,
                                 )
                                 DashboardGlowChart(
                                     series = listOf(GlowSeries("Drain", DashboardAccent.CYAN, listOf(0.4f, null, 0.7f))),
@@ -79,10 +82,11 @@ class DashboardPartsTest {
                                     bubbleText = { "14:00  7%" },
                                     state = DashboardPartState.HIGHLIGHTED,
                                 )
-                                DashboardHorizontalPillBar(
+                                LightFillBar(
                                     label = "Hidden caches",
                                     valueText = "3 GB",
                                     fraction = 0.6f,
+                                    status = LightFillStatus.DONE,
                                 )
                             }
                         }
@@ -112,8 +116,8 @@ class DashboardPartsTest {
                             ) {
                                 DashboardStatTile(value = "Collecting data", label = "Extra vs Auto", state = DashboardPartState.EMPTY)
                                 DashboardStatTile(value = "", label = "Blank", state = DashboardPartState.EMPTY)
-                                DashboardHorizontalPillBar(label = "Wi-Fi", valueText = "Collecting data", fraction = 0f, state = DashboardPartState.EMPTY)
-                                DashboardHorizontalPillBar(label = "Empty", valueText = "", fraction = 0f, state = DashboardPartState.EMPTY)
+                                LightFillBar(label = "Wi-Fi", valueText = "Collecting data", fraction = 0f, empty = true)
+                                LightFillBar(label = "Empty", valueText = "", fraction = 0f, empty = true)
                             }
                         }
                     }

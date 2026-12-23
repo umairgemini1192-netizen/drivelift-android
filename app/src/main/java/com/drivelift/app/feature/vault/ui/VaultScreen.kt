@@ -954,12 +954,14 @@ private fun VaultBusyCard(busy: VaultBusy, note: String, tag: String = "vault-bu
                 )
                 val fraction = if (busy.total > 1) (busy.done.toFloat() / busy.total).coerceIn(0f, 1f) else 0f
                 val percentLabel = if (busy.total > 1) "${(fraction * 100).toInt()}%" else "..."
-                com.drivelift.app.ui.DotArcGauge(
+                com.drivelift.app.ui.LightFillCard(
                     fraction = fraction,
                     label = percentLabel,
+                    status = com.drivelift.app.ui.LightFillStatus.RUNNING,
+                    compact = true,
                     active = true,
                     indeterminate = busy.total <= 1,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("$tag-gauge"),
+                    modifier = Modifier.testTag("$tag-gauge"),
                 )
             }
         }
@@ -1252,10 +1254,12 @@ private fun VaultMoveCard(progress: VaultMoveProgress) {
             Column(Modifier.fillMaxWidth().padding(Tokens.Gutter)) {
                 // The same dotted gauge as Transfers and the Downloader: outer arcs for the run,
                 // inner arcs for this file (owner report, 20 December 2026: "its not uniform").
-                com.drivelift.app.ui.DotArcGauge(
+                com.drivelift.app.ui.LightFillCard(
                     fraction = progress.fraction,
                     label = "${(progress.fraction * 100).toInt()}%",
-                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("vault-moving-gauge"),
+                    status = if (progress.checking) com.drivelift.app.ui.LightFillStatus.WAITING else com.drivelift.app.ui.LightFillStatus.RUNNING,
+                    compact = true,
+                    modifier = Modifier.testTag("vault-moving-gauge"),
                     fileFraction = progress.fileFraction,
                     active = !progress.checking,
                 )

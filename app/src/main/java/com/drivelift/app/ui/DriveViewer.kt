@@ -923,8 +923,9 @@ private fun ImagePreviewContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (totalBytes > 0 && loadedBytes > 0) {
-                            LinearProgressIndicator(
-                                progress = { (loadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) },
+                            LightFillBar(
+                                fraction = (loadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f),
+                                status = LightFillStatus.RUNNING,
                                 modifier = Modifier.width(Tokens.ViewerProgressWidth),
                             )
                         } else {

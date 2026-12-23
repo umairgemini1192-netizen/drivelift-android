@@ -264,12 +264,22 @@ fun TransfersScreen(vm: AppViewModel) {
             // out adds no height and the rest of Transfers keeps its place.
             Box(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Header)) {
-                DotArcGauge(
+                val heroStatus = when {
+                    live.phase == LiveProgress.Phase.RETRY_WAIT -> LightFillStatus.WAITING
+                    paused && pending + uploaded > 0 -> LightFillStatus.PAUSED
+                    pending + uploaded > 0 && (!online || wifiOnly) -> LightFillStatus.WAITING
+                    failed > 0 && pending + uploaded == 0 -> LightFillStatus.FAILED
+                    idle -> LightFillStatus.DONE
+                    else -> LightFillStatus.RUNNING
+                }
+                LightFillCard(
                     fraction = fraction,
                     label = "${(fraction * 100).toInt()}%",
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    status = heroStatus,
+                    level = GlassLevel.Hero,
+                    modifier = Modifier.testTag(if (fileFraction != null) "progress-gauge-split" else "progress-gauge"),
                     fileFraction = fileFraction,
-                    active = fileFraction != null && !paused,
+                    active = fileFraction != null && !paused && heroStatus == LightFillStatus.RUNNING,
                 )
                 Text(
                     status,
@@ -425,9 +435,15 @@ private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCance
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (progress != null) {
-                // Segmented glowing bar from the shared motion kit.
-                SegmentedGlowBar(
+                val rowStatus = when {
+                    status == TransferStatus.FAILED -> LightFillStatus.FAILED
+                    live?.phase == LiveProgress.Phase.RETRY_WAIT -> LightFillStatus.WAITING
+                    status == TransferStatus.VERIFIED || status == TransferStatus.REMOVED -> LightFillStatus.DONE
+                    else -> LightFillStatus.RUNNING
+                }
+                LightFillBar(
                     fraction = (progress.sent.toFloat() / progress.total).coerceIn(0f, 1f),
+                    status = rowStatus,
                     modifier = Modifier.fillMaxWidth().padding(top = Tokens.Snug),
                 )
             }

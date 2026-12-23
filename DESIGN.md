@@ -40,8 +40,8 @@ Use the shared part when one exists, and say so in the handoff form (Reuses):
 | Picking files | the shared selection sheet |
 | Loading | `DriveLiftLoader` (never a bare `CircularProgressIndicator`) |
 | Placeholder while loading | `Modifier.shimmer(active)` |
-| Progress bar | `SegmentedGlowBar` or the shared `DotArcGauge` |
-| Dashboard pieces | `DashboardParts.kt` (cards, rings, charts, bars, treemap, stat tiles) |
+| Progress bars and cards | `LightFillCard`, `LightFillBar`, `LightFillIslandStrip` (`ui/LightFill.kt`) |
+| Dashboard pieces | `DashboardParts.kt` (cards, charts, vertical pill bars, treemap, stat tiles) |
 | Finished job | `LocalSuccessTick.current?.show("...")` |
 
 CI (pr-guard) fails a pull request that adds a new player, move sheet or transfer worker without a

@@ -80,6 +80,7 @@ object GlassPalette {
     val PrimaryCyan = Color(0xFF00D4FF)
     val SecondaryViolet = Color(0xFFA78BFA)
     val SuccessGreen = Color(0xFF34F5A0)
+    val PausedGrey = Color(0xFF94A3B8)
     val DestructiveRed = Color(0xFFFF4D6D)
     val DestructiveGlow = Color(0x4DFF4D6D)
 

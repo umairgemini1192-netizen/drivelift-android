@@ -1,7 +1,6 @@
 package com.drivelift.app.feature.savelink
 
 import android.content.ClipboardManager
-import com.drivelift.app.ui.SegmentedGlowBar
 import com.drivelift.app.ui.DriveLiftLoader
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -659,7 +658,11 @@ private fun SaveTile(
                 val color = MaterialTheme.colorScheme.inverseOnSurface
                 val fraction = tile.progress
                 if (tile.kind == TileKind.SAVING && fraction != null) {
-                    CircularProgressIndicator(progress = { fraction }, modifier = ring, color = color)
+                    com.drivelift.app.ui.LightFillBar(
+                        fraction = fraction,
+                        status = com.drivelift.app.ui.LightFillStatus.RUNNING,
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = Tokens.Medium),
+                    )
                 } else if (tile.kind == TileKind.SAVING) {
                     DriveLiftLoader(modifier = ring, color = color)
                 } else {
@@ -772,9 +775,9 @@ private fun BoxScope.DetailsCard(
                 val total = if (progress.id == item.id && progress.total > 0) progress.total else item.total
                 val bytes = if (progress.id == item.id) progress.bytes else item.bytes
                 if (total > 0) {
-                    SegmentedGlowBar(fraction = (bytes.toFloat() / total).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
+                    com.drivelift.app.ui.LightFillBar(fraction = (bytes.toFloat() / total).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
                 } else {
-                    SegmentedGlowBar(fraction = null, modifier = Modifier.fillMaxWidth())
+                    com.drivelift.app.ui.LightFillBar(fraction = null, modifier = Modifier.fillMaxWidth())
                 }
             }
             Text(

@@ -496,79 +496,41 @@ private fun BreakdownPanel(photos: Pair<Int, Long>, videos: Pair<Int, Long>) {
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     val segments = if (total > 0L) {
         buildList {
-            if (photos.second > 0L) add(RingSegment(photos.second.toFloat() / total.toFloat(), DashboardAccent.CYAN, "Photos"))
-            if (videos.second > 0L) add(RingSegment(videos.second.toFloat() / total.toFloat(), DashboardAccent.VIOLET, "Videos"))
+            if (photos.second > 0L) add(LightFillSegment(photos.second.toFloat() / total.toFloat(), GlassPalette.PrimaryCyan, "Photos"))
+            if (videos.second > 0L) add(LightFillSegment(videos.second.toFloat() / total.toFloat(), GlassPalette.SecondaryViolet, "Videos"))
         }
     } else {
         emptyList()
     }
-    DashboardCard(modifier = Modifier.fillMaxWidth()) {
-        if (stacked) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                DashboardRingGauge(
-                    centerLabel = if (total > 0L) formatBytes(context, total) else "No data",
-                    segments = segments,
-                    state = if (total > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                    size = Tokens.Dashboard.RingHero,
-                    strokeWidth = Tokens.Dashboard.RingStroke,
-                )
-                Column(Modifier.fillMaxWidth()) {
-                    LabelValueRow(
-                        title = "Photos",
-                        detail = if (photos.first == 1) "1 file" else "${photos.first} files",
-                        value = formatBytes(context, photos.second),
+    LightFillCard(
+        fraction = if (total > 0L) 1f else 0f,
+        label = if (total > 0L) formatBytes(context, total) else "No data",
+        status = LightFillStatus.DONE,
+        segments = segments,
+        active = false,
+        empty = total <= 0L,
+        modifier = Modifier.fillMaxWidth(),
+        bottomContent = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.PrimaryCyan))
+                    Text(
+                        "Photos · ${if (photos.first == 1) "1 file" else "${photos.first} files"} · ${formatBytes(context, photos.second)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                    LabelValueRow(
-                        title = "Videos",
-                        detail = if (videos.first == 1) "1 file" else "${videos.first} files",
-                        value = formatBytes(context, videos.second),
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.SecondaryViolet))
+                    Text(
+                        "Videos · ${if (videos.first == 1) "1 file" else "${videos.first} files"} · ${formatBytes(context, videos.second)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-            ) {
-                DashboardRingGauge(
-                    centerLabel = if (total > 0L) formatBytes(context, total) else "No data",
-                    segments = segments,
-                    state = if (total > 0L) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                    size = Tokens.Dashboard.RingHero,
-                    strokeWidth = Tokens.Dashboard.RingStroke,
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                        Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.PrimaryCyan))
-                        Column(Modifier.weight(1f)) {
-                            Text("Photos", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${if (photos.first == 1) "1 file" else "${photos.first} files"} · ${formatBytes(context, photos.second)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                        Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.SecondaryViolet))
-                        Column(Modifier.weight(1f)) {
-                            Text("Videos", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${if (videos.first == 1) "1 file" else "${videos.first} files"} · ${formatBytes(context, videos.second)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -612,11 +574,12 @@ private fun QuotaPanel(
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 if (limit != null && limit > 0) {
-                    LinearProgressIndicator(
-                        progress = { (used.toFloat() / limit).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small).height(Tokens.ProgressHeight),
-                        color = MaterialTheme.colorScheme.tertiary,
-                        trackColor = GlassPalette.Dim,
+                    val usedFrac = (used.toFloat() / limit).coerceIn(0f, 1f)
+                    LightFillBar(
+                        fraction = usedFrac,
+                        status = if (usedFrac >= 0.9f) LightFillStatus.WAITING else LightFillStatus.DONE,
+                        active = false,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small),
                     )
                 }
                 Text(
@@ -708,13 +671,11 @@ private fun DuplicateScanPanel(
                         "Reading ${scan.filesDone} of ${scan.filesTotal} same-size files",
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    LinearProgressIndicator(
-                        progress = {
-                            if (scan.bytesTotal > 0) (scan.bytesDone.toFloat() / scan.bytesTotal).coerceIn(0f, 1f) else 0f
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small).height(Tokens.ProgressHeight),
-                        color = MaterialTheme.colorScheme.tertiary,
-                        trackColor = GlassPalette.Dim,
+                    LightFillBar(
+                        fraction = if (scan.bytesTotal > 0) (scan.bytesDone.toFloat() / scan.bytesTotal).coerceIn(0f, 1f) else 0f,
+                        status = LightFillStatus.RUNNING,
+                        indeterminate = scan.bytesTotal <= 0,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small),
                     )
                     Text(
                         "${formatBytes(context, scan.bytesDone)} of ${formatBytes(context, scan.bytesTotal)}. Nothing is changed.",

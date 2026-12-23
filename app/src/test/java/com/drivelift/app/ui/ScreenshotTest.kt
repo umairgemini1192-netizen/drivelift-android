@@ -2399,14 +2399,9 @@ class ScreenshotTest {
                     .padding(Tokens.Edge),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
             ) {
-                androidx.compose.foundation.layout.Row(
-                    androidx.compose.ui.Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                ) {
-                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, size = Tokens.Dashboard.RingCompact)
-                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, state = DashboardPartState.HIGHLIGHTED, size = Tokens.Dashboard.RingCompact)
-                    DashboardRingGauge(centerLabel = "0%", state = DashboardPartState.EMPTY, size = Tokens.Dashboard.RingCompact)
-                }
+                LightFillCard(fraction = 0.68f, label = "68%", title = "Running", status = LightFillStatus.RUNNING, compact = true)
+                LightFillCard(fraction = 0.68f, label = "68%", title = "Done", status = LightFillStatus.DONE, compact = true)
+                LightFillCard(fraction = 0f, label = "", title = "Empty", empty = true, compact = true)
                 DashboardCard(highlighted = true) {
                     DashboardGlowChart(
                         series = listOf(
@@ -2435,17 +2430,17 @@ class ScreenshotTest {
                         state = DashboardPartState.HIGHLIGHTED,
                     )
                 }
-                DashboardCard {
-                    DashboardSegmentedArc(
-                        centerLabel = "6.4 GB",
-                        segments = listOf(
-                            ArcSegment(2f, DashboardAccent.GREEN, "Safe"),
-                            ArcSegment(3f, DashboardAccent.CYAN, "Caches"),
-                            ArcSegment(1.4f, DashboardAccent.AMBER, "Review"),
-                        ),
-                        state = DashboardPartState.HIGHLIGHTED,
-                    )
-                }
+                LightFillCard(
+                    fraction = 1f,
+                    label = "6.4 GB",
+                    status = LightFillStatus.DONE,
+                    segments = listOf(
+                        LightFillSegment(2f, GlassPalette.SuccessGreen, "Safe"),
+                        LightFillSegment(3f, GlassPalette.PrimaryCyan, "Caches"),
+                        LightFillSegment(1.4f, GlassPalette.HudAmber, "Review"),
+                    ),
+                    compact = true,
+                )
             }
         }
     }
@@ -2524,6 +2519,74 @@ class ScreenshotTest {
                 onSelectTarget = {},
                 onDismiss = {},
             )
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) showcase for all LightFill progress statuses, segmented bar, and island strip. */
+    @Test
+    fun lightFillShowcasePixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Small),
+                                ) {
+                                    LightFillCard(fraction = 0.68f, label = "68%", title = "Uploading to Drive", status = LightFillStatus.RUNNING, compact = true)
+                                    LightFillCard(fraction = 1f, label = "100%", title = "Verified copy", status = LightFillStatus.DONE, compact = true)
+                                    LightFillCard(fraction = 0.42f, label = "42%", title = "Waiting for Wi-Fi", status = LightFillStatus.WAITING, compact = true)
+                                    LightFillCard(fraction = 0.35f, label = "35%", title = "Paused", status = LightFillStatus.PAUSED, compact = true)
+                                    LightFillCard(fraction = 0.22f, label = "22%", title = "Failed", status = LightFillStatus.FAILED, compact = true)
+                                    LightFillBar(
+                                        fraction = 1f,
+                                        label = "Storage by file type",
+                                        valueText = "6.4 GB",
+                                        status = LightFillStatus.DONE,
+                                        segments = listOf(
+                                            LightFillSegment(0.45f, GlassPalette.PrimaryCyan, "Video"),
+                                            LightFillSegment(0.30f, GlassPalette.SuccessGreen, "Photos"),
+                                            LightFillSegment(0.25f, GlassPalette.HudAmber, "Docs"),
+                                        ),
+                                    )
+                                    androidx.compose.foundation.layout.Row(
+                                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    ) {
+                                        com.drivelift.app.feature.cockpit.ui.LightFillIslandStrip(
+                                            fraction = 0.68f,
+                                            tint = LightFillStatus.RUNNING.color(),
+                                        )
+                                        com.drivelift.app.feature.cockpit.ui.LightFillIslandStrip(
+                                            fraction = 1f,
+                                            tint = LightFillStatus.DONE.color(),
+                                            tone = com.drivelift.app.feature.cockpit.ui.DownloadIslandModel.Tone.FINISHED,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("68%").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/light-fill-showcase-${variant.fileSuffix}.png")
+                }
+            }
         }
     }
 

@@ -117,7 +117,6 @@ import com.drivelift.app.ui.AppMotion
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardCard
 import com.drivelift.app.ui.DashboardPartState
-import com.drivelift.app.ui.DashboardRingGauge
 import com.drivelift.app.ui.DashboardStatTile
 import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
@@ -882,11 +881,17 @@ internal fun ChargingRingHeroCard(
     val spoken = BatteryDetailsModel.spokenSummary(details)
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     val percent = details.percent
-    val ringAccent = when (BatteryDetailsModel.liquidTone(details)) {
-        BatteryLiquidTone.HOT -> DashboardAccent.AMBER
-        BatteryLiquidTone.CHARGING -> DashboardAccent.GREEN
-        BatteryLiquidTone.LOW -> DashboardAccent.AMBER
-        BatteryLiquidTone.NORMAL -> DashboardAccent.CYAN
+    val liquidTone = BatteryDetailsModel.liquidTone(details)
+    val fillStatus = when {
+        liquidTone == BatteryLiquidTone.HOT || liquidTone == BatteryLiquidTone.LOW -> com.drivelift.app.ui.LightFillStatus.WAITING
+        details.isCharging -> com.drivelift.app.ui.LightFillStatus.RUNNING
+        else -> com.drivelift.app.ui.LightFillStatus.DONE
+    }
+    val fillColor = when (liquidTone) {
+        BatteryLiquidTone.HOT -> GlassPalette.HudAmber
+        BatteryLiquidTone.CHARGING -> GlassPalette.SuccessGreen
+        BatteryLiquidTone.LOW -> GlassPalette.HudAmber
+        BatteryLiquidTone.NORMAL -> GlassPalette.PrimaryCyan
     }
     val headline = when {
         BatteryDetailsModel.minutesUntilFull(details) != null ->
@@ -902,88 +907,30 @@ internal fun ChargingRingHeroCard(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-        DashboardCard(
+        com.drivelift.app.ui.LightFillCard(
+            fraction = percent?.let { (it / 100f).coerceIn(0f, 1f) } ?: 0f,
+            label = if (percent != null) BatteryDetailsModel.percentText(details) else "No data",
+            title = BatteryDetailsModel.statusLabel(details),
+            subtitle = "$headline · ${BatteryDetailsModel.plugLabel(details.plug)}",
+            status = fillStatus,
+            accentColor = fillColor,
+            active = details.isCharging && (percent ?: 100) < 100,
+            empty = percent == null,
+            level = GlassLevel.Hero,
+            labelModifier = Modifier.testTag("battery-percent"),
+            trailingContent = {
+                Icon(
+                    imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
+                    contentDescription = null,
+                    tint = fillColor,
+                    modifier = Modifier.size(Tokens.Icon),
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("battery-hero")
                 .clearAndSetSemantics { contentDescription = spoken },
-        ) {
-            if (stacked) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-                ) {
-                    DashboardRingGauge(
-                        centerLabel = BatteryDetailsModel.percentText(details),
-                        fraction = percent?.let { (it / 100f).coerceIn(0f, 1f) },
-                        accent = ringAccent,
-                        state = if (percent != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                        size = Tokens.Dashboard.RingHero,
-                        strokeWidth = Tokens.Dashboard.RingStroke,
-                        centerTextModifier = Modifier.testTag("battery-percent"),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
-                            contentDescription = null,
-                            tint = if (details.isCharging) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan,
-                            modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
-                        )
-                        Spacer(Modifier.width(Tokens.Snug))
-                        Text(BatteryDetailsModel.statusLabel(details), style = MaterialTheme.typography.titleSmall)
-                    }
-                    Text(
-                        text = headline,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("battery-headline"),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
-                ) {
-                    DashboardRingGauge(
-                        centerLabel = BatteryDetailsModel.percentText(details),
-                        fraction = percent?.let { (it / 100f).coerceIn(0f, 1f) },
-                        accent = ringAccent,
-                        state = if (percent != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
-                        size = Tokens.Dashboard.RingHero,
-                        strokeWidth = Tokens.Dashboard.RingStroke,
-                        centerTextModifier = Modifier.testTag("battery-percent"),
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
-                                contentDescription = null,
-                                tint = if (details.isCharging) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan,
-                                modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
-                            )
-                            Spacer(Modifier.width(Tokens.Snug))
-                            Text(BatteryDetailsModel.statusLabel(details), style = MaterialTheme.typography.titleSmall)
-                        }
-                        Text(
-                            text = headline,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.testTag("battery-headline"),
-                        )
-                        Text(
-                            text = BatteryDetailsModel.plugLabel(details.plug),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
+        )
         val tempColor = if ((details.temperatureTenthsC ?: 0) >= ChargerCheckModel.WARM_TENTHS_C) {
             GlassPalette.HudAmber
         } else {
@@ -1062,173 +1009,4 @@ internal fun ChargingRingHeroCard(
     }
 }
 
-/** The lead element: the battery as a liquid that fills to the percentage and moves while charging. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun ChargingLiquidCard(details: BatteryDetails, modifier: Modifier = Modifier) {
-    val spoken = BatteryDetailsModel.spokenSummary(details)
-    val onLiquid = TextStyle(shadow = Shadow(color = GlassPalette.ChargeTextShadow, blurRadius = 8f))
-    GlassSurface(
-        level = GlassLevel.Hero,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("battery-hero")
-            .clearAndSetSemantics { contentDescription = spoken },
-    ) {
-        Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = Tokens.Cockpit.BatteryHeroMinHeight)) {
-            ChargingLiquid(details = details, modifier = Modifier.matchParentSize().testTag("battery-liquid"))
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(Tokens.Gutter),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (details.isCharging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryFull,
-                        contentDescription = null,
-                        tint = if (details.isCharging) GlassPalette.SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(Tokens.Cockpit.BatteryStatusIcon),
-                    )
-                    Spacer(Modifier.width(Tokens.Snug))
-                    Text(
-                        text = BatteryDetailsModel.statusLabel(details),
-                        style = MaterialTheme.typography.titleSmall.merge(onLiquid),
-                    )
-                }
-                Text(
-                    text = BatteryDetailsModel.percentText(details),
-                    style = MaterialTheme.typography.displayMedium.merge(onLiquid),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("battery-percent"),
-                )
-                Text(
-                    text = BatteryDetailsModel.headlineDetail(details),
-                    style = MaterialTheme.typography.bodyMedium.merge(onLiquid),
-                    modifier = Modifier.testTag("battery-headline"),
-                )
-                Spacer(Modifier.size(Tokens.Small))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Section),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-                ) {
-                    HeroFigure("Voltage", BatteryDetailsModel.voltageText(details.voltageMilliVolts), onLiquid)
-                    HeroFigure("Power", BatteryDetailsModel.powerText(details), onLiquid)
-                    HeroFigure("Temperature", BatteryDetailsModel.temperatureText(details.temperatureTenthsC), onLiquid)
-                }
-            }
-        }
-    }
-}
 
-@Composable
-private fun HeroFigure(label: String, value: String, onLiquid: TextStyle) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall.merge(onLiquid))
-        Text(value, style = MaterialTheme.typography.titleMedium.merge(onLiquid))
-    }
-}
-
-private data class BubbleSeed(val x: Float, val offset: Float, val radius: Float, val speed: Int)
-
-/**
- * The liquid itself. While the phone charges (and animations are on) one looping value moves the
- * two waves and lifts the bubbles; it is read only while drawing, so nothing recomposes per frame.
- * Otherwise the liquid rests: same level, still surface, no bubbles.
- */
-@Composable
-internal fun ChargingLiquid(details: BatteryDetails, modifier: Modifier = Modifier) {
-    val reducedMotion = LocalReducedMotion.current
-    val moving = BatteryDetailsModel.liquidMoves(details, reducedMotion)
-    val level by animateFloatAsState(
-        targetValue = BatteryDetailsModel.liquidLevel(details),
-        animationSpec = AppMotion.spec(Tokens.Motion.PROGRESS),
-        label = "battery_liquid_level",
-    )
-    val phase: State<Float> = if (moving) {
-        rememberInfiniteTransition(label = "battery_liquid").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = Tokens.Cockpit.BATTERY_WAVE_PERIOD_MS, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "battery_liquid_phase",
-        )
-    } else {
-        remember { mutableFloatStateOf(RESTING_PHASE) }
-    }
-    val (top, deep) = liquidColors(BatteryDetailsModel.liquidTone(details))
-    val bubbleCount = if (moving) BatteryDetailsModel.bubbleCount(details) else 0
-    val seeds = remember(bubbleCount) { bubbleSeeds(bubbleCount) }
-    val density = LocalDensity.current
-    val amplitude = with(density) { Tokens.Cockpit.BatteryWaveAmplitude.toPx() }
-    val minRadius = with(density) { Tokens.Cockpit.BatteryBubbleMinRadius.toPx() }
-    val maxRadius = with(density) { Tokens.Cockpit.BatteryBubbleMaxRadius.toPx() }
-
-    Canvas(modifier) {
-        if (level <= 0f) return@Canvas
-        val p = phase.value
-        val surfaceY = size.height * (1f - level)
-        val turn = 2f * PI.toFloat() * p
-        drawPath(
-            path = wavePath(size, surfaceY - amplitude * 0.4f, amplitude * 0.8f, waves = 1.4f, shift = -turn + PI.toFloat() / 2f),
-            color = top.copy(alpha = top.alpha * BACK_WAVE_ALPHA),
-        )
-        drawPath(
-            path = wavePath(size, surfaceY, amplitude, waves = 1f, shift = turn),
-            brush = Brush.verticalGradient(
-                colors = listOf(top, deep),
-                startY = (surfaceY - amplitude).coerceAtLeast(0f),
-                endY = size.height,
-            ),
-        )
-        val rise = (size.height - surfaceY).coerceAtLeast(0f)
-        for (seed in seeds) {
-            val t = (p * seed.speed + seed.offset) % 1f
-            val y = size.height - t * rise
-            val x = seed.x * size.width + sin(turn * 2f + seed.offset * 6f) * amplitude * 0.6f
-            // Bubbles fade out as they reach the surface.
-            val fade = (1f - t).coerceIn(0f, 1f)
-            drawCircle(
-                color = GlassPalette.ChargeBubble.copy(alpha = GlassPalette.ChargeBubble.alpha * fade),
-                radius = minRadius + (maxRadius - minRadius) * seed.radius,
-                center = Offset(x, y),
-            )
-        }
-    }
-}
-
-private fun wavePath(size: Size, surfaceY: Float, amplitude: Float, waves: Float, shift: Float): Path {
-    val path = Path()
-    path.moveTo(0f, size.height)
-    val steps = WAVE_STEPS
-    for (i in 0..steps) {
-        val x = size.width * i / steps
-        val angle = 2f * PI.toFloat() * waves * (x / size.width.coerceAtLeast(1f)) + shift
-        path.lineTo(x, surfaceY + sin(angle) * amplitude)
-    }
-    path.lineTo(size.width, size.height)
-    path.close()
-    return path
-}
-
-private fun liquidColors(tone: BatteryLiquidTone): Pair<Color, Color> = when (tone) {
-    BatteryLiquidTone.CHARGING -> GlassPalette.ChargeLiquidChargingTop to GlassPalette.ChargeLiquidChargingDeep
-    BatteryLiquidTone.NORMAL -> GlassPalette.ChargeLiquidNormalTop to GlassPalette.ChargeLiquidNormalDeep
-    BatteryLiquidTone.LOW -> GlassPalette.ChargeLiquidLowTop to GlassPalette.ChargeLiquidLowDeep
-    BatteryLiquidTone.HOT -> GlassPalette.ChargeLiquidHotTop to GlassPalette.ChargeLiquidHotDeep
-}
-
-/** Fixed, evenly spread bubble positions (golden-ratio steps), so the picture is the same every time. */
-private fun bubbleSeeds(count: Int): List<BubbleSeed> = List(count) { i ->
-    BubbleSeed(
-        x = (0.12f + i * GOLDEN_STEP) % 1f * 0.84f + 0.08f,
-        offset = (i * 0.37f) % 1f,
-        radius = (i * 0.53f) % 1f,
-        speed = 1 + i % 2,
-    )
-}
-
-private const val RESTING_PHASE = 0.15f
-private const val BACK_WAVE_ALPHA = 0.45f
-private const val WAVE_STEPS = 48
-private const val GOLDEN_STEP = 0.618f

@@ -61,9 +61,7 @@ import com.drivelift.app.feature.cockpit.hardware.ScreenDrain
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardCard
 import com.drivelift.app.ui.DashboardGlowChart
-import com.drivelift.app.ui.DashboardHorizontalPillBar
 import com.drivelift.app.ui.DashboardPartState
-import com.drivelift.app.ui.DashboardSegmentedArc
 import com.drivelift.app.ui.DashboardStatTile
 import com.drivelift.app.ui.DashboardVerticalPillBars
 import com.drivelift.app.ui.GlassPalette
@@ -685,31 +683,37 @@ internal fun WeeklyHabitsPanel(
         }
 
         Text("Network drain", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = Tokens.Tiny))
-        DashboardHorizontalPillBar(
+        com.drivelift.app.ui.LightFillBar(
+            fraction = ((habits.mobileDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
+            status = com.drivelift.app.ui.LightFillStatus.DONE,
+            accentColor = GlassPalette.PrimaryCyan,
+            active = false,
             label = "Mobile data",
             valueText = BatteryHabitsModel.rateEstText(habits.mobileDrainPerHourEst),
-            fraction = ((habits.mobileDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
-            accent = DashboardAccent.CYAN,
             icon = Icons.Outlined.NetworkCell,
-            state = if (habits.mobileDrainPerHourEst != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+            empty = habits.mobileDrainPerHourEst == null,
         )
-        DashboardHorizontalPillBar(
+        com.drivelift.app.ui.LightFillBar(
+            fraction = ((habits.wifiDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
+            status = com.drivelift.app.ui.LightFillStatus.DONE,
+            accentColor = GlassPalette.PrimaryCyan,
+            active = false,
             label = "Wi-Fi",
             valueText = BatteryHabitsModel.rateEstText(habits.wifiDrainPerHourEst),
-            fraction = ((habits.wifiDrainPerHourEst ?: 0.0) / netMax).toFloat().coerceIn(0f, 1f),
-            accent = DashboardAccent.CYAN,
             icon = Icons.Outlined.Wifi,
-            state = if (habits.wifiDrainPerHourEst != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+            empty = habits.wifiDrainPerHourEst == null,
         )
 
         val score = habits.habitScore
-        DashboardSegmentedArc(
-            centerLabel = score?.let { "$it/100" } ?: "No data",
-            subLabel = "Weekly habit score",
-            filledBlocks = score?.let { ((it / 100f) * 12).roundToInt().coerceIn(0, 12) } ?: 0,
-            totalBlocks = 12,
-            blockAccent = DashboardAccent.GREEN,
-            state = if (score != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
+        com.drivelift.app.ui.LightFillCard(
+            fraction = score?.let { (it / 100f).coerceIn(0f, 1f) } ?: 0f,
+            label = score?.let { "$it/100" } ?: "No data",
+            subtitle = "Weekly habit score",
+            status = if (score != null && score >= 60) com.drivelift.app.ui.LightFillStatus.DONE else com.drivelift.app.ui.LightFillStatus.WAITING,
+            accentColor = GlassPalette.SuccessGreen,
+            active = false,
+            compact = true,
+            empty = score == null,
             modifier = Modifier.padding(top = Tokens.Small).testTag("battery-habit-score"),
         )
         Text(
@@ -777,11 +781,13 @@ internal fun AppsPanel(
                             app.busiestHourStartMs?.let { append(", most ${BatteryIntelligenceText.hourRange(it, zone, is24Hour)}") }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Hairline)) {
-                            DashboardHorizontalPillBar(
+                            com.drivelift.app.ui.LightFillBar(
+                                fraction = (app.estimatedPercent / maxAppPct).toFloat().coerceIn(0f, 1f),
+                                status = com.drivelift.app.ui.LightFillStatus.DONE,
+                                accentColor = GlassPalette.PrimaryCyan,
+                                active = false,
                                 label = state.snapshot.labels[app.packageName] ?: app.packageName,
                                 valueText = AppBatteryModel.estimateText(app.estimatedPercent),
-                                fraction = (app.estimatedPercent / maxAppPct).toFloat().coerceIn(0f, 1f),
-                                accent = DashboardAccent.CYAN,
                             )
                             Text(
                                 detail,

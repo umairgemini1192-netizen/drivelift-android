@@ -661,6 +661,28 @@ object Tokens {
         val DashLength = 6.dp
         val DashGap = 4.dp
     }
+
+    /** Shared LightFill progress card, bar, and island strip dimensions and timing. */
+    object LightFill {
+        val CardMinHeight = 104.dp
+        val CompactCardMinHeight = 76.dp
+        val BarHeight = 12.dp
+        val BarHeightLarge = 16.dp
+        val ThinBarHeight = 6.dp
+        val IslandStripHeight = 4.dp
+        val WaveAmplitude = 6.dp
+        val BarWaveAmplitude = 3.dp
+        val EdgeGlowWidth = 10.dp
+        val EdgeMidWidth = 4.dp
+        val EdgeCoreWidth = 1.8.dp
+        const val FRAME_MS = 33L
+        const val FILL_MAX_ALPHA = 0.30f
+        const val FILL_MIN_ALPHA = 0.14f
+        const val EDGE_GLOW_ALPHA = 0.24f
+        const val EDGE_MID_ALPHA = 0.50f
+        const val EDGE_CORE_ALPHA = 0.90f
+        const val INDETERMINATE_BAND = 0.28f
+    }
 }
 
 /** User-selected thumbnail size / column density shared across Phone and Drive grids. */
