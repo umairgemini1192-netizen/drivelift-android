@@ -110,7 +110,7 @@ class EdgeLightController(
             source = EdgeLightSource.PREVIEW,
             progress = 0.72f,
             status = LightFillStatus.RUNNING,
-            color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING),
+            color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING, prefs.state.value),
             startedAtMs = now,
             phaseElapsedMs = 0L,
             stillMode = still,
@@ -155,7 +155,7 @@ class EdgeLightController(
             packageName = "",
             senderName = callerName,
             personColors = settings.personColors,
-            fallbackColor = edgeLightColorFor(EdgeLightSource.CALL, LightFillStatus.RUNNING),
+            fallbackColor = edgeLightColorFor(EdgeLightSource.CALL, LightFillStatus.RUNNING, settings),
         )
         activeCalls[notificationKey] = ActiveCall(color = color, startedAtMs = nowMs)
         sweepJob?.cancel()
@@ -207,7 +207,12 @@ class EdgeLightController(
             seenMessages.remove(firstKey)
         }
         if (activeCalls.isNotEmpty()) return
-        val color = resolveMessageColor(packageName, senderName, settings.personColors)
+        val color = resolveMessageColor(
+            packageName = packageName,
+            senderName = senderName,
+            personColors = settings.personColors,
+            fallbackColor = settings.messageColor?.color ?: appColorForPackage(packageName),
+        )
         if (!screenInteractive) {
             if (settings.wakeForAlerts) {
                 // The screen turns on a moment later; keep the sweep until it does.
@@ -384,7 +389,7 @@ class EdgeLightController(
                 source = candidate.source,
                 progress = candidate.progress,
                 status = candidate.status,
-                color = edgeLightColorFor(candidate.source, candidate.status),
+                color = edgeLightColorFor(candidate.source, candidate.status, prefs.state.value),
                 startedAtMs = sourceStartedAtMs,
                 phaseElapsedMs = elapsed,
                 stillMode = still,
@@ -403,7 +408,7 @@ class EdgeLightController(
             }
             finishing = true
             finishStartedAtMs = now
-            val color = edgeLightColorFor(lastSource, LightFillStatus.DONE)
+            val color = edgeLightColorFor(lastSource, LightFillStatus.DONE, prefs.state.value)
             _state.value = _state.value.copy(
                 active = true,
                 phase = EdgeLightPhase.CLOSE_AND_FADE,

@@ -89,15 +89,29 @@ fun computeEdgeLightPhase(
 fun normalizeEdgeProgress(fraction: Float?): Float =
     fraction?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
-/** Colour matching LightFill status palette; heat warnings always use destructive red. */
-fun edgeLightColorFor(source: EdgeLightSource, status: LightFillStatus): Color = when (source) {
-    EdgeLightSource.HEAT -> GlassPalette.DestructiveRed
-    EdgeLightSource.CALL -> GlassPalette.SuccessGreen
-    else -> when (status) {
-        LightFillStatus.RUNNING -> GlassPalette.PrimaryCyan
+/**
+ * Colour for each Edge Light source. Picked colours apply while running; done stays green and
+ * failed stays red so their meaning is never lost.
+ */
+fun edgeLightColorFor(
+    source: EdgeLightSource,
+    status: LightFillStatus,
+    settings: EdgeLightSettings = EdgeLightSettings(),
+): Color = when (source) {
+    EdgeLightSource.HEAT -> settings.heatColor.color
+    EdgeLightSource.CALL -> settings.callColor.color
+    EdgeLightSource.MESSAGE -> settings.messageColor?.color ?: GlassPalette.PrimaryCyan
+    EdgeLightSource.NONE -> GlassPalette.PrimaryCyan
+    EdgeLightSource.UPLOAD, EdgeLightSource.DOWNLOAD, EdgeLightSource.EXPORT, EdgeLightSource.PREVIEW -> when (status) {
         LightFillStatus.DONE -> GlassPalette.SuccessGreen
+        LightFillStatus.FAILED -> GlassPalette.DestructiveRed
         LightFillStatus.WAITING -> GlassPalette.HudAmber
         LightFillStatus.PAUSED -> GlassPalette.PausedGrey
-        LightFillStatus.FAILED -> GlassPalette.DestructiveRed
+        LightFillStatus.RUNNING -> when (source) {
+            EdgeLightSource.UPLOAD -> settings.uploadColor.color
+            EdgeLightSource.DOWNLOAD -> settings.downloadColor.color
+            EdgeLightSource.EXPORT -> settings.exportColor.color
+            else -> settings.uploadColor.color
+        }
     }
 }

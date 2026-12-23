@@ -2527,6 +2527,77 @@ class ScreenshotTest {
         }
     }
 
+    @Test
+    fun edgeLightColoursSettingsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                ) {
+                                    val settings = com.drivelift.app.feature.edgelight.EdgeLightSettings(
+                                        masterEnabled = true,
+                                        forUploads = true,
+                                        forDownloads = true,
+                                        forExports = true,
+                                        forHeat = true,
+                                        forCalls = true,
+                                        forMessages = true,
+                                        uploadColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.VIOLET,
+                                        downloadColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GOLD,
+                                        exportColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.BLUE,
+                                        heatColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.RED,
+                                        callColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GREEN,
+                                        messageColor = null,
+                                    )
+                                    com.drivelift.app.feature.edgelight.EdgeLightSectionContent(
+                                        settings = settings,
+                                        accessSummary = "Ready over other apps and lock screen using DriveLift Accessibility.",
+                                        onToggleMaster = {},
+                                        onToggleUploads = {},
+                                        onToggleDownloads = {},
+                                        onToggleExports = {},
+                                        onToggleHeat = {},
+                                        onPreview = {},
+                                        extraContent = {
+                                            com.drivelift.app.feature.edgelight.EdgeLightAlertsSectionContent(
+                                                settings = settings,
+                                                onToggleCalls = {},
+                                                onToggleMessages = {},
+                                                onAddPersonColor = { _, _ -> },
+                                                onRemovePersonColor = {},
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("edge-light-colours-help").assertExists()
+                compose.onNodeWithTag("edge-light-color-messages-app").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-colours-settings-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
     /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light call/message alerts settings and overlays. */
     @Test
     fun edgeLightAlertsSettingsPixel8Pro() {

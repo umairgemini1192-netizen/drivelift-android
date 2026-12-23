@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
-/** Persisted switches for Edge Light. Every switch defaults to OFF. Stores zero message text. */
+/** Persisted switches and colour choices for Edge Light. Every switch defaults to OFF. Stores zero message text. */
 data class EdgeLightSettings(
     val masterEnabled: Boolean = false,
     val forUploads: Boolean = false,
@@ -19,6 +19,13 @@ data class EdgeLightSettings(
     /** Turns the screen on briefly for a call or message alert (owner request, 23 Dec 2026). Off by default. */
     val wakeForAlerts: Boolean = false,
     val personColors: Map<String, EdgeLightColorChoice> = emptyMap(),
+    val uploadColor: EdgeLightColorChoice = EdgeLightColorChoice.CYAN,
+    val downloadColor: EdgeLightColorChoice = EdgeLightColorChoice.CYAN,
+    val exportColor: EdgeLightColorChoice = EdgeLightColorChoice.CYAN,
+    val heatColor: EdgeLightColorChoice = EdgeLightColorChoice.RED,
+    val callColor: EdgeLightColorChoice = EdgeLightColorChoice.GREEN,
+    /** Null means "App colour" (sending app's colour via appColorForPackage). */
+    val messageColor: EdgeLightColorChoice? = null,
 )
 
 /**
@@ -42,6 +49,12 @@ class EdgeLightPrefs(context: Context) {
         forMessages = prefs.getBoolean(KEY_MESSAGES, false),
         wakeForAlerts = prefs.getBoolean(KEY_WAKE, false),
         personColors = readPersonColors(prefs.getString(KEY_PERSON_COLORS, null)),
+        uploadColor = readColorChoice(KEY_COLOR_UPLOADS, EdgeLightColorChoice.CYAN),
+        downloadColor = readColorChoice(KEY_COLOR_DOWNLOADS, EdgeLightColorChoice.CYAN),
+        exportColor = readColorChoice(KEY_COLOR_EXPORTS, EdgeLightColorChoice.CYAN),
+        heatColor = readColorChoice(KEY_COLOR_HEAT, EdgeLightColorChoice.RED),
+        callColor = readColorChoice(KEY_COLOR_CALLS, EdgeLightColorChoice.GREEN),
+        messageColor = readOptionalColorChoice(KEY_COLOR_MESSAGES),
     )
 
     fun setMasterEnabled(enabled: Boolean) = update(KEY_MASTER, enabled)
@@ -52,6 +65,12 @@ class EdgeLightPrefs(context: Context) {
     fun setForCalls(enabled: Boolean) = update(KEY_CALLS, enabled)
     fun setForMessages(enabled: Boolean) = update(KEY_MESSAGES, enabled)
     fun setWakeForAlerts(enabled: Boolean) = update(KEY_WAKE, enabled)
+    fun setUploadColor(choice: EdgeLightColorChoice) = updateColor(KEY_COLOR_UPLOADS, choice)
+    fun setDownloadColor(choice: EdgeLightColorChoice) = updateColor(KEY_COLOR_DOWNLOADS, choice)
+    fun setExportColor(choice: EdgeLightColorChoice) = updateColor(KEY_COLOR_EXPORTS, choice)
+    fun setHeatColor(choice: EdgeLightColorChoice) = updateColor(KEY_COLOR_HEAT, choice)
+    fun setCallColor(choice: EdgeLightColorChoice) = updateColor(KEY_COLOR_CALLS, choice)
+    fun setMessageColor(choice: EdgeLightColorChoice?) = updateOptionalColor(KEY_COLOR_MESSAGES, choice)
 
     fun setPersonColor(name: String, choice: EdgeLightColorChoice) {
         val clean = name.trim()
@@ -96,6 +115,29 @@ class EdgeLightPrefs(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    private fun readColorChoice(key: String, default: EdgeLightColorChoice): EdgeLightColorChoice {
+        val raw = prefs.getString(key, null) ?: return default
+        return EdgeLightColorChoice.entries.firstOrNull { it.name == raw } ?: default
+    }
+
+    private fun readOptionalColorChoice(key: String): EdgeLightColorChoice? {
+        val raw = prefs.getString(key, null)
+        if (raw.isNullOrBlank()) return null
+        return EdgeLightColorChoice.entries.firstOrNull { it.name == raw }
+    }
+
+    private fun updateColor(key: String, choice: EdgeLightColorChoice) {
+        prefs.edit().putString(key, choice.name).apply()
+        _state.value = read()
+    }
+
+    private fun updateOptionalColor(key: String, choice: EdgeLightColorChoice?) {
+        val editor = prefs.edit()
+        if (choice == null) editor.remove(key) else editor.putString(key, choice.name)
+        editor.apply()
+        _state.value = read()
+    }
+
     private fun update(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
         _state.value = read()
@@ -112,5 +154,11 @@ class EdgeLightPrefs(context: Context) {
         const val KEY_MESSAGES = "for_messages"
         const val KEY_WAKE = "wake_for_alerts"
         const val KEY_PERSON_COLORS = "person_colors"
+        const val KEY_COLOR_UPLOADS = "color_uploads"
+        const val KEY_COLOR_DOWNLOADS = "color_downloads"
+        const val KEY_COLOR_EXPORTS = "color_exports"
+        const val KEY_COLOR_HEAT = "color_heat"
+        const val KEY_COLOR_CALLS = "color_calls"
+        const val KEY_COLOR_MESSAGES = "color_messages"
     }
 }
