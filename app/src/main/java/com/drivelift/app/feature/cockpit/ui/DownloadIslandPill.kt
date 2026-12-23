@@ -1,5 +1,7 @@
 package com.drivelift.app.feature.cockpit.ui
 
+import com.drivelift.app.ui.LightFillStatus
+import com.drivelift.app.ui.color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -183,12 +185,12 @@ internal fun transferStateLabel(tone: DownloadIslandModel.Tone, up: Boolean): St
  * green when fast or finished, amber when slow, grey while paused and red when a file failed.
  */
 internal fun transferToneColor(tone: DownloadIslandModel.Tone): Color = when (tone) {
-    DownloadIslandModel.Tone.NORMAL -> com.drivelift.app.ui.LightFillStatus.RUNNING.color()
-    DownloadIslandModel.Tone.FAST -> com.drivelift.app.ui.LightFillStatus.DONE.color()
-    DownloadIslandModel.Tone.SLOW -> com.drivelift.app.ui.LightFillStatus.WAITING.color()
-    DownloadIslandModel.Tone.PAUSED -> com.drivelift.app.ui.LightFillStatus.PAUSED.color()
-    DownloadIslandModel.Tone.FAILED -> com.drivelift.app.ui.LightFillStatus.FAILED.color()
-    DownloadIslandModel.Tone.FINISHED -> com.drivelift.app.ui.LightFillStatus.DONE.color()
+    DownloadIslandModel.Tone.NORMAL -> LightFillStatus.RUNNING.color()
+    DownloadIslandModel.Tone.FAST -> LightFillStatus.DONE.color()
+    DownloadIslandModel.Tone.SLOW -> LightFillStatus.WAITING.color()
+    DownloadIslandModel.Tone.PAUSED -> LightFillStatus.PAUSED.color()
+    DownloadIslandModel.Tone.FAILED -> LightFillStatus.FAILED.color()
+    DownloadIslandModel.Tone.FINISHED -> LightFillStatus.DONE.color()
 }
 
 /**
