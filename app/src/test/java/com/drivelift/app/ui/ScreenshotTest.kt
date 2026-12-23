@@ -2835,6 +2835,60 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorRotationWheelPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L, aspect = 16f / 9f)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        ).setClipTransform(com.drivelift.app.feature.editor.ClipTransform(rotationDeg = 22.5f))
+        val nav = com.drivelift.app.feature.editor.EditorUiNavState(
+            level = 3,
+            category = com.drivelift.app.feature.editor.EditorBarCategory.LAYERS,
+            subToolId = "rotate",
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "VID_0003.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m ->
+                                    androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) {
+                                        EditorRotationReadoutBadge(
+                                            degrees = 22.5f,
+                                            modifier = androidx.compose.ui.Modifier
+                                                .align(androidx.compose.ui.Alignment.TopCenter)
+                                                .padding(top = Tokens.Small),
+                                        )
+                                    }
+                                },
+                                onAction = {},
+                                navState = nav,
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-rotation-wheel-pixel8pro-$suffix.png")
+            }
+        }
+    }
+
+    @Test
     fun videoEditorTimelinePixel8Pro() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)

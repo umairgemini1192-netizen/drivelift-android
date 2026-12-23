@@ -1250,22 +1250,17 @@ private fun EditorLevelThreePanel(
                 )
             }
             "rotate" -> {
-                EditorSliderRow(
-                    label = "Rotation",
-                    valueText = "${transform.rotationDeg.roundToInt()}°",
-                    value = transform.rotationDeg.coerceIn(-180f, 180f),
-                    range = -180f..180f,
-                    tag = "video-editor-picture-rotation-slider",
+                EditorRotationWheel(
+                    degrees = transform.rotationDeg,
+                    minDeg = -180f,
+                    maxDeg = 360f,
                     enabled = active != null,
-                    onValueChange = { v ->
-                        val (snapped, entered) = EditorDetents.rotation(v.roundToInt().toFloat(), transform.rotationDeg)
-                        if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = snapped)))
+                    onDegreesChange = { deg ->
+                        onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = deg)))
                     },
-                    onValueChangeFinished = {},
                 )
                 EditorButton("Turn 90°", "video-editor-picture-turn-90", enabled = active != null) {
-                    onAction(EditorAction.Nudge(com.drivelift.app.feature.editor.PictureNudge.TURN, 90))
+                    onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = EditorDetents.roundTenth(transform.rotationDeg + 90f))))
                 }
             }
             "opacity" -> EditorSliderRow(
@@ -3015,6 +3010,7 @@ internal fun VideoEditorHost(
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmDoubleTapReset by remember { mutableStateOf(false) }
     var showingOriginal by remember { mutableStateOf(false) }
+    var twistingDegrees by remember { mutableStateOf<Float?>(null) }
     var gestureTransformSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(gestureTransformSeq) {
         if (gestureTransformSeq > 0) {
@@ -3852,8 +3848,10 @@ internal fun VideoEditorHost(
                                     val isMain = currentSession.project.trackOf(clip.id)?.kind == TrackKind.MAIN
                                     val frameW = if (aspect > size.width.toFloat() / size.height.coerceAtLeast(1)) size.width.toFloat() else size.height * aspect
                                     val frameH = frameW / aspect
-                                    val (rotSnapped, entered) = EditorDetents.rotation(start.rotationDeg + turnTotal, lastRotDeg)
+                                    val roundedTurn = EditorDetents.roundTenth(start.rotationDeg + turnTotal)
+                                    val (rotSnapped, entered) = EditorDetents.rotation(roundedTurn, lastRotDeg)
                                     lastRotDeg = rotSnapped
+                                    if (kotlin.math.abs(turnTotal) > 0.5f) twistingDegrees = rotSnapped
                                     if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val rawNext = start.copy(
                                         scale = (start.scale * zoomTotal).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
@@ -3870,6 +3868,7 @@ internal fun VideoEditorHost(
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
                             } while (event.changes.any { it.pressed })
+                            twistingDegrees = null
                             if (base != null) gestureTransformSeq++
                         }
                     },
@@ -3991,6 +3990,15 @@ internal fun VideoEditorHost(
                             .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny)
                             .testTag("video-editor-original-badge"),
                     )
+                } else {
+                    twistingDegrees?.let { deg ->
+                        EditorRotationReadoutBadge(
+                            degrees = deg,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = Tokens.Small),
+                        )
+                    }
                 }
             } }
         },

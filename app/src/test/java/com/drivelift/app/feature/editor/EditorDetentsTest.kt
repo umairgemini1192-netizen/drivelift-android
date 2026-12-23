@@ -24,6 +24,21 @@ class EditorDetentsTest {
         assertEquals(0f to true, EditorDetents.rotation(1.5f, previousDeg = 5f))
         assertEquals(0f to false, EditorDetents.rotation(1.2f, previousDeg = 0f))
         assertEquals(90f to true, EditorDetents.rotation(89f, previousDeg = 82f))
+        assertEquals(180f to true, EditorDetents.rotation(178.5f, previousDeg = 170f))
+        assertEquals(270f to true, EditorDetents.rotation(271.5f, previousDeg = 265f))
+        assertEquals(270f to false, EditorDetents.rotation(271.0f, previousDeg = 270f))
+        assertEquals(-270f to true, EditorDetents.rotation(-268.5f, previousDeg = -260f))
+
+        assertEquals(0f, EditorDetents.roundTenth(-0.04f), 0f)
+        assertEquals("0.0°", EditorDetents.formatDegrees(-0.04f))
+        assertEquals("22.5°", EditorDetents.formatDegrees(22.54f))
+        assertTrue(EditorDetents.isRotationDetent(270f))
+        assertFalse(EditorDetents.isRotationDetent(1.4f))
+
+        // Typing exact angles never snaps to 0/90/180/270.
+        assertEquals(1.2f, EditorDetents.parseExactAngle("1.2", -180f, 360f)!!, 0.001f)
+        assertEquals(89.3f, EditorDetents.parseExactAngle("89.3°", -180f, 360f)!!, 0.001f)
+        assertEquals(45f, EditorDetents.parseExactAngle("70", -45f, 45f)!!, 0.001f)
 
         assertEquals(0f to true, EditorDetents.color(0.02f, previous = 0.2f))
         assertEquals(0f to false, EditorDetents.color(-0.01f, previous = 0f))

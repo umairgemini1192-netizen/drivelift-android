@@ -786,4 +786,51 @@ class VideoEditorTest {
         assertTrue(cleared.project.mainTrack.clips.single().keyframes.isEmpty())
         assertEquals(2, cleared.undo().project.mainTrack.clips.single().keyframes.size)
     }
+
+    @Test
+    fun rotationWheelTypesExactAngleStraightensAndSharesWithCrop() {
+        var angle by mutableStateOf(0f)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorRotationWheel(
+                            degrees = angle,
+                            onDegreesChange = { angle = it },
+                            minDeg = -180f,
+                            maxDeg = 360f,
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-rotation-input")
+                .performSemanticsAction(SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("1.4")) }
+            pump()
+            assertEquals(1.4f, angle, 0.001f)
+            compose.onNodeWithTag("video-editor-rotation-angle").assertTextEquals("1.4°")
+            tap("video-editor-rotation-straighten")
+            assertEquals(0f, angle, 0.001f)
+        }
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorCropScreen(
+                            initialCrop = com.drivelift.app.feature.editor.ClipCrop.NONE,
+                            sourceAspect = 16f / 9f,
+                            previewContent = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onConfirm = {},
+                            onCancel = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-crop-straighten").assertExists()
+            compose.onNodeWithTag("video-editor-crop-angle-input").assertExists()
+        }
+    }
 }
