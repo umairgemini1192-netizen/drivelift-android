@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -873,6 +878,55 @@ class BatteryDetailsUiScreenshotTest {
                     )
                 }
             }
+        }
+    }
+
+    @Test
+    fun powerTileRedrawsWhenSameWidthReadingOrColorChanges() {
+        var reading by mutableStateOf(
+            BatteryDetails(
+                percent = 80,
+                status = BatteryChargeStatus.DISCHARGING,
+                plug = BatteryPlug.NONE,
+                currentMilliAmps = -1_500,
+                voltageMilliVolts = 4_210,
+                temperatureTenthsC = 390,
+                health = BatteryHealth.GOOD,
+                technology = "Li-ion",
+                chargeMilliAmpHours = 4_000,
+                cycleCount = 40,
+                systemChargeTimeRemainingMs = null,
+            ),
+        )
+        fun pixelsOf(bitmap: android.graphics.Bitmap): IntArray {
+            val out = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(out, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            return out
+        }
+        show(
+            content = {
+                com.drivelift.app.feature.cockpit.ui.ChargingRingHeroCard(reading)
+            },
+        ) {
+            compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().let { assertTrue("Initial Power shows 6.3 W", it.isNotEmpty()) }
+            val before = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+
+            reading = reading.copy(currentMilliAmps = -733)
+            pump(6)
+            compose.onAllNodesWithText("3.1\u00A0W", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().let { assertTrue("Updated Power shows 3.1 W", it.isNotEmpty()) }
+            assertTrue(
+                "Old 6.3 W must be gone",
+                compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+            )
+            val afterPower = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+            assertTrue("Power tile must redraw pixels for same-width 6.3 W -> 3.1 W", !before.contentEquals(afterPower))
+
+            reading = reading.copy(temperatureTenthsC = 400)
+            pump(6)
+            val afterColor = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+            assertTrue("Temp tile must redraw pixels when color switches to amber at 40.0 C", !afterPower.contentEquals(afterColor))
         }
     }
 }

@@ -927,8 +927,14 @@ class AdbSilentExecutorTest {
         val res = configuredExecutor(transport = transport, gateway = gateway).sleepApp(sampleCandidate("com.example.social"))
         assertTrue(res.isFailure)
         assertTrue(res.exceptionOrNull()!!.message!!.contains("did not stay asleep"))
-        // Messengers are never slept.
-        assertTrue(configuredExecutor(transport = FakeAdbTransport(), gateway = gateway).sleepApp(sampleCandidate("com.whatsapp")).isFailure)
+        // Messengers are protected by default via protectedPackagesProvider, not hardcoded in ALWAYS_PROTECTED_PACKAGES.
+        assertTrue(
+            configuredExecutor(
+                transport = FakeAdbTransport(),
+                gateway = gateway,
+                protectedPackages = setOf("com.whatsapp"),
+            ).sleepApp(sampleCandidate("com.whatsapp")).isFailure,
+        )
     }
 
     @Test

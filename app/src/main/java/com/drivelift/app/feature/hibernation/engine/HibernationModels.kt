@@ -69,7 +69,7 @@ data class ProtectedAppRule(
     val packageName: String,
     val reason: ProtectionReason,
     val label: String = "",
-    val immutable: Boolean = reason != ProtectionReason.USER_WHITELIST,
+    val immutable: Boolean = reason != ProtectionReason.USER_WHITELIST && reason != ProtectionReason.MESSENGER,
 )
 
 /**

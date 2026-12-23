@@ -765,7 +765,7 @@ private fun ProtectedWhitelistRow(
             ProtectionReason.SELF_APP -> "Always protected (DriveLift)"
             ProtectionReason.DIALER -> "Always protected (Phone)"
             ProtectionReason.CLOCK_OR_ALARM -> "Always protected (Clock and alarms)"
-            ProtectionReason.MESSENGER -> "Always protected (Messages and calls)"
+            ProtectionReason.MESSENGER -> "Protected by default (Messages and calls)"
             ProtectionReason.SYSTEM_APP -> "Always protected (System)"
             ProtectionReason.USER_WHITELIST -> "Protected by you"
         }
