@@ -1,36 +1,53 @@
 package com.drivelift.app.feature.edgelight
 
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.overlay.AccessibilityHealth
 import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
+import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
 
-/** Settings section for Edge Light. Reuses existing Accessibility/overlay permission without asking for new ones. */
+/** Settings section for Edge Light. Reuses existing Accessibility/overlay permission and notification listener without asking for new ones. */
 @Composable
 fun EdgeLightSection() {
     val context = LocalContext.current
@@ -52,6 +69,15 @@ fun EdgeLightSection() {
         onToggleExports = prefs::setForExports,
         onToggleHeat = prefs::setForHeat,
         onPreview = { cockpit?.edgeLightController?.triggerPreview() },
+        extraContent = {
+            EdgeLightAlertsSectionContent(
+                settings = settings,
+                onToggleCalls = prefs::setForCalls,
+                onToggleMessages = prefs::setForMessages,
+                onAddPersonColor = prefs::setPersonColor,
+                onRemovePersonColor = prefs::removePersonColor,
+            )
+        },
     )
 }
 
@@ -142,6 +168,122 @@ internal fun EdgeLightSectionContent(
                 Text("Preview edge light")
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EdgeLightAlertsSectionContent(
+    settings: EdgeLightSettings,
+    onToggleCalls: (Boolean) -> Unit,
+    onToggleMessages: (Boolean) -> Unit,
+    onAddPersonColor: (String, EdgeLightColorChoice) -> Unit,
+    onRemovePersonColor: (String) -> Unit,
+) {
+    var draftName by remember { mutableStateOf("") }
+    var draftColor by remember { mutableStateOf(EdgeLightColorChoice.ROSE) }
+
+    Column(Modifier.fillMaxWidth().testTag("edge-light-alerts")) {
+        EdgeLightToggleRow(
+            title = "Incoming calls",
+            description = "Pulses until answered or ringing stops. Quiet during Do Not Disturb.",
+            checked = settings.forCalls,
+            enabled = settings.masterEnabled,
+            tag = "edge-light-calls",
+            onToggle = onToggleCalls,
+        )
+        EdgeLightToggleRow(
+            title = "Messages",
+            description = "Sweeps once in the sending app's colour. Quiet during Do Not Disturb.",
+            checked = settings.forMessages,
+            enabled = settings.masterEnabled,
+            tag = "edge-light-messages",
+            onToggle = onToggleMessages,
+        )
+        Spacer(Modifier.height(Tokens.Small))
+        Text("People colours", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Only names and colours are saved. Message text is never read or stored.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Tokens.Hairline),
+        )
+        Spacer(Modifier.height(Tokens.Small))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            OutlinedTextField(
+                value = draftName,
+                onValueChange = { draftName = it },
+                placeholder = { Text("Contact name") },
+                singleLine = true,
+                enabled = settings.masterEnabled,
+                modifier = Modifier.weight(1f).testTag("edge-light-person-input"),
+            )
+            OutlinedButton(
+                onClick = {
+                    val clean = draftName.trim()
+                    if (clean.isNotEmpty()) {
+                        onAddPersonColor(clean, draftColor)
+                        draftName = ""
+                    }
+                },
+                enabled = settings.masterEnabled && draftName.trim().isNotEmpty(),
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("edge-light-person-add"),
+            ) {
+                Text("Add")
+            }
+        }
+        Spacer(Modifier.height(Tokens.Small))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            EdgeLightColorChoice.entries.forEach { choice ->
+                val selected = choice == draftColor
+                Box(
+                    modifier = Modifier
+                        .size(Tokens.Icon)
+                        .clip(CircleShape)
+                        .background(choice.color, CircleShape)
+                        .border(
+                            width = if (selected) Tokens.Dashboard.HighlightBorder else Tokens.Hairline,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else GlassPalette.WellEdge,
+                            shape = CircleShape,
+                        )
+                        .clickable(enabled = settings.masterEnabled) { draftColor = choice },
+                )
+            }
+        }
+        if (settings.personColors.isNotEmpty()) {
+            Spacer(Modifier.height(Tokens.Small))
+            settings.personColors.forEach { (person, choice) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Tiny),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    Box(Modifier.size(Tokens.Small).clip(CircleShape).background(choice.color, CircleShape))
+                    Text(
+                        "$person · ${choice.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { onRemovePersonColor(person) }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Remove $person")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(Tokens.Small))
+        Text(
+            EdgeLightAlerts.ANDROID_17_SCREEN_OFF_NOTE,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = Tokens.Small).testTag("edge-light-a17-note"),
+        )
     }
 }
 

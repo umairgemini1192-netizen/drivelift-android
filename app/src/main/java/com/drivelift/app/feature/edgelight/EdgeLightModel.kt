@@ -18,6 +18,8 @@ enum class EdgeLightPhase {
     SMOKY_DRIFT,
     THIN_LINE,
     CLOSE_AND_FADE,
+    CALL_PULSE,
+    MESSAGE_SWEEP,
 }
 
 /** Which live source drives the Edge Light right now. */
@@ -27,6 +29,8 @@ enum class EdgeLightSource {
     DOWNLOAD,
     EXPORT,
     HEAT,
+    CALL,
+    MESSAGE,
     PREVIEW,
 }
 
@@ -81,6 +85,7 @@ fun normalizeEdgeProgress(fraction: Float?): Float =
 /** Colour matching LightFill status palette; heat warnings always use destructive red. */
 fun edgeLightColorFor(source: EdgeLightSource, status: LightFillStatus): Color = when (source) {
     EdgeLightSource.HEAT -> GlassPalette.DestructiveRed
+    EdgeLightSource.CALL -> GlassPalette.SuccessGreen
     else -> when (status) {
         LightFillStatus.RUNNING -> GlassPalette.PrimaryCyan
         LightFillStatus.DONE -> GlassPalette.SuccessGreen

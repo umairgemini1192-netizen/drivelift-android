@@ -1,7 +1,10 @@
 package com.drivelift.app.feature.edgelight
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.os.Build
@@ -30,8 +33,37 @@ class EdgeLightWindow(
     private val wm: WindowManager? = context.getSystemService(WindowManager::class.java)
     private var view: EdgeLightOverlayView? = null
     private var currentState = EdgeLightState()
+    private var screenReceiver: BroadcastReceiver? = null
 
     val isShown: Boolean get() = view != null
+
+    /** Observes screen on/off broadcasts so Edge Light stops when off and catches lock-screen wakes. */
+    fun startScreenObserver() {
+        if (screenReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        controller.onScreenInteractiveChanged(false)
+                        remove()
+                    }
+                    Intent.ACTION_SCREEN_ON -> controller.onScreenInteractiveChanged(true)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (runCatching { context.registerReceiver(receiver, filter) }.isSuccess) {
+            screenReceiver = receiver
+        }
+    }
+
+    fun stopScreenObserver() {
+        screenReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        screenReceiver = null
+    }
 
     fun createLayoutParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,

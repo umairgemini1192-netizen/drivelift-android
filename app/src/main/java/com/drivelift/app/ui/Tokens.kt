@@ -696,6 +696,9 @@ object Tokens {
         const val BLOOM_STRETCH_MS = 600L
         const val SMOKY_DRIFT_MS = 3200L
         const val CLOSE_FADE_MS = 1200L
+        const val CALL_PULSE_PERIOD_MS = 1400L
+        const val MESSAGE_SWEEP_MS = 1800L
+        const val SCREEN_WAKE_GRACE_MS = 1500L
         const val FRAME_MS = 33L
     }
 }

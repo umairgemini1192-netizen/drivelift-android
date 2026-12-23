@@ -48,8 +48,18 @@ class EdgeLightController(
     private var finishing = false
     private var previewUntilMs = 0L
     private var finishJob: Job? = null
+    private var sweepJob: Job? = null
     private var screenInteractive = true
     private var started = false
+    private var lastBaseCandidate: Candidate? = null
+
+    private data class ActiveCall(val color: androidx.compose.ui.graphics.Color, val startedAtMs: Long)
+    private data class PendingSweep(val color: androidx.compose.ui.graphics.Color, val expiresAtMs: Long)
+    private val activeCalls = LinkedHashMap<String, ActiveCall>()
+    private val seenMessages = LinkedHashMap<String, Long>()
+    private var activeSweepColor: androidx.compose.ui.graphics.Color? = null
+    private var sweepStartedAtMs = 0L
+    private var pendingSweep: PendingSweep? = null
 
     private data class Candidate(
         val source: EdgeLightSource,
@@ -71,6 +81,7 @@ class EdgeLightController(
             ) { settings, live, save, export, battery ->
                 resolveCandidate(settings, live, save, export, battery)
             }.collect { candidate ->
+                lastBaseCandidate = candidate
                 applyCandidate(candidate)
             }
         }
@@ -107,10 +118,137 @@ class EdgeLightController(
         }
     }
 
-    fun onScreenInteractiveChanged(interactive: Boolean) {
+    fun onScreenInteractiveChanged(interactive: Boolean, nowMs: Long = clockMs()) {
         screenInteractive = interactive
         if (!interactive) {
             _state.value = EdgeLightState()
+            return
+        }
+        val pending = pendingSweep
+        pendingSweep = null
+        if (pending != null && nowMs <= pending.expiresAtMs && activeCalls.isEmpty()) {
+            startMessageSweep(pending.color, nowMs)
+        } else if (activeCalls.isNotEmpty()) {
+            publishCallPulse(nowMs)
+        } else {
+            applyCandidate(lastBaseCandidate)
+        }
+    }
+
+    /** Starts a continuous call pulse until [onCallEndedOrAnswered] or [onAllCallsCleared]. */
+    fun onIncomingCall(
+        notificationKey: String,
+        callerName: String?,
+        dndQuiet: Boolean,
+        nowMs: Long = clockMs(),
+    ) {
+        val settings = prefs.state.value
+        if (!settings.masterEnabled || !settings.forCalls || dndQuiet) return
+        val color = resolveMessageColor(
+            packageName = "",
+            senderName = callerName,
+            personColors = settings.personColors,
+            fallbackColor = edgeLightColorFor(EdgeLightSource.CALL, LightFillStatus.RUNNING),
+        )
+        activeCalls[notificationKey] = ActiveCall(color = color, startedAtMs = nowMs)
+        sweepJob?.cancel()
+        activeSweepColor = null
+        if (screenInteractive) publishCallPulse(nowMs)
+    }
+
+    fun onCallEndedOrAnswered(notificationKey: String, nowMs: Long = clockMs()) {
+        if (activeCalls.remove(notificationKey) == null) return
+        if (activeCalls.isNotEmpty()) {
+            if (screenInteractive) publishCallPulse(nowMs)
+        } else {
+            lastSource = EdgeLightSource.NONE
+            applyCandidate(lastBaseCandidate)
+        }
+    }
+
+    fun onAllCallsCleared() {
+        if (activeCalls.isEmpty()) return
+        activeCalls.clear()
+        lastSource = EdgeLightSource.NONE
+        applyCandidate(lastBaseCandidate)
+    }
+
+    /**
+     * Triggers one edge sweep in the person's custom color or sending app color, then clears.
+     * Never wakes the display; if screen is off, holds a short 1.5 s grace window in case the
+     * phone's own Wake screen for notifications turns the lock screen on.
+     */
+    fun onMessagePosted(
+        notificationKey: String,
+        packageName: String,
+        senderName: String?,
+        postTimeMs: Long,
+        dndQuiet: Boolean,
+        nowMs: Long = clockMs(),
+    ) {
+        val settings = prefs.state.value
+        if (!settings.masterEnabled || !settings.forMessages || dndQuiet) return
+        if (seenMessages[notificationKey] == postTimeMs) return
+        seenMessages[notificationKey] = postTimeMs
+        while (seenMessages.size > 64) {
+            val firstKey = seenMessages.keys.firstOrNull() ?: break
+            seenMessages.remove(firstKey)
+        }
+        if (activeCalls.isNotEmpty()) return
+        val color = resolveMessageColor(packageName, senderName, settings.personColors)
+        if (!screenInteractive) {
+            pendingSweep = PendingSweep(color = color, expiresAtMs = nowMs + Tokens.EdgeLight.SCREEN_WAKE_GRACE_MS)
+            return
+        }
+        startMessageSweep(color, nowMs)
+    }
+
+    private fun publishCallPulse(nowMs: Long) {
+        val call = activeCalls.values.lastOrNull() ?: return
+        val still = isStillMode()
+        lastSource = EdgeLightSource.CALL
+        sourceStartedAtMs = call.startedAtMs
+        finishing = false
+        _state.value = EdgeLightState(
+            active = true,
+            phase = EdgeLightPhase.CALL_PULSE,
+            source = EdgeLightSource.CALL,
+            progress = 1f,
+            status = LightFillStatus.RUNNING,
+            color = call.color,
+            startedAtMs = call.startedAtMs,
+            phaseElapsedMs = (nowMs - call.startedAtMs).coerceAtLeast(0L),
+            stillMode = still,
+        )
+    }
+
+    private fun startMessageSweep(color: androidx.compose.ui.graphics.Color, nowMs: Long) {
+        val still = isStillMode()
+        activeSweepColor = color
+        sweepStartedAtMs = nowMs
+        sweepJob?.cancel()
+        _state.value = EdgeLightState(
+            active = true,
+            phase = EdgeLightPhase.MESSAGE_SWEEP,
+            source = EdgeLightSource.MESSAGE,
+            progress = 1f,
+            status = LightFillStatus.RUNNING,
+            color = color,
+            startedAtMs = nowMs,
+            phaseElapsedMs = 0L,
+            stillMode = still,
+        )
+        sweepJob = scope.launch {
+            delay(if (still) 600L else Tokens.EdgeLight.MESSAGE_SWEEP_MS)
+            if (activeSweepColor != null) {
+                activeSweepColor = null
+                if (activeCalls.isNotEmpty() && screenInteractive) {
+                    publishCallPulse(clockMs())
+                } else {
+                    lastSource = EdgeLightSource.NONE
+                    applyCandidate(lastBaseCandidate)
+                }
+            }
         }
     }
 
@@ -119,6 +257,30 @@ class EdgeLightController(
         val current = _state.value
         if (!current.active) return current
         val still = isStillMode()
+        if (current.phase == EdgeLightPhase.CALL_PULSE) {
+            val next = current.copy(
+                phaseElapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L),
+                stillMode = still,
+            )
+            _state.value = next
+            return next
+        }
+        if (current.phase == EdgeLightPhase.MESSAGE_SWEEP) {
+            val elapsed = (nowMs - sweepStartedAtMs).coerceAtLeast(0L)
+            if (elapsed >= Tokens.EdgeLight.MESSAGE_SWEEP_MS) {
+                activeSweepColor = null
+                if (activeCalls.isNotEmpty() && screenInteractive) {
+                    publishCallPulse(nowMs)
+                } else {
+                    lastSource = EdgeLightSource.NONE
+                    _state.value = EdgeLightState()
+                }
+                return _state.value
+            }
+            val next = current.copy(phaseElapsedMs = elapsed, stillMode = still)
+            _state.value = next
+            return next
+        }
         val elapsed = (nowMs - sourceStartedAtMs).coerceAtLeast(0L)
         val finElapsed = if (finishing) (nowMs - finishStartedAtMs).coerceAtLeast(0L) else 0L
         val nextPhase = computeEdgeLightPhase(elapsed, finishing, finElapsed, still)
@@ -179,7 +341,7 @@ class EdgeLightController(
 
     private fun applyCandidate(candidate: Candidate?) {
         val now = clockMs()
-        if (previewUntilMs > now) return
+        if (previewUntilMs > now || activeCalls.isNotEmpty() || activeSweepColor != null) return
         if (!screenInteractive) {
             _state.value = EdgeLightState()
             return

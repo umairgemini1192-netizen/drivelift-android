@@ -159,6 +159,35 @@ internal class EdgeLightRenderer(
                 val alpha = (1f - p).coerceIn(0f, 1f)
                 strokeGlowAndCore(canvas, perimeter, colorInt, glowPx * (0.9f + 0.5f * (1f - p)), thinPx, alpha)
             }
+            EdgeLightPhase.CALL_PULSE -> {
+                val pulse = if (state.stillMode) {
+                    0.85f
+                } else {
+                    val phase = (state.phaseElapsedMs % Tokens.EdgeLight.CALL_PULSE_PERIOD_MS).toFloat() /
+                        Tokens.EdgeLight.CALL_PULSE_PERIOD_MS
+                    0.45f + 0.55f * (0.5f + 0.5f * sin(phase * 2f * PI.toFloat()))
+                }
+                strokeGlowAndCore(canvas, perimeter, colorInt, glowPx * (1.1f + 0.7f * pulse), thinPx * (1.1f + 0.4f * pulse), 0.55f + 0.45f * pulse)
+            }
+            EdgeLightPhase.MESSAGE_SWEEP -> {
+                val p = (state.phaseElapsedMs.toFloat() / Tokens.EdgeLight.MESSAGE_SWEEP_MS).coerceIn(0f, 1f)
+                val fadeOut = if (p > 0.78f) ((1f - p) / 0.22f).coerceIn(0f, 1f) else 1f
+                if (state.stillMode) {
+                    strokeGlowAndCore(canvas, perimeter, colorInt, glowPx * 1.2f, thinPx * 1.3f, 0.85f)
+                } else {
+                    val head = totalLen * p
+                    val tailLen = totalLen * 0.28f
+                    val start = (head - tailLen).coerceAtLeast(0f)
+                    segmentPath.reset()
+                    pm.getSegment(start, head, segmentPath, true)
+                    strokeGlowAndCore(canvas, segmentPath, colorInt, glowPx * 1.6f, thinPx * 1.6f, fadeOut)
+                    if (head < tailLen) {
+                        segmentPath.reset()
+                        pm.getSegment((totalLen - (tailLen - head)).coerceAtLeast(0f), totalLen, segmentPath, true)
+                        strokeGlowAndCore(canvas, segmentPath, colorInt, glowPx * 1.4f, thinPx * 1.3f, fadeOut * 0.75f)
+                    }
+                }
+            }
         }
     }
 

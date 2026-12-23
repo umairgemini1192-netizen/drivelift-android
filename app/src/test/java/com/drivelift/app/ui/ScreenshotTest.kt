@@ -2522,6 +2522,134 @@ class ScreenshotTest {
         }
     }
 
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light call/message alerts settings and overlays. */
+    @Test
+    fun edgeLightAlertsSettingsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                ) {
+                                    val settings = com.drivelift.app.feature.edgelight.EdgeLightSettings(
+                                        masterEnabled = true,
+                                        forUploads = true,
+                                        forDownloads = true,
+                                        forExports = false,
+                                        forHeat = true,
+                                        forCalls = true,
+                                        forMessages = true,
+                                        personColors = mapOf(
+                                            "Ayesha" to com.drivelift.app.feature.edgelight.EdgeLightColorChoice.ROSE,
+                                            "Ali" to com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GOLD,
+                                        ),
+                                    )
+                                    com.drivelift.app.feature.edgelight.EdgeLightSectionContent(
+                                        settings = settings,
+                                        accessSummary = "Ready over other apps and lock screen using DriveLift Accessibility.",
+                                        onToggleMaster = {},
+                                        onToggleUploads = {},
+                                        onToggleDownloads = {},
+                                        onToggleExports = {},
+                                        onToggleHeat = {},
+                                        onPreview = {},
+                                        extraContent = {
+                                            com.drivelift.app.feature.edgelight.EdgeLightAlertsSectionContent(
+                                                settings = settings,
+                                                onToggleCalls = {},
+                                                onToggleMessages = {},
+                                                onAddPersonColor = { _, _ -> },
+                                                onRemovePersonColor = {},
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("edge-light-a17-note").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-settings-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun edgeLightAlertsOverlayPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                    val density = androidx.compose.ui.platform.LocalDensity.current.density
+                                    com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
+                                        state = com.drivelift.app.feature.edgelight.EdgeLightState(
+                                            active = true,
+                                            phase = com.drivelift.app.feature.edgelight.EdgeLightPhase.MESSAGE_SWEEP,
+                                            source = com.drivelift.app.feature.edgelight.EdgeLightSource.MESSAGE,
+                                            progress = 1f,
+                                            status = LightFillStatus.RUNNING,
+                                            color = GlassPalette.EdgeWhatsAppGreen,
+                                            phaseElapsedMs = 600L,
+                                            stillMode = false,
+                                        ),
+                                        metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
+                                            widthPx = 412f * density,
+                                            heightPx = 915f * density,
+                                            topLeftRadiusPx = 38f * density,
+                                            topRightRadiusPx = 38f * density,
+                                            bottomRightRadiusPx = 38f * density,
+                                            bottomLeftRadiusPx = 38f * density,
+                                            topCutoutRect = android.graphics.RectF(186f * density, 0f, 226f * density, 38f * density),
+                                        ),
+                                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                    )
+                                    androidx.compose.material3.Text(
+                                        "WhatsApp sweep",
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("WhatsApp sweep").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-overlay-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
     /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light Settings and active overlay cutout clearance. */
     @Test
     fun edgeLightSettingsPixel8Pro() {

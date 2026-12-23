@@ -166,6 +166,7 @@ class CockpitOverlayService :
                 controller = cockpit.edgeLightController,
             ).also {
                 edgeLightWindow = it
+                it.startScreenObserver()
                 serviceScope.launch {
                     cockpit.edgeLightController.state.collect { edgeState ->
                         edgeLightWindow?.update(edgeState)
@@ -239,6 +240,7 @@ class CockpitOverlayService :
         if (wasActive) activeInstance = null
         volumeBubble?.remove()
         volumeBubble = null
+        edgeLightWindow?.stopScreenObserver()
         edgeLightWindow?.remove()
         edgeLightWindow = null
         if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }

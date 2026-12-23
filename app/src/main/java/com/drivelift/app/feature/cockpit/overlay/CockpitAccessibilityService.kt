@@ -131,7 +131,10 @@ class CockpitAccessibilityService :
                 context = this,
                 windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 controller = cockpit.edgeLightController,
-            ).also { edgeLightWindow = it }
+            ).also {
+                edgeLightWindow = it
+                it.startScreenObserver()
+            }
         serviceScope.launch {
             cockpit.edgeLightController.state.collect { edgeState ->
                 edgeWindow.update(edgeState)
@@ -283,6 +286,7 @@ class CockpitAccessibilityService :
         keyFilterGranted = null
         volumeBubble?.remove()
         volumeBubble = null
+        edgeLightWindow?.stopScreenObserver()
         edgeLightWindow?.remove()
         edgeLightWindow = null
         // The bubble goes back to the island's overlay service or its own service.
