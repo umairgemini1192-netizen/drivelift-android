@@ -214,6 +214,7 @@ fun AppRoot(vm: AppViewModel) {
 
     val tab by vm.tab.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
+    val media by vm.media.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
     var showDestination by rememberSaveable { mutableStateOf(false) }
     var pickingDestination by rememberSaveable { mutableStateOf(false) }
@@ -596,21 +597,50 @@ fun AppRoot(vm: AppViewModel) {
     }
 
     if (showDestination && !pickingDestination && selection.isNotEmpty()) {
-        DestinationSheet(
+        val selectedItems = remember(selection, media) { media.filter { it.id in selection } }
+        val selectedBytes = remember(selectedItems) { selectedItems.sumOf { it.size } }
+        val sourceBuckets = remember(selectedItems) {
+            selectedItems.map { it.bucketId }.toSet().let { if (it.size == 1) it else emptySet() }
+        }
+        UnifiedMoveSheet(
             vm = vm,
+            title = if (selection.size == 1) "Move 1 item" else "Move ${selection.size} items",
+            subtitle = formatBytes(context, selectedBytes),
+            autoDriveOption = MoveDriveOption(
+                id = "auto",
+                label = "Auto-organize by phone folder",
+                destination = com.drivelift.app.transfer.Destination.Auto,
+                subtitle = "My Drive / ${com.drivelift.app.transfer.Destination.AUTO_ROOT}",
+            ),
+            excludePhoneBucketIds = sourceBuckets,
+            showVaultOption = true,
             onDismiss = {
                 showDestination = false
                 // A whole-folder move started from the list has no visible selection to keep.
                 if (!inFolder) vm.clearSelection()
             },
-            onBrowseFolders = {
+            onBrowseDrive = {
                 showDestination = false
                 pickingDestination = true
             },
-            onChosen = { dest ->
+            onPick = { target ->
                 showDestination = false
-                setPhoneStack(PhoneBackStack.clearFolders(phoneStack))
-                vm.startTransfer(dest)
+                when (target) {
+                    is MoveDestinationTarget.DriveFolder -> {
+                        setPhoneStack(PhoneBackStack.clearFolders(phoneStack))
+                        vm.startTransfer(target.destination)
+                    }
+                    is MoveDestinationTarget.PhoneFolder -> {
+                        vm.moveSelectionToPhoneFolder(target.bucketId, target.path, target.name, target.volume)
+                    }
+                    MoveDestinationTarget.Vault -> {
+                        val uris = selectedItems.map { it.uri }
+                        if (uris.isNotEmpty()) {
+                            com.drivelift.app.feature.vault.ui.VaultActivity.launchMoving(context, uris)
+                            vm.clearSelection()
+                        }
+                    }
+                }
             },
         )
     }

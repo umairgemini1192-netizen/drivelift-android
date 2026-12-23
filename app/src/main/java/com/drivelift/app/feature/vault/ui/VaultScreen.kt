@@ -56,7 +56,6 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import com.drivelift.app.feature.vault.VaultPhoneMoveAsk
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -161,13 +160,8 @@ data class VaultActions(
     val onMoveTo: (Destination) -> Unit = {},
     val onMoveGallerySaves: () -> Unit = {},
     val onDismissGallerySaves: () -> Unit = {},
-    /** Move to a phone folder on the selection bar: opens the list of the phone's folders. */
-    val onMoveToPhone: () -> Unit = {},
-    val onCancelMoveToPhone: () -> Unit = {},
-    /** A phone folder was picked from the list: its name, path and storage volume, shown for confirmation. */
+    /** A phone folder was tapped in the unified move sheet: moves immediately without a second dialog. */
     val onChoosePhoneFolder: (name: String, path: String, volume: String) -> Unit = { _, _, _ -> },
-    val onConfirmMoveToPhone: () -> Unit = {},
-    val onCancelPhoneMoveConfirm: () -> Unit = {},
 )
 
 /** What the viewer's top bar can do for the file it shows. */
@@ -175,15 +169,13 @@ data class VaultViewerActions(
     val onClose: () -> Unit,
     val onExport: () -> Unit,
     val onDelete: () -> Unit,
-    /** Move to Drive for this one file, through the app's destination sheet and Transfers. */
+    /** Move for this one file, through the shared unified move sheet. */
     val onMoveToDrive: () -> Unit = {},
-    /** Move this one file to a folder on the phone. */
-    val onMoveToPhone: () -> Unit = {},
 )
 
 /**
- * The app's shared Move to Drive parts, handed in by the vault window (they need the app's view
- * model): the destination sheet and the Drive folder picker the Phone screen uses.
+ * The app's shared move parts, handed in by the vault window (they need the app's view
+ * model): the unified move sheet and the Drive folder picker the Phone screen uses.
  */
 class VaultDriveParts(
     val destinationSheet: @Composable (
@@ -195,9 +187,6 @@ class VaultDriveParts(
         onChosenPhone: (name: String, path: String, volume: String) -> Unit,
     ) -> Unit = { _, _, _, _, _, _ -> },
     val folderPicker: @Composable (onClose: () -> Unit, onPick: (Destination) -> Unit) -> Unit = { _, _ -> },
-    /** Legacy phone folder sheet slot kept for callers. */
-    val phoneFolderSheet: @Composable (title: String, body: String, onDismiss: () -> Unit, onChosen: (name: String, path: String, volume: String) -> Unit) -> Unit =
-        { _, _, _, _ -> },
 )
 
 /** Decrypts a vault thumbnail in memory. Nothing is written to disk. */
@@ -264,19 +253,6 @@ fun VaultScreen(
                         )
                     }
                 }
-                state.askPhoneMove?.let { ids ->
-                    val context = LocalContext.current
-                    val bytes = state.entries.filter { it.id in ids }.sumOf { it.size }
-                    driveParts.phoneFolderSheet(
-                        if (ids.size == 1) "Move 1 item to a phone folder" else "Move ${ids.size} items to a phone folder",
-                        "${formatBytes(context, bytes)}. $VAULT_PHONE_MOVE_NOTE",
-                        actions.onCancelMoveToPhone,
-                        actions.onChoosePhoneFolder,
-                    )
-                }
-                state.confirmPhoneMove?.let { ask ->
-                    VaultPhoneMoveDialog(ask, actions.onConfirmMoveToPhone, actions.onCancelPhoneMoveConfirm)
-                }
                 state.originals?.let { plan ->
                     if (state.busy == null) VaultOriginalsDialog(plan, actions.onTrashOriginals, actions.onKeepOriginals)
                 }
@@ -296,12 +272,6 @@ fun VaultScreen(
                                 actions.onClearSelection()
                                 actions.onToggleSelect(entry)
                                 actions.onMoveToDrive()
-                            },
-                            onMoveToPhone = {
-                                actions.onCloseViewer()
-                                actions.onClearSelection()
-                                actions.onToggleSelect(entry)
-                                actions.onMoveToPhone()
                             },
                         ),
                     )
@@ -1189,58 +1159,6 @@ private fun VaultDeleteDialog(entry: VaultEntry, onConfirm: () -> Unit, onCancel
 }
 
 @Composable
-private fun VaultPhoneMoveDialog(ask: VaultPhoneMoveAsk, onConfirm: () -> Unit, onCancel: () -> Unit) {
-    val context = LocalContext.current
-    Dialog(onDismissRequest = onCancel) {
-        VaultDialogFrame("vault-phone-move") {
-            Text(
-                if (ask.names.size == 1) "Move 1 file to ${ask.folder.name}?" else "Move ${ask.names.size} files to ${ask.folder.name}?",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                buildString {
-                    append("${ask.folder.relativePath.trimEnd('/')}  ·  ${formatBytes(context, ask.names.sumOf { it.second })}. ")
-                    append("On the phone they are normal files, not encrypted. Each one leaves the vault only after its copy is checked.")
-                    if (ask.other > 0) append(if (ask.other == 1) " 1 file is not a photo or video and stays in the vault." else " ${ask.other} files are not photos or videos and stay in the vault.")
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = Tokens.Small),
-            )
-            ask.names.take(PHONE_MOVE_NAMES_SHOWN).forEach { (name, size) ->
-                Text(
-                    "$name  ·  ${formatBytes(context, size)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = Tokens.Tiny),
-                )
-            }
-            if (ask.names.size > PHONE_MOVE_NAMES_SHOWN) {
-                Text(
-                    "and ${ask.names.size - PHONE_MOVE_NAMES_SHOWN} more",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Tokens.Tiny),
-                )
-            }
-            VaultDialogButtons(
-                primaryLabel = "Move",
-                onPrimary = onConfirm,
-                primaryDanger = false,
-                secondaryLabel = "Cancel",
-                onSecondary = onCancel,
-                tag = "vault-phone-move",
-            )
-        }
-    }
-}
-
-/** How many file names the move confirmation lists before "and N more". */
-private const val PHONE_MOVE_NAMES_SHOWN = 5
-
-@Composable
 private fun VaultSelectionBar(state: VaultUiState, actions: VaultActions) {
     Row(
         modifier = Modifier
@@ -1356,10 +1274,6 @@ internal const val BUSY_IMPORT_NOTE = "Each file is checked against its original
 internal const val VAULT_UNIFIED_MOVE_WARNING =
     "Files will leave Vault encryption. Copies on this phone or Google Drive are not encrypted; " +
         "each file leaves the vault only after its copy is checked."
-
-internal const val VAULT_PHONE_MOVE_NOTE =
-    "Photos and videos go into the folder you pick as normal files, not encrypted. " +
-        "Each one leaves the vault only after its copy is checked."
 
 internal const val VAULT_MOVE_NOTE =
     "Files go through Transfers like any Move to Drive. On Drive they are normal files, not encrypted. " +

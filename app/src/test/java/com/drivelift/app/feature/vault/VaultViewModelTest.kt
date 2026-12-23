@@ -103,4 +103,18 @@ class VaultViewModelTest {
         vm.queueMove(listOf(Uri.parse("content://media/external/images/media/1")))
         assertTrue(vm.state.value.notice.orEmpty().contains("The original stays on this phone"))
     }
+
+    @Test
+    fun unifiedMoveClearsAskMoveWithoutOpeningASecondPhoneDialog() {
+        val vm = VaultViewModel(app)
+        vm.choosePhoneFolder("Camera", "DCIM/Camera", "external_primary")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(vm.state.value.askMove)
+        assertNull(vm.state.value.notice)
+
+        vm.askMoveToDrive()
+        vm.moveToDrive(com.drivelift.app.transfer.Destination.Auto)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(vm.state.value.askMove)
+    }
 }

@@ -59,10 +59,8 @@ SHARED = (
     },
     {
         "what": "a new move sheet or dialog",
-        "pattern": re.compile(r"\bfun\s+\w*Move\w*(Sheet|Dialog|Menu)\s*\("),
-        "allowed": ("app/src/main/java/com/drivelift/app/ui/MoveDestinationSheet.kt",
-                    "app/src/main/java/com/drivelift/app/ui/DriveMove.kt",
-                    "app/src/main/java/com/drivelift/app/ui/PhoneMove.kt"),
+        "pattern": re.compile(r"\bfun\s+\w*(Move|Destination|Folder)\w*(Sheet|Dialog|Menu)\s*\("),
+        "allowed": ("app/src/main/java/com/drivelift/app/ui/MoveDestinationSheet.kt",),
         "shared": "the shared move sheet in ui/MoveDestinationSheet.kt (UnifiedMoveSheet)",
     },
     {
@@ -74,6 +72,37 @@ SHARED = (
         "shared": "the shared Transfers flow in transfer/ (TransferWorker)",
     },
 )
+
+
+LEGACY_MOVE_FILES = (
+    "app/src/main/java/com/drivelift/app/ui/DestinationSheet.kt",
+    "app/src/main/java/com/drivelift/app/ui/PhoneFolderSheet.kt",
+)
+LEGACY_MOVE_RE = re.compile(r"\b(DestinationSheet|PhoneFolderSheet)\b")
+LEGACY_MOVE_EXCLUDED_TESTS = {"app/src/test/java/com/drivelift/app/rules/SharedPartsRuleTest.kt"}
+
+
+def legacy_move_sheet_errors(repo_root=None):
+    """Unwaivable check: old move sheets must stay deleted with zero references under app/src."""
+    root = Path(repo_root) if repo_root is not None else GATE.parent.parent
+    errors = []
+    for rel in LEGACY_MOVE_FILES:
+        if (root / rel).exists():
+            errors.append(f"Legacy move sheet: {rel} must be deleted; use ui/MoveDestinationSheet.kt (UnifiedMoveSheet).")
+    src_root = root / "app" / "src"
+    if src_root.is_dir():
+        for kt in sorted(src_root.rglob("*.kt")):
+            rel = kt.relative_to(root).as_posix()
+            if rel in LEGACY_MOVE_EXCLUDED_TESTS:
+                continue
+            text = kt.read_text(encoding="utf-8", errors="replace")
+            for idx, line in enumerate(text.splitlines(), start=1):
+                if LEGACY_MOVE_RE.search(line):
+                    errors.append(
+                        f"Legacy move sheet: {rel}:{idx} references a deleted move sheet; "
+                        "use ui/MoveDestinationSheet.kt (UnifiedMoveSheet)."
+                    )
+    return errors
 
 
 def strip_comments(text):
@@ -252,6 +281,7 @@ def main():
         print("Waiting a minute for the description to be filled in...")
         time.sleep(60)
     errors = list(form)
+    errors += legacy_move_sheet_errors()
     errors += reuse_errors(reuse_findings(diff_of(pr)), form_fields(body).get("New parts"))
     if "number" in pr:
         errors += blocked_errors(pr, body)

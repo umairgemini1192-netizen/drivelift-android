@@ -87,6 +87,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -686,69 +687,36 @@ class ScreenshotTest {
         ) { vm -> AppRoot(vm) }
     }
 
-    /** Selects Sunset and Scan in the Drive tab and puts them in the move pill with Move. */
-    private fun holdDriveFilesForMove() {
+    /** Selects Sunset and Scan in the Drive tab and opens the unified move sheet. */
+    private fun openDriveMoveSheet() {
         waitFor("Scan_0042.jpg")
         // Sunset first: once the selection bar shows, the shorter grid can scroll it out of view.
         selectDriveFile("Sunset_0019.jpg")
         compose.onAllNodesWithContentDescription("Scan_0042.jpg").onFirst().performClick()
         waitFor("2 selected")
         compose.onNodeWithText("Move").press()
-        waitFor("2 files to move")
+        waitFor("Move 2 files")
     }
 
-    /** The pill's "Move here" button; it names the folder only when the pill is stacked. */
-    private fun moveHereButton() =
-        compose.onNode(hasText("Move here", substring = true) and hasClickAction())
-
-    private fun movePillShown() = compose.onAllNodesWithTag("move-pill").fetchSemanticsNodes().isNotEmpty()
-
-    /** The move pill in the folder the files will go to, above the tab bar. */
+    /** The shared unified move sheet opened from the Drive tab (no phone or vault options there). */
     @Test
-    fun driveMovePill() {
+    fun driveMoveSheet() {
         grantMedia()
         eachVariant(
-            "drive-move-pill", expect = "2 files to move", connected = true, tab = AppViewModel.TAB_DRIVE,
+            "drive-move-sheet", expect = "Archive 2024", connected = true, tab = AppViewModel.TAB_DRIVE,
+            overlay = true,
             act = {
-                holdDriveFilesForMove()
-                // In the folder the files are in, the pill asks for another folder.
-                waitFor("Open the folder to move them to")
-                moveHereButton().assertIsNotEnabled()
-                tap("Archive 2024")
-                waitForPart("From My Drive")
-                moveHereButton().assertIsEnabled()
-                assertTrue(
-                    "The tab bar stays while files wait in the pill",
-                    compose.onAllNodesWithText("Transfers").fetchSemanticsNodes().isNotEmpty(),
-                )
-            },
-        ) { vm -> AppRoot(vm) }
-    }
-
-    /** Issue #36: move confirmation with a file a transfer still depends on left in place. */
-    @Test
-    fun driveMoveConfirmation() {
-        grantMedia()
-        seedTransfers(driveRow(4, "Sunset_0019.jpg", "d4", TransferStatus.VERIFIED))
-        eachVariant(
-            "drive-move-confirm", expect = "Move 1 file to Archive 2024?", connected = true,
-            tab = AppViewModel.TAB_DRIVE, overlay = true,
-            act = {
-                holdDriveFilesForMove()
-                tap("Archive 2024")
-                waitForPart("From My Drive")
-                moveHereButton().press()
-                waitFor("Move 1 file to Archive 2024?")
-                compose.onNodeWithText("Access can change", substring = true).assertExists()
+                openDriveMoveSheet()
+                waitFor("Choose a Drive folder")
+                assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
+                assertEquals(0, compose.onAllNodesWithTag("move-sheet-vault").fetchSemanticsNodes().size)
             },
         ) { vm -> AppRoot(vm) }
     }
 
     /**
-     * The move pill: holding files changes nothing; the pill stays while browsing and after Back;
-     * "Move here" is off in the source folder; Cancel in the confirmation moves nothing and keeps
-     * the pill; confirming moves exactly the eligible file into the folder shown and empties the
-     * pill (the file a transfer depends on leaves it too); closing the pill moves nothing.
+     * Tapping a Drive folder in the unified move sheet moves immediately with no extra Move button
+     * and no second dialog; transfer-held Sunset (d4) stays in place while Scan (d2) moves.
      */
     @Test
     fun driveMoveMovesExactlyTheConfirmedFiles() {
@@ -760,49 +728,13 @@ class ScreenshotTest {
             capture = false, drive = drive,
             act = {
                 drive.moves.clear()
-                holdDriveFilesForMove()
+                openDriveMoveSheet()
                 assertTrue(drive.moves.isEmpty())
+                assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
 
-                // The folder the files are in: nothing to do.
-                moveHereButton().assertIsNotEnabled()
-
-                // Into Archive 2024 and Back out again: the pill stays, nothing moved.
-                tap("Archive 2024")
-                waitForPart("From My Drive")
-                currentActivity!!.onBackPressedDispatcher.onBackPressed()
-                waitFor("Open the folder to move them to")
-                assertTrue(drive.moves.isEmpty())
-
-                // Cancel in the confirmation: nothing moved, the pill keeps both files.
-                tap("Archive 2024")
-                waitForPart("From My Drive")
-                moveHereButton().press()
-                waitFor("Move 1 file to Archive 2024?")
-                tap("Cancel")
-                pump(DIALOG_FRAMES)
-                assertTrue(drive.moves.isEmpty())
-                waitFor("2 files to move")
-
-                // Confirm: only Scan (d2); Sunset (d4) is held by a verified transfer.
-                moveHereButton().press()
-                waitFor("Move 1 file to Archive 2024?")
-                compose.onNodeWithText("Left in place because a transfer", substring = true).assertExists()
-                tap("Move to Archive 2024")
-                compose.waitUntil(5_000) { pump(1); compose.onAllNodesWithTag("drive-move").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithTag("move-sheet-drive-f1").performClick()
+                compose.waitUntil(5_000) { pump(1); drive.moves.isNotEmpty() }
                 assertEquals(listOf(Triple("d2", DriveClient.ROOT, "f1")), drive.moves.toList())
-                compose.waitUntil(5_000) { pump(1); !movePillShown() }
-
-                // Closing the pill lets the files go without moving anything.
-                currentActivity!!.onBackPressedDispatcher.onBackPressed()
-                waitFor("Scan_0042.jpg")
-                drive.moves.clear()
-                selectDriveFile("Scan_0042.jpg")
-                waitFor("1 selected")
-                compose.onNodeWithText("Move").press()
-                waitFor("1 file to move")
-                compose.onNodeWithContentDescription("Stop moving these files").press()
-                compose.waitUntil(5_000) { pump(1); !movePillShown() }
-                assertTrue(drive.moves.isEmpty())
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -821,61 +753,9 @@ class ScreenshotTest {
         return sent
     }
 
-    /** Opens Camera, selects IMG_0001 and IMG_0002 and puts them in the move pill. */
-    private fun holdPhoneFilesForMove() {
-        selectTwoForDelete()
-        compose.onNodeWithContentDescription("Move selected to another folder on this phone").press()
-        waitFor("2 files to move")
-    }
-
-    /** Opens the Screenshots folder from the folder list. */
-    private fun openScreenshotsFolder() {
-        currentActivity!!.onBackPressedDispatcher.onBackPressed()
-        // The folder list is taller than the screen once the pill takes its place at the bottom,
-        // and the header with the vault tile can push the "Folders" heading below the fold.
-        scrollPhoneListTo(200L)
-        compose.onNodeWithText("Screenshots").performClick()
-        waitForPart("From Camera")
-    }
-
-    /** The phone move pill in the folder the files will go to. */
-    @Test
-    fun phoneMovePill() {
-        grantMedia()
-        eachVariant(
-            "phone-move-pill", expect = "2 files to move", connected = true,
-            act = {
-                holdPhoneFilesForMove()
-                // In the folder the files are in, the pill asks for another folder.
-                waitFor("Open the folder to move them to")
-                moveHereButton().assertIsNotEnabled()
-                openScreenshotsFolder()
-                moveHereButton().assertIsEnabled()
-            },
-        ) { vm -> AppRoot(vm) }
-    }
-
-    /** The phone move confirmation, with a file a transfer still depends on left in place. */
-    @Test
-    fun phoneMoveConfirmation() {
-        grantMedia()
-        seedTransfers(row(2, "IMG_0002.jpg", TransferStatus.QUEUED))
-        eachVariant(
-            "phone-move-confirm", expect = "Move 1 file to Screenshots?", connected = true, overlay = true,
-            act = {
-                holdPhoneFilesForMove()
-                openScreenshotsFolder()
-                moveHereButton().press()
-                waitFor("Move 1 file to Screenshots?")
-                compose.onNodeWithText("Left in place because a transfer", substring = true).assertExists()
-            },
-        ) { vm -> AppRoot(vm) }
-    }
-
     /**
-     * Holding phone files changes nothing; Cancel moves nothing and keeps the pill; confirming
-     * moves exactly the eligible file into the folder shown and reads it back; closing the pill
-     * moves nothing.
+     * Tapping a phone folder in the unified move sheet starts the move immediately with no extra
+     * Move button and no second dialog; transfer-held IMG_0002.jpg stays put while IMG_0001.jpg moves.
      */
     @Test
     fun phoneMoveMovesExactlyTheConfirmedFiles() {
@@ -887,34 +767,14 @@ class ScreenshotTest {
             "phone-move-flow", expect = null, connected = true, capture = false,
             act = {
                 sent.clear()
-                currentVm!!.cancelPhoneMoveClip()
-                holdPhoneFilesForMove()
-                assertTrue(sent.isEmpty())
-                moveHereButton().assertIsNotEnabled()
-
-                openScreenshotsFolder()
-                moveHereButton().press()
-                waitFor("Move 1 file to Screenshots?")
-                tap("Cancel")
-                pump(DIALOG_FRAMES)
-                assertTrue("Cancel must not move anything", sent.isEmpty())
-                waitFor("2 files to move")
-
-                moveHereButton().press()
-                waitFor("Move 1 file to Screenshots?")
-                tap("Move to Screenshots")
+                selectTwoForDelete()
+                compose.onNodeWithTag("selection-move-to-drive").press()
+                waitFor("Move 2 items")
+                assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
+                compose.onNodeWithText("Screenshots").performClick()
                 compose.waitUntil(5_000) { pump(1); currentVm!!.lastPhoneMove != null }
                 assertEquals(listOf(img1 to "Pictures/Screenshots/"), sent.toList())
                 assertEquals("1 file moved to Screenshots", currentVm!!.lastPhoneMove)
-                compose.waitUntil(5_000) { pump(1); !movePillShown() }
-
-                // Closing the pill lets the files go without moving anything.
-                sent.clear()
-                currentActivity!!.onBackPressedDispatcher.onBackPressed()
-                holdPhoneFilesForMove()
-                compose.onNodeWithContentDescription("Stop moving these files").press()
-                compose.waitUntil(5_000) { pump(1); !movePillShown() }
-                assertTrue(sent.isEmpty())
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -2662,9 +2522,72 @@ class ScreenshotTest {
                     com.drivelift.app.transfer.Destination("trips", "My Drive / Trips"),
                 ),
                 onSelectTarget = {},
-                onConfirm = {},
                 onDismiss = {},
             )
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for the unified tap-to-start move sheet across Phone, Drive and Vault. */
+    @Test
+    fun unifiedMoveSheetsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        val phoneFolders = listOf(
+            MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary", subtitle = "DCIM/Camera", bucketId = 100L),
+            MovePhoneFolderItem("shots", "Screenshots", "Pictures/Screenshots", "external_primary", subtitle = "Pictures/Screenshots", bucketId = 200L),
+        )
+        val driveOptions = listOf(
+            MoveDriveOption("auto", "Auto-organize by phone folder", com.drivelift.app.transfer.Destination.Auto, subtitle = "My Drive / DriveLift Backup"),
+            MoveDriveOption("trips", "Trips", com.drivelift.app.transfer.Destination("trips", "My Drive / Trips"), subtitle = "My Drive / Trips"),
+        )
+        val cases = listOf(
+            Triple("unified-move-phone", true, null to true),
+            Triple("unified-move-drive", false, null to false),
+            Triple("unified-move-vault", true, "Files will leave Vault encryption. Copies on this phone or Google Drive are not encrypted; each file leaves the vault only after its copy is checked." to false),
+        )
+        for ((name, showPhone, warningAndVault) in cases) {
+            val (warning, showVault) = warningAndVault
+            for (variant in variants) {
+                RuntimeEnvironment.setQualifiers(variant.qualifiers)
+                RuntimeEnvironment.setFontScale(variant.fontScale)
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                MoveDestinationSheet(
+                                    title = "Move 2 items",
+                                    subtitle = "14.2 MB",
+                                    warningText = warning,
+                                    phoneFolders = if (showPhone) phoneFolders else emptyList(),
+                                    driveOptions = if (showPhone) driveOptions else listOf(
+                                        MoveDriveOption("root", "My Drive", com.drivelift.app.transfer.Destination(DriveClient.ROOT, "My Drive"), subtitle = "My Drive"),
+                                        MoveDriveOption("archive", "Archive 2024", com.drivelift.app.transfer.Destination("f1", "My Drive / Archive 2024"), subtitle = "My Drive / Archive 2024"),
+                                    ),
+                                    onSelectTarget = {},
+                                    onDismiss = {},
+                                    onBrowseDrive = {},
+                                    showPhoneFolders = showPhone,
+                                    showDriveOptions = true,
+                                    showVaultOption = showVault,
+                                )
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    compose.onNodeWithTag("move-sheet", useUnmergedTree = true).assertExists()
+                    assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
+                    if (warning != null) compose.onNodeWithTag("move-sheet-warning", useUnmergedTree = true).assertExists()
+                    if (record) {
+                        compose.onNode(
+                            isRoot() and hasAnyDescendant(hasTestTag("move-sheet")),
+                        ).captureRoboImage("build/outputs/screenshots/$name-${variant.fileSuffix}.png")
+                    }
+                }
+            }
         }
     }
 
@@ -3189,9 +3112,7 @@ class ScreenshotTest {
                                 driveOptions = listOf(MoveDriveOption("root", "My Drive", com.drivelift.app.transfer.Destination("root", "My Drive"))),
                                 selectedTarget = MoveDestinationTarget.Vault,
                                 onSelectTarget = {},
-                                onConfirm = {},
                                 onDismiss = {},
-                                confirmLabel = "Use destination",
                                 showVaultOption = true,
                             )
                         }
@@ -3731,6 +3652,9 @@ class ScreenshotTest {
             act = {
                 openDestinationSheet()
                 waitFor("Choose a Drive folder")
+                waitFor("Screenshots")
+                waitFor("Encrypted Vault")
+                assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
             },
         ) { vm -> AppRoot(vm) }
     }
@@ -3739,7 +3663,7 @@ class ScreenshotTest {
     fun destinationSheetDriveNotConnected() {
         grantMedia()
         eachVariant(
-            "destination-sheet-not-connected", expect = "Move 2 items to Drive", overlay = true,
+            "destination-sheet-not-connected", expect = "Move 2 items", overlay = true,
             act = { openDestinationSheet() },
         ) { vm -> AppRoot(vm) }
     }
@@ -3851,18 +3775,18 @@ class ScreenshotTest {
                 tap("Archive 2024")
                 giveSystemBars(THREE_BUTTON_NAV_DP, TALL_CUTOUT_STATUS_DP)
                 assertClearOfSystemBars("Move here: Archive 2024", THREE_BUTTON_NAV_DP, TALL_CUTOUT_STATUS_DP)
-                // System Back from subfolder returns to My Drive, then Back again returns to DestinationSheet.
+                // System Back from subfolder returns to My Drive, then Back again returns to the unified move sheet.
                 currentActivity?.onBackPressedDispatcher?.onBackPressed()
                 waitFor("Move here: My Drive")
                 currentActivity?.onBackPressedDispatcher?.onBackPressed()
-                waitFor("Move 2 items to Drive")
+                waitFor("Move 2 items")
                 assertEquals(2, currentVm?.selection?.value?.size)
 
-                // Re-enter picker and tap Close (X) also returns to DestinationSheet with selection intact.
+                // Re-enter picker and tap Close (X) also returns to the unified move sheet with selection intact.
                 tap("Choose a Drive folder")
                 waitFor("Move here: My Drive")
                 compose.onNodeWithContentDescription("Close").performClick()
-                waitFor("Move 2 items to Drive")
+                waitFor("Move 2 items")
                 assertEquals(2, currentVm?.selection?.value?.size)
             },
         ) { vm -> AppRoot(vm) }
@@ -3878,6 +3802,8 @@ class ScreenshotTest {
                 openDestinationSheet()
                 giveSystemBars(THREE_BUTTON_NAV_DP, TALL_CUTOUT_STATUS_DP)
                 waitFor("Choose a Drive folder")
+                compose.onNode(hasText("Choose a Drive folder") and hasClickAction()).performScrollTo()
+                pump(4)
                 val buttonBounds = compose.onNode(hasText("Choose a Drive folder") and hasClickAction())
                     .fetchSemanticsNode().boundsInRoot
                 val sheetWindowHeight = compose.onNode(
@@ -5362,8 +5288,8 @@ class ScreenshotTest {
         waitFor("Select all")
         selectCell("IMG_0001.jpg")
         compose.onAllNodesWithContentDescription("VID_0003.mp4").onFirst().performClick()
-        tap("Move to Drive")
-        waitFor("Move 2 items to Drive")
+        compose.onNodeWithTag("selection-move-to-drive").press()
+        waitFor("Move 2 items")
     }
 
     /**

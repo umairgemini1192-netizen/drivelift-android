@@ -1,7 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from handoff_check import (failed_runs, form_errors, form_fields, reuse_errors, reuse_findings,
-                           unblocked)
+from handoff_check import (failed_runs, form_errors, form_fields, legacy_move_sheet_errors,
+                           reuse_errors, reuse_findings, unblocked)
 
 FULL = """## Handoff form
 
@@ -108,6 +110,31 @@ class BlockedTest(unittest.TestCase):
         self.assertTrue(unblocked(FULL + "\nUnblocked: the test needed Robolectric.\n"))
         self.assertFalse(unblocked(FULL))
         self.assertFalse(unblocked(FULL + "\n<!-- Unblocked: hint -->\n"))
+
+
+class LegacyMoveSheetTest(unittest.TestCase):
+    def test_deleted_files_and_references_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_file = root / "app/src/main/java/com/drivelift/app/ui/DestinationSheet.kt"
+            old_file.parent.mkdir(parents=True)
+            old_file.write_text("package com.drivelift.app.ui\n", encoding="utf-8")
+            caller = root / "app/src/main/java/com/drivelift/app/ui/Caller.kt"
+            caller.write_text("val x = PhoneFolderSheet()\n", encoding="utf-8")
+            errors = legacy_move_sheet_errors(root)
+            self.assertTrue(any("DestinationSheet.kt must be deleted" in e for e in errors))
+            self.assertTrue(any("Caller.kt:1 references a deleted move sheet" in e for e in errors))
+
+    def test_unified_move_sheet_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            caller = root / "app/src/main/java/com/drivelift/app/ui/Caller.kt"
+            caller.parent.mkdir(parents=True)
+            caller.write_text("UnifiedMoveSheet()\nMoveDestinationSheet()\n", encoding="utf-8")
+            self.assertEqual([], legacy_move_sheet_errors(root))
+
+    def test_repository_has_no_legacy_move_sheets(self):
+        self.assertEqual([], legacy_move_sheet_errors())
 
 
 if __name__ == "__main__":

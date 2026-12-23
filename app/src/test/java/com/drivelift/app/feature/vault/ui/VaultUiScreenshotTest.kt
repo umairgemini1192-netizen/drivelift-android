@@ -355,7 +355,6 @@ class VaultUiScreenshotTest {
     fun aLongPressPicksFilesAndTheSharedBarOffersMoveToDrive() {
         var picked: String? = null
         var sendAsked = 0
-        var phoneAsked = 0
         val withDone = entries.mapIndexed { i, e -> if (i == 1) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
         capture(
             name = "vault-selecting",
@@ -367,7 +366,7 @@ class VaultUiScreenshotTest {
                         entries = withDone,
                         selected = setOf(withDone[0].id, withDone[2].id),
                     ),
-                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }, onMoveToPhone = { phoneAsked++ }),
+                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }),
                     loadThumbnail = thumbs,
                 )
             },
@@ -395,7 +394,6 @@ class VaultUiScreenshotTest {
             },
         )
         assertEquals(Variant.entries.size, sendAsked)
-        assertEquals(0, phoneAsked)
     }
 
     @Test

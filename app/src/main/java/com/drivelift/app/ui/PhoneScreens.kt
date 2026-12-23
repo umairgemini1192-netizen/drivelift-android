@@ -44,7 +44,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Star
@@ -423,8 +422,6 @@ fun PhoneScreen(
             }
         }
     }
-    // Phone files waiting to be moved: the list is not a folder, so the pill asks to open one.
-    PhoneMovePillBar(vm = vm, visible = true, hereBucketId = null, hereName = "", enabled = true, onMoveHere = {})
     }
     if (showMoreSheet) {
         PhoneMoreToolsSheet(
@@ -1112,40 +1109,6 @@ private fun CommandBentoTile(
     }
 }
 
-/**
- * The move pill for phone files at the bottom of a Phone screen, rising in while files wait and
- * sinking away once they are moved or let go. [hereBucketId] is the folder shown, or null on the
- * folder list, where "Move here" stays off.
- */
-@Composable
-private fun ColumnScope.PhoneMovePillBar(
-    vm: AppViewModel,
-    visible: Boolean,
-    hereBucketId: Long?,
-    hereName: String,
-    enabled: Boolean,
-    onMoveHere: () -> Unit,
-) {
-    val context = LocalContext.current
-    val clip by vm.phoneMoveClip.collectAsStateWithLifecycle()
-    var shownClip by remember { mutableStateOf(clip) }
-    clip?.let { shownClip = it }
-    RisingBar(visible = visible && clip != null) {
-        val held = shownClip ?: return@RisingBar
-        MovePill(
-            count = held.items.size,
-            fromName = held.fromName,
-            sizeLabel = formatBytes(context, held.totalBytes),
-            canMoveHere = hereBucketId != null && held.canMoveInto(hereBucketId),
-            hereName = hereName,
-            enabled = enabled && clip != null,
-            onMoveHere = onMoveHere,
-            onCancel = vm::cancelPhoneMoveClip,
-            modifier = Modifier.padding(horizontal = Tokens.Small, vertical = Tokens.Small),
-        )
-    }
-}
-
 @Composable
 private fun IntelligenceEntryRow(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     GlassPanel(modifier = modifier.fillMaxWidth().testTag("intelligence-entry"), onClick = onOpen, onClickLabel = "Open search and rules") {
@@ -1216,11 +1179,6 @@ private fun ConnectAction(conn: DriveConn, onConnect: () -> Unit, modifier: Modi
         Button(onClick = onConnect, modifier = modifier) { Text("Connect") }
     }
 }
-
-/** Said under Move to Vault, so the owner knows what happens to the original before tapping. */
-internal const val VAULT_MOVE_EXPLANATION =
-    "Each file is encrypted into the vault and checked first. The original stays on this phone " +
-        "until you then choose to move it to the trash."
 
 /** Folders on the Phone tab show as tiles in this many columns. */
 private const val PHONE_FOLDER_TILE_COLUMNS = 2
@@ -1470,17 +1428,7 @@ fun FolderScreen(
     val deletingIds = remember(deleting) { deleting?.toList() }
     // A rename in progress (issue #42): the one file asked about. Saved across rotation.
     var renaming by rememberSaveable(bucketId) { mutableStateOf<Long?>(null) }
-    // Phone files waiting in the move pill, and a move into this folder waiting for confirmation.
-    val phoneClip by vm.phoneMoveClip.collectAsStateWithLifecycle()
-    val phoneMoveRun by vm.phoneMoveRun.collectAsStateWithLifecycle()
-    val phoneMoving = phoneMoveRun?.working == true
-    var phoneMovePlan by remember { mutableStateOf<com.drivelift.app.data.PhoneMovePlan?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(phoneMoveRun?.outcome) {
-        if (phoneMoveRun?.outcome == null) return@LaunchedEffect
-        phoneMovePlan = null
-        vm.phoneMoveApplied()
-    }
     fun tapCell(item: MediaItem) {
         if (longPress.consume(item.id)) return
         if (vm.selection.value.isEmpty()) viewingId = item.id else vm.toggle(item.id)
@@ -1623,23 +1571,9 @@ fun FolderScreen(
                     bytes = barBytes,
                     onClear = vm::clearSelection,
                     onMoveToDrive = onMove,
+                    moveLabel = "Move",
                     onDelete = { deleting = items.filter { it.id in barSelection }.map { it.id }.toLongArray() },
                     onRename = { renaming = barSelection.first() },
-                    tools = {
-                        IconButton(
-                            onClick = {
-                                vm.holdPhoneForMove(barSelection, bucketId, title)
-                                vm.clearSelection()
-                            },
-                            enabled = !phoneMoving,
-                            modifier = Modifier.size(Tokens.TouchTarget),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.DriveFileMove,
-                                contentDescription = "Move selected to another folder on this phone",
-                            )
-                        }
-                    },
                     extras = {
                         OutlinedButton(
                             onClick = { onSendWhatsApp(items.filter { it.id in barSelection }, title) },
@@ -1657,47 +1591,9 @@ fun FolderScreen(
                             Spacer(Modifier.width(Tokens.Small))
                             Text("Send to WhatsApp")
                         }
-                        // Owner request, 12 December 2026: send selected files straight to the vault.
-                        OutlinedButton(
-                            onClick = {
-                                val uris = items.filter { it.id in barSelection }.map { it.uri }
-                                if (uris.isNotEmpty()) {
-                                    com.drivelift.app.feature.vault.ui.VaultActivity.launchMoving(context, uris)
-                                    vm.clearSelection()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = Tokens.Small)
-                                .defaultMinSize(minHeight = Tokens.TouchTarget)
-                                .testTag("folder-move-to-vault"),
-                        ) {
-                            Icon(
-                                Icons.Outlined.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(Tokens.IconSmall),
-                            )
-                            Spacer(Modifier.width(Tokens.Small))
-                            Text("Move to Vault")
-                        }
-                        Text(
-                            VAULT_MOVE_EXPLANATION,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = Tokens.Tiny).testTag("folder-move-to-vault-note"),
-                        )
                     },
                 )
             }
-
-            PhoneMovePillBar(
-                vm = vm,
-                visible = selection.isEmpty(),
-                hereBucketId = bucketId,
-                hereName = title,
-                enabled = phoneClip != null && !phoneMoving && phoneMovePlan == null,
-                onMoveHere = { scope.launch { phoneMovePlan = vm.planPhoneMove(bucketId) } },
-            )
         }
         viewing?.let { item ->
             FullScreenOverlay {
@@ -1713,14 +1609,6 @@ fun FolderScreen(
         }
         renaming?.let { id ->
             PhoneRenameFlow(vm = vm, id = id, onDone = { renaming = null })
-        }
-        phoneMovePlan?.let { plan ->
-            PhoneMoveDialog(
-                plan = plan,
-                working = phoneMoving,
-                onConfirm = { vm.startPhoneMove(plan) },
-                onDismiss = { if (!phoneMoving) phoneMovePlan = null },
-            )
         }
         deletingIds?.let { ids ->
             // A viewed file that goes to the trash drops out of [items] when the listing reloads,

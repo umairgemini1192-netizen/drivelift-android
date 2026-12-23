@@ -222,12 +222,6 @@ fun LocalFileExplorerScreen(
 
     // The shared actions, for the files in [acting].
     fun startMoveToDrive(files: List<LocalFsEntry>) {
-        // Move to Drive removes the phone copy once Drive's copy is checked, which the queue does
-        // for photos and videos. Other files stay out rather than wait in Transfers for ever.
-        if (!files.all { LocalFileActions.movesToDrive(it.mimeType) }) {
-            vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder, sent or put in the trash.")
-            return
-        }
         acting = files
         showDestination = true
     }
@@ -697,19 +691,55 @@ fun LocalFileExplorerScreen(
     }
     if (showDestination && acting.isNotEmpty()) {
         val bytes = acting.sumOf { it.sizeBytes }
-        DestinationSheet(
+        UnifiedMoveSheet(
             vm = vm,
-            title = "Move ${acting.size} ${if (acting.size == 1) "file" else "files"} to Drive",
-            body = "${formatBytes(context, bytes)}. Each file is checked against its Drive copy before " +
-                "anything is removed from this phone.",
-            autoLabel = "Auto-organize by phone folder",
-            autoNote = "Puts each file in My Drive, in \"${com.drivelift.app.transfer.Destination.AUTO_ROOT}\", in a folder named after its phone folder.",
+            title = if (acting.size == 1) "Move 1 file" else "Move ${acting.size} files",
+            subtitle = formatBytes(context, bytes),
+            autoDriveOption = MoveDriveOption(
+                id = "auto",
+                label = "Auto-organize by phone folder",
+                destination = com.drivelift.app.transfer.Destination.Auto,
+                subtitle = "My Drive / ${com.drivelift.app.transfer.Destination.AUTO_ROOT}",
+            ),
+            showVaultOption = true,
             onDismiss = { showDestination = false },
-            onBrowseFolders = {
-                showDestination = false
-                pickingDriveFolder = true
+            onBrowseDrive = {
+                if (!acting.all { LocalFileActions.movesToDrive(it.mimeType) }) {
+                    showDestination = false
+                    vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder or to the vault.")
+                } else {
+                    showDestination = false
+                    pickingDriveFolder = true
+                }
             },
-            onChosen = { dest -> moveToDrive(dest) },
+            onPick = { target ->
+                showDestination = false
+                when (target) {
+                    is MoveDestinationTarget.DriveFolder -> {
+                        if (!acting.all { LocalFileActions.movesToDrive(it.mimeType) }) {
+                            vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder or to the vault.")
+                        } else {
+                            moveToDrive(target.destination)
+                        }
+                    }
+                    is MoveDestinationTarget.PhoneFolder -> {
+                        val folderDir = File(android.os.Environment.getExternalStorageDirectory(), target.path).absolutePath
+                        val files = acting
+                        scope.launch {
+                            val result = LocalFileActions.moveInto(context, files.map { it.path }, folderDir) { path ->
+                                LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
+                            }
+                            vm.messages.tryEmit(moveResultMessage(result))
+                            if (result.moved.isNotEmpty()) {
+                                successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
+                            }
+                            selected = emptyList()
+                            reload++
+                        }
+                    }
+                    MoveDestinationTarget.Vault -> sendToVault(acting)
+                }
+            },
         )
     }
     if (pickingDriveFolder) {

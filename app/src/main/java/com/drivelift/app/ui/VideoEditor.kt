@@ -4516,11 +4516,11 @@ internal fun VideoEditorHost(
                 vm = vm,
                 title = "Save export to",
                 autoDriveOption = autoDriveOpt,
-                confirmLabel = "Use destination",
+                selectedTarget = chosenDestination,
                 showVaultOption = true,
                 onDismiss = { destinationSheetOpen = false },
                 onBrowseDrive = { pickingDriveFolder = true },
-                onConfirm = { target ->
+                onPick = { target ->
                     chosenDestination = target
                     destinationSheetOpen = false
                 },
@@ -4533,10 +4533,11 @@ internal fun VideoEditorHost(
                 ),
                 driveOptions = listOfNotNull(autoDriveOpt),
                 selectedTarget = chosenDestination,
-                onSelectTarget = { chosenDestination = it },
-                onConfirm = { destinationSheetOpen = false },
+                onSelectTarget = {
+                    chosenDestination = it
+                    destinationSheetOpen = false
+                },
                 onDismiss = { destinationSheetOpen = false },
-                confirmLabel = "Use destination",
                 showVaultOption = true,
             )
         }

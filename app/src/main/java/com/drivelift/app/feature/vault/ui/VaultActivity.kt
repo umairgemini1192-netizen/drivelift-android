@@ -33,7 +33,6 @@ import com.drivelift.app.ui.AppViewModel
 import com.drivelift.app.ui.DriveBrowser
 import com.drivelift.app.ui.MoveDestinationTarget
 import com.drivelift.app.ui.MoveDriveOption
-import com.drivelift.app.ui.PhoneFolderSheet
 import com.drivelift.app.ui.UnifiedMoveSheet
 import com.drivelift.app.feature.vault.VaultViewModel
 import com.drivelift.app.feature.vault.engine.VaultEntry
@@ -174,11 +173,7 @@ class VaultActivity : FragmentActivity() {
                         onBrowseFolders = vm::browseDriveFolders,
                         onCloseFolders = vm::closeDriveFolders,
                         onMoveTo = { dest -> pinIfAsked(dest); vm.moveToDrive(dest) },
-                        onMoveToPhone = vm::askMoveToPhone,
-                        onCancelMoveToPhone = vm::cancelMoveToPhone,
                         onChoosePhoneFolder = vm::choosePhoneFolder,
-                        onConfirmMoveToPhone = vm::confirmMoveToPhone,
-                        onCancelPhoneMoveConfirm = vm::cancelPhoneMoveConfirm,
                         onMoveGallerySaves = vm::moveGallerySaves,
                         onDismissGallerySaves = vm::dismissGallerySaves,
                     ),
@@ -209,7 +204,7 @@ class VaultActivity : FragmentActivity() {
                                 ),
                                 onDismiss = onDismiss,
                                 onBrowseDrive = onBrowse,
-                                onConfirm = { target ->
+                                onPick = { target ->
                                     when (target) {
                                         is MoveDestinationTarget.DriveFolder -> onChosenDrive(target.destination)
                                         is MoveDestinationTarget.PhoneFolder -> onChosenPhone(target.name, target.path, target.volume)
@@ -217,9 +212,6 @@ class VaultActivity : FragmentActivity() {
                                     }
                                 },
                             )
-                        },
-                        phoneFolderSheet = { title, body, onDismiss, onChosen ->
-                            PhoneFolderSheet(vm = appVm, title = title, body = body, onDismiss = onDismiss, onChosen = onChosen)
                         },
                         folderPicker = { onClose, onPick ->
                             DriveBrowser(
