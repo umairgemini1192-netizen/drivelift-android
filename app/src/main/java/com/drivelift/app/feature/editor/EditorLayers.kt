@@ -88,64 +88,63 @@ object EditorLayers {
      * dragging reaches the video's real edge without exposing empty corners.
      * Preview, Move tool, and export all read this, so they match.
      */
-    fun coverFrame(t: ClipTransform, crop: ClipCrop = ClipCrop.NONE, aspect: Float = 1f): ClipTransform {
-        val a = aspect.takeIf { it.isFinite() && it > 0.05f } ?: 1f
-        val cropW = if (crop.isNone) 1f else (crop.right - crop.left).coerceIn(0.1f, 1f)
-        val cropH = if (crop.isNone) 1f else (crop.bottom - crop.top).coerceIn(0.1f, 1f)
-        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
-        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
-        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
+    fun coverFrame(
+        t: ClipTransform,
+        crop: ClipCrop = ClipCrop.NONE,
+        aspect: Float = 1f,
+        sourceAspect: Float = aspect,
+    ): ClipTransform {
+        val out = EditorCropMath.safeAspect(aspect, fallback = 1f)
+        val (fillX, fillY) = EditorCropMath.cropFillFactors(sourceAspect, crop, out)
         val rad = Math.toRadians((t.rotationDeg + crop.rotationDeg).toDouble())
         val cosT = kotlin.math.cos(rad).toFloat()
         val sinT = kotlin.math.sin(rad).toFloat()
         val c = kotlin.math.abs(cosT)
         val s = kotlin.math.abs(sinT)
-        val needU = c + s / a
-        val needV = c + a * s
-        val minScale = (maxOf(needU, needV, 1f) / cropZoom).coerceAtLeast(1f)
+        val needU = c + s / out
+        val needV = c + out * s
+        val minScale = maxOf(needU / fillX, needV / fillY, 1f).coerceAtLeast(1f)
         val scale = t.scale.coerceIn(minScale, ClipTransform.MAX_SCALE)
-        val totalScale = scale * cropZoom
-        val uLimit = ((totalScale - needU) / 2f).coerceAtLeast(0f)
-        val vLimit = ((totalScale - needV) / 2f).coerceAtLeast(0f)
-        val tx = t.x - cropCx * totalScale
-        val ty = t.y - cropCy * totalScale
-        val uShift = (tx * cosT + (ty / a) * sinT).coerceIn(-uLimit, uLimit)
-        val vShift = (-tx * a * sinT + ty * cosT).coerceIn(-vLimit, vLimit)
-        val clampedTx = uShift * cosT - (vShift / a) * sinT
-        val clampedTy = uShift * a * sinT + vShift * cosT
+        val uLimit = ((scale * fillX - needU) / 2f).coerceAtLeast(0f)
+        val vLimit = ((scale * fillY - needV) / 2f).coerceAtLeast(0f)
+        val uShift = (t.x * cosT + (t.y / out) * sinT).coerceIn(-uLimit, uLimit)
+        val vShift = (-t.x * out * sinT + t.y * cosT).coerceIn(-vLimit, vLimit)
+        val clampedTx = uShift * cosT - (vShift / out) * sinT
+        val clampedTy = uShift * out * sinT + vShift * cosT
         return t.copy(
             scale = scale,
-            x = clampedTx + cropCx * totalScale,
-            y = clampedTy + cropCy * totalScale,
+            x = clampedTx,
+            y = clampedTy,
             opacity = t.opacity.coerceIn(0f, 1f),
         )
     }
 
     /** Normalized X/Y range a user may drag or slide to while keeping a main video covering the frame. */
-    fun moveBounds(t: ClipTransform, crop: ClipCrop = ClipCrop.NONE, aspect: Float = 1f, isMain: Boolean = true): MoveBounds {
+    fun moveBounds(
+        t: ClipTransform,
+        crop: ClipCrop = ClipCrop.NONE,
+        aspect: Float = 1f,
+        isMain: Boolean = true,
+        sourceAspect: Float = aspect,
+    ): MoveBounds {
         if (!isMain) return MoveBounds(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE, -ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE)
-        val a = aspect.takeIf { it.isFinite() && it > 0.05f } ?: 1f
-        val cropW = if (crop.isNone) 1f else (crop.right - crop.left).coerceIn(0.1f, 1f)
-        val cropH = if (crop.isNone) 1f else (crop.bottom - crop.top).coerceIn(0.1f, 1f)
-        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
-        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
-        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
-        val covered = coverFrame(t, crop, a)
-        val totalScale = covered.scale * cropZoom
+        val out = EditorCropMath.safeAspect(aspect, fallback = 1f)
+        val (fillX, fillY) = EditorCropMath.cropFillFactors(sourceAspect, crop, out)
+        val covered = coverFrame(t, crop, out, sourceAspect)
         val rad = Math.toRadians((covered.rotationDeg + crop.rotationDeg).toDouble())
         val c = kotlin.math.abs(kotlin.math.cos(rad).toFloat())
         val s = kotlin.math.abs(kotlin.math.sin(rad).toFloat())
-        val needU = c + s / a
-        val needV = c + a * s
-        val uLimit = ((totalScale - needU) / 2f).coerceAtLeast(0f)
-        val vLimit = ((totalScale - needV) / 2f).coerceAtLeast(0f)
-        val maxTx = uLimit * c + (vLimit / a) * s
-        val maxTy = uLimit * a * s + vLimit * c
+        val needU = c + s / out
+        val needV = c + out * s
+        val uLimit = ((covered.scale * fillX - needU) / 2f).coerceAtLeast(0f)
+        val vLimit = ((covered.scale * fillY - needV) / 2f).coerceAtLeast(0f)
+        val maxTx = uLimit * c + (vLimit / out) * s
+        val maxTy = uLimit * out * s + vLimit * c
         return MoveBounds(
-            minX = cropCx * totalScale - maxTx,
-            maxX = cropCx * totalScale + maxTx,
-            minY = cropCy * totalScale - maxTy,
-            maxY = cropCy * totalScale + maxTy,
+            minX = -maxTx,
+            maxX = maxTx,
+            minY = -maxTy,
+            maxY = maxTy,
         )
     }
 
@@ -232,12 +231,13 @@ object EditorLayers {
         clipId: String,
         transform: ClipTransform,
         atSequenceUs: Long,
-        aspect: Float = project.aspectOf(clipId),
+        aspect: Float = project.outputAspect(project.aspectOf(clipId)),
     ): EditOutcome {
         val clip = project.clip(clipId) ?: return EditOutcome.Refused("Select a clip first.")
         val track = project.trackOf(clipId)!!
         if (track.locked) return EditOutcome.Refused(lockedReason(track))
-        val t = if (track.kind == TrackKind.MAIN) coverFrame(transform, clip.crop, aspect) else clamp(transform)
+        val srcAspect = project.aspectOf(clipId)
+        val t = if (track.kind == TrackKind.MAIN) coverFrame(transform, clip.crop, aspect, srcAspect) else clamp(transform)
         val changed = when {
             !clip.hasKeyframes -> {
                 if (clip.transform == t) return EditOutcome.NoChange
@@ -309,14 +309,15 @@ object EditorLayers {
         value: Float,
         valueY: Float = 0f,
         atSequenceUs: Long,
-        aspect: Float = project.aspectOf(clipId),
+        aspect: Float = project.outputAspect(project.aspectOf(clipId)),
     ): EditOutcome {
         val clip = project.clip(clipId) ?: return EditOutcome.Refused("Select a clip first.")
         val track = project.trackOf(clipId)!!
         if (track.locked) return EditOutcome.Refused(lockedReason(track))
         val base = transformAt(clip, atSequenceUs)
         val candidate = applyPropertyToTransform(base, property, value, valueY)
-        val covered = if (track.kind == TrackKind.MAIN) coverFrame(candidate, clip.crop, aspect) else clamp(candidate)
+        val srcAspect = project.aspectOf(clipId)
+        val covered = if (track.kind == TrackKind.MAIN) coverFrame(candidate, clip.crop, aspect, srcAspect) else clamp(candidate)
         val (vx, vy) = propertyValuesOf(covered, property)
         val at = clip.sourceAt(atSequenceUs.coerceIn(clip.startUs, clip.endUs))
         var nextBase = clip.transform

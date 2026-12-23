@@ -53,6 +53,7 @@ class EdgeLightController(
     private var previewUntilMs = 0L
     private var finishJob: Job? = null
     private var sweepJob: Job? = null
+    private var stillGlowJob: Job? = null
     private var screenInteractive = true
     private var started = false
     private var lastBaseCandidate: Candidate? = null
@@ -101,6 +102,7 @@ class EdgeLightController(
         finishing = false
         finishStartedAtMs = 0L
         finishJob?.cancel()
+        stillGlowJob?.cancel()
         val still = isStillMode()
         _state.value = EdgeLightState(
             active = true,
@@ -108,11 +110,12 @@ class EdgeLightController(
             source = EdgeLightSource.PREVIEW,
             progress = 0.72f,
             status = LightFillStatus.RUNNING,
-            color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING),
+            color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING, prefs.state.value),
             startedAtMs = now,
             phaseElapsedMs = 0L,
             stillMode = still,
         )
+        if (still) scheduleStillGlowSettle()
         finishJob = scope.launch {
             delay((previewUntilMs - now).coerceAtLeast(100L))
             if (lastSource == EdgeLightSource.PREVIEW) {
@@ -152,7 +155,7 @@ class EdgeLightController(
             packageName = "",
             senderName = callerName,
             personColors = settings.personColors,
-            fallbackColor = edgeLightColorFor(EdgeLightSource.CALL, LightFillStatus.RUNNING),
+            fallbackColor = edgeLightColorFor(EdgeLightSource.CALL, LightFillStatus.RUNNING, settings),
         )
         activeCalls[notificationKey] = ActiveCall(color = color, startedAtMs = nowMs)
         sweepJob?.cancel()
@@ -204,7 +207,12 @@ class EdgeLightController(
             seenMessages.remove(firstKey)
         }
         if (activeCalls.isNotEmpty()) return
-        val color = resolveMessageColor(packageName, senderName, settings.personColors)
+        val color = resolveMessageColor(
+            packageName = packageName,
+            senderName = senderName,
+            personColors = settings.personColors,
+            fallbackColor = settings.messageColor?.color ?: appColorForPackage(packageName),
+        )
         if (!screenInteractive) {
             if (settings.wakeForAlerts) {
                 // The screen turns on a moment later; keep the sweep until it does.
@@ -381,12 +389,18 @@ class EdgeLightController(
                 source = candidate.source,
                 progress = candidate.progress,
                 status = candidate.status,
-                color = edgeLightColorFor(candidate.source, candidate.status),
+                color = edgeLightColorFor(candidate.source, candidate.status, prefs.state.value),
                 startedAtMs = sourceStartedAtMs,
                 phaseElapsedMs = elapsed,
                 stillMode = still,
             )
+            if (still && phase == EdgeLightPhase.SMOKY_DRIFT && isNew) {
+                scheduleStillGlowSettle()
+            } else if (!still) {
+                stillGlowJob?.cancel()
+            }
         } else if (lastSource != EdgeLightSource.NONE && _state.value.active && !finishing) {
+            stillGlowJob?.cancel()
             if (still) {
                 lastSource = EdgeLightSource.NONE
                 _state.value = EdgeLightState()
@@ -394,7 +408,7 @@ class EdgeLightController(
             }
             finishing = true
             finishStartedAtMs = now
-            val color = edgeLightColorFor(lastSource, LightFillStatus.DONE)
+            val color = edgeLightColorFor(lastSource, LightFillStatus.DONE, prefs.state.value)
             _state.value = _state.value.copy(
                 active = true,
                 phase = EdgeLightPhase.CLOSE_AND_FADE,
@@ -415,7 +429,23 @@ class EdgeLightController(
         } else if (candidate == null && lastSource == EdgeLightSource.NONE && !finishing && _state.value.active) {
             // A call or message light that just ended with nothing else running: turn it off,
             // so a call pulse never keeps glowing after the call is answered or ends.
+            stillGlowJob?.cancel()
             _state.value = EdgeLightState()
+        }
+    }
+
+    /** One-shot timer so still mode shows one soft glow for 1 s then settles without a 30fps loop. */
+    private fun scheduleStillGlowSettle() {
+        stillGlowJob?.cancel()
+        stillGlowJob = scope.launch {
+            delay(Tokens.EdgeLight.STILL_GLOW_MS)
+            val cur = _state.value
+            if (cur.active && cur.stillMode && cur.phase == EdgeLightPhase.SMOKY_DRIFT) {
+                _state.value = cur.copy(
+                    phase = EdgeLightPhase.THIN_LINE,
+                    phaseElapsedMs = Tokens.EdgeLight.STILL_GLOW_MS,
+                )
+            }
         }
     }
 

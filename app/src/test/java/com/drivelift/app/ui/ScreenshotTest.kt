@@ -30,6 +30,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -63,10 +64,13 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -2523,6 +2527,77 @@ class ScreenshotTest {
         }
     }
 
+    @Test
+    fun edgeLightColoursSettingsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                ) {
+                                    val settings = com.drivelift.app.feature.edgelight.EdgeLightSettings(
+                                        masterEnabled = true,
+                                        forUploads = true,
+                                        forDownloads = true,
+                                        forExports = true,
+                                        forHeat = true,
+                                        forCalls = true,
+                                        forMessages = true,
+                                        uploadColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.VIOLET,
+                                        downloadColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GOLD,
+                                        exportColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.BLUE,
+                                        heatColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.RED,
+                                        callColor = com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GREEN,
+                                        messageColor = null,
+                                    )
+                                    com.drivelift.app.feature.edgelight.EdgeLightSectionContent(
+                                        settings = settings,
+                                        accessSummary = "Ready over other apps and lock screen using DriveLift Accessibility.",
+                                        onToggleMaster = {},
+                                        onToggleUploads = {},
+                                        onToggleDownloads = {},
+                                        onToggleExports = {},
+                                        onToggleHeat = {},
+                                        onPreview = {},
+                                        extraContent = {
+                                            com.drivelift.app.feature.edgelight.EdgeLightAlertsSectionContent(
+                                                settings = settings,
+                                                onToggleCalls = {},
+                                                onToggleMessages = {},
+                                                onAddPersonColor = { _, _ -> },
+                                                onRemovePersonColor = {},
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("edge-light-colours-help").assertExists()
+                compose.onNodeWithTag("edge-light-color-messages-app").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-colours-settings-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
     /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light call/message alerts settings and overlays. */
     @Test
     fun edgeLightAlertsSettingsPixel8Pro() {
@@ -2646,6 +2721,95 @@ class ScreenshotTest {
                 compose.onNodeWithText("WhatsApp sweep").assertExists()
                 if (record) {
                     compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-overlay-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun edgeLightPhasesPixel8Pro() {
+        val phases = listOf(
+            Triple("spark", com.drivelift.app.feature.edgelight.EdgeLightPhase.SPARK_CIRCLE, 700L),
+            Triple("stretch", com.drivelift.app.feature.edgelight.EdgeLightPhase.BLOOM_STRETCH, 300L),
+            Triple("smoke", com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT, 1400L),
+            Triple("thin", com.drivelift.app.feature.edgelight.EdgeLightPhase.THIN_LINE, 400L),
+        )
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            for ((slug, phase, elapsedMs) in phases) {
+                compose.mainClock.autoAdvance = false
+                androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                    scenario.onActivity { activity ->
+                        activity.setContent {
+                            DriveLiftTheme {
+                                GlassBackdrop {
+                                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                        val density = androidx.compose.ui.platform.LocalDensity.current.density
+                                        val edgeColor = GlassPalette.PrimaryCyan
+                                        com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
+                                            state = com.drivelift.app.feature.edgelight.EdgeLightState(
+                                                active = true,
+                                                phase = phase,
+                                                source = com.drivelift.app.feature.edgelight.EdgeLightSource.UPLOAD,
+                                                progress = 0.72f,
+                                                status = LightFillStatus.RUNNING,
+                                                color = edgeColor,
+                                                phaseElapsedMs = elapsedMs,
+                                                stillMode = phase == com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT,
+                                            ),
+                                            metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
+                                                widthPx = 448f * density,
+                                                heightPx = 997f * density,
+                                                topLeftRadiusPx = 40f * density,
+                                                topRightRadiusPx = 40f * density,
+                                                bottomRightRadiusPx = 40f * density,
+                                                bottomLeftRadiusPx = 40f * density,
+                                                // Pixel 8 Pro punch-hole sits below the top edge (> 2 dp): top line stays straight.
+                                                topCutoutRect = android.graphics.RectF(204f * density, 14f * density, 244f * density, 40f * density),
+                                            ),
+                                            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                        )
+                                        // Island pill showing the mirrored Edge Light border glow.
+                                        androidx.compose.foundation.layout.Row(
+                                            modifier = androidx.compose.ui.Modifier
+                                                .align(androidx.compose.ui.Alignment.TopCenter)
+                                                .padding(top = Tokens.Small)
+                                                .width(Tokens.Cockpit.PillMinWidth)
+                                                .height(Tokens.Cockpit.PillHeight)
+                                                .clip(Tokens.PillShape)
+                                                .background(GlassPalette.OledBlack)
+                                                .border(Tokens.Cockpit.AlertGlowStroke, edgeColor, Tokens.PillShape),
+                                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                                        ) {
+                                            androidx.compose.material3.Text(
+                                                "72%",
+                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                color = GlassPalette.HudGaugeTextPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        androidx.compose.material3.Text(
+                                            "Edge light $slug",
+                                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    repeat(6) {
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        compose.mainClock.advanceTimeBy(64)
+                    }
+                    compose.onNodeWithText("Edge light $slug").assertExists()
+                    if (record) {
+                        compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-phase-$slug-${variant.fileSuffix}.png")
+                    }
                 }
             }
         }
@@ -3517,6 +3681,63 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorCroppedPreviewPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L, aspect = 16f / 9f)
+        val crop = com.drivelift.app.feature.editor.EditorDetents.cropForAspect(
+            com.drivelift.app.feature.editor.CropAspect.RATIO_9_16,
+            sourceAspect = 16f / 9f,
+        )
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        ).setClipCrop(crop)
+        val outAspect = session.project.outputAspect(16f / 9f)
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "VID_0003.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m ->
+                                    androidx.compose.foundation.layout.Box(
+                                        m.fillMaxSize(),
+                                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(
+                                            androidx.compose.ui.Modifier
+                                                .aspectRatio(outAspect.coerceIn(0.3f, 3f))
+                                                .background(GlassPalette.PrimaryCyan.copy(alpha = 0.25f))
+                                                .testTag("video-editor-output-frame"),
+                                        )
+                                    }
+                                },
+                                onAction = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-output-frame").assertExists()
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-cropped-preview-pixel8pro-$suffix.png")
+            }
+        }
+    }
+
+    @Test
     fun videoEditorExportPixel8Pro() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
@@ -4344,7 +4565,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.107 (build 99)",
+            "build-id", expect = "DriveLift 1.0.0-preview.108 (build 100)",
             capture = false,
             act = {
                 openSettingsFromMain()

@@ -6,7 +6,7 @@ import com.drivelift.app.ui.GlassPalette
 /** Named palette choices available for per-person Edge Light colors (no raw hex outside Theme.kt). */
 enum class EdgeLightColorChoice(val label: String, val color: Color) {
     CYAN("Cyan", GlassPalette.PrimaryCyan),
-    GREEN("Green", GlassPalette.EdgeWhatsAppGreen),
+    GREEN("Green", GlassPalette.SuccessGreen),
     BLUE("Blue", GlassPalette.EdgeMessagesBlue),
     VIOLET("Violet", GlassPalette.SecondaryViolet),
     ROSE("Rose", GlassPalette.EdgeInstagramRose),

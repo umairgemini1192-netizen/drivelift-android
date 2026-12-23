@@ -88,18 +88,22 @@ class EditorLayersTest {
 
     @Test
     fun croppedMainVideoDragReachesRealVideoEdgeAndRespectsMoveBounds() {
-        val cropped = EditorLooks.setCrop(base, "c1", ClipCrop(left = 0f, top = 0f, right = 1f, bottom = 0.5f)).project()
-        val allowed = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = -0.8f), 0L).project()
-        assertEquals(-0.8f, allowed.mainTrack.clips.single().transform.y, 1e-4f)
-        // Past the crop's top edge the drag stops at the edge; here that is the clip's current
-        // picture, so nothing changes.
-        val clamped = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = 0.2f), 0L)
-        val clampedY = (clamped as? EditOutcome.Applied)?.project?.mainTrack?.clips?.single()?.transform?.y
-            ?: cropped.mainTrack.clips.single().transform.y
-        assertEquals(0f, clampedY, 1e-4f)
-        val bounds = EditorLayers.moveBounds(ClipTransform.NONE, ClipCrop(0f, 0f, 1f, 0.5f), aspect = 1f, isMain = true)
-        assertEquals(-1f, bounds.minY, 1e-4f)
-        assertEquals(0f, bounds.maxY, 1e-4f)
+        val crop = ClipCrop(left = 0f, top = 0f, right = 1f, bottom = 0.5f)
+        val cropped = EditorLooks.setCrop(base, "c1", crop).project()
+        val outAspect = cropped.outputAspect(1f)
+        // At scale 1x, the output frame matches the crop shape with zero extra zoom, so no pan margin exists.
+        val baseBounds = EditorLayers.moveBounds(ClipTransform.NONE, crop, aspect = outAspect, isMain = true, sourceAspect = 1f)
+        assertEquals(0f, baseBounds.minY, 1e-4f)
+        assertEquals(0f, baseBounds.maxY, 1e-4f)
+
+        // Zooming to 2x opens +/-0.5 vertical pan room inside the cropped output frame and clamps outside it.
+        val allowed = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 2f, y = -0.4f), 0L).project()
+        assertEquals(-0.4f, allowed.mainTrack.clips.single().transform.y, 1e-4f)
+        val clamped = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 2f, y = 0.8f), 0L).project()
+        assertEquals(0.5f, clamped.mainTrack.clips.single().transform.y, 1e-4f)
+        val zoomedBounds = EditorLayers.moveBounds(ClipTransform(scale = 2f), crop, aspect = outAspect, isMain = true, sourceAspect = 1f)
+        assertEquals(-0.5f, zoomedBounds.minY, 1e-4f)
+        assertEquals(0.5f, zoomedBounds.maxY, 1e-4f)
     }
 
     @Test

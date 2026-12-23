@@ -135,6 +135,13 @@ data class EditorProject(
     fun mediaById(id: String): EditorMedia? = media.firstOrNull { it.id == id }
     fun aspectOf(clipId: String): Float =
         clip(clipId)?.let { mediaById(it.mediaId)?.aspect }?.takeIf { it.isFinite() && it > 0.05f } ?: 1f
+
+    /** The first main-track clip's crop, which sets the project's output shape. */
+    fun outputCrop(): ClipCrop = EditorCropMath.outputCrop(this)
+
+    /** Output display aspect ratio (`width / height`) after applying the first main clip's crop. */
+    fun outputAspect(fallbackSourceAspect: Float = 16f / 9f): Float =
+        EditorCropMath.projectOutputAspect(this, fallbackSourceAspect)
     fun track(id: String): EditorTrack? = tracks.firstOrNull { it.id == id }
     fun clip(id: String): EditorClip? = tracks.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
     fun trackOf(clipId: String): EditorTrack? = tracks.firstOrNull { t -> t.clips.any { it.id == clipId } }

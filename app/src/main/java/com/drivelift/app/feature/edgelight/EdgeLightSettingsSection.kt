@@ -68,6 +68,10 @@ fun EdgeLightSection() {
         onToggleDownloads = prefs::setForDownloads,
         onToggleExports = prefs::setForExports,
         onToggleHeat = prefs::setForHeat,
+        onUploadColorChange = prefs::setUploadColor,
+        onDownloadColorChange = prefs::setDownloadColor,
+        onExportColorChange = prefs::setExportColor,
+        onHeatColorChange = prefs::setHeatColor,
         onPreview = { cockpit?.edgeLightController?.triggerPreview() },
         extraContent = {
             EdgeLightAlertsSectionContent(
@@ -75,6 +79,8 @@ fun EdgeLightSection() {
                 onToggleCalls = prefs::setForCalls,
                 onToggleMessages = prefs::setForMessages,
                 onToggleWake = prefs::setWakeForAlerts,
+                onCallColorChange = prefs::setCallColor,
+                onMessageColorChange = prefs::setMessageColor,
                 onAddPersonColor = prefs::setPersonColor,
                 onRemovePersonColor = prefs::removePersonColor,
             )
@@ -103,6 +109,10 @@ internal fun EdgeLightSectionContent(
     onToggleExports: (Boolean) -> Unit,
     onToggleHeat: (Boolean) -> Unit,
     onPreview: () -> Unit,
+    onUploadColorChange: (EdgeLightColorChoice) -> Unit = {},
+    onDownloadColorChange: (EdgeLightColorChoice) -> Unit = {},
+    onExportColorChange: (EdgeLightColorChoice) -> Unit = {},
+    onHeatColorChange: (EdgeLightColorChoice) -> Unit = {},
     extraContent: (@Composable () -> Unit)? = null,
 ) {
     GlassPanel(Modifier.fillMaxWidth().testTag("settings-edge-light")) {
@@ -123,6 +133,12 @@ internal fun EdgeLightSectionContent(
                 tag = "edge-light-uploads",
                 onToggle = onToggleUploads,
             )
+            EdgeLightColorDotRow(
+                selected = settings.uploadColor,
+                enabled = settings.masterEnabled,
+                tagPrefix = "edge-light-color-uploads",
+                onSelect = { it?.let(onUploadColorChange) },
+            )
             EdgeLightToggleRow(
                 title = "Downloads",
                 description = "Fills for Save to Phone and link downloads.",
@@ -130,6 +146,12 @@ internal fun EdgeLightSectionContent(
                 enabled = settings.masterEnabled,
                 tag = "edge-light-downloads",
                 onToggle = onToggleDownloads,
+            )
+            EdgeLightColorDotRow(
+                selected = settings.downloadColor,
+                enabled = settings.masterEnabled,
+                tagPrefix = "edge-light-color-downloads",
+                onSelect = { it?.let(onDownloadColorChange) },
             )
             EdgeLightToggleRow(
                 title = "Video export",
@@ -139,18 +161,36 @@ internal fun EdgeLightSectionContent(
                 tag = "edge-light-exports",
                 onToggle = onToggleExports,
             )
+            EdgeLightColorDotRow(
+                selected = settings.exportColor,
+                enabled = settings.masterEnabled,
+                tagPrefix = "edge-light-color-exports",
+                onSelect = { it?.let(onExportColorChange) },
+            )
             EdgeLightToggleRow(
                 title = "Phone getting warm",
-                description = "Turns red using the island's battery temperature readings.",
+                description = "Lights up using the island's battery temperature readings.",
                 checked = settings.forHeat,
                 enabled = settings.masterEnabled,
                 tag = "edge-light-heat",
                 onToggle = onToggleHeat,
             )
+            EdgeLightColorDotRow(
+                selected = settings.heatColor,
+                enabled = settings.masterEnabled,
+                tagPrefix = "edge-light-color-heat",
+                onSelect = { it?.let(onHeatColorChange) },
+            )
             if (extraContent != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 extraContent()
             }
+            Text(
+                "Picked colours apply while running. Done stays green and failed stays red.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Tokens.Small).testTag("edge-light-colours-help"),
+            )
             Spacer(Modifier.height(Tokens.Small))
             Text(
                 accessSummary,
@@ -181,6 +221,8 @@ internal fun EdgeLightAlertsSectionContent(
     onAddPersonColor: (String, EdgeLightColorChoice) -> Unit,
     onRemovePersonColor: (String) -> Unit,
     onToggleWake: (Boolean) -> Unit = {},
+    onCallColorChange: (EdgeLightColorChoice) -> Unit = {},
+    onMessageColorChange: (EdgeLightColorChoice?) -> Unit = {},
 ) {
     var draftName by remember { mutableStateOf("") }
     var draftColor by remember { mutableStateOf(EdgeLightColorChoice.ROSE) }
@@ -194,13 +236,26 @@ internal fun EdgeLightAlertsSectionContent(
             tag = "edge-light-calls",
             onToggle = onToggleCalls,
         )
+        EdgeLightColorDotRow(
+            selected = settings.callColor,
+            enabled = settings.masterEnabled,
+            tagPrefix = "edge-light-color-calls",
+            onSelect = { it?.let(onCallColorChange) },
+        )
         EdgeLightToggleRow(
             title = "Messages",
-            description = "Sweeps once in the sending app's colour. Quiet during Do Not Disturb.",
+            description = "Sweeps once in the app colour or your picked colour. Quiet during Do Not Disturb.",
             checked = settings.forMessages,
             enabled = settings.masterEnabled,
             tag = "edge-light-messages",
             onToggle = onToggleMessages,
+        )
+        EdgeLightColorDotRow(
+            selected = settings.messageColor,
+            enabled = settings.masterEnabled,
+            includeAppColorOption = true,
+            tagPrefix = "edge-light-color-messages",
+            onSelect = onMessageColorChange,
         )
         EdgeLightToggleRow(
             title = "Wake screen for alerts",
@@ -247,26 +302,12 @@ internal fun EdgeLightAlertsSectionContent(
             }
         }
         Spacer(Modifier.height(Tokens.Small))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            EdgeLightColorChoice.entries.forEach { choice ->
-                val selected = choice == draftColor
-                Box(
-                    modifier = Modifier
-                        .size(Tokens.Icon)
-                        .clip(CircleShape)
-                        .background(choice.color, CircleShape)
-                        .border(
-                            width = if (selected) Tokens.Dashboard.HighlightBorder else Tokens.Hairline,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else GlassPalette.WellEdge,
-                            shape = CircleShape,
-                        )
-                        .clickable(enabled = settings.masterEnabled) { draftColor = choice },
-                )
-            }
-        }
+        EdgeLightColorDotRow(
+            selected = draftColor,
+            enabled = settings.masterEnabled,
+            tagPrefix = "edge-light-person-color",
+            onSelect = { it?.let { chosen -> draftColor = chosen } },
+        )
         if (settings.personColors.isNotEmpty()) {
             Spacer(Modifier.height(Tokens.Small))
             settings.personColors.forEach { (person, choice) ->
@@ -294,6 +335,72 @@ internal fun EdgeLightAlertsSectionContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = Tokens.Small).testTag("edge-light-a17-note"),
         )
+    }
+}
+
+/** Shared colour-dot picker reused across all 6 Edge Light uses and People colours. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EdgeLightColorDotRow(
+    selected: EdgeLightColorChoice?,
+    enabled: Boolean,
+    tagPrefix: String,
+    onSelect: (EdgeLightColorChoice?) -> Unit,
+    includeAppColorOption: Boolean = false,
+) {
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = Tokens.Small)
+            .testTag(tagPrefix),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+    ) {
+        if (includeAppColorOption) {
+            val isAppSelected = selected == null
+            Box(
+                modifier = Modifier
+                    .heightIn(min = Tokens.Icon)
+                    .clip(Tokens.PillShape)
+                    .background(
+                        if (isAppSelected) MaterialTheme.colorScheme.primaryContainer else GlassPalette.Well,
+                        Tokens.PillShape,
+                    )
+                    .border(
+                        width = if (isAppSelected) Tokens.Dashboard.HighlightBorder else Tokens.Hairline,
+                        color = if (isAppSelected) MaterialTheme.colorScheme.onSurface else GlassPalette.WellEdge,
+                        shape = Tokens.PillShape,
+                    )
+                    .clickable(enabled = enabled) { onSelect(null) }
+                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny)
+                    .testTag("$tagPrefix-app"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "App colour",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isAppSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        EdgeLightColorChoice.entries.forEach { choice ->
+            val isSelected = choice == selected
+            Box(
+                modifier = Modifier
+                    .size(Tokens.Icon)
+                    .clip(CircleShape)
+                    .background(choice.color, CircleShape)
+                    .border(
+                        width = if (isSelected) Tokens.Dashboard.HighlightBorder else Tokens.Hairline,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else GlassPalette.WellEdge,
+                        shape = CircleShape,
+                    )
+                    .clickable(enabled = enabled) { onSelect(choice) }
+                    .testTag("$tagPrefix-${choice.name.lowercase()}"),
+            )
+        }
     }
 }
 

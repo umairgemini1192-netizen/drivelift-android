@@ -18,18 +18,21 @@ private const val EDGE_SMOKE_AGSL = """
 uniform float2 size;
 uniform float time;
 uniform float strength;
+uniform float inwardFraction;
 layout(color) uniform half4 accent;
 
 half4 main(float2 p) {
-    float2 uv = p / max(size, float2(1.0, 1.0));
-    float dx = min(uv.x, 1.0 - uv.x);
-    float dy = min(uv.y, 1.0 - uv.y);
-    float edgeDist = min(dx, dy);
-    float wave = 0.025 * sin(uv.y * 14.0 + time * 1.9) + 0.02 * sin(uv.x * 11.0 - time * 1.4);
-    float smokeBand = 0.14 + strength * 0.08 + wave;
-    float t = clamp(1.0 - edgeDist / max(smokeBand, 0.01), 0.0, 1.0);
-    float glow = t * t * (0.28 + 0.12 * sin(edgeDist * 28.0 - time * 2.2));
-    float alpha = clamp(glow * strength, 0.0, 0.42);
+    float minDim = max(min(size.x, size.y), 1.0);
+    float maxBandPx = max(minDim * inwardFraction, 12.0);
+    float dx = min(p.x, size.x - p.x);
+    float dy = min(p.y, size.y - p.y);
+    float edgePx = min(dx, dy);
+    float wave = 0.14 * sin((p.y / minDim) * 10.0 + time * 1.8) +
+        0.10 * sin((p.x / minDim) * 8.0 - time * 1.3);
+    float bandPx = max(maxBandPx * (0.72 + 0.28 * strength + wave), 12.0);
+    float t = clamp(1.0 - edgePx / bandPx, 0.0, 1.0);
+    float drift = 0.78 + 0.22 * sin((edgePx / maxBandPx) * 12.0 - time * 2.4);
+    float alpha = clamp(t * t * drift * strength * 0.65, 0.0, 0.65);
     half3 rgb = min(accent.rgb * half(alpha), half3(alpha));
     return half4(rgb, half(alpha));
 }
@@ -45,6 +48,7 @@ internal class EdgeLightSmokeShader {
         shader.setFloatUniform("size", width, height)
         shader.setFloatUniform("time", timeSec)
         shader.setFloatUniform("strength", strength.coerceIn(0f, 1f))
+        shader.setFloatUniform("inwardFraction", Tokens.EdgeLight.SMOKE_INWARD_FRACTION)
         shader.setColorUniform("accent", android.graphics.Color.valueOf(color.red, color.green, color.blue, 1f).pack())
         paint.shader = shader
         canvas.drawRect(0f, 0f, width, height, paint)
@@ -98,11 +102,11 @@ internal class EdgeLightRenderer(
 
         val thinPx = Tokens.EdgeLight.ThinLineWidth.value * density
         val glowPx = Tokens.EdgeLight.GlowStrokeWidth.value * density
-        val smokyPx = Tokens.EdgeLight.SmokyDriftWidth.value * density
         val cutoutClearPx = Tokens.EdgeLight.CutoutClearance.value * density
+        val notchTouchPx = Tokens.EdgeLight.NotchTouchThreshold.value * density
         val sparkRadiusPx = Tokens.EdgeLight.SparkRadius.value * density
         val insetPx = thinPx * 0.6f
-        val perimeter = buildEdgeLightPath(metrics, insetPx, cutoutClearPx)
+        val perimeter = buildEdgeLightPath(metrics, insetPx, cutoutClearPx, notchTouchPx)
         val pm = PathMeasure(perimeter, false)
         val totalLen = pm.length.coerceAtLeast(1f)
         val colorInt = state.color.toArgb()
@@ -112,11 +116,7 @@ internal class EdgeLightRenderer(
             EdgeLightPhase.IDLE -> Unit
             EdgeLightPhase.SPARK_CIRCLE -> {
                 val p = (state.phaseElapsedMs.toFloat() / Tokens.EdgeLight.SPARK_CIRCLE_MS).coerceIn(0f, 1f)
-                val cx = w / 2f
-                val cy = (metrics.topCutoutRect?.bottom ?: (sparkRadiusPx * 1.4f)) + cutoutClearPx + sparkRadiusPx * 1.15f
-                val circlePath = Path().apply {
-                    addCircle(cx, cy, sparkRadiusPx, Path.Direction.CW)
-                }
+                val circlePath = buildSparkCirclePath(metrics, cutoutClearPx, sparkRadiusPx)
                 val cpm = PathMeasure(circlePath, false)
                 segmentPath.reset()
                 cpm.getSegment(0f, cpm.length * p, segmentPath, true)
@@ -132,21 +132,17 @@ internal class EdgeLightRenderer(
             EdgeLightPhase.BLOOM_STRETCH -> {
                 val p = (state.phaseElapsedMs.toFloat() / Tokens.EdgeLight.BLOOM_STRETCH_MS).coerceIn(0f, 1f)
                 val eased = 1f - (1f - p) * (1f - p)
-                val insetLerp = (1f - eased) * (minOf(w, h) * 0.22f)
-                val bloomPath = buildEdgeLightPath(metrics, insetPx + insetLerp, cutoutClearPx)
-                strokeGlowAndCore(canvas, bloomPath, colorInt, glowPx * (1.8f - 0.6f * eased), thinPx * 1.6f, 0.75f + 0.25f * eased)
+                val circlePath = buildSparkCirclePath(metrics, cutoutClearPx, sparkRadiusPx)
+                val morphedPath = buildMorphedEdgePath(circlePath, perimeter, eased, samples = 96)
+                strokeGlowAndCore(canvas, morphedPath, colorInt, glowPx * (1.8f - 0.6f * eased), thinPx * 1.6f, 0.85f + 0.15f * eased)
             }
             EdgeLightPhase.SMOKY_DRIFT -> {
                 val p = (state.phaseElapsedMs.toFloat() / Tokens.EdgeLight.SMOKY_DRIFT_MS).coerceIn(0f, 1f)
-                val driftStrength = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+                val driftStrength = if (state.stillMode) 1f else sin(p * PI.toFloat()).coerceIn(0f, 1f)
                 if (!state.stillMode && smokeShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     smokeShader.draw(canvas, w, h, timeSec, driftStrength, state.color)
                 } else {
-                    smokePaint.color = withAlpha(colorInt, 0.22f * driftStrength)
-                    smokePaint.strokeWidth = smokyPx * (0.7f + 0.7f * p)
-                    smokePaint.maskFilter = BlurMaskFilter(smokyPx * 0.55f, BlurMaskFilter.Blur.NORMAL)
-                    canvas.drawPath(perimeter, smokePaint)
-                    smokePaint.maskFilter = null
+                    drawBlurredSmokeFallback(canvas, perimeter, w, h, colorInt, driftStrength)
                 }
                 drawProgressPerimeter(canvas, perimeter, pm, totalLen, state.progress, colorInt, glowPx, thinPx, 1f)
             }
@@ -189,6 +185,31 @@ internal class EdgeLightRenderer(
                 }
             }
         }
+    }
+
+    /** Three layered blurred inward strokes used below API 33 and in still mode. */
+    private fun drawBlurredSmokeFallback(
+        canvas: Canvas,
+        perimeter: Path,
+        width: Float,
+        height: Float,
+        colorInt: Int,
+        strength: Float,
+    ) {
+        if (strength <= 0.01f) return
+        val maxBandPx = (minOf(width, height) * Tokens.EdgeLight.SMOKE_INWARD_FRACTION).coerceAtLeast(12f)
+        val layers = arrayOf(
+            Triple(maxBandPx * 1.8f, 0.18f, maxBandPx * 0.45f),
+            Triple(maxBandPx * 1.0f, 0.30f, maxBandPx * 0.28f),
+            Triple(maxBandPx * 0.42f, 0.45f, maxBandPx * 0.14f),
+        )
+        for ((strokeW, alpha, blur) in layers) {
+            smokePaint.color = withAlpha(colorInt, alpha * strength)
+            smokePaint.strokeWidth = strokeW
+            smokePaint.maskFilter = BlurMaskFilter(blur.coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            canvas.drawPath(perimeter, smokePaint)
+        }
+        smokePaint.maskFilter = null
     }
 
     private fun drawProgressPerimeter(
