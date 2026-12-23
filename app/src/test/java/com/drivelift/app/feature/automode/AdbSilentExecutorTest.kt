@@ -930,4 +930,29 @@ class AdbSilentExecutorTest {
         // Messengers are never slept.
         assertTrue(configuredExecutor(transport = FakeAdbTransport(), gateway = gateway).sleepApp(sampleCandidate("com.whatsapp")).isFailure)
     }
+
+    @Test
+    fun readHeatDiagnosticsRunsReadOnlyCpuAndThermalCommandsInOneSession() = runBlocking {
+        val transport = FakeAdbTransport(
+            shellHandler = { cmd ->
+                when (cmd) {
+                    AdbSilentExecutor.CMD_CPU_TOP ->
+                        Result.success(AdbCommandResult(0, "45.0% 100/com.example.game: 45% user"))
+                    AdbSilentExecutor.CMD_THERMAL_SENSORS ->
+                        Result.success(AdbCommandResult(0, "Temperature{mValue=43.5, mType=3, mName=skin, mStatus=2}"))
+                    else -> Result.success(AdbCommandResult(0, ""))
+                }
+            },
+        )
+        val gateway = FakeSystemGateway(onWifi = true, writeSecureSettings = true, adbWifiEnabled = false)
+        val result = configuredExecutor(transport = transport, gateway = gateway).readHeatDiagnostics()
+        assertTrue(result.isSuccess)
+        val snap = result.getOrThrow()
+        assertTrue(snap.cpuOutput.contains("com.example.game"))
+        assertTrue(snap.thermalOutput.contains("skin"))
+        assertEquals(listOf(AdbSilentExecutor.CMD_CPU_TOP, AdbSilentExecutor.CMD_THERMAL_SENSORS), transport.executedCommands)
+        assertEquals(1, transport.connectCount)
+        assertEquals(1, transport.disconnectCount)
+        assertEquals(listOf(false), gateway.adbWifiWrites)
+    }
 }

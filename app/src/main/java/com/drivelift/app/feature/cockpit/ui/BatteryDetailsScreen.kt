@@ -31,17 +31,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryFull
+import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -73,9 +87,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.cockpit.hardware.BatteryHeatModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryStore
+import com.drivelift.app.feature.cockpit.hardware.HeatDiagnosis
+import com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs
+import com.drivelift.app.feature.cockpit.hardware.HeatFactorSeverity
+import com.drivelift.app.feature.cockpit.hardware.HeatRiseLogState
+import com.drivelift.app.feature.cockpit.hardware.HeatSourceKind
+import com.drivelift.app.ui.DriveLiftLoader
+import androidx.compose.ui.draw.clip
 import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.hardware.AppBatteryModel
 import com.drivelift.app.feature.cockpit.hardware.AppUsageReader
@@ -145,8 +167,12 @@ fun BatteryDetailsScreen(
     }
     val store = remember(context) { runCatching { Graph.get(context).cockpit.batteryHistory }.getOrNull() }
     val history = store?.state?.collectAsState()?.value
+    val heatLog = cockpit?.heatLog?.state?.collectAsState()?.value
     val drainWarning = store?.drainWarningMilliAmps?.collectAsState()?.value
         ?: BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA
+    var heatSheetOpen by remember { mutableStateOf(false) }
+    var heatLoading by remember { mutableStateOf(false) }
+    var heatDiagnosis by remember { mutableStateOf<HeatDiagnosis?>(null) }
 
     // Battery intelligence: app screen time is read when the screen opens and once a minute after.
     var apps by remember(context) { mutableStateOf(AppsSectionState(hasUsageAccess = AppUsageReader.hasUsageAccess(context))) }
@@ -169,6 +195,26 @@ fun BatteryDetailsScreen(
         }
     }
     val scope = rememberCoroutineScope()
+    fun triggerHeatCheck() {
+        if (heatLoading) return
+        heatLoading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { loadHeatDiagnosis(context, details) }
+                    .getOrElse { err ->
+                        val inputs = cockpit?.currentHeatEstimateInputs(details)
+                            ?: HeatEstimateInputs(details, null, null, null, null, emptyList())
+                        BatteryHeatModel.buildEstimateDiagnosis(
+                            inputs = inputs,
+                            nowMs = System.currentTimeMillis(),
+                            fallbackNote = err.message ?: "Could not read live sensors; showing estimate instead.",
+                        )
+                    }
+            }
+            heatDiagnosis = result
+            heatLoading = false
+        }
+    }
     if (handleBack) BackHandler(onBack = onBack)
     BatteryDetailsContent(
         details = details,
@@ -181,6 +227,16 @@ fun BatteryDetailsScreen(
         is24Hour = android.text.format.DateFormat.is24HourFormat(context),
         onAllowUsageAccess = { runCatching { context.startActivity(AppUsageReader.usageAccessIntent(context)) } },
         onOpenSettings = { target -> openBatterySystemSettings(context, target) },
+        onWhyHot = {
+            heatSheetOpen = true
+            triggerHeatCheck()
+        },
+        heatSheetOpen = heatSheetOpen,
+        heatDiagnosis = heatDiagnosis,
+        heatLoading = heatLoading,
+        heatLog = heatLog,
+        onDismissHeatSheet = { heatSheetOpen = false },
+        onRefreshHeat = { triggerHeatCheck() },
         onReadAndroidFigures = {
             if (apps.androidFigures != AndroidFiguresState.Loading) {
                 apps = apps.copy(androidFigures = AndroidFiguresState.Loading)
@@ -211,6 +267,42 @@ private suspend fun readAndroidFigures(context: android.content.Context): Androi
         return AndroidFiguresState.Failed("Android gave no per-app figures. They fill in once the phone has been on battery for a while after a full charge.")
     }
     return AndroidFiguresState.Loaded(androidFigureRows(stats, labelFor = { AppUsageReader.labelForUid(context, it) }))
+}
+
+/** Reads measured CPU and thermal sensors via Wireless debugging, or returns an honest estimate. */
+private suspend fun loadHeatDiagnosis(context: Context, details: BatteryDetails): HeatDiagnosis {
+    val nowMs = System.currentTimeMillis()
+    val cockpit = runCatching { Graph.get(context).cockpit }.getOrNull()
+    val inputs = cockpit?.currentHeatEstimateInputs(details, nowMs)
+        ?: HeatEstimateInputs(details, null, null, null, null, emptyList())
+    val executor = runCatching { Graph.get(context).cleanerAndSleep.adbSilentExecutor }.getOrNull()
+    val status = executor?.let { runCatching { it.inspectStatus() }.getOrNull() }
+    if (executor == null || status == null || !status.isConfigured) {
+        return BatteryHeatModel.buildEstimateDiagnosis(
+            inputs = inputs,
+            nowMs = nowMs,
+            fallbackNote = "Link Wireless debugging in Auto Mode to see live processor users and heat sensors.",
+        )
+    }
+    val snap = executor.readHeatDiagnostics().getOrElse { error ->
+        return BatteryHeatModel.buildEstimateDiagnosis(
+            inputs = inputs,
+            nowMs = nowMs,
+            fallbackNote = "Wireless debugging was unavailable (${error.message ?: "no reply"}). Showing estimate instead.",
+        )
+    }
+    return BatteryHeatModel.buildMeasuredDiagnosis(
+        cpuOutput = snap.cpuOutput,
+        thermalOutput = snap.thermalOutput,
+        nowMs = nowMs,
+        labelFor = { proc ->
+            if ('.' in proc) {
+                runCatching { AppUsageReader.label(context, proc) }.getOrDefault(proc)
+            } else {
+                proc
+            }
+        },
+    )
 }
 
 /** Opens Android's own Settings screen for a habit tip. Never changes any setting directly. */
@@ -253,6 +345,13 @@ fun BatteryDetailsContent(
     onAllowUsageAccess: () -> Unit = {},
     onReadAndroidFigures: () -> Unit = {},
     onOpenSettings: (BatterySettingsTarget) -> Unit = {},
+    onWhyHot: (() -> Unit)? = null,
+    heatSheetOpen: Boolean = false,
+    heatDiagnosis: HeatDiagnosis? = null,
+    heatLoading: Boolean = false,
+    heatLog: HeatRiseLogState? = null,
+    onDismissHeatSheet: () -> Unit = {},
+    onRefreshHeat: () -> Unit = {},
     zone: ZoneId = ZoneId.systemDefault(),
     is24Hour: Boolean = false,
     designCapacityMilliAmpHours: Int? = BatteryDetailsModel.designCapacityMilliAmpHours(android.os.Build.MODEL),
@@ -281,7 +380,7 @@ fun BatteryDetailsContent(
             contentPadding = PaddingValues(start = Tokens.Edge, end = Tokens.Edge, bottom = Tokens.Section),
             verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
         ) {
-            item(key = "hero") { ChargingRingHeroCard(details) }
+            item(key = "hero") { ChargingRingHeroCard(details, onWhyHot = onWhyHot) }
             // Battery intelligence (owner request, 17 December 2026).
             ChargerCheckModel.check(details, history?.open?.peakWatts)?.let { check ->
                 item(key = "charger-check") { BatterySection("Charger check") { ChargerCheckPanel(check) } }
@@ -500,6 +599,263 @@ fun BatteryDetailsContent(
             }
         }
     }
+    if (heatSheetOpen) {
+        WhyHotSheet(
+            details = details,
+            diagnosis = heatDiagnosis,
+            loading = heatLoading,
+            heatLog = heatLog,
+            onRefresh = onRefreshHeat,
+            onDismiss = onDismissHeatSheet,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WhyHotSheet(
+    details: BatteryDetails,
+    diagnosis: HeatDiagnosis?,
+    loading: Boolean,
+    heatLog: HeatRiseLogState?,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
+    ) {
+        WhyHotSheetContent(
+            details = details,
+            diagnosis = diagnosis,
+            loading = loading,
+            heatLog = heatLog,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Tokens.Edge)
+                .padding(bottom = Tokens.Edge),
+        )
+    }
+}
+
+@Composable
+internal fun WhyHotSheetContent(
+    details: BatteryDetails,
+    diagnosis: HeatDiagnosis?,
+    loading: Boolean,
+    heatLog: HeatRiseLogState?,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
+    val tempText = BatteryDetailsModel.noBreakUnits(BatteryDetailsModel.temperatureText(details.temperatureTenthsC))
+    val offenders = remember(heatLog) { heatLog?.let(BatteryHeatModel::repeatOffenders).orEmpty() }
+    Column(
+        modifier = modifier.testTag("why-hot-sheet"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            Text(
+                "Why is it hot?",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            Text(
+                tempText,
+                style = MaterialTheme.typography.titleMedium,
+                color = if ((details.temperatureTenthsC ?: 0) >= ChargerCheckModel.WARM_TENTHS_C) {
+                    GlassPalette.HudAmber
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        if (loading && diagnosis == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Edge),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                DriveLiftLoader(modifier = Modifier.size(Tokens.Icon), strokeWidth = Tokens.Stroke)
+                Text("Checking heat causes...", style = MaterialTheme.typography.bodyMedium)
+            }
+        } else if (diagnosis != null) {
+            val isMeasured = diagnosis.source == HeatSourceKind.MEASURED
+            val badgeAccent = if (isMeasured) GlassPalette.PrimaryCyan else GlassPalette.HudAmber
+            val badgeFill = if (isMeasured) GlassPalette.HighlightWash else GlassPalette.AmberBannerFill
+            val badgeText = if (isMeasured) "Measured via Wireless debugging" else "Estimate (not measured)"
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(badgeFill, shape)
+                    .border(Tokens.Hairline, badgeAccent, shape)
+                    .padding(horizontal = Tokens.Medium, vertical = Tokens.Small)
+                    .testTag("why-hot-source-badge"),
+            ) {
+                Text(
+                    badgeText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = badgeAccent,
+                )
+            }
+            Text(
+                diagnosis.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            diagnosis.fallbackNote?.let { note ->
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isMeasured) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().testTag("why-hot-cpu-section"),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    Text("Using the processor now", style = MaterialTheme.typography.titleSmall)
+                    if (diagnosis.measuredCpuUsers.isEmpty()) {
+                        Text(
+                            "No heavy CPU process reported right now.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        GlassPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(vertical = Tokens.Tiny)) {
+                                diagnosis.measuredCpuUsers.forEach { user ->
+                                    LabelValueRow(
+                                        title = user.label,
+                                        detail = user.processName.takeIf { it != user.label },
+                                        value = String.format(Locale.US, "%.1f%% CPU", user.cpuPercent),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().testTag("why-hot-sensors-section"),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    Text("Phone heat sensors", style = MaterialTheme.typography.titleSmall)
+                    if (diagnosis.thermalSensors.isEmpty()) {
+                        Text(
+                            "Android did not return thermal sensor readings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        GlassPanel(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(vertical = Tokens.Tiny)) {
+                                diagnosis.thermalSensors.forEach { sensor ->
+                                    LabelValueRow(
+                                        title = sensor.type,
+                                        detail = listOfNotNull(sensor.name, sensor.status).joinToString(" · "),
+                                        value = BatteryDetailsModel.noBreakUnits(String.format(Locale.US, "%.1f °C", sensor.celsius)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().testTag("why-hot-estimate-section"),
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    Text("Likely causes (estimate)", style = MaterialTheme.typography.titleSmall)
+                    GlassPanel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(vertical = Tokens.Tiny)) {
+                            diagnosis.estimateFactors.forEach { factor ->
+                                val tag = when (factor.severity) {
+                                    HeatFactorSeverity.HIGH -> "High"
+                                    HeatFactorSeverity.MEDIUM -> "Medium"
+                                    HeatFactorSeverity.LOW -> "Low"
+                                }
+                                LabelValueRow(
+                                    title = factor.title,
+                                    detail = factor.detail,
+                                    value = tag,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Column(
+            modifier = Modifier.fillMaxWidth().testTag("why-hot-rises-section"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            Text("Rises above 40 °C", style = MaterialTheme.typography.titleSmall)
+            heatLog?.active?.let { active ->
+                Text(
+                    BatteryHeatModel.run {
+                        BatteryDetailsModel.noBreakUnits(
+                            String.format(Locale.US, "Hot now: peak %.1f °C", active.peakTenthsC / 10.0),
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GlassPalette.HudAmber,
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().testTag("why-hot-repeat-offenders"),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                if (offenders.isEmpty()) {
+                    Text(
+                        "No rises above 40 °C recorded yet. DriveLift logs them from the battery readings the island already takes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    GlassPanel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(vertical = Tokens.Tiny)) {
+                            offenders.take(6).forEach { offender ->
+                                val countLabel = if (offender.count == 1) "1 rise" else "${offender.count} rises"
+                                LabelValueRow(
+                                    title = offender.name,
+                                    detail = countLabel,
+                                    value = BatteryDetailsModel.noBreakUnits(
+                                        String.format(Locale.US, "Peak %.1f °C", offender.maxPeakTenthsC / 10.0),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = onRefresh,
+            enabled = !loading,
+            border = BorderStroke(Tokens.Hairline, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = Tokens.TouchTarget)
+                .testTag("why-hot-refresh"),
+        ) {
+            Text(if (loading) "Checking..." else "Check again", color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
 }
 
 @Composable
@@ -518,7 +874,11 @@ private fun BatterySection(title: String, content: @Composable () -> Unit) {
 
 /** Mock 03a & 11a hero: shared ring gauge beside headline + 3 live stat tiles below. */
 @Composable
-internal fun ChargingRingHeroCard(details: BatteryDetails, modifier: Modifier = Modifier) {
+internal fun ChargingRingHeroCard(
+    details: BatteryDetails,
+    modifier: Modifier = Modifier,
+    onWhyHot: (() -> Unit)? = null,
+) {
     val spoken = BatteryDetailsModel.spokenSummary(details)
     val stacked = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     val percent = details.percent
@@ -678,6 +1038,25 @@ internal fun ChargingRingHeroCard(details: BatteryDetails, modifier: Modifier = 
                     state = if (tempVal != null) DashboardPartState.NORMAL else DashboardPartState.EMPTY,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
+            }
+        }
+        if (onWhyHot != null) {
+            OutlinedButton(
+                onClick = onWhyHot,
+                border = BorderStroke(Tokens.Hairline, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .testTag("battery-why-hot-button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Thermostat,
+                    contentDescription = null,
+                    tint = GlassPalette.HudAmber,
+                    modifier = Modifier.size(Tokens.IconSmall),
+                )
+                Spacer(Modifier.width(Tokens.Small))
+                Text("Why is it hot?", color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }

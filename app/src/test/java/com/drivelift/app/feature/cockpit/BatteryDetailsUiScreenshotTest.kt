@@ -704,6 +704,7 @@ class BatteryDetailsUiScreenshotTest {
                         history = emptyHistory,
                         nowMs = nowMs,
                         apps = intelligenceApps,
+                        onWhyHot = {},
                         zone = ZoneOffset.UTC,
                         designCapacityMilliAmpHours = 5_050,
                     )
@@ -711,6 +712,7 @@ class BatteryDetailsUiScreenshotTest {
             ) {
                 // Hero + Charger check agree on 4.9 W (1,121 mA x 4.36 V), badge "Optimal" appears once.
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
+                compose.onNodeWithTag("battery-why-hot-button").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
                 assertTrue(
                     "Hero shows 4.9 W",
                     compose.onAllNodesWithText("4.9\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
@@ -747,6 +749,129 @@ class BatteryDetailsUiScreenshotTest {
                 }
                 scrollTo("drain-warning")
                 compose.onNodeWithTag("battery-drain-warning").assertExists()
+            }
+        }
+    }
+
+    @Test
+    fun whyHotMeasuredAndEstimatePixel8Pro() {
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val pixelVariants = listOf("standard" to 1f, "large_font" to 1.5f)
+        val hotBattery = BatteryDetails(
+            percent = 68,
+            status = BatteryChargeStatus.CHARGING,
+            plug = BatteryPlug.WIRELESS,
+            currentMilliAmps = 2_400,
+            voltageMilliVolts = 4_350,
+            temperatureTenthsC = 418,
+            health = BatteryHealth.GOOD,
+            technology = "Li-ion",
+            chargeMilliAmpHours = 3_400,
+            cycleCount = 92,
+            systemChargeTimeRemainingMs = 24L * 60_000L,
+        )
+        val heatLog = com.drivelift.app.feature.cockpit.hardware.HeatRiseLogState(
+            episodes = listOf(
+                com.drivelift.app.feature.cockpit.hardware.HeatRiseEpisode(
+                    startedAtMs = nowMs - 7_200_000L,
+                    endedAtMs = nowMs - 6_600_000L,
+                    peakTenthsC = 421,
+                    openAppLabel = "Maps",
+                    openAppPackage = "com.example.maps",
+                    charging = true,
+                    highBrightness = true,
+                    weakSignal = false,
+                    driveLiftJobs = listOf("Video export"),
+                    culprits = listOf("Maps", "Wireless charging", "DriveLift: Video export"),
+                ),
+                com.drivelift.app.feature.cockpit.hardware.HeatRiseEpisode(
+                    startedAtMs = nowMs - 3_600_000L,
+                    endedAtMs = nowMs - 3_000_000L,
+                    peakTenthsC = 414,
+                    openAppLabel = "Maps",
+                    openAppPackage = "com.example.maps",
+                    charging = true,
+                    highBrightness = false,
+                    weakSignal = true,
+                    driveLiftJobs = emptyList(),
+                    culprits = listOf("Maps", "Weak signal"),
+                ),
+            ),
+        )
+        val measured = com.drivelift.app.feature.cockpit.hardware.HeatDiagnosis(
+            source = com.drivelift.app.feature.cockpit.hardware.HeatSourceKind.MEASURED,
+            badgeLabel = "Measured via Wireless debugging",
+            summary = "Top CPU: Maps (58.2%). Hottest sensor: CPU 54.6 °C.",
+            measuredCpuUsers = listOf(
+                com.drivelift.app.feature.cockpit.hardware.MeasuredCpuUser("com.example.maps", "Maps", 58.2f),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredCpuUser("com.drivelift.app", "DriveLift", 14.5f),
+            ),
+            thermalSensors = listOf(
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("cpu-big", "CPU", 54.6f, "Severe"),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("skin", "Skin", 42.1f, "Moderate"),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("battery", "Battery", 41.8f, "Moderate"),
+            ),
+            capturedAtMs = nowMs,
+        )
+        val estimate = com.drivelift.app.feature.cockpit.hardware.BatteryHeatModel.buildEstimateDiagnosis(
+            inputs = com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs(
+                battery = hotBattery,
+                openAppPackage = "com.example.maps",
+                openAppLabel = "Maps",
+                brightnessPercent = 86,
+                weakSignalDetail = "Weak 5G signal",
+                activeDriveLiftJobs = listOf("Drive upload"),
+            ),
+            nowMs = nowMs,
+            fallbackNote = "Link Wireless debugging in Auto Mode to see live processor users and heat sensors.",
+        )
+        for ((suffix, scale) in pixelVariants) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            show(
+                content = {
+                    com.drivelift.app.feature.cockpit.ui.WhyHotSheetContent(
+                        details = hotBattery,
+                        diagnosis = measured,
+                        loading = false,
+                        heatLog = heatLog,
+                        onRefresh = {},
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                    )
+                },
+            ) {
+                compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
+                compose.onNodeWithText("Measured via Wireless debugging").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-cpu-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-sensors-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-why-hot-measured-pixel8pro-$suffix.png",
+                    )
+                }
+            }
+            show(
+                content = {
+                    com.drivelift.app.feature.cockpit.ui.WhyHotSheetContent(
+                        details = hotBattery,
+                        diagnosis = estimate,
+                        loading = false,
+                        heatLog = heatLog,
+                        onRefresh = {},
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                    )
+                },
+            ) {
+                compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
+                compose.onNodeWithText("Estimate (not measured)").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-estimate-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-why-hot-estimate-pixel8pro-$suffix.png",
+                    )
+                }
             }
         }
     }
