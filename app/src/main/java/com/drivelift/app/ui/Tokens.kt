@@ -699,6 +699,9 @@ object Tokens {
         const val CALL_PULSE_PERIOD_MS = 1400L
         const val MESSAGE_SWEEP_MS = 1800L
         const val SCREEN_WAKE_GRACE_MS = 1500L
+        /** Wake screen for alerts: how long the screen stays on, and how long the sensor check may take. */
+        const val WAKE_HOLD_MS = 5000L
+        const val WAKE_SENSOR_TIMEOUT_MS = 300L
         const val FRAME_MS = 33L
     }
 }

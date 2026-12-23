@@ -34,6 +34,10 @@ class EdgeLightController(
     private val batteryDetailsFlow: StateFlow<BatteryDetails>,
     private val editorExportFlow: StateFlow<ActiveEditorExport?>,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    /** Wake screen for alerts; returns true when it turned the screen on. */
+    private val wakeScreen: suspend (dndQuiet: Boolean) -> Boolean = { dnd ->
+        EdgeLightWaker(context).wakeIfAllowed(enabled = true, dndQuiet = dnd)
+    },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val heatTracker = HeatWarningTracker()
@@ -153,7 +157,11 @@ class EdgeLightController(
         activeCalls[notificationKey] = ActiveCall(color = color, startedAtMs = nowMs)
         sweepJob?.cancel()
         activeSweepColor = null
-        if (screenInteractive) publishCallPulse(nowMs)
+        if (screenInteractive) {
+            publishCallPulse(nowMs)
+        } else if (settings.wakeForAlerts) {
+            scope.launch { wakeScreen(dndQuiet) }
+        }
     }
 
     fun onCallEndedOrAnswered(notificationKey: String, nowMs: Long = clockMs()) {
@@ -175,8 +183,9 @@ class EdgeLightController(
 
     /**
      * Triggers one edge sweep in the person's custom color or sending app color, then clears.
-     * Never wakes the display; if screen is off, holds a short 1.5 s grace window in case the
-     * phone's own Wake screen for notifications turns the lock screen on.
+     * With the screen off it wakes the display only when Wake screen for alerts is on (and the
+     * phone is not face down, in a pocket or on Do Not Disturb); otherwise it holds a short 1.5 s
+     * grace window in case the phone's own Wake screen for notifications turns the lock screen on.
      */
     fun onMessagePosted(
         notificationKey: String,
@@ -197,7 +206,13 @@ class EdgeLightController(
         if (activeCalls.isNotEmpty()) return
         val color = resolveMessageColor(packageName, senderName, settings.personColors)
         if (!screenInteractive) {
-            pendingSweep = PendingSweep(color = color, expiresAtMs = nowMs + Tokens.EdgeLight.SCREEN_WAKE_GRACE_MS)
+            if (settings.wakeForAlerts) {
+                // The screen turns on a moment later; keep the sweep until it does.
+                pendingSweep = PendingSweep(color = color, expiresAtMs = nowMs + Tokens.EdgeLight.WAKE_HOLD_MS)
+                scope.launch { if (!wakeScreen(dndQuiet)) pendingSweep = null }
+            } else {
+                pendingSweep = PendingSweep(color = color, expiresAtMs = nowMs + Tokens.EdgeLight.SCREEN_WAKE_GRACE_MS)
+            }
             return
         }
         startMessageSweep(color, nowMs)
@@ -397,6 +412,10 @@ class EdgeLightController(
                     _state.value = EdgeLightState()
                 }
             }
+        } else if (candidate == null && lastSource == EdgeLightSource.NONE && !finishing && _state.value.active) {
+            // A call or message light that just ended with nothing else running: turn it off,
+            // so a call pulse never keeps glowing after the call is answered or ends.
+            _state.value = EdgeLightState()
         }
     }
 

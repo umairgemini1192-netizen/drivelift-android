@@ -16,6 +16,8 @@ data class EdgeLightSettings(
     val forHeat: Boolean = false,
     val forCalls: Boolean = false,
     val forMessages: Boolean = false,
+    /** Turns the screen on briefly for a call or message alert (owner request, 23 Dec 2026). Off by default. */
+    val wakeForAlerts: Boolean = false,
     val personColors: Map<String, EdgeLightColorChoice> = emptyMap(),
 )
 
@@ -38,6 +40,7 @@ class EdgeLightPrefs(context: Context) {
         forHeat = prefs.getBoolean(KEY_HEAT, false),
         forCalls = prefs.getBoolean(KEY_CALLS, false),
         forMessages = prefs.getBoolean(KEY_MESSAGES, false),
+        wakeForAlerts = prefs.getBoolean(KEY_WAKE, false),
         personColors = readPersonColors(prefs.getString(KEY_PERSON_COLORS, null)),
     )
 
@@ -48,6 +51,7 @@ class EdgeLightPrefs(context: Context) {
     fun setForHeat(enabled: Boolean) = update(KEY_HEAT, enabled)
     fun setForCalls(enabled: Boolean) = update(KEY_CALLS, enabled)
     fun setForMessages(enabled: Boolean) = update(KEY_MESSAGES, enabled)
+    fun setWakeForAlerts(enabled: Boolean) = update(KEY_WAKE, enabled)
 
     fun setPersonColor(name: String, choice: EdgeLightColorChoice) {
         val clean = name.trim()
@@ -106,6 +110,7 @@ class EdgeLightPrefs(context: Context) {
         const val KEY_HEAT = "for_heat"
         const val KEY_CALLS = "for_calls"
         const val KEY_MESSAGES = "for_messages"
+        const val KEY_WAKE = "wake_for_alerts"
         const val KEY_PERSON_COLORS = "person_colors"
     }
 }

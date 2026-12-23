@@ -153,4 +153,57 @@ class EdgeLightAlertsTest {
         assertEquals(EdgeLightPhase.MESSAGE_SWEEP, controller.state.value.phase)
         assertEquals(GlassPalette.EdgeTelegramCyan, controller.state.value.color)
     }
+
+    @Test
+    fun wakeForAlertsIsOffByDefaultAndWakesOnlyWhenOnWithTheScreenOff() {
+        assertFalse(freshPrefs().state.value.wakeForAlerts)
+        val prefs = freshPrefs().apply {
+            setMasterEnabled(true)
+            setForMessages(true)
+            setForCalls(true)
+        }
+        val now = longArrayOf(9000L)
+        val wakes = mutableListOf<Boolean>()
+        val controller = EdgeLightController(
+            context = ApplicationProvider.getApplicationContext(),
+            prefs = prefs,
+            batteryDetailsFlow = MutableStateFlow(BatteryDetails.Unknown),
+            editorExportFlow = MutableStateFlow(null),
+            clockMs = { now[0] },
+            wakeScreen = { dnd -> wakes += dnd; true },
+        )
+        controller.onScreenInteractiveChanged(false, now[0])
+        // Switch off: a message with the screen off never wakes the phone.
+        controller.onMessagePosted("w1", "com.whatsapp", "Sara", postTimeMs = 1L, dndQuiet = false, nowMs = now[0])
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(wakes.isEmpty())
+
+        prefs.setWakeForAlerts(true)
+        controller.onMessagePosted("w2", "com.whatsapp", "Sara", postTimeMs = 2L, dndQuiet = false, nowMs = now[0])
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(false), wakes)
+        // The screen comes on 2 s later, past the old 1.5 s grace: the sweep still plays.
+        now[0] += 2000L
+        controller.onScreenInteractiveChanged(true, now[0])
+        assertEquals(EdgeLightPhase.MESSAGE_SWEEP, controller.state.value.phase)
+
+        // Do Not Disturb: nothing wakes.
+        controller.onScreenInteractiveChanged(false, now[0])
+        controller.onMessagePosted("w3", "com.whatsapp", "Sara", postTimeMs = 3L, dndQuiet = true, nowMs = now[0])
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, wakes.size)
+    }
+
+    @Test
+    fun wakePolicySkipsFaceDownPocketAndDnd() {
+        assertTrue(EdgeLightWakePolicy.shouldWake(true, screenOn = false, dndQuiet = false, proximityNear = false, gravityZ = 9.8f))
+        assertTrue(EdgeLightWakePolicy.shouldWake(true, screenOn = false, dndQuiet = false, proximityNear = null, gravityZ = null))
+        assertFalse(EdgeLightWakePolicy.shouldWake(false, screenOn = false, dndQuiet = false, proximityNear = false, gravityZ = 9.8f))
+        assertFalse(EdgeLightWakePolicy.shouldWake(true, screenOn = true, dndQuiet = false, proximityNear = false, gravityZ = 9.8f))
+        assertFalse(EdgeLightWakePolicy.shouldWake(true, screenOn = false, dndQuiet = true, proximityNear = false, gravityZ = 9.8f))
+        assertFalse(EdgeLightWakePolicy.shouldWake(true, screenOn = false, dndQuiet = false, proximityNear = true, gravityZ = 9.8f))
+        assertFalse(EdgeLightWakePolicy.shouldWake(true, screenOn = false, dndQuiet = false, proximityNear = false, gravityZ = -9.6f))
+        assertTrue(EdgeLightWakePolicy.isNear(0f, 5f))
+        assertFalse(EdgeLightWakePolicy.isNear(5f, 5f))
+    }
 }

@@ -63,5 +63,5 @@ object EdgeLightAlerts {
 
     /** Android 17 honest capability summary shown in Settings and PR documentation. */
     const val ANDROID_17_SCREEN_OFF_NOTE =
-        "Works while unlocked and on the lock screen (with DriveLift Accessibility on, such as incoming calls or Wake screen for notifications). Android 17 does not allow third-party apps to light pixels while the display is fully off."
+        "Works while unlocked and on the lock screen (with DriveLift Accessibility on). With the screen off, turn on Wake screen for alerts so the screen comes on for the light."
 }

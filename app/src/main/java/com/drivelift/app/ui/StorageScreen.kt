@@ -514,19 +514,25 @@ private fun BreakdownPanel(photos: Pair<Int, Long>, videos: Pair<Int, Long>) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
                     Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.PrimaryCyan))
-                    Text(
-                        "Photos · ${if (photos.first == 1) "1 file" else "${photos.first} files"} · ${formatBytes(context, photos.second)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Photos", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${if (photos.first == 1) "1 file" else "${photos.first} files"} · ${formatBytes(context, photos.second)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
                     Box(Modifier.size(Tokens.StatusDot).clip(Tokens.PillShape).background(GlassPalette.SecondaryViolet))
-                    Text(
-                        "Videos · ${if (videos.first == 1) "1 file" else "${videos.first} files"} · ${formatBytes(context, videos.second)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Videos", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${if (videos.first == 1) "1 file" else "${videos.first} files"} · ${formatBytes(context, videos.second)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },

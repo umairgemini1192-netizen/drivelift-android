@@ -74,6 +74,7 @@ fun EdgeLightSection() {
                 settings = settings,
                 onToggleCalls = prefs::setForCalls,
                 onToggleMessages = prefs::setForMessages,
+                onToggleWake = prefs::setWakeForAlerts,
                 onAddPersonColor = prefs::setPersonColor,
                 onRemovePersonColor = prefs::removePersonColor,
             )
@@ -179,6 +180,7 @@ internal fun EdgeLightAlertsSectionContent(
     onToggleMessages: (Boolean) -> Unit,
     onAddPersonColor: (String, EdgeLightColorChoice) -> Unit,
     onRemovePersonColor: (String) -> Unit,
+    onToggleWake: (Boolean) -> Unit = {},
 ) {
     var draftName by remember { mutableStateOf("") }
     var draftColor by remember { mutableStateOf(EdgeLightColorChoice.ROSE) }
@@ -199,6 +201,14 @@ internal fun EdgeLightAlertsSectionContent(
             enabled = settings.masterEnabled,
             tag = "edge-light-messages",
             onToggle = onToggleMessages,
+        )
+        EdgeLightToggleRow(
+            title = "Wake screen for alerts",
+            description = "Turns the screen on for a few seconds when a call or message arrives, so the light shows. Not when the phone is face down, in a pocket or on Do Not Disturb. Uses a little battery.",
+            checked = settings.wakeForAlerts,
+            enabled = settings.masterEnabled && (settings.forCalls || settings.forMessages),
+            tag = "edge-light-wake",
+            onToggle = onToggleWake,
         )
         Spacer(Modifier.height(Tokens.Small))
         Text("People colours", style = MaterialTheme.typography.titleSmall)
