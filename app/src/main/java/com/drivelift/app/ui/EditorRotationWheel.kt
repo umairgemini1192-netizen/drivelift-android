@@ -143,34 +143,7 @@ internal fun EditorRotationWheel(
                 Text("Straighten", modifier = Modifier.padding(start = Tokens.Tiny))
             }
         }
-        if (stacked) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    readout()
-                    straighten()
-                }
-                input()
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                readout()
-                input()
-                straighten()
-            }
-        }
-
+        // The wheel comes first, so it shows without scrolling the tool panel (owner ask: a wheel to rotate).
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -219,6 +192,33 @@ internal fun EditorRotationWheel(
                 )
             }
             drawLine(cyan, Offset(midX, 0f), Offset(midX, size.height), strokeWidth = Tokens.EditorCutLine.toPx())
+        }
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    readout()
+                    straighten()
+                }
+                input()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+            ) {
+                readout()
+                input()
+                straighten()
+            }
         }
     }
 }
