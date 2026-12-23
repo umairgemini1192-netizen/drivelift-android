@@ -12,8 +12,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Unit tests for "Why is it hot?" parsers, honest estimates, and >40 C rise logging. */
+// Robolectric: the rise log round-trips through org.json, which the plain JVM only stubs.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class BatteryHeatDiagnosticsTest {
     private val sampleBattery = BatteryDetails.Unknown.copy(
         percent = 65,

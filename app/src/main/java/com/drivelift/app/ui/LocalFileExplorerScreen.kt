@@ -595,8 +595,6 @@ fun LocalFileExplorerScreen(
                 ) { Text("Cancel") }
                 Button(
                     onClick = {
-                        // Names, sizes, total and the folder are confirmed first (invariant 3), as on
-                        // the Phone screen.
                         moveAsk = heldForMove to currentPath
                     },
                     enabled = canMove,
@@ -655,26 +653,21 @@ fun LocalFileExplorerScreen(
         )
     }
     val successTick = LocalSuccessTick.current
-    moveAsk?.let { (paths, folder) ->
-        MoveHereDialog(
-            paths = paths,
-            folder = folder,
-            onConfirm = {
-                moveAsk = null
-                scope.launch {
-                    // Transfers are read again just before each file moves, so a file queued
-                    // while the earlier ones were moving stays where it is.
-                    val result = LocalFileActions.moveInto(context, paths, folder) { path ->
-                        LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
-                    }
-                    vm.messages.tryEmit(moveResultMessage(result))
-                    if (result.moved.isNotEmpty()) successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
-                    heldForMove = emptyList()
-                    reload++
-                }
-            },
-            onDismiss = { moveAsk = null },
-        )
+    // Move here starts at once, with no second dialog (one move flow app-wide, owner rule
+    // 23 Dec 2026). A move on this phone copies nothing and deletes nothing; the result says
+    // what moved and what stayed.
+    LaunchedEffect(moveAsk) {
+        val (paths, folder) = moveAsk ?: return@LaunchedEffect
+        moveAsk = null
+        // Transfers are read again just before each file moves, so a file queued while the
+        // earlier ones were moving stays where it is.
+        val result = LocalFileActions.moveInto(context, paths, folder) { path ->
+            LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
+        }
+        vm.messages.tryEmit(moveResultMessage(result))
+        if (result.moved.isNotEmpty()) successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
+        heldForMove = emptyList()
+        reload++
     }
     trashAsk?.let { ask ->
         TrashConfirmDialog(
@@ -1144,29 +1137,3 @@ private data class TrashAsk(
     val held: List<Pair<String, Long>>,
 )
 
-/** Move here, confirmed: the files by name and size, the total and the folder they go to. */
-@Composable
-private fun MoveHereDialog(paths: List<String>, folder: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val files = remember(paths) { paths.map { java.io.File(it).let { f -> f.name to f.length() } } }
-    val count = files.size
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("explorer-move-confirm"),
-        title = { Text(if (count == 1) "Move 1 file to ${java.io.File(folder).name}?" else "Move $count files to ${java.io.File(folder).name}?") },
-        text = {
-            androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                Text(
-                    "Moving to $folder on this phone. Each file keeps its name and content; nothing is copied or deleted, " +
-                        "and nothing in Google Drive is changed. ${formatBytes(context, files.sumOf { it.second })} in total.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                NamedSizes(files)
-            }
-        },
-        confirmButton = {
-            Button(onClick = onConfirm, modifier = Modifier.testTag("explorer-move-confirm-go")) { Text("Move") }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}

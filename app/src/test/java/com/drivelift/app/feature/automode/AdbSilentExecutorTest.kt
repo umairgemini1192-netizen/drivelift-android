@@ -959,6 +959,8 @@ class AdbSilentExecutorTest {
         assertEquals(listOf(AdbSilentExecutor.CMD_CPU_TOP, AdbSilentExecutor.CMD_THERMAL_SENSORS), transport.executedCommands)
         assertEquals(1, transport.connectCount)
         assertEquals(1, transport.disconnectCount)
-        assertEquals(listOf(false), gateway.adbWifiWrites)
+        // Wireless debugging was off: it is turned on for the read and back off after, as found.
+        assertEquals(listOf(true, false), gateway.adbWifiWrites)
+        assertFalse(gateway.adbWifiEnabled)
     }
 }

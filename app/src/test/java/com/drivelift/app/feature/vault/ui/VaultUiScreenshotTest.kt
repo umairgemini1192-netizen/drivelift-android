@@ -314,7 +314,8 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithTag("vault-delete").assertIsDisplayed()
                 compose.onNodeWithText("Delete 1 file from the vault?").assertIsDisplayed()
                 compose.onNodeWithText("permanently deleted", substring = true).assertExists()
-                compose.onNodeWithText(sizeText, substring = true).assertExists()
+                // The tile behind the dialog shows the size too; the dialog's own line names the file and size.
+                compose.onNodeWithText("${target.name} ($sizeText) will be permanently deleted", substring = true).assertExists()
                 compose.onNodeWithText("Delete for good").assertIsDisplayed()
                 compose.onNodeWithTag("vault-delete-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
             },

@@ -766,7 +766,7 @@ data class EditorSession(
         val t = EditorLayers.transformAt(clip, project.playheadUs)
         fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
         val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
-        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().size} keyframes"
+        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().map { it.sourceUs }.distinct().size} keyframes"
         return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
     }
 
@@ -1017,7 +1017,7 @@ data class EditorSession(
         val t = EditorLayers.transformAt(clip, project.playheadUs)
         fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
         val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
-        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().size} keyframes"
+        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().map { it.sourceUs }.distinct().size} keyframes"
         return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
     }
 

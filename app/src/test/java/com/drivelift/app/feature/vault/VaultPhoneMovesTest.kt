@@ -23,7 +23,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -57,10 +56,12 @@ class VaultPhoneMovesTest {
 
     private fun registerFakeMediaProvider(storageDir: File): FakeMediaProvider {
         val provider = FakeMediaProvider(storageDir)
-        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>().contentResolver)
-            .let {
-                org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("media", provider)
-            }
+        // Robolectric only routes "media" to a provider whose own authority says "media".
+        provider.attachInfo(
+            ApplicationProvider.getApplicationContext<android.app.Application>(),
+            android.content.pm.ProviderInfo().apply { authority = "media" },
+        )
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("media", provider)
         return provider
     }
 

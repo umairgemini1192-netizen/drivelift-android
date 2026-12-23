@@ -13,8 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +30,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -841,7 +841,10 @@ class BatteryDetailsUiScreenshotTest {
                         loading = false,
                         heatLog = heatLog,
                         onRefresh = {},
-                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                        // Scrolls like the real sheet, which puts it in a verticalScroll.
+                        modifier = androidx.compose.ui.Modifier
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                            .padding(Tokens.Edge),
                     )
                 },
             ) {
@@ -849,6 +852,8 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("Measured via Wireless debugging").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-cpu-section").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-sensors-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-repeat-offenders").performScrollTo()
+                pump(2)
                 compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
                 if (record) {
                     compose.onRoot().captureRoboImage(
@@ -864,13 +869,18 @@ class BatteryDetailsUiScreenshotTest {
                         loading = false,
                         heatLog = heatLog,
                         onRefresh = {},
-                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                        // Scrolls like the real sheet, which puts it in a verticalScroll.
+                        modifier = androidx.compose.ui.Modifier
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                            .padding(Tokens.Edge),
                     )
                 },
             ) {
                 compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
                 compose.onNodeWithText("Estimate (not measured)").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-estimate-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-repeat-offenders").performScrollTo()
+                pump(2)
                 compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
                 if (record) {
                     compose.onRoot().captureRoboImage(
@@ -898,7 +908,14 @@ class BatteryDetailsUiScreenshotTest {
                 systemChargeTimeRemainingMs = null,
             ),
         )
-        fun pixelsOf(bitmap: android.graphics.Bitmap): IntArray {
+        // Draws the window straight into a bitmap. captureToImage() waits for a frame, which
+        // never comes while the test clock is paused.
+        fun rootPixels(): IntArray {
+            val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first()
+            val view = activity.window.decorView
+            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
             val out = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(out, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             return out
@@ -910,7 +927,7 @@ class BatteryDetailsUiScreenshotTest {
         ) {
             compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().let { assertTrue("Initial Power shows 6.3 W", it.isNotEmpty()) }
-            val before = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+            val before = rootPixels()
 
             reading = reading.copy(currentMilliAmps = -733)
             pump(6)
@@ -920,12 +937,12 @@ class BatteryDetailsUiScreenshotTest {
                 "Old 6.3 W must be gone",
                 compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
             )
-            val afterPower = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+            val afterPower = rootPixels()
             assertTrue("Power tile must redraw pixels for same-width 6.3 W -> 3.1 W", !before.contentEquals(afterPower))
 
             reading = reading.copy(temperatureTenthsC = 400)
             pump(6)
-            val afterColor = pixelsOf(compose.onRoot().captureToImage().asAndroidBitmap())
+            val afterColor = rootPixels()
             assertTrue("Temp tile must redraw pixels when color switches to amber at 40.0 C", !afterPower.contentEquals(afterColor))
         }
     }

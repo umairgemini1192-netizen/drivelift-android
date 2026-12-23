@@ -91,8 +91,12 @@ class EditorLayersTest {
         val cropped = EditorLooks.setCrop(base, "c1", ClipCrop(left = 0f, top = 0f, right = 1f, bottom = 0.5f)).project()
         val allowed = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = -0.8f), 0L).project()
         assertEquals(-0.8f, allowed.mainTrack.clips.single().transform.y, 1e-4f)
-        val clamped = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = 0.2f), 0L).project()
-        assertEquals(0f, clamped.mainTrack.clips.single().transform.y, 1e-4f)
+        // Past the crop's top edge the drag stops at the edge; here that is the clip's current
+        // picture, so nothing changes.
+        val clamped = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = 0.2f), 0L)
+        val clampedY = (clamped as? EditOutcome.Applied)?.project?.mainTrack?.clips?.single()?.transform?.y
+            ?: cropped.mainTrack.clips.single().transform.y
+        assertEquals(0f, clampedY, 1e-4f)
         val bounds = EditorLayers.moveBounds(ClipTransform.NONE, ClipCrop(0f, 0f, 1f, 0.5f), aspect = 1f, isMain = true)
         assertEquals(-1f, bounds.minY, 1e-4f)
         assertEquals(0f, bounds.maxY, 1e-4f)
