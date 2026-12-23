@@ -8,6 +8,7 @@ FULL = """## Handoff form
 - **Item:** Editor export keeps running in the background
 - **Reuses:** shared player, Transfers island pill
 - **New parts:** None
+- **Old versions left:** none
 - **Stable check:** island pill and playback checked in screenshots
 - **Phone test:**
   1. Export a clip, press Home, wait.
@@ -21,6 +22,7 @@ TEMPLATE = """## Handoff form
 - **Item:** <!-- the plan item -->
 - **Reuses:** <!-- shared parts -->
 - **New parts:** <!-- or none -->
+- **Old versions left:** <!-- must be "none" -->
 - **Stable check:** <!-- what still works -->
 - **Phone test:** <!-- steps -->
 """
@@ -46,7 +48,17 @@ class FormTest(unittest.TestCase):
         self.assertIn("stable behaviour", errors[0])
 
     def test_the_untouched_template_fails_every_field(self):
-        self.assertEqual(5, len(form_errors(TEMPLATE)))
+        self.assertEqual(6, len(form_errors(TEMPLATE)))
+
+    def test_old_versions_left_must_be_none(self):
+        for ok in ("none", "None.", "NONE"):
+            self.assertEqual([], form_errors(FULL.replace("Old versions left:** none", f"Old versions left:** {ok}")))
+        bad = form_errors(FULL.replace("Old versions left:** none", "Old versions left:** old MoveSheet still on Phone"))
+        self.assertEqual(1, len(bad))
+        self.assertIn('Old versions left must be "none"', bad[0])
+        empty = form_errors(FULL.replace("Old versions left:** none", "Old versions left:** "))
+        self.assertEqual(1, len(empty))
+        self.assertIn("Old versions left is empty", empty[0])
 
     def test_todo_counts_as_empty(self):
         self.assertEqual(1, len(form_errors(FULL.replace("None", "TODO"))))
