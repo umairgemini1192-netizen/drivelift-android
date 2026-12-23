@@ -217,6 +217,7 @@ class TransferRepository(
         // Android's removal prompt, which only knows phone files. They are left out in the query,
         // before the limit, so verified vault rows can never hold back newer phone files.
         val rows = dao.byStatusWithoutPrefix(TransferStatus.VERIFIED.name, VaultMoves.PREFIX, limit + deferredNow.size.coerceAtMost(2_000))
+            .filterNot { DriveSaveToPhone.isSave(it.mediaUri) }
             .sortedBy { it.id in deferredNow }
             .take(limit)
         val visibility = if (media.lastScanComplete) MediaAccess.visibility(context) else MediaVisibility.PARTIAL

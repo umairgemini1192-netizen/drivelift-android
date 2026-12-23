@@ -77,6 +77,7 @@ class CockpitAccessibilityService :
     private var volumeKeyHud: VolumeKeyHud? = null
     private var volumeKeysOn = false
     private var volumeBubble: VolumeBubbleWindow? = null
+    private var edgeLightWindow: com.drivelift.app.feature.edgelight.EdgeLightWindow? = null
     private var volumeChangeReceiver: BroadcastReceiver? = null
     private val volumePrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == VolumeBubblePrefs.KEY_VOLUME_KEYS) applyVolumeKeys()
@@ -123,6 +124,20 @@ class CockpitAccessibilityService :
         serviceScope.launch {
             cockpit.prefsRepo.state.collect { prefs ->
                 applyEnabledState(prefs.masterEnabled)
+            }
+        }
+        val edgeWindow = edgeLightWindow
+            ?: com.drivelift.app.feature.edgelight.EdgeLightWindow(
+                context = this,
+                windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                controller = cockpit.edgeLightController,
+            ).also {
+                edgeLightWindow = it
+                it.startScreenObserver()
+            }
+        serviceScope.launch {
+            cockpit.edgeLightController.state.collect { edgeState ->
+                edgeWindow.update(edgeState)
             }
         }
     }
@@ -271,6 +286,9 @@ class CockpitAccessibilityService :
         keyFilterGranted = null
         volumeBubble?.remove()
         volumeBubble = null
+        edgeLightWindow?.stopScreenObserver()
+        edgeLightWindow?.remove()
+        edgeLightWindow = null
         // The bubble goes back to the island's overlay service or its own service.
         if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }
         runCatching {
@@ -284,8 +302,8 @@ class CockpitAccessibilityService :
                 cockpit.releaseSystemAlerts(this)
                 cockpit.quickControlsController.stop()
             }
-            if (cockpit.prefsRepo.isMasterEnabledMirrored() && cockpit.hasOverlayPermission()) {
-                cockpit.syncOverlayService(true)
+            if ((cockpit.prefsRepo.isMasterEnabledMirrored() || cockpit.edgeLightPrefs.state.value.masterEnabled) && cockpit.hasOverlayPermission()) {
+                cockpit.syncOverlayService(cockpit.prefsRepo.isMasterEnabledMirrored())
             }
         }
         Graph.get(applicationContext).appLock.syncMonitoringMode()

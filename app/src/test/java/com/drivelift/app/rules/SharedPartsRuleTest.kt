@@ -88,6 +88,24 @@ class SharedPartsRuleTest {
         )
     }
 
+    @Test
+    fun onlyLightFillDrawsDeterminateProgress() {
+        assertEquals(
+            "Old progress parts must stay deleted; use LightFillCard, LightFillBar, or LightFillIslandStrip",
+            emptySet<String>(),
+            filesUsing(
+                Regex(
+                    """\b(DotArcGauge|SegmentedGlowBar|DashboardRingGauge|DashboardHorizontalPillBar|DashboardSegmentedArc|ChargingLiquid|ChargingLiquidCard|RingSegment|ArcSegment|DownloadProgressRing|islandProgressRing)\b""",
+                ),
+            ),
+        )
+        assertEquals(
+            "Use LightFillCard or LightFillBar for determinate progress instead of raw Material progress indicators",
+            emptySet<String>(),
+            filesUsing(Regex("""\b(LinearProgressIndicator|CircularProgressIndicator)\s*\([^)]*progress\s*=""")),
+        )
+    }
+
     /** Drops // and block comments, so a note that names a call is not taken for the call. */
     private fun String.withoutComments(): String =
         replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")

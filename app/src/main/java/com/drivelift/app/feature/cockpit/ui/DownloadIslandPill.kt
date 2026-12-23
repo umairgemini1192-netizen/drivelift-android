@@ -1,5 +1,7 @@
 package com.drivelift.app.feature.cockpit.ui
 
+import com.drivelift.app.ui.LightFillStatus
+import com.drivelift.app.ui.color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,25 +40,20 @@ private const val INDETERMINATE_SWEEP = 90f
 private const val RING_STROKE_FRACTION = 0.12f
 
 /**
- * Animated transfer glyph for the island: a ring that fills with the progress, with the percent
- * done inside it (owner report, 18 December 2026: "why I can't have all information on the
- * island"). While the size is unknown a short arc turns round the ring and an arrow sits inside.
- * Owner request, 19 December 2026: each state has its own icon, so colour is never the only sign:
- * a small up or down arrow badge while it runs, two bars when paused, an exclamation mark when a
- * file failed and a tick when the batch finished. It moves at most [IslandMotion.SMOOTH_FPS]
- * frames a second, only with the screen on, and stands still with Reduce motion on.
+ * Thin LightFill capsule badge for the Dynamic Island: fills with a soft glowing sheet of light
+ * from bottom to top, showing the percentage or state icon (arrow, pause bars, exclamation, tick)
+ * so colour is never the only sign. Same 22 dp footprint as before so nothing clips on Pixel 8 Pro.
  */
 @Composable
-internal fun DownloadProgressRing(
+internal fun LightFillIslandStrip(
     fraction: Float?,
     tint: Color,
     modifier: Modifier = Modifier,
     tone: DownloadIslandModel.Tone = DownloadIslandModel.Tone.NORMAL,
     direction: CockpitLiveActivity.TransferDirection = CockpitLiveActivity.TransferDirection.DOWN,
 ) {
-    // The clock is read only while drawing, so the spin redraws without recomposing.
-    val time by rememberIslandTicker(active = fraction == null && tone == DownloadIslandModel.Tone.NORMAL)
-    val track = GlassPalette.Dim
+    val active = tone == DownloadIslandModel.Tone.NORMAL || tone == DownloadIslandModel.Tone.FAST || tone == DownloadIslandModel.Tone.SLOW
+    val time by rememberIslandTicker(active = active && com.drivelift.app.ui.LocalMotionLevel.current == com.drivelift.app.ui.MotionLevel.FULL)
     val measurer = rememberTextMeasurer()
     val percentStyle = MaterialTheme.typography.labelSmall.copy(
         fontSize = Tokens.Cockpit.DownloadRingPercentSize,
@@ -67,6 +64,7 @@ internal fun DownloadProgressRing(
     val percent = fraction?.let { (it.coerceIn(0f, 1f) * 100f).toInt().coerceAtMost(99) }
     val up = direction == CockpitLiveActivity.TransferDirection.UP
     val state = transferStateLabel(tone, up)
+    val corner = Tokens.Cockpit.DownloadRingSize.value * 0.28f
     Canvas(
         modifier = modifier
             .size(Tokens.Cockpit.DownloadRingSize)
@@ -74,57 +72,74 @@ internal fun DownloadProgressRing(
             .semantics { stateDescription = state },
     ) {
         val strokeWidth = size.minDimension * RING_STROKE_FRACTION
-        val inset = strokeWidth / 2f
-        val arcSize = androidx.compose.ui.geometry.Size(size.width - strokeWidth, size.height - strokeWidth)
-        val topLeft = Offset(inset, inset)
-        drawArc(track, 0f, 360f, false, topLeft, arcSize, style = Stroke(strokeWidth))
+        val rad = androidx.compose.ui.geometry.CornerRadius(corner * density, corner * density)
+        drawRoundRect(GlassPalette.TrackMuted, cornerRadius = rad)
+        val fillFrac = when (tone) {
+            DownloadIslandModel.Tone.FINISHED -> 1f
+            DownloadIslandModel.Tone.FAILED -> 1f
+            else -> fraction?.coerceIn(0f, 1f)
+        }
+        val phase = islandLoopPhase(time, Tokens.Cockpit.DOWNLOAD_SPIN_MS)
+        if (fillFrac != null) {
+            val topY = size.height * (1f - fillFrac)
+            val wave = if (active && fillFrac in 0.02f..0.98f) {
+                kotlin.math.sin(phase * 2f * kotlin.math.PI).toFloat() * strokeWidth * 0.65f
+            } else {
+                0f
+            }
+            val path = Path().apply {
+                moveTo(0f, size.height)
+                lineTo(0f, (topY + wave).coerceIn(0f, size.height))
+                quadraticTo(size.width / 2f, (topY - wave).coerceIn(0f, size.height), size.width, (topY + wave).coerceIn(0f, size.height))
+                lineTo(size.width, size.height)
+                close()
+            }
+            drawPath(path, tint.copy(alpha = Tokens.LightFill.FILL_MAX_ALPHA))
+            if (fillFrac in 0.02f..0.98f) {
+                drawLine(
+                    tint.copy(alpha = Tokens.LightFill.EDGE_CORE_ALPHA),
+                    Offset(0f, topY),
+                    Offset(size.width, topY),
+                    strokeWidth = strokeWidth * 0.7f,
+                )
+            }
+        } else {
+            val bandY = size.height * (0.2f + 0.6f * (0.5f + 0.5f * kotlin.math.sin(phase * 2f * kotlin.math.PI).toFloat()))
+            drawRect(tint.copy(alpha = Tokens.LightFill.FILL_MAX_ALPHA), Offset(0f, bandY - size.height * 0.2f), androidx.compose.ui.geometry.Size(size.width, size.height * 0.4f))
+        }
+        drawRoundRect(tint.copy(alpha = 0.7f), cornerRadius = rad, style = Stroke(strokeWidth * 0.7f))
         val cx = size.width / 2f
         val cy = size.height / 2f
         when (tone) {
             DownloadIslandModel.Tone.FINISHED -> {
-                drawArc(tint, -90f, 360f, false, topLeft, arcSize, style = Stroke(strokeWidth))
                 val tick = Path().apply {
-                    moveTo(size.width * 0.30f, cy)
-                    lineTo(size.width * 0.44f, size.height * 0.64f)
-                    lineTo(size.width * 0.70f, size.height * 0.36f)
+                    moveTo(size.width * 0.28f, cy)
+                    lineTo(size.width * 0.44f, size.height * 0.65f)
+                    lineTo(size.width * 0.72f, size.height * 0.35f)
                 }
                 drawPath(tick, tint, style = Stroke(strokeWidth, cap = StrokeCap.Round))
             }
             DownloadIslandModel.Tone.FAILED -> {
-                drawArc(tint, 0f, 360f, false, topLeft, arcSize, style = Stroke(strokeWidth))
-                drawLine(tint, Offset(cx, size.height * 0.28f), Offset(cx, size.height * 0.58f), strokeWidth, StrokeCap.Round)
-                drawCircle(tint, radius = strokeWidth * 0.75f, center = Offset(cx, size.height * 0.72f))
+                drawLine(tint, Offset(cx, size.height * 0.26f), Offset(cx, size.height * 0.58f), strokeWidth, StrokeCap.Round)
+                drawCircle(tint, radius = strokeWidth * 0.72f, center = Offset(cx, size.height * 0.72f))
             }
             DownloadIslandModel.Tone.PAUSED -> {
-                fraction?.let {
-                    drawArc(tint, -90f, 360f * it.coerceIn(0f, 1f), false, topLeft, arcSize, style = Stroke(strokeWidth))
-                }
-                val barTop = size.height * 0.34f
-                val barBottom = size.height * 0.66f
-                drawLine(tint, Offset(size.width * 0.41f, barTop), Offset(size.width * 0.41f, barBottom), strokeWidth, StrokeCap.Round)
-                drawLine(tint, Offset(size.width * 0.59f, barTop), Offset(size.width * 0.59f, barBottom), strokeWidth, StrokeCap.Round)
+                val barTop = size.height * 0.32f
+                val barBottom = size.height * 0.68f
+                drawLine(tint, Offset(size.width * 0.40f, barTop), Offset(size.width * 0.40f, barBottom), strokeWidth, StrokeCap.Round)
+                drawLine(tint, Offset(size.width * 0.60f, barTop), Offset(size.width * 0.60f, barBottom), strokeWidth, StrokeCap.Round)
             }
             else -> if (fraction != null && percent != null) {
-                drawArc(
-                    tint, -90f, 360f * fraction.coerceIn(0f, 1f), false, topLeft, arcSize,
-                    style = Stroke(strokeWidth, cap = StrokeCap.Round),
-                )
                 val text = measurer.measure("$percent", percentStyle)
                 drawText(
                     text,
                     topLeft = Offset((size.width - text.size.width) / 2f, (size.height - text.size.height) / 2f),
                 )
-                // A small arrow badge on the corner says upload or download.
-                val badgeRadius = size.width * 0.2f
+                val badgeRadius = size.width * 0.19f
                 val badge = Offset(size.width - badgeRadius * 0.7f, badgeRadius * 0.7f)
                 drawCircle(CockpitLivePalette.Oled, radius = badgeRadius, center = badge)
                 drawArrow(badge, badgeRadius * 0.6f, up, tint, strokeWidth * 0.8f)
             } else {
-                val spinDegrees = islandLoopPhase(time, Tokens.Cockpit.DOWNLOAD_SPIN_MS) * 360f
-                drawArc(
-                    tint, spinDegrees - 90f, INDETERMINATE_SWEEP, false, topLeft, arcSize,
-                    style = Stroke(strokeWidth, cap = StrokeCap.Round),
-                )
                 drawArrow(Offset(cx, cy), size.height * 0.19f, up, tint, strokeWidth)
             }
         }
@@ -170,12 +185,12 @@ internal fun transferStateLabel(tone: DownloadIslandModel.Tone, up: Boolean): St
  * green when fast or finished, amber when slow, grey while paused and red when a file failed.
  */
 internal fun transferToneColor(tone: DownloadIslandModel.Tone): Color = when (tone) {
-    DownloadIslandModel.Tone.NORMAL -> GlassPalette.PrimaryCyan
-    DownloadIslandModel.Tone.FAST -> GlassPalette.SuccessGreen
-    DownloadIslandModel.Tone.SLOW -> GlassPalette.HudAmber
-    DownloadIslandModel.Tone.PAUSED -> CockpitLivePalette.White.copy(alpha = 0.5f)
-    DownloadIslandModel.Tone.FAILED -> GlassPalette.DestructiveRed
-    DownloadIslandModel.Tone.FINISHED -> GlassPalette.SuccessGreen
+    DownloadIslandModel.Tone.NORMAL -> LightFillStatus.RUNNING.color()
+    DownloadIslandModel.Tone.FAST -> LightFillStatus.DONE.color()
+    DownloadIslandModel.Tone.SLOW -> LightFillStatus.WAITING.color()
+    DownloadIslandModel.Tone.PAUSED -> LightFillStatus.PAUSED.color()
+    DownloadIslandModel.Tone.FAILED -> LightFillStatus.FAILED.color()
+    DownloadIslandModel.Tone.FINISHED -> LightFillStatus.DONE.color()
 }
 
 /**
@@ -254,7 +269,7 @@ internal fun CollapsedDownloadLeft(
             if (heat != null) {
                 IslandHeatWarningGlyph(tint = GlassPalette.DestructiveRed, wide = false)
             }
-            DownloadProgressRing(
+            LightFillIslandStrip(
                 fraction = figures.fraction,
                 tint = tint,
                 tone = DownloadIslandModel.tone(figures),

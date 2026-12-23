@@ -94,7 +94,6 @@ import com.drivelift.app.feature.hibernation.engine.HibernationMode
 import com.drivelift.app.ui.AppMotion
 import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardCard
-import com.drivelift.app.ui.DashboardHorizontalPillBar
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
@@ -473,11 +472,13 @@ fun CleanerDashboardContent(
                             ) {
                                 state.groups.sortedByDescending { it.totalBytes }.forEach { group ->
                                     val isSafe = group.category.safetyTier == CleanerSafetyTier.SAFE_UNNEEDED
-                                    DashboardHorizontalPillBar(
+                                    com.drivelift.app.ui.LightFillBar(
+                                        fraction = (group.totalBytes.toFloat() / maxGroupBytes.toFloat()).coerceIn(0f, 1f),
+                                        status = com.drivelift.app.ui.LightFillStatus.DONE,
+                                        accentColor = if (isSafe) GlassPalette.SuccessGreen else GlassPalette.PrimaryCyan,
+                                        active = false,
                                         label = categoryDisplayName(group.category),
                                         valueText = formatBytes(context, group.totalBytes),
-                                        fraction = (group.totalBytes.toFloat() / maxGroupBytes.toFloat()).coerceIn(0f, 1f),
-                                        accent = if (isSafe) DashboardAccent.GREEN else DashboardAccent.CYAN,
                                         onClick = { onToggleCategoryExpand(group.category) },
                                     )
                                 }

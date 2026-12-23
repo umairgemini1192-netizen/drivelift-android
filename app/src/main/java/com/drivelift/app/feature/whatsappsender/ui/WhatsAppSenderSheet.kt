@@ -469,9 +469,11 @@ fun WhatsAppSenderSheet(
                         modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.Small),
                         contentAlignment = Alignment.Center,
                     ) {
-                        com.drivelift.app.ui.DotArcGauge(
+                        com.drivelift.app.ui.LightFillCard(
                             fraction = fraction,
                             label = if (progress != null) "${(fraction * 100).toInt()}%" else "...",
+                            status = com.drivelift.app.ui.LightFillStatus.RUNNING,
+                            compact = true,
                             active = true,
                             indeterminate = progress == null,
                             modifier = Modifier.testTag("wa-zip-gauge"),

@@ -1,5 +1,6 @@
 package com.drivelift.app.ui
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
@@ -2399,14 +2400,9 @@ class ScreenshotTest {
                     .padding(Tokens.Edge),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
             ) {
-                androidx.compose.foundation.layout.Row(
-                    androidx.compose.ui.Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                ) {
-                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, size = Tokens.Dashboard.RingCompact)
-                    DashboardRingGauge(centerLabel = "68%", fraction = 0.68f, state = DashboardPartState.HIGHLIGHTED, size = Tokens.Dashboard.RingCompact)
-                    DashboardRingGauge(centerLabel = "0%", state = DashboardPartState.EMPTY, size = Tokens.Dashboard.RingCompact)
-                }
+                LightFillCard(fraction = 0.68f, label = "68%", title = "Running", status = LightFillStatus.RUNNING, compact = true)
+                LightFillCard(fraction = 0.68f, label = "68%", title = "Done", status = LightFillStatus.DONE, compact = true)
+                LightFillCard(fraction = 0f, label = "", title = "Empty", empty = true, compact = true)
                 DashboardCard(highlighted = true) {
                     DashboardGlowChart(
                         series = listOf(
@@ -2435,17 +2431,17 @@ class ScreenshotTest {
                         state = DashboardPartState.HIGHLIGHTED,
                     )
                 }
-                DashboardCard {
-                    DashboardSegmentedArc(
-                        centerLabel = "6.4 GB",
-                        segments = listOf(
-                            ArcSegment(2f, DashboardAccent.GREEN, "Safe"),
-                            ArcSegment(3f, DashboardAccent.CYAN, "Caches"),
-                            ArcSegment(1.4f, DashboardAccent.AMBER, "Review"),
-                        ),
-                        state = DashboardPartState.HIGHLIGHTED,
-                    )
-                }
+                LightFillCard(
+                    fraction = 1f,
+                    label = "6.4 GB",
+                    status = LightFillStatus.DONE,
+                    segments = listOf(
+                        LightFillSegment(2f, GlassPalette.SuccessGreen, "Safe"),
+                        LightFillSegment(3f, GlassPalette.PrimaryCyan, "Caches"),
+                        LightFillSegment(1.4f, GlassPalette.HudAmber, "Review"),
+                    ),
+                    compact = true,
+                )
             }
         }
     }
@@ -2524,6 +2520,472 @@ class ScreenshotTest {
                 onSelectTarget = {},
                 onDismiss = {},
             )
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light call/message alerts settings and overlays. */
+    @Test
+    fun edgeLightAlertsSettingsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                ) {
+                                    val settings = com.drivelift.app.feature.edgelight.EdgeLightSettings(
+                                        masterEnabled = true,
+                                        forUploads = true,
+                                        forDownloads = true,
+                                        forExports = false,
+                                        forHeat = true,
+                                        forCalls = true,
+                                        forMessages = true,
+                                        personColors = mapOf(
+                                            "Ayesha" to com.drivelift.app.feature.edgelight.EdgeLightColorChoice.ROSE,
+                                            "Ali" to com.drivelift.app.feature.edgelight.EdgeLightColorChoice.GOLD,
+                                        ),
+                                    )
+                                    com.drivelift.app.feature.edgelight.EdgeLightSectionContent(
+                                        settings = settings,
+                                        accessSummary = "Ready over other apps and lock screen using DriveLift Accessibility.",
+                                        onToggleMaster = {},
+                                        onToggleUploads = {},
+                                        onToggleDownloads = {},
+                                        onToggleExports = {},
+                                        onToggleHeat = {},
+                                        onPreview = {},
+                                        extraContent = {
+                                            com.drivelift.app.feature.edgelight.EdgeLightAlertsSectionContent(
+                                                settings = settings,
+                                                onToggleCalls = {},
+                                                onToggleMessages = {},
+                                                onAddPersonColor = { _, _ -> },
+                                                onRemovePersonColor = {},
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("edge-light-a17-note").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-settings-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun edgeLightAlertsOverlayPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                    val density = androidx.compose.ui.platform.LocalDensity.current.density
+                                    com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
+                                        state = com.drivelift.app.feature.edgelight.EdgeLightState(
+                                            active = true,
+                                            phase = com.drivelift.app.feature.edgelight.EdgeLightPhase.MESSAGE_SWEEP,
+                                            source = com.drivelift.app.feature.edgelight.EdgeLightSource.MESSAGE,
+                                            progress = 1f,
+                                            status = LightFillStatus.RUNNING,
+                                            color = GlassPalette.EdgeWhatsAppGreen,
+                                            phaseElapsedMs = 600L,
+                                            stillMode = false,
+                                        ),
+                                        metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
+                                            widthPx = 412f * density,
+                                            heightPx = 915f * density,
+                                            topLeftRadiusPx = 38f * density,
+                                            topRightRadiusPx = 38f * density,
+                                            bottomRightRadiusPx = 38f * density,
+                                            bottomLeftRadiusPx = 38f * density,
+                                            topCutoutRect = android.graphics.RectF(186f * density, 0f, 226f * density, 38f * density),
+                                        ),
+                                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                    )
+                                    androidx.compose.material3.Text(
+                                        "WhatsApp sweep",
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("WhatsApp sweep").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-alerts-overlay-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for Edge Light Settings and active overlay cutout clearance. */
+    @Test
+    fun edgeLightSettingsPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                ) {
+                                    com.drivelift.app.feature.edgelight.EdgeLightSectionContent(
+                                        settings = com.drivelift.app.feature.edgelight.EdgeLightSettings(
+                                            masterEnabled = true,
+                                            forUploads = true,
+                                            forDownloads = true,
+                                            forExports = false,
+                                            forHeat = true,
+                                        ),
+                                        accessSummary = "Ready over other apps and lock screen using DriveLift Accessibility.",
+                                        onToggleMaster = {},
+                                        onToggleUploads = {},
+                                        onToggleDownloads = {},
+                                        onToggleExports = {},
+                                        onToggleHeat = {},
+                                        onPreview = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("settings-edge-light").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-settings-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun edgeLightOverlayPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                    val density = androidx.compose.ui.platform.LocalDensity.current.density
+                                    com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
+                                        state = com.drivelift.app.feature.edgelight.EdgeLightState(
+                                            active = true,
+                                            phase = com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT,
+                                            source = com.drivelift.app.feature.edgelight.EdgeLightSource.UPLOAD,
+                                            progress = 0.68f,
+                                            status = LightFillStatus.RUNNING,
+                                            color = GlassPalette.PrimaryCyan,
+                                            phaseElapsedMs = 1400L,
+                                            stillMode = true,
+                                        ),
+                                        metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
+                                            widthPx = 412f * density,
+                                            heightPx = 915f * density,
+                                            topLeftRadiusPx = 38f * density,
+                                            topRightRadiusPx = 38f * density,
+                                            bottomRightRadiusPx = 38f * density,
+                                            bottomLeftRadiusPx = 38f * density,
+                                            topCutoutRect = android.graphics.RectF(186f * density, 0f, 226f * density, 38f * density),
+                                        ),
+                                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                    )
+                                    androidx.compose.material3.Text(
+                                        "Edge light 68%",
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("Edge light 68%").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/edge-light-overlay-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for Save to Phone (shared UnifiedMoveSheet, Drive selection bar, and Transfers LightFill). */
+    @Test
+    fun saveToPhoneSheetPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        val folders = listOf(
+            MovePhoneFolderItem("default-download", "DriveLift Downloads", "Download/DriveLift", "external_primary", subtitle = "Download/DriveLift"),
+            MovePhoneFolderItem("default-documents", "DriveLift Documents", "Documents/DriveLift", "external_primary", subtitle = "Documents/DriveLift"),
+            MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary", subtitle = "DCIM/Camera", bucketId = 100L),
+        )
+        val selected = MoveDestinationTarget.PhoneFolder("DriveLift Downloads", "Download/DriveLift", "external_primary")
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            MoveDestinationSheet(
+                                title = "Save 2 files to Phone",
+                                subtitle = "18.4 MB",
+                                warningText = "Copies to your phone. The Drive file stays untouched.",
+                                phoneFolders = folders,
+                                driveOptions = emptyList(),
+                                selectedTarget = selected,
+                                onSelectTarget = {},
+                                onDismiss = {},
+                                showPhoneFolders = true,
+                                showDriveOptions = false,
+                                showVaultOption = false,
+                                confirmLabel = "Save",
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("move-sheet-action", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onNode(
+                        isRoot() and hasAnyDescendant(hasTestTag("move-sheet")),
+                    ).captureRoboImage("build/outputs/screenshots/save-to-phone-sheet-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @Test
+    fun driveSaveToPhoneSelectionPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Box(
+                                    androidx.compose.ui.Modifier.fillMaxSize(),
+                                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                                ) {
+                                    androidx.compose.foundation.layout.Column(
+                                        androidx.compose.ui.Modifier
+                                            .fillMaxWidth()
+                                            .glassBar()
+                                            .padding(horizontal = Tokens.Edge, vertical = Tokens.Medium),
+                                    ) {
+                                        androidx.compose.material3.Text("2 items", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                                        androidx.compose.material3.Text("18.4 MB", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            androidx.compose.ui.Modifier.fillMaxWidth().padding(top = Tokens.Small),
+                                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Small),
+                                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Tiny),
+                                        ) {
+                                            androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Clear") }
+                                            androidx.compose.material3.OutlinedButton(
+                                                onClick = {},
+                                                modifier = androidx.compose.ui.Modifier.testTag("drive-save-to-phone"), // Save to Phone sits beside Move in the selection bar
+                                            ) { androidx.compose.material3.Text("Save to Phone") }
+                                            androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Move") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("drive-save-to-phone").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/drive-save-selection-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun transfersSaveToPhonePixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .padding(Tokens.Edge),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+                                ) {
+                                    LightFillCard(
+                                        fraction = 0.64f,
+                                        label = "64%",
+                                        title = "Saving clip.mp4 to DriveLift Downloads",
+                                        subtitle = "19.2 MB of 30.0 MB",
+                                        status = LightFillStatus.RUNNING,
+                                        level = GlassLevel.Hero,
+                                    )
+                                    LightFillCard(
+                                        fraction = 1f,
+                                        label = "Saved",
+                                        title = "Report.pdf",
+                                        subtitle = "420 KB · DriveLift Documents · Drive copy untouched",
+                                        status = LightFillStatus.DONE,
+                                        compact = true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("Saved").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/transfers-save-to-phone-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    /** Pixel 8 Pro (1.0x and 1.5x text) showcase for all LightFill progress statuses, segmented bar, and island strip. */
+    @Test
+    fun lightFillShowcasePixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(Tokens.Edge),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Small),
+                                ) {
+                                    LightFillCard(fraction = 0.68f, label = "68%", title = "Uploading to Drive", status = LightFillStatus.RUNNING, compact = true)
+                                    LightFillCard(fraction = 1f, label = "100%", title = "Verified copy", status = LightFillStatus.DONE, compact = true)
+                                    LightFillCard(fraction = 0.42f, label = "42%", title = "Waiting for Wi-Fi", status = LightFillStatus.WAITING, compact = true)
+                                    LightFillCard(fraction = 0.35f, label = "35%", title = "Paused", status = LightFillStatus.PAUSED, compact = true)
+                                    LightFillCard(fraction = 0.22f, label = "22%", title = "Failed", status = LightFillStatus.FAILED, compact = true)
+                                    LightFillBar(
+                                        fraction = 1f,
+                                        label = "Storage by file type",
+                                        valueText = "6.4 GB",
+                                        status = LightFillStatus.DONE,
+                                        segments = listOf(
+                                            LightFillSegment(0.45f, GlassPalette.PrimaryCyan, "Video"),
+                                            LightFillSegment(0.30f, GlassPalette.SuccessGreen, "Photos"),
+                                            LightFillSegment(0.25f, GlassPalette.HudAmber, "Docs"),
+                                        ),
+                                    )
+                                    androidx.compose.foundation.layout.Row(
+                                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    ) {
+                                        com.drivelift.app.feature.cockpit.ui.LightFillIslandStrip(
+                                            fraction = 0.68f,
+                                            tint = LightFillStatus.RUNNING.color(),
+                                        )
+                                        com.drivelift.app.feature.cockpit.ui.LightFillIslandStrip(
+                                            fraction = 1f,
+                                            tint = LightFillStatus.DONE.color(),
+                                            tone = com.drivelift.app.feature.cockpit.ui.DownloadIslandModel.Tone.FINISHED,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("68%").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/light-fill-showcase-${variant.fileSuffix}.png")
+                }
+            }
         }
     }
 
@@ -3882,7 +4344,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.106 (build 98)",
+            "build-id", expect = "DriveLift 1.0.0-preview.107 (build 99)",
             capture = false,
             act = {
                 openSettingsFromMain()

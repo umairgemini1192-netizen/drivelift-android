@@ -86,7 +86,7 @@ class DriveLiftTelemetryAdapter(
                 fun bytes(status: TransferStatus) = countsByStatus[status.name]?.bytes ?: 0L
                 val queue = UploadQueueBytes(
                     settled = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) +
-                        bytes(TransferStatus.REMOVED),
+                        bytes(TransferStatus.REMOVED) + bytes(TransferStatus.SAVED),
                     pending = bytes(TransferStatus.QUEUED) + bytes(TransferStatus.UPLOADING),
                     failedCount = countsByStatus[TransferStatus.FAILED.name]?.count ?: 0,
                     uploadingId = countsByStatus[TransferStatus.UPLOADING.name]?.uploadingId?.takeIf { it >= 0L },
@@ -133,6 +133,8 @@ class DriveLiftTelemetryAdapter(
                 peerName?.let { "Drop: $it" } ?: "Drop listening"
             live.phase == LiveProgress.Phase.UPLOADING ->
                 "Uploading ${(uploadFraction * 100).toInt()}%"
+            live.phase == LiveProgress.Phase.DOWNLOADING ->
+                "Saving ${(uploadFraction * 100).toInt()}%"
             live.phase == LiveProgress.Phase.VERIFYING ->
                 "Verifying copy"
             live.phase == LiveProgress.Phase.RETRY_WAIT ->

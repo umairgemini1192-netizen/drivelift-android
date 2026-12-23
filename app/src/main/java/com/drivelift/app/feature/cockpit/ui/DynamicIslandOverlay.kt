@@ -1337,7 +1337,7 @@ fun CollapsedSplitIslandRow(
                             restartKey = primary::class,
                         )
                         .islandAlertGlow(color = alertGlow, strokeWidthPx = with(density) { Tokens.Cockpit.AlertGlowStroke.toPx() })
-                        .islandProgressRing(
+                        .lightFillIslandEdge(
                             fraction = ringFraction,
                             running = ringRunning,
                             color = primaryAccent,
@@ -1893,14 +1893,18 @@ private fun ExpandedCockpitCardContent(
                     )
                 }
                 if (primary.progressFraction != null) {
-                    LinearProgressIndicator(
-                        progress = { primary.progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(Tokens.ProgressHeight)
-                            .clip(Tokens.PillShape),
-                        color = accent,
-                        trackColor = GlassPalette.Dim,
+                    com.drivelift.app.ui.LightFillBar(
+                        fraction = primary.progressFraction,
+                        status = when (primary.download?.let { DownloadIslandModel.tone(it) }) {
+                            DownloadIslandModel.Tone.FAILED -> com.drivelift.app.ui.LightFillStatus.FAILED
+                            DownloadIslandModel.Tone.PAUSED -> com.drivelift.app.ui.LightFillStatus.PAUSED
+                            DownloadIslandModel.Tone.SLOW -> com.drivelift.app.ui.LightFillStatus.WAITING
+                            DownloadIslandModel.Tone.FINISHED -> com.drivelift.app.ui.LightFillStatus.DONE
+                            else -> com.drivelift.app.ui.LightFillStatus.RUNNING
+                        },
+                        accentColor = accent,
+                        height = Tokens.ProgressHeight,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

@@ -1,7 +1,6 @@
 package com.drivelift.app.feature.savelink
 
 import androidx.compose.foundation.layout.Arrangement
-import com.drivelift.app.ui.SegmentedGlowBar
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,13 +30,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import com.drivelift.app.ui.DotArcGauge
+import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
+import com.drivelift.app.ui.LightFillBar
+import com.drivelift.app.ui.LightFillCard
+import com.drivelift.app.ui.LightFillStatus
 import com.drivelift.app.ui.Tokens
 
 /**
- * The Downloader's progress panel, laid out like the Transfers screen: the dotted gauge with the
+ * The Downloader's progress panel, laid out like the Transfers screen: the LightFill card with the
  * percentage, what is happening now, the bytes saved of the known total with the speed and time
  * left, the counts, and each waiting, saving or failed file with its own size, speed and folder.
  */
@@ -51,10 +52,18 @@ internal fun SaveBatchPanel(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(horizontal = Tokens.Edge).testTag("save-link-progress")) {
-        DotArcGauge(
+        val batchStatus = when {
+            summary.moving -> LightFillStatus.RUNNING
+            summary.failed > 0 && summary.saving == 0 && summary.waiting == 0 -> LightFillStatus.FAILED
+            summary.waiting > 0 && summary.saving == 0 -> LightFillStatus.WAITING
+            else -> LightFillStatus.DONE
+        }
+        LightFillCard(
             fraction = summary.fraction,
             label = "${(summary.fraction * 100).toInt()}%",
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = Tokens.Medium),
+            status = batchStatus,
+            level = GlassLevel.Hero,
+            modifier = Modifier.padding(top = Tokens.Medium).testTag(if (summary.fileFraction != null) "progress-gauge-split" else "progress-gauge"),
             fileFraction = summary.fileFraction,
             active = summary.moving,
         )
@@ -162,8 +171,14 @@ private fun BatchRow(row: SaveBatchModel.Row, onCancel: () -> Unit, onRetry: () 
                     modifier = Modifier.testTag("save-link-progress-line-${row.id}"),
                 )
                 row.progress?.let { fraction ->
-                    SegmentedGlowBar(
+                    LightFillBar(
                         fraction = fraction,
+                        status = when (row.kind) {
+                            TileKind.FAILED -> LightFillStatus.FAILED
+                            TileKind.WAITING -> LightFillStatus.WAITING
+                            TileKind.SAVED -> LightFillStatus.DONE
+                            else -> LightFillStatus.RUNNING
+                        },
                         modifier = Modifier.fillMaxWidth().padding(top = Tokens.Snug),
                     )
                 }

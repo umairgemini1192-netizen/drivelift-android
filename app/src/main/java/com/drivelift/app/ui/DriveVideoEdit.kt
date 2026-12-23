@@ -216,7 +216,7 @@ internal fun DriveEditMobileDataDialog(
     )
 }
 
-/** Progress dialog for downloading a Drive video before opening the editor, using the shared DotArcGauge. */
+/** Progress dialog for downloading a Drive video before opening the editor, using the shared LightFillCard. */
 @Composable
 internal fun DriveEditDownloadDialog(
     fileName: String,
@@ -252,9 +252,11 @@ internal fun DriveEditDownloadDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    DotArcGauge(
+                    LightFillCard(
                         fraction = fraction,
                         label = if (hasTotal) "${(fraction * 100).toInt()}%" else "...",
+                        status = LightFillStatus.RUNNING,
+                        compact = true,
                         active = true,
                         indeterminate = !hasTotal,
                         modifier = Modifier.testTag("drive-edit-download-gauge"),

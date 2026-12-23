@@ -122,6 +122,8 @@ fun SettingsScreen(
             }
             SectionHeading("Volume bubble")
             com.drivelift.app.feature.volumebubble.VolumeBubbleSection()
+            SectionHeading("Edge light")
+            com.drivelift.app.feature.edgelight.EdgeLightSection()
             SectionHeading("Save to DriveLift")
             XAccountSection()
             Spacer(Modifier.size(Tokens.Small))

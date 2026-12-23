@@ -804,75 +804,30 @@ private fun DashboardHeroRingCard(
     onClickLabel: String,
     modifier: Modifier = Modifier,
 ) {
-    DashboardCard(
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = Tokens.TouchTarget),
-        onClick = onClick,
-        onClickLabel = onClickLabel,
-    ) {
-        if (stacked) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                DashboardRingGauge(
-                    centerLabel = centerLabel,
-                    fraction = fraction,
-                    accent = accent,
-                    state = state,
-                    size = Tokens.Dashboard.RingCompact,
-                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
-                )
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(primaryLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                if (!secondaryLine.isNullOrBlank()) {
-                    Text(secondaryLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-            ) {
-                DashboardRingGauge(
-                    centerLabel = centerLabel,
-                    fraction = fraction,
-                    accent = accent,
-                    state = state,
-                    size = Tokens.Dashboard.RingCompact,
-                    strokeWidth = Tokens.Dashboard.RingCompactStroke,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                ) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        primaryLine,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!secondaryLine.isNullOrBlank()) {
-                        Text(
-                            secondaryLine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(Tokens.IconSmall),
-                )
-            }
-        }
-    }
+    val fillStatus = if (state == DashboardPartState.EMPTY) LightFillStatus.PAUSED else LightFillStatus.DONE
+    LightFillCard(
+        fraction = fraction ?: 0f,
+        label = if (state == DashboardPartState.EMPTY) "No data" else centerLabel,
+        title = title,
+        subtitle = listOfNotNull(primaryLine, secondaryLine?.takeIf { it.isNotBlank() }).joinToString(" · "),
+        status = fillStatus,
+        accentColor = accent.color(),
+        active = false,
+        compact = true,
+        empty = state == DashboardPartState.EMPTY,
+        trailingContent = {
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Tokens.IconSmall),
+            )
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = Tokens.TouchTarget)
+            .clickable(onClickLabel = onClickLabel, onClick = onClick),
+    )
 }
 
 @Composable

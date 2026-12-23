@@ -1013,7 +1013,7 @@ internal fun VideoPlayer(
     val driveDraftId = remember(driveEdit?.file, draftAccountHash) {
         driveEdit?.let { driveEditDraftId(draftAccountHash, it.file) }
     }
-    // Drive download-then-edit state (reuses AppViewModel.downloadDriveFileToCache and DotArcGauge).
+    // Drive download-then-edit state (reuses AppViewModel.downloadDriveFileToCache and LightFillCard).
     var savedDownloadPath by rememberSaveable(source.key) { mutableStateOf<String?>(null) }
     var downloadedFile by remember(source.key) {
         mutableStateOf<java.io.File?>(savedDownloadPath?.let { java.io.File(it) }?.takeIf { it.exists() })

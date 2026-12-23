@@ -661,6 +661,49 @@ object Tokens {
         val DashLength = 6.dp
         val DashGap = 4.dp
     }
+
+    /** Shared LightFill progress card, bar, and island strip dimensions and timing. */
+    object LightFill {
+        val CardMinHeight = 104.dp
+        val CompactCardMinHeight = 76.dp
+        val BarHeight = 12.dp
+        val BarHeightLarge = 16.dp
+        val ThinBarHeight = 6.dp
+        val IslandStripHeight = 4.dp
+        val WaveAmplitude = 6.dp
+        val BarWaveAmplitude = 3.dp
+        val EdgeGlowWidth = 10.dp
+        val EdgeMidWidth = 4.dp
+        val EdgeCoreWidth = 1.8.dp
+        const val FRAME_MS = 33L
+        const val FILL_MAX_ALPHA = 0.30f
+        const val FILL_MIN_ALPHA = 0.14f
+        const val EDGE_GLOW_ALPHA = 0.24f
+        const val EDGE_MID_ALPHA = 0.50f
+        const val EDGE_CORE_ALPHA = 0.90f
+        const val INDETERMINATE_BAND = 0.28f
+    }
+
+    /** Full-screen Edge Light overlay dimensions and animation phase timings. */
+    object EdgeLight {
+        val FallbackCornerRadius = 36.dp
+        val ThinLineWidth = 3.dp
+        val GlowStrokeWidth = 10.dp
+        val SmokyDriftWidth = 28.dp
+        val CutoutClearance = 6.dp
+        val SparkRadius = 44.dp
+        const val SPARK_CIRCLE_MS = 1000L
+        const val BLOOM_STRETCH_MS = 600L
+        const val SMOKY_DRIFT_MS = 3200L
+        const val CLOSE_FADE_MS = 1200L
+        const val CALL_PULSE_PERIOD_MS = 1400L
+        const val MESSAGE_SWEEP_MS = 1800L
+        const val SCREEN_WAKE_GRACE_MS = 1500L
+        /** Wake screen for alerts: how long the screen stays on, and how long the sensor check may take. */
+        const val WAKE_HOLD_MS = 5000L
+        const val WAKE_SENSOR_TIMEOUT_MS = 300L
+        const val FRAME_MS = 33L
+    }
 }
 
 /** User-selected thumbnail size / column density shared across Phone and Drive grids. */

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
@@ -86,17 +87,22 @@ fun TransfersScreen(vm: AppViewModel) {
     val uploaded = count(TransferStatus.UPLOADED)
     val verified = count(TransferStatus.VERIFIED)
     val removed = count(TransferStatus.REMOVED)
+    val saved = count(TransferStatus.SAVED)
     val failed = count(TransferStatus.FAILED)
-    val tracked = pending + uploaded + verified + removed
-    val settledBytes = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) + bytes(TransferStatus.REMOVED)
+    val tracked = pending + uploaded + verified + removed + saved
+    val settledBytes = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) + bytes(TransferStatus.REMOVED) + bytes(TransferStatus.SAVED)
     val totalBytes = settledBytes + bytes(TransferStatus.QUEUED) + bytes(TransferStatus.UPLOADING)
-    val uploading = live.phase == LiveProgress.Phase.UPLOADING
+    val uploading = live.phase == LiveProgress.Phase.UPLOADING || live.phase == LiveProgress.Phase.DOWNLOADING
     // The gauge used to add live.sent on top of the settled bytes. Once a file was marked uploaded
     // its bytes were in both until the next file started (the arc jumped ahead, then fell back), and
     // a verify publishing in between dropped the file in flight (the arc fell, then jumped). Keep the
     // last upload seen and count it only while that file is still uploading.
     var lastUpload by remember { mutableStateOf<LiveProgress.State?>(null) }
-    LaunchedEffect(live) { if (live.phase == LiveProgress.Phase.UPLOADING) lastUpload = live }
+    LaunchedEffect(live) {
+        if (live.phase == LiveProgress.Phase.UPLOADING || live.phase == LiveProgress.Phase.DOWNLOADING) {
+            lastUpload = live
+        }
+    }
     val upload = lastUpload
     val uploadStillRunning = upload != null && (
         transfers.firstOrNull { it.id == upload.itemId }?.let { it.status == TransferStatus.UPLOADING.name }
@@ -106,7 +112,7 @@ fun TransfersScreen(vm: AppViewModel) {
     val fraction = if (totalBytes > 0) doneBytes.toFloat() / totalBytes else 0f
     // Inner arc: the file being uploaded or checked right now.
     val fileFraction = live.takeIf {
-        (it.phase == LiveProgress.Phase.UPLOADING || it.phase == LiveProgress.Phase.VERIFYING) && it.total > 0
+        (it.phase == LiveProgress.Phase.UPLOADING || it.phase == LiveProgress.Phase.DOWNLOADING || it.phase == LiveProgress.Phase.VERIFYING) && it.total > 0
     }?.let { (it.sent.toFloat() / it.total).coerceIn(0f, 1f) }
     val idle = live.phase == LiveProgress.Phase.IDLE && pending == 0 && uploaded == 0
 
@@ -243,6 +249,7 @@ fun TransfersScreen(vm: AppViewModel) {
 
     val status: String = when {
         live.phase == LiveProgress.Phase.UPLOADING -> "Uploading ${live.name}"
+        live.phase == LiveProgress.Phase.DOWNLOADING -> "Saving ${live.name} to phone"
         live.phase == LiveProgress.Phase.VERIFYING -> "Verifying ${live.name} against its Drive copy"
         live.phase == LiveProgress.Phase.RETRY_WAIT -> {
             val seconds = ((live.retryAtMs - now) / 1000).coerceAtLeast(0)
@@ -254,6 +261,7 @@ fun TransfersScreen(vm: AppViewModel) {
         pending > 0 -> "Starting"
         uploaded > 0 -> "Waiting to verify"
         verified > 0 -> "All uploads verified. Safe to remove from this phone."
+        saved > 0 && removed == 0 -> "Done. Saved to this phone. Drive copies stayed untouched."
         else -> "Done. Everything was moved and removed from this phone."
     }
 
@@ -264,12 +272,22 @@ fun TransfersScreen(vm: AppViewModel) {
             // out adds no height and the rest of Transfers keeps its place.
             Box(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(start = Tokens.Edge, end = Tokens.Edge, top = Tokens.Header)) {
-                DotArcGauge(
+                val heroStatus = when {
+                    live.phase == LiveProgress.Phase.RETRY_WAIT -> LightFillStatus.WAITING
+                    paused && pending + uploaded > 0 -> LightFillStatus.PAUSED
+                    pending + uploaded > 0 && (!online || wifiOnly) -> LightFillStatus.WAITING
+                    failed > 0 && pending + uploaded == 0 -> LightFillStatus.FAILED
+                    idle -> LightFillStatus.DONE
+                    else -> LightFillStatus.RUNNING
+                }
+                LightFillCard(
                     fraction = fraction,
                     label = "${(fraction * 100).toInt()}%",
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    status = heroStatus,
+                    level = GlassLevel.Hero,
+                    modifier = Modifier.testTag(if (fileFraction != null) "progress-gauge-split" else "progress-gauge"),
                     fileFraction = fileFraction,
-                    active = fileFraction != null && !paused,
+                    active = fileFraction != null && !paused && heroStatus == LightFillStatus.RUNNING,
                 )
                 Text(
                     status,
@@ -305,6 +323,7 @@ fun TransfersScreen(vm: AppViewModel) {
                     Stat("To verify", uploaded)
                     Stat("Verified", verified)
                     Stat("Removed", removed)
+                    if (saved > 0) Stat("Saved", saved)
                     if (failed > 0) Stat("Failed", failed)
                 }
                 }
@@ -353,7 +372,7 @@ fun TransfersScreen(vm: AppViewModel) {
                     }
                     if (failed > 0) OutlinedButton(onClick = vm::retryFailed) { Text("Retry failed") }
                     if (pending > 0) TextButton(onClick = vm::cancelAllPending) { Text("Cancel waiting") }
-                    if (removed + failed + count(TransferStatus.CANCELLED) > 0) {
+                    if (removed + saved + failed + count(TransferStatus.CANCELLED) > 0) {
                         TextButton(onClick = vm::clearFinished) { Text("Clear finished") }
                     }
                 }
@@ -389,15 +408,21 @@ private fun Stat(label: String, value: Int) {
 private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCancel: () -> Unit) {
     val context = LocalContext.current
     val status = runCatching { TransferStatus.valueOf(item.status) }.getOrDefault(TransferStatus.QUEUED)
+    val isSave = com.drivelift.app.transfer.DriveSaveToPhone.isSave(item.mediaUri)
     val icon: ImageVector
     val label: String
     var tint = MaterialTheme.colorScheme.onSurfaceVariant
     when (status) {
-        TransferStatus.QUEUED -> { icon = Icons.Outlined.Schedule; label = "Waiting" }
-        TransferStatus.UPLOADING -> { icon = Icons.Outlined.CloudUpload; label = "Uploading"; tint = MaterialTheme.colorScheme.primary }
+        TransferStatus.QUEUED -> { icon = Icons.Outlined.Schedule; label = if (isSave) "Waiting to save" else "Waiting" }
+        TransferStatus.UPLOADING -> {
+            icon = if (isSave) Icons.Outlined.Download else Icons.Outlined.CloudUpload
+            label = if (isSave) "Saving to ${item.destLabel}" else "Uploading"
+            tint = MaterialTheme.colorScheme.primary
+        }
         TransferStatus.UPLOADED -> { icon = Icons.Outlined.CloudDone; label = "Uploaded, waiting to verify" }
         TransferStatus.VERIFIED -> { icon = Icons.Outlined.CheckCircle; label = "Verified in Drive"; tint = MaterialTheme.colorScheme.primary }
         TransferStatus.REMOVED -> { icon = Icons.Outlined.CheckCircle; label = "In Drive, removed from phone" }
+        TransferStatus.SAVED -> { icon = Icons.Outlined.CheckCircle; label = "Saved"; tint = GlassPalette.SuccessGreen }
         TransferStatus.FAILED -> { icon = Icons.Outlined.ErrorOutline; label = "Needs attention"; tint = MaterialTheme.colorScheme.error }
         TransferStatus.CANCELLED -> { icon = Icons.Outlined.Close; label = "Cancelled" }
     }
@@ -425,9 +450,15 @@ private fun TransferRow(item: TransferEntity, live: LiveProgress.State?, onCance
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (progress != null) {
-                // Segmented glowing bar from the shared motion kit.
-                SegmentedGlowBar(
+                val rowStatus = when {
+                    status == TransferStatus.FAILED -> LightFillStatus.FAILED
+                    live?.phase == LiveProgress.Phase.RETRY_WAIT -> LightFillStatus.WAITING
+                    status == TransferStatus.VERIFIED || status == TransferStatus.REMOVED || status == TransferStatus.SAVED -> LightFillStatus.DONE
+                    else -> LightFillStatus.RUNNING
+                }
+                LightFillBar(
                     fraction = (progress.sent.toFloat() / progress.total).coerceIn(0f, 1f),
+                    status = rowStatus,
                     modifier = Modifier.fillMaxWidth().padding(top = Tokens.Snug),
                 )
             }

@@ -2959,12 +2959,14 @@ internal fun EditorExportDialog(
                 )
                 if (exporting) {
                     val fraction = (progress?.div(100f) ?: 0f).coerceIn(0f, 1f)
-                    DotArcGauge(
+                    LightFillCard(
                         fraction = fraction,
                         label = if (progress != null) "$progress%" else "...",
+                        status = LightFillStatus.RUNNING,
+                        compact = true,
                         active = true,
                         indeterminate = progress == null,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).testTag("video-editor-export-progress"),
+                        modifier = Modifier.testTag("video-editor-export-progress"),
                     )
                 }
             }
@@ -3823,8 +3825,9 @@ internal fun VideoEditorHost(
             session = session.copy(message = "Set a range or tap a clip to export a part.")
             return
         }
-        val layers = if (selectionOnly) null else com.drivelift.app.feature.editor.ExportLayerPlan.of(session.history.current)
-        val expectedMs = maxOf(pieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
+        val layers = session.exportLayerPlan(selectionOnly)
+        val renderPieces = layers?.main ?: pieces
+        val expectedMs = maxOf(renderPieces.sumOf { it.durationUs }, layers?.project?.durationUs ?: 0L) / 1000L
         val sourceMs = session.project.media.firstOrNull()?.durationUs?.div(1000L) ?: 0L
         val tempRoot = exportTempRoot ?: java.io.File(context.cacheDir, "clips")
         val statDir = tempRoot.takeIf { it.exists() }
@@ -3935,7 +3938,7 @@ internal fun VideoEditorHost(
         // Close sheet so export runs seamlessly in background with live island pill progress.
         exportOpen = false
         val startedInAppScope = exportManager?.startExport(
-            pieces = pieces,
+            pieces = renderPieces,
             name = name,
             estimatedBytes = estBytes,
             layers = layers,
@@ -3954,7 +3957,7 @@ internal fun VideoEditorHost(
             localExporting = true
             localProgress = null
             exporter.startPieces(
-                pieces = pieces,
+                pieces = renderPieces,
                 name = name,
                 layers = layers,
                 dataSourceFactory = if (vaultMode) dataSourceFactory else null,

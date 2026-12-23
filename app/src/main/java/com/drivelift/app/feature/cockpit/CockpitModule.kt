@@ -347,6 +347,20 @@ class CockpitModule(
         com.drivelift.app.feature.cockpit.ui.HeatWarningTracker()
     }
 
+    /** Edge Light settings and live state coordinator (reuses existing island battery and transfer flows). */
+    val edgeLightPrefs: com.drivelift.app.feature.edgelight.EdgeLightPrefs by lazy {
+        com.drivelift.app.feature.edgelight.EdgeLightPrefs(app)
+    }
+
+    val edgeLightController: com.drivelift.app.feature.edgelight.EdgeLightController by lazy {
+        com.drivelift.app.feature.edgelight.EdgeLightController(
+            context = app,
+            prefs = edgeLightPrefs,
+            batteryDetailsFlow = liveBatteryDetails,
+            editorExportFlow = graph.editorExportManager.active,
+        ).also { it.start() }
+    }
+
     /** The system alert the island is showing, after the user's switch and call priority are applied. */
     val activeSystemAlert: StateFlow<CockpitSystemAlert?>
         get() = coordinator.activeSystemAlert
@@ -489,6 +503,7 @@ class CockpitModule(
             masterEnabled = effectiveEnabled,
             hasOverlayPermission = hasOverlayPermission(),
             accessibilityOverlayActive = CockpitAccessibilityService.isConnected,
+            edgeLightEnabled = edgeLightPrefs.state.value.masterEnabled,
         )
         val intent = Intent(app, CockpitOverlayService::class.java)
         if (shouldFallback) {

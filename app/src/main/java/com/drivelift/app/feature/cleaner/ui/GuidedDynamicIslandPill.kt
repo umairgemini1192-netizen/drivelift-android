@@ -130,14 +130,12 @@ fun GuidedDynamicIslandPill(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { state.progressFraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(Tokens.Cleaner.PillProgressHeight)
-                    .clip(Tokens.Cleaner.CapacityBarShape),
-                color = accent,
-                trackColor = GlassPalette.HudTrackRecessed,
+            com.drivelift.app.ui.LightFillBar(
+                fraction = state.progressFraction,
+                status = com.drivelift.app.ui.LightFillStatus.RUNNING,
+                accentColor = accent,
+                height = Tokens.Cleaner.PillProgressHeight,
+                modifier = Modifier.fillMaxWidth(),
             )
 
             FlowRow(

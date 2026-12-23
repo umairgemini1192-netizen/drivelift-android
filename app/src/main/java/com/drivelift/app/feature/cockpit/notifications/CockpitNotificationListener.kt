@@ -54,6 +54,7 @@ class CockpitNotificationListener : NotificationListenerService() {
             val cockpit = Graph.get(applicationContext).cockpit
             cockpit.callActionsController.clear(sbn.key)
             cockpit.coordinator.removeByNotificationKey(sbn.key)
+            cockpit.edgeLightController.onCallEndedOrAnswered(sbn.key)
         }
     }
 
@@ -64,6 +65,7 @@ class CockpitNotificationListener : NotificationListenerService() {
             cockpit.callActionsController.clearAll()
             cockpit.coordinator.clearNotificationBackedActivities()
             cockpit.coordinator.removeActivity(CockpitLiveActivity.ID_MEDIA)
+            cockpit.edgeLightController.onAllCallsCleared()
         }
         if (activeInstance === this) activeInstance = null
         super.onListenerDisconnected()
@@ -87,6 +89,9 @@ class CockpitNotificationListener : NotificationListenerService() {
         val parsed = LiveNotificationParser.parse(snapshot)
         val cockpit = runCatching { Graph.get(applicationContext).cockpit }.getOrNull() ?: return
         val coordinator = cockpit.coordinator
+        val dndQuiet = com.drivelift.app.feature.edgelight.EdgeLightAlerts.isDndQuiet(
+            runCatching { currentInterruptionFilter }.getOrDefault(android.app.NotificationManager.INTERRUPTION_FILTER_ALL),
+        )
         if (!cockpit.prefsRepo.isMasterEnabledMirrored()) {
             coordinator.setExpanded(false)
         }
@@ -94,14 +99,22 @@ class CockpitNotificationListener : NotificationListenerService() {
             cachedActions.remove(sbn.key)
             cockpit.callActionsController.clear(sbn.key)
             coordinator.removeByNotificationKey(sbn.key)
+            cockpit.edgeLightController.onCallEndedOrAnswered(sbn.key)
+            notifyMessageEdgeLight(sbn, cockpit, dndQuiet)
             return
         }
         when (parsed) {
-            is CockpitLiveActivity.CallActivity ->
+            is CockpitLiveActivity.CallActivity -> {
                 cockpit.callActionsController.cacheCall(sbn.key, sbn.notification)
+                if (parsed.state == com.drivelift.app.feature.cockpit.activities.CallState.INCOMING) {
+                    cockpit.edgeLightController.onIncomingCall(sbn.key, parsed.callerName, dndQuiet)
+                } else {
+                    cockpit.edgeLightController.onCallEndedOrAnswered(sbn.key)
+                }
+            }
             is CockpitLiveActivity.ScreenRecordingActivity ->
                 cockpit.callActionsController.cacheScreenRecording(sbn.key, sbn.notification)
-            else -> Unit
+            else -> notifyMessageEdgeLight(sbn, cockpit, dndQuiet)
         }
         val replyAction = sbn.notification.actions.orEmpty().firstOrNull { action ->
             action.remoteInputs?.isNotEmpty() == true && action.actionIntent != null
@@ -113,6 +126,39 @@ class CockpitNotificationListener : NotificationListenerService() {
             remoteInput = remoteInput,
         )
         coordinator.upsertActivity(parsed)
+    }
+
+    /** Forwards only package name and sender title (zero message text is read or stored). */
+    private fun notifyMessageEdgeLight(
+        sbn: StatusBarNotification,
+        cockpit: com.drivelift.app.feature.cockpit.CockpitModule,
+        dndQuiet: Boolean,
+    ) {
+        val notif = sbn.notification ?: return
+        val extras = notif.extras
+        val hasMessagingStyle = extras?.getString(Notification.EXTRA_TEMPLATE) == Notification.MessagingStyle::class.java.name
+        val isGroupSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isMessage = com.drivelift.app.feature.edgelight.EdgeLightAlerts.isMessageNotification(
+            packageName = sbn.packageName.orEmpty(),
+            category = notif.category,
+            hasMessagingStyle = hasMessagingStyle,
+            isGroupSummary = isGroupSummary,
+            isOngoing = isOngoing,
+            ownPackageName = applicationContext.packageName,
+        )
+        if (!isMessage) return
+        val sender = com.drivelift.app.feature.edgelight.EdgeLightAlerts.extractSenderName(
+            title = extras?.getCharSequence(Notification.EXTRA_TITLE),
+            conversationTitle = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE),
+        )
+        cockpit.edgeLightController.onMessagePosted(
+            notificationKey = sbn.key,
+            packageName = sbn.packageName.orEmpty(),
+            senderName = sender,
+            postTimeMs = sbn.postTime,
+            dndQuiet = dndQuiet,
+        )
     }
 
     companion object {

@@ -69,11 +69,11 @@ private fun DrawScope.drawGlowSegment(
 }
 
 /**
- * A glowing line that traces the pill's edge while a download runs (owner request, 18 December
- * 2026). With a known size it grows clockwise from the top centre to the share done; without one a
- * short comet runs round the edge. [fraction] null and [running] false draws nothing.
+ * Thin LightFill progress line tracing the Dynamic Island pill's edge while a transfer or export
+ * runs. With a known size it grows clockwise from top centre; without one a soft glowing band
+ * sweeps along the edge. Respects [LocalReducedMotion] and [com.drivelift.app.ui.LocalMotionLevel].
  */
-internal fun Modifier.islandProgressRing(
+internal fun Modifier.lightFillIslandEdge(
     fraction: Float?,
     running: Boolean,
     color: Color,
@@ -81,20 +81,19 @@ internal fun Modifier.islandProgressRing(
     tone: DownloadIslandModel.Tone? = null,
 ): Modifier = composed {
     val reducedMotion = LocalReducedMotion.current
+    val motionLevel = com.drivelift.app.ui.LocalMotionLevel.current
+    val still = reducedMotion || motionLevel != com.drivelift.app.ui.MotionLevel.FULL
     val target = fraction?.coerceIn(0f, 1f) ?: 0f
-    // Owner request, 19 December 2026: the line's motion follows the transfer's state. Fast pulses
-    // quickly and brightly, slow pulses slowly, paused stands still, a failed file blinks once and
-    // a finished batch fills, then fades.
     val pulseMs = when (tone) {
         DownloadIslandModel.Tone.FAST -> Tokens.Cockpit.TRANSFER_FAST_PULSE_MS
         DownloadIslandModel.Tone.SLOW -> Tokens.Cockpit.TRANSFER_SLOW_PULSE_MS
         else -> null
     }
-    val pulseClock = rememberIslandTicker(active = running && pulseMs != null, fps = IslandMotion.GLOW_FPS)
+    val pulseClock = rememberIslandTicker(active = running && !still && pulseMs != null, fps = IslandMotion.GLOW_FPS)
     val oneShot = remember { Animatable(1f) }
-    LaunchedEffect(tone, reducedMotion) {
+    LaunchedEffect(tone, still) {
         oneShot.snapTo(1f)
-        if (reducedMotion) return@LaunchedEffect
+        if (still) return@LaunchedEffect
         when (tone) {
             DownloadIslandModel.Tone.FAILED -> {
                 val half = Tokens.Cockpit.TRANSFER_FAIL_BLINK_MS / 2
@@ -110,10 +109,10 @@ internal fun Modifier.islandProgressRing(
     }
     val shown by animateFloatAsState(
         targetValue = target,
-        animationSpec = if (reducedMotion) tween(0) else tween(Tokens.Cockpit.PROGRESS_RING_MS),
-        label = "island-progress",
+        animationSpec = if (still) tween(0) else tween(Tokens.Cockpit.PROGRESS_RING_MS),
+        label = "island-light-fill-edge",
     )
-    val comet = running && fraction == null
+    val comet = running && !still && fraction == null
     val time by rememberIslandTicker(active = comet)
     this
         .then(
@@ -126,28 +125,28 @@ internal fun Modifier.islandProgressRing(
             },
         )
         .drawWithContent {
-            // The line is drawn under the pill's text, so it never covers the figures.
             if (!running && fraction == null) {
                 drawContent()
                 return@drawWithContent
             }
             val measure = PathMeasure().apply { setPath(islandPillOutline(size, strokeWidthPx), false) }
-            // The clock is read here, while drawing, so a pulse never recomposes the pill.
-            val pulse = pulseMs?.let { period ->
-                val wave = 0.5f + 0.5f * sin(islandLoopPhase(pulseClock.value, period) * 2f * PI).toFloat()
-                if (tone == DownloadIslandModel.Tone.FAST) 0.65f + 0.35f * wave else 0.4f + 0.6f * wave
-            } ?: 1f
+            val pulse = if (!still) {
+                pulseMs?.let { period ->
+                    val wave = 0.5f + 0.5f * sin(islandLoopPhase(pulseClock.value, period) * 2f * PI).toFloat()
+                    if (tone == DownloadIslandModel.Tone.FAST) 0.65f + 0.35f * wave else 0.4f + 0.6f * wave
+                } ?: 1f
+            } else {
+                1f
+            }
             val fade = pulse * oneShot.value
             val lineColor = color.copy(alpha = color.alpha * fade)
-            // Faint track round the whole edge, so the share done reads against the rest.
             drawGlowSegment(measure, 0f, 1f, lineColor.copy(alpha = 0.18f * lineColor.alpha), strokeWidthPx * 0.6f)
             if (fraction != null) {
                 drawGlowSegment(measure, 0f, shown.coerceAtLeast(0.004f), lineColor, strokeWidthPx)
-                // A bright head shows where the line is moving.
                 val head = measure.getPosition(shown.coerceIn(0f, 1f) * measure.length)
                 drawCircle(Color.White.copy(alpha = 0.85f * fade), radius = strokeWidthPx * 0.9f, center = head)
             } else {
-                val start = islandLoopPhase(time, Tokens.Cockpit.COMET_PERIOD_MS)
+                val start = if (still) 0.15f else islandLoopPhase(time, Tokens.Cockpit.COMET_PERIOD_MS)
                 val end = start + COMET_LENGTH
                 if (end <= 1f) {
                     drawGlowSegment(measure, start, end, lineColor, strokeWidthPx)

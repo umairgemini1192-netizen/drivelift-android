@@ -78,7 +78,7 @@ class MotionFrameSheetTest {
     @Test
     fun dashboardEntrance() = frames("dashboard-entrance", listOf(0, 120, 240, 420, 800)) {
         Column(Modifier.padding(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-            DashboardRingGauge(centerLabel = "62%", fraction = 0.62f, size = Tokens.Dashboard.RingCompact)
+            LightFillCard(fraction = 0.62f, label = "62%", compact = true)
             DashboardVerticalPillBars(
                 columns = listOf(0.3f, 0.8f, 0.5f, 0.95f, 0.4f).mapIndexed { i, f -> PillBarColumn("${i + 1}", f) },
                 compact = true,
@@ -101,8 +101,8 @@ class MotionFrameSheetTest {
     @Test
     fun segmentedBars() = frames("segmented-bars", listOf(0, 250, 500, 750, 1000)) {
         Column(Modifier.width(220.dp).padding(Tokens.Small), verticalArrangement = Arrangement.spacedBy(Tokens.Medium)) {
-            SegmentedGlowBar(fraction = 0.62f)
-            SegmentedGlowBar(fraction = null)
+            LightFillBar(fraction = 0.62f)
+            LightFillBar(fraction = null)
         }
     }
 

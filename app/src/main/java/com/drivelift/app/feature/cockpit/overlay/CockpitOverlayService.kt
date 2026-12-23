@@ -57,6 +57,7 @@ class CockpitOverlayService :
     private var controller: CockpitOverlayWindowController? = null
     private var telemetryAcquired = false
     private var volumeBubble: VolumeBubbleWindow? = null
+    private var edgeLightWindow: com.drivelift.app.feature.edgelight.EdgeLightWindow? = null
     internal var startForegroundOverrideForTest: ((Notification) -> Unit)? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -76,14 +77,21 @@ class CockpitOverlayService :
 
         val cockpit = Graph.get(this).cockpit
         serviceScope.launch {
-            cockpit.prefsRepo.state.collect { prefs ->
+            kotlinx.coroutines.flow.combine(
+                cockpit.prefsRepo.state,
+                cockpit.edgeLightPrefs.state,
+            ) { prefs, edge -> prefs to edge }.collect { (prefs, edge) ->
+                val islandOn = prefs.masterEnabled && cockpit.prefsRepo.isMasterEnabledMirrored()
                 if (!shouldMountFallbackOverlay(
-                        masterEnabled = prefs.masterEnabled && cockpit.prefsRepo.isMasterEnabledMirrored(),
+                        masterEnabled = islandOn,
                         hasOverlayPermission = Settings.canDrawOverlays(this@CockpitOverlayService),
                         accessibilityOverlayActive = CockpitAccessibilityService.isRunning(),
+                        edgeLightEnabled = edge.masterEnabled,
                     )
                 ) {
                     stopOverlayAndSelf()
+                } else if (!islandOn) {
+                    controller?.detach()
                 }
             }
         }
@@ -91,12 +99,14 @@ class CockpitOverlayService :
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val cockpit = Graph.get(this).cockpit
+        val islandOn = cockpit.prefsRepo.isMasterEnabledMirrored()
         if (intent?.action == ACTION_STOP ||
             !shouldMountFallbackOverlay(
-                masterEnabled = cockpit.prefsRepo.isMasterEnabledMirrored(),
+                masterEnabled = islandOn,
                 hasOverlayPermission = Settings.canDrawOverlays(this),
                 accessibilityOverlayActive = CockpitAccessibilityService.isRunning() ||
                     CockpitAccessibilityService.isServiceEnabled(this),
+                edgeLightEnabled = cockpit.edgeLightPrefs.state.value.masterEnabled,
             )
         ) {
             stopOverlayAndSelf()
@@ -144,7 +154,26 @@ class CockpitOverlayService :
         if (CockpitGlanceWidget.hasBoundWidgets(this)) {
             cockpit.telemetryMonitor.setWidgetBound(true)
         }
-        controller?.attachIfNeeded(serviceScope)
+        if (islandOn) {
+            controller?.attachIfNeeded(serviceScope)
+        } else {
+            controller?.detach()
+        }
+        val edgeWindow = edgeLightWindow
+            ?: com.drivelift.app.feature.edgelight.EdgeLightWindow(
+                context = this,
+                windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                controller = cockpit.edgeLightController,
+            ).also {
+                edgeLightWindow = it
+                it.startScreenObserver()
+                serviceScope.launch {
+                    cockpit.edgeLightController.state.collect { edgeState ->
+                        edgeLightWindow?.update(edgeState)
+                    }
+                }
+            }
+        edgeWindow.update(cockpit.edgeLightController.state.value)
         activeInstance = this
         applyVolumeBubble()
         // The bubble moves here from its own service, and that service's notification goes.
@@ -211,6 +240,9 @@ class CockpitOverlayService :
         if (wasActive) activeInstance = null
         volumeBubble?.remove()
         volumeBubble = null
+        edgeLightWindow?.stopScreenObserver()
+        edgeLightWindow?.remove()
+        edgeLightWindow = null
         if (wasActive) runCatching { VolumeBubbleService.sync(applicationContext) }
     }
 
@@ -307,6 +339,7 @@ class CockpitOverlayService :
             masterEnabled: Boolean,
             hasOverlayPermission: Boolean,
             accessibilityOverlayActive: Boolean,
-        ): Boolean = masterEnabled && hasOverlayPermission && !accessibilityOverlayActive
+            edgeLightEnabled: Boolean = false,
+        ): Boolean = (masterEnabled || edgeLightEnabled) && hasOverlayPermission && !accessibilityOverlayActive
     }
 }

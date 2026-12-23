@@ -269,8 +269,9 @@ internal fun DriveInAppDocument(
             DriveDocState.Loading -> GlassPanel(modifier = Modifier.padding(Tokens.Edge), shape = Tokens.PanelShape) {
                 Column(Modifier.padding(Tokens.Edge), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (total > 0 && loaded > 0) {
-                        LinearProgressIndicator(
-                            progress = { (loaded.toFloat() / total).coerceIn(0f, 1f) },
+                        LightFillBar(
+                            fraction = (loaded.toFloat() / total).coerceIn(0f, 1f),
+                            status = LightFillStatus.RUNNING,
                             modifier = Modifier.width(Tokens.ViewerProgressWidth),
                         )
                     } else {

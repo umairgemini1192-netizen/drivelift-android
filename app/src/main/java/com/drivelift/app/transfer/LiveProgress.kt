@@ -11,7 +11,7 @@ import java.io.IOException
  * only on real state changes.
  */
 object LiveProgress {
-    enum class Phase { IDLE, UPLOADING, VERIFYING, RETRY_WAIT }
+    enum class Phase { IDLE, UPLOADING, DOWNLOADING, VERIFYING, RETRY_WAIT }
 
     data class State(
         val phase: Phase = Phase.IDLE,
