@@ -44,7 +44,7 @@ data class VaultUiState(
     val notice: String? = null,
     /** Files just added, whose originals the user may choose to move to the phone's trash. */
     val originals: VaultOriginalsPlan? = null,
-    val confirmDelete: VaultEntry? = null,
+    val confirmDelete: List<VaultEntry> = emptyList(),
     val viewing: VaultEntry? = null,
     /** Vault file ids picked with a long press, for Move. */
     val selected: Set<String> = emptySet(),
@@ -792,20 +792,76 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun askDelete(entry: VaultEntry) = _state.update { it.copy(confirmDelete = entry) }
+    fun askDelete(entry: VaultEntry) = _state.update {
+        if (!it.unlocked) return@update it
+        if (entry.id in it.moving) {
+            it.withNotice(
+                private = "Wait for ${entry.name} to finish moving before deleting it.",
+                locked = "Wait for the move to finish before deleting.",
+            )
+        } else {
+            it.copy(confirmDelete = listOf(entry))
+        }
+    }
 
-    fun cancelDelete() = _state.update { it.copy(confirmDelete = null) }
+    fun askDeleteSelected() = _state.update {
+        if (!it.unlocked || it.selected.isEmpty()) return@update it
+        val targets = it.entries.filter { e -> e.id in it.selected && e.id !in it.moving }
+        if (targets.isEmpty()) {
+            it.withNotice(
+                private = "Wait for the move to finish before deleting.",
+                locked = "Wait for the move to finish before deleting.",
+            )
+        } else {
+            it.copy(confirmDelete = targets)
+        }
+    }
+
+    fun cancelDelete() = _state.update { it.copy(confirmDelete = emptyList()) }
 
     fun confirmDelete() {
-        val entry = _state.value.confirmDelete ?: return
-        _state.update { it.copy(confirmDelete = null) }
+        val targets = _state.value.confirmDelete
+        if (targets.isEmpty()) return
+        _state.update { it.copy(confirmDelete = emptyList()) }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { store.delete(entry) }.getOrDefault(false) }
+            val deletedIds = mutableSetOf<String>()
+            var skippedMoving = 0
+            for (entry in targets) {
+                if (entry.id in _state.value.moving) {
+                    skippedMoving++
+                    continue
+                }
+                val ok = withContext(Dispatchers.IO) { runCatching { store.delete(entry) }.getOrDefault(false) }
+                if (ok) deletedIds += entry.id
+            }
+            val failedCount = targets.size - deletedIds.size - skippedMoving
+            val privateNotice = when {
+                targets.size == 1 && deletedIds.size == 1 ->
+                    "${targets.first().name} was deleted from the vault."
+                targets.size == 1 && skippedMoving == 1 ->
+                    "Wait for ${targets.first().name} to finish moving before deleting it."
+                targets.size == 1 ->
+                    "Could not delete ${targets.first().name}. It is still in the vault."
+                deletedIds.size == targets.size ->
+                    "${deletedIds.size} files were deleted from the vault."
+                deletedIds.isNotEmpty() ->
+                    "Deleted ${deletedIds.size} of ${targets.size} files. The rest stayed in the vault."
+                failedCount > 0 ->
+                    "Could not delete the selected files. They are still in the vault."
+                else ->
+                    "Selected files are still moving and stayed in the vault."
+            }
+            val lockedNotice = when {
+                deletedIds.size == 1 && targets.size == 1 -> "A file was deleted from the vault."
+                deletedIds.size > 1 && failedCount == 0 && skippedMoving == 0 -> "Files were deleted from the vault."
+                deletedIds.isNotEmpty() -> "Some files were deleted from the vault."
+                else -> "The selected files could not be deleted and are still in the vault."
+            }
             _state.update {
-                it.withNotice(
-                    private = if (ok) "${entry.name} was deleted from the vault." else "Could not delete ${entry.name}. It is still in the vault.",
-                    locked = if (ok) "A file was deleted from the vault." else "A file could not be deleted. It is still in the vault.",
-                ).copy(viewing = if (ok && it.viewing?.id == entry.id) null else it.viewing)
+                it.withNotice(private = privateNotice, locked = lockedNotice).copy(
+                    selected = it.selected - deletedIds,
+                    viewing = if (it.viewing?.id in deletedIds) null else it.viewing,
+                )
             }
             refresh()
         }

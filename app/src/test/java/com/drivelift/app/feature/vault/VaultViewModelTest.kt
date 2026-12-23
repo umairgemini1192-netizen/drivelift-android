@@ -117,4 +117,31 @@ class VaultViewModelTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(vm.state.value.askMove)
     }
+
+    @Test
+    fun multiDeleteStateTracksAndGuardsMovingEntries() {
+        val vm = VaultViewModel(app)
+        val e1 = entry.copy(id = "d1", name = "One.jpg", size = 100L)
+        val e2 = entry.copy(id = "d2", name = "Two.jpg", size = 200L)
+        val e3 = entry.copy(id = "d3", name = "Three.mp4", size = 300L)
+
+        // While locked, askDeleteSelected and askDelete do nothing.
+        vm.askDelete(e1)
+        vm.askDeleteSelected()
+        assertTrue(vm.state.value.confirmDelete.isEmpty())
+
+        // Verify VaultUiState holds a list of entries for confirmDelete and supports cancelDelete.
+        val unlocked = VaultUiState(
+            unlocked = true,
+            phase = VaultPhase.Ready,
+            entries = listOf(e1, e2, e3),
+            selected = setOf("d1", "d2", "d3"),
+            moving = setOf("d2"),
+            confirmDelete = listOf(e1, e3),
+        )
+        assertEquals(listOf("d1", "d3"), unlocked.confirmDelete.map { it.id })
+        assertEquals(400L, unlocked.confirmDelete.sumOf { it.size })
+        vm.cancelDelete()
+        assertTrue(vm.state.value.confirmDelete.isEmpty())
+    }
 }

@@ -141,6 +141,7 @@ data class VaultActions(
     val onCloseViewer: () -> Unit = {},
     val onExport: (VaultEntry) -> Unit = {},
     val onAskDelete: (VaultEntry) -> Unit = {},
+    val onAskDeleteSelected: () -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
     val onTrashOriginals: () -> Unit = {},
@@ -256,8 +257,8 @@ fun VaultScreen(
                 state.originals?.let { plan ->
                     if (state.busy == null) VaultOriginalsDialog(plan, actions.onTrashOriginals, actions.onKeepOriginals)
                 }
-                state.confirmDelete?.let { entry ->
-                    VaultDeleteDialog(entry, actions.onConfirmDelete, actions.onCancelDelete)
+                if (state.confirmDelete.isNotEmpty()) {
+                    VaultDeleteDialog(state.confirmDelete, actions.onConfirmDelete, actions.onCancelDelete)
                 }
                 state.viewing?.let { entry ->
                     BackHandler(onBack = actions.onCloseViewer)
@@ -565,14 +566,18 @@ private fun VaultOpen(
         }
         if (state.phase is VaultPhase.Ready && state.entries.isNotEmpty()) {
             val picked = state.entries.filter { it.id in state.selected }
+            val actionable = picked.any { it.id !in state.moving }
             RisingBar(visible = state.selecting) {
                 SelectionActionBar(
                     count = picked.size,
                     bytes = picked.sumOf { it.size },
                     onClear = actions.onClearSelection,
                     onMoveToDrive = actions.onMoveToDrive,
-                    moveEnabled = picked.any { it.id !in state.moving },
+                    moveEnabled = actionable,
                     moveLabel = "Move",
+                    onDelete = actions.onAskDeleteSelected,
+                    deleteEnabled = actionable,
+                    deleteDescription = "Delete selected from the vault",
                     modifier = Modifier.navigationBarsPadding(),
                     extras = {
                         Text(
@@ -1131,17 +1136,23 @@ private fun VaultFileGroup(heading: String, names: List<String>, tag: String) {
 }
 
 @Composable
-private fun VaultDeleteDialog(entry: VaultEntry, onConfirm: () -> Unit, onCancel: () -> Unit) {
+private fun VaultDeleteDialog(entries: List<VaultEntry>, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val totalBytes = entries.sumOf { it.size }
+    val sizeText = formatBytes(context, totalBytes)
     Dialog(onDismissRequest = onCancel) {
         VaultDialogFrame("vault-delete") {
             Text(
-                "Delete from the vault?",
+                if (entries.size == 1) "Delete 1 file from the vault?" else "Delete ${entries.size} files from the vault?",
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                "${entry.name} will be deleted for good. It does not go to any trash and cannot be recovered. " +
-                    "Export it first if you want to keep a copy.",
+                if (entries.size == 1) {
+                    "${entries.first().name} ($sizeText) will be permanently deleted from the vault. It does not go to any trash and cannot be recovered. Export a copy first if you want to keep it."
+                } else {
+                    "${entries.size} files ($sizeText total) will be permanently deleted from the vault. They do not go to any trash and cannot be recovered. Export a copy first if you want to keep them."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = Tokens.Small),

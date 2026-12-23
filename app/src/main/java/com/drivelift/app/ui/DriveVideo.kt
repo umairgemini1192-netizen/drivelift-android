@@ -837,7 +837,7 @@ internal fun VideoPlayer(
     var compareUri by remember(player) { mutableStateOf<android.net.Uri?>(null) }
     val comparing = compareUri != null
     val locked = touchLocked || privacyLocked || inPip || comparing
-    LaunchedEffect(controlsVisible, locked) { currentOnChrome(controlsVisible && !locked) }
+    LaunchedEffect(controlsVisible, locked, editing == null) { currentOnChrome(controlsVisible && !locked && editing == null) }
     // Full screen for every video (owner request, PR A): the system bars stay hidden while the
     // video is open, whether the controls show or not. A swipe from an edge shows them briefly.
     // The corners button turns it off for this video, which also puts the picture in a frame.

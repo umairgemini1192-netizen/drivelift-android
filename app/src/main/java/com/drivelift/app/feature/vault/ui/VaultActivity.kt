@@ -154,6 +154,7 @@ class VaultActivity : FragmentActivity() {
                             createDocument.launch(entry)
                         },
                         onAskDelete = vm::askDelete,
+                        onAskDeleteSelected = vm::askDeleteSelected,
                         onConfirmDelete = vm::confirmDelete,
                         onCancelDelete = vm::cancelDelete,
                         onTrashOriginals = {
