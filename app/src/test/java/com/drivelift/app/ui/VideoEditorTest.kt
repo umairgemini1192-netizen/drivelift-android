@@ -833,4 +833,42 @@ class VideoEditorTest {
             compose.onNodeWithTag("video-editor-crop-angle-input").assertExists()
         }
     }
+
+    @Test
+    fun perPropertyKeyframeBarAddsJumpsSetsHoldAndDeletes() {
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("kf1", "clip.mp4", media)))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorPropertyKeyframeBar(
+                            session = session,
+                            property = com.drivelift.app.feature.editor.KeyframeProperty.SCALE,
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            tap("video-editor-kf-diamond-scale")
+            assertEquals(1, session.activeClip!!.propertyKeys.size)
+            tap("video-editor-kf-ease-hold")
+            assertEquals(com.drivelift.app.feature.editor.KeyframeEase.HOLD, session.activeClip!!.propertyKeys.single().ease)
+            session = session.seek(10 * s)
+            pump()
+            tap("video-editor-kf-diamond-scale")
+            assertEquals(2, session.activeClip!!.propertyKeys.size)
+            tap("video-editor-kf-prev")
+            assertEquals(0L, session.project.playheadUs)
+            tap("video-editor-kf-next")
+            assertEquals(10 * s, session.project.playheadUs)
+            session = session.seek(20 * s)
+            pump()
+            // Still deletes the selected 10 s keyframe without landing exactly on it.
+            tap("video-editor-kf-delete")
+            assertEquals(1, session.activeClip!!.propertyKeys.size)
+            assertEquals(0L, session.activeClip!!.propertyKeys.single().sourceUs)
+        }
+    }
 }

@@ -91,6 +91,7 @@ object EditorEdits {
                 speedHundredths = c.speedHundredths,
                 transform = c.transform,
                 keyframes = c.keyframes,
+                propertyKeys = c.propertyKeys,
                 color = c.color,
                 ramp = c.ramp,
             )
@@ -112,7 +113,7 @@ object EditorEdits {
             EditorClipboard(
                 durationUs = end - start,
                 entries = clips.map {
-                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes, it.color, it.ramp)
+                    EditorClipboard.Entry(it.mediaId, it.startUs - start, it.sourceInUs, it.sourceOutUs, it.speedHundredths, it.transform, it.keyframes, it.propertyKeys, it.color, it.ramp)
                 },
             ),
         )
@@ -124,7 +125,7 @@ object EditorEdits {
         clipboard.entries.map {
             EditorClip(
                 ids.fresh(), it.mediaId, it.sourceInUs, it.sourceOutUs, atUs + it.offsetUs, it.speedHundredths,
-                transform = it.transform, keyframes = it.keyframes, color = it.color, ramp = it.ramp,
+                transform = it.transform, keyframes = it.keyframes, propertyKeys = it.propertyKeys, color = it.color, ramp = it.ramp,
             )
         }
 

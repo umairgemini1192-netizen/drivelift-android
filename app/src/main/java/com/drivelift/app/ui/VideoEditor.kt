@@ -183,6 +183,8 @@ import com.drivelift.app.feature.editor.EditorTime
 import com.drivelift.app.feature.editor.EditorTitle
 import com.drivelift.app.feature.editor.EditorTool
 import com.drivelift.app.feature.editor.EditorUiNavState
+import com.drivelift.app.feature.editor.KeyframeEase
+import com.drivelift.app.feature.editor.KeyframeProperty
 import com.drivelift.app.feature.editor.TrackKind
 import com.drivelift.app.feature.editor.TrimMode
 import kotlin.math.roundToInt
@@ -247,6 +249,13 @@ internal sealed interface EditorAction {
     data class Nudge(val kind: com.drivelift.app.feature.editor.PictureNudge, val steps: Int) : EditorAction
     data object AddKeyframe : EditorAction
     data object RemoveKeyframe : EditorAction
+    data class TogglePropertyKeyframe(val property: KeyframeProperty) : EditorAction
+    data class JumpKeyframe(val property: KeyframeProperty?, val forward: Boolean) : EditorAction
+    data class SelectKeyframe(val clipId: String, val property: KeyframeProperty, val sourceUs: Long) : EditorAction
+    data class DeleteSelectedKeyframe(val property: KeyframeProperty?) : EditorAction
+    data class SetKeyframeEase(val property: KeyframeProperty, val ease: KeyframeEase) : EditorAction
+    data class PreviewPropertyValue(val property: KeyframeProperty, val value: Float, val valueY: Float = 0f) : EditorAction
+    data class PreviewMoveKeyframe(val clipId: String, val property: KeyframeProperty, val fromSourceUs: Long, val toSourceUs: Long) : EditorAction
     data object ResetPicture : EditorAction
     data object ResetPictureKeepKeyframes : EditorAction
     data object AddLayer : EditorAction
@@ -322,6 +331,13 @@ internal fun EditorSession.on(
     is EditorAction.Nudge -> nudge(action.kind, action.steps)
     EditorAction.AddKeyframe -> addKeyframeHere()
     EditorAction.RemoveKeyframe -> removeKeyframeHere()
+    is EditorAction.TogglePropertyKeyframe -> togglePropertyKeyframe(action.property)
+    is EditorAction.JumpKeyframe -> jumpKeyframe(action.property, action.forward)
+    is EditorAction.SelectKeyframe -> selectKeyframe(action.clipId, action.property, action.sourceUs)
+    is EditorAction.DeleteSelectedKeyframe -> deleteSelectedKeyframe(action.property)
+    is EditorAction.SetKeyframeEase -> setKeyframeEase(action.property, action.ease)
+    is EditorAction.PreviewPropertyValue -> previewPropertyValue(action.property, action.value, action.valueY)
+    is EditorAction.PreviewMoveKeyframe -> previewMoveKeyframe(action.clipId, action.property, action.fromSourceUs, action.toSourceUs)
     EditorAction.ResetPicture -> resetPicture()
     EditorAction.ResetPictureKeepKeyframes -> resetPictureKeepKeyframes()
     EditorAction.AddLayer -> addLayer()
@@ -1230,6 +1246,7 @@ private fun EditorLevelThreePanel(
                 onValueChangeFinished = {},
             )
             "scale" -> {
+                EditorPropertyKeyframeBar(session, KeyframeProperty.SCALE, onAction)
                 val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
                 val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
                 val minScale = if (isMain && active != null) {
@@ -1245,35 +1262,40 @@ private fun EditorLevelThreePanel(
                     range = sRange,
                     tag = "video-editor-picture-scale-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(scale = (v * 100f).roundToInt() / 100f))) },
+                    onValueChange = { v -> onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.SCALE, (v * 100f).roundToInt() / 100f)) },
                     onValueChangeFinished = {},
                 )
             }
             "rotate" -> {
+                EditorPropertyKeyframeBar(session, KeyframeProperty.ROTATION, onAction)
                 EditorRotationWheel(
                     degrees = transform.rotationDeg,
                     minDeg = -180f,
                     maxDeg = 360f,
                     enabled = active != null,
                     onDegreesChange = { deg ->
-                        onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = deg)))
+                        onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.ROTATION, deg))
                     },
                 )
                 EditorButton("Turn 90°", "video-editor-picture-turn-90", enabled = active != null) {
-                    onAction(EditorAction.PreviewTransform(transform.copy(rotationDeg = EditorDetents.roundTenth(transform.rotationDeg + 90f))))
+                    onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.ROTATION, EditorDetents.roundTenth(transform.rotationDeg + 90f)))
                 }
             }
-            "opacity" -> EditorSliderRow(
-                label = "Opacity",
-                valueText = "${(transform.opacity * 100f).roundToInt()}%",
-                value = transform.opacity.coerceIn(0f, 1f),
-                range = 0f..1f,
-                tag = "video-editor-picture-opacity-slider",
-                enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(opacity = (v * 20f).roundToInt() / 20f))) },
-                onValueChangeFinished = {},
-            )
+            "opacity" -> {
+                EditorPropertyKeyframeBar(session, KeyframeProperty.OPACITY, onAction)
+                EditorSliderRow(
+                    label = "Opacity",
+                    valueText = "${(transform.opacity * 100f).roundToInt()}%",
+                    value = transform.opacity.coerceIn(0f, 1f),
+                    range = 0f..1f,
+                    tag = "video-editor-picture-opacity-slider",
+                    enabled = active != null,
+                    onValueChange = { v -> onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.OPACITY, (v * 20f).roundToInt() / 20f)) },
+                    onValueChangeFinished = {},
+                )
+            }
             "move" -> {
+                EditorPropertyKeyframeBar(session, KeyframeProperty.POSITION, onAction)
                 val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
                 val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
                 val bounds = com.drivelift.app.feature.editor.EditorLayers.moveBounds(
@@ -1291,7 +1313,7 @@ private fun EditorLevelThreePanel(
                     range = xRange,
                     tag = "video-editor-picture-x-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(x = (v * 100f).roundToInt() / 100f))) },
+                    onValueChange = { v -> onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.POSITION, (v * 100f).roundToInt() / 100f, transform.y)) },
                     onValueChangeFinished = {},
                 )
                 EditorSliderRow(
@@ -1301,7 +1323,7 @@ private fun EditorLevelThreePanel(
                     range = yRange,
                     tag = "video-editor-picture-y-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(y = (v * 100f).roundToInt() / 100f))) },
+                    onValueChange = { v -> onAction(EditorAction.PreviewPropertyValue(KeyframeProperty.POSITION, transform.x, (v * 100f).roundToInt() / 100f)) },
                     onValueChangeFinished = {},
                 )
             }
@@ -1695,6 +1717,111 @@ internal fun EditorAiToolsPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorPropertyKeyframeBar(
+    session: EditorSession,
+    property: KeyframeProperty,
+    onAction: (EditorAction) -> Unit,
+) {
+    val clip = session.activeClip
+    val playhead = session.project.playheadUs
+    val keys = clip?.allPropertyKeys().orEmpty().filter { it.property == property }
+    val srcAt = clip?.sourceAt(playhead.coerceIn(clip.startUs, clip.endUs))
+    val keyAtPlayhead = srcAt?.let { at -> keys.firstOrNull { kotlin.math.abs(it.sourceUs - at) <= 1_000L } }
+    val selected = session.selectedKeyframe?.takeIf { clip != null && it.clipId == clip.id && it.property == property }
+        ?.let { sel -> keys.firstOrNull { kotlin.math.abs(it.sourceUs - sel.sourceUs) <= 1_000L } }
+    val activeKey = selected ?: keyAtPlayhead
+    val hasPrev = clip != null && com.drivelift.app.feature.editor.EditorLayers.jumpPropertyKeyframe(clip, property, playhead, forward = false) != null
+    val hasNext = clip != null && com.drivelift.app.feature.editor.EditorLayers.jumpPropertyKeyframe(clip, property, playhead, forward = true) != null
+    val cyan = GlassPalette.PrimaryCyan
+    val ink = MaterialTheme.colorScheme.onSurface
+    val disabled = MaterialTheme.colorScheme.outline
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("video-editor-kf-bar-${property.name.lowercase()}"),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+    ) {
+        androidx.compose.material3.IconButton(
+            onClick = { onAction(EditorAction.JumpKeyframe(property, forward = false)) },
+            enabled = hasPrev,
+            modifier = Modifier.size(Tokens.TouchTarget).testTag("video-editor-kf-prev"),
+        ) {
+            Icon(
+                Icons.Outlined.ChevronLeft,
+                contentDescription = "Previous ${property.label.lowercase()} keyframe",
+                tint = if (hasPrev) ink else disabled,
+            )
+        }
+        androidx.compose.material3.IconButton(
+            onClick = { onAction(EditorAction.TogglePropertyKeyframe(property)) },
+            enabled = clip != null,
+            modifier = Modifier
+                .size(Tokens.TouchTarget)
+                .testTag("video-editor-kf-diamond-${property.name.lowercase()}")
+                .semantics {
+                    contentDescription = if (keyAtPlayhead != null) {
+                        "Remove ${property.label.lowercase()} keyframe"
+                    } else {
+                        "Add ${property.label.lowercase()} keyframe"
+                    }
+                },
+        ) {
+            Canvas(Modifier.size(Tokens.IconSmall)) {
+                val r = size.minDimension / 2f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(cx, cy - r)
+                    lineTo(cx + r, cy)
+                    lineTo(cx, cy + r)
+                    lineTo(cx - r, cy)
+                    close()
+                }
+                if (keyAtPlayhead != null) {
+                    drawPath(path, color = cyan)
+                } else {
+                    drawPath(path, color = if (clip != null) ink else disabled, style = Stroke(Tokens.Stroke.toPx()))
+                }
+            }
+        }
+        androidx.compose.material3.IconButton(
+            onClick = { onAction(EditorAction.JumpKeyframe(property, forward = true)) },
+            enabled = hasNext,
+            modifier = Modifier.size(Tokens.TouchTarget).testTag("video-editor-kf-next"),
+        ) {
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = "Next ${property.label.lowercase()} keyframe",
+                tint = if (hasNext) ink else disabled,
+            )
+        }
+        androidx.compose.material3.IconButton(
+            onClick = { onAction(EditorAction.DeleteSelectedKeyframe(property)) },
+            enabled = activeKey != null,
+            modifier = Modifier.size(Tokens.TouchTarget).testTag("video-editor-kf-delete"),
+        ) {
+            Icon(
+                Icons.Outlined.Delete,
+                contentDescription = "Delete selected ${property.label.lowercase()} keyframe",
+                tint = if (activeKey != null) GlassPalette.DestructiveRed else disabled,
+            )
+        }
+        if (activeKey != null) {
+            for (ease in KeyframeEase.entries) {
+                EditorChip(
+                    label = ease.label,
+                    tag = "video-editor-kf-ease-${ease.name.lowercase()}",
+                    selected = activeKey.ease == ease,
+                ) { onAction(EditorAction.SetKeyframeEase(property, ease)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EditorSliderRow(
     label: String,
@@ -1918,6 +2045,8 @@ internal fun EditorTimeline(
     val currentSnapTargets by rememberUpdatedState(snapTargets)
     val currentScrubSnapTargets by rememberUpdatedState(scrubSnapTargets)
     val currentTitles by rememberUpdatedState(project.titles)
+    val currentProject by rememberUpdatedState(project)
+    val currentSelectedKeyframe by rememberUpdatedState(session.selectedKeyframe)
     val layerIds = project.tracks.filter { it.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY }.map { it.id }.reversed()
     val currentLayers by rememberUpdatedState(layerIds)
     val currentOnAction by rememberUpdatedState(onAction)
@@ -1965,28 +2094,98 @@ internal fun EditorTimeline(
         val currentCenter by rememberUpdatedState(center)
         val playhead = project.playheadUs
         val fontScale = density.fontScale
+        val keyHitRadius = with(density) { (Tokens.TouchTarget / 2f).toPx() }
+        val diamondRadius = with(density) { (Tokens.EditorMarkerDot * 2f).toPx() }
+        fun hitKeyframeAt(at: Offset, heightPx: Float): com.drivelift.app.feature.editor.SelectedKeyframe? {
+            val proj = currentProject
+            val layers = currentLayers
+            val layersTopPx = with(density) { Tokens.EditorTrackTop.toPx() }
+            val rowPx = with(density) { Tokens.EditorLayerRow.toPx() }
+            val subH = with(density) { Tokens.EditorSubStripHeight.toPx() }
+            val subGap = with(density) { Tokens.EditorSubStripGap.toPx() }
+            val trackTopPx = layersTopPx + layers.size * rowPx
+            val trackBottomPx = (heightPx - subH * 2f - subGap * 3f).coerceAtLeast(trackTopPx + subH)
+            val mainKeyY = trackBottomPx - with(density) { Tokens.Small.toPx() }
+            var best: Pair<Float, com.drivelift.app.feature.editor.SelectedKeyframe>? = null
+            layers.forEachIndexed { row, id ->
+                val track = proj.track(id) ?: return@forEachIndexed
+                val cy = layersTopPx + row * rowPx + rowPx / 2f
+                for (clip in track.clips) {
+                    for (key in clip.allPropertyKeys().distinctBy { it.sourceUs }) {
+                        val kx = timelineX(clip.sequenceAt(key.sourceUs), currentPlayhead, currentCenter, currentPxPerSecond)
+                        val dist = kotlin.math.hypot(at.x - kx, at.y - cy)
+                        if (dist <= keyHitRadius && (best == null || dist < best!!.first)) {
+                            best = dist to com.drivelift.app.feature.editor.SelectedKeyframe(clip.id, key.property, key.sourceUs)
+                        }
+                    }
+                }
+            }
+            for (clip in proj.mainTrack.clips) {
+                for (key in clip.allPropertyKeys().distinctBy { it.sourceUs }) {
+                    val kx = timelineX(clip.sequenceAt(key.sourceUs), currentPlayhead, currentCenter, currentPxPerSecond)
+                    val dist = kotlin.math.hypot(at.x - kx, at.y - mainKeyY)
+                    if (dist <= keyHitRadius && (best == null || dist < best!!.first)) {
+                        best = dist to com.drivelift.app.feature.editor.SelectedKeyframe(clip.id, key.property, key.sourceUs)
+                    }
+                }
+            }
+            return best?.second
+        }
         Canvas(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
                 .pointerInput(Unit) {
+                    var draggingKey: com.drivelift.app.feature.editor.SelectedKeyframe? = null
+                    var dragKeyStartSeq = 0L
+                    var dragKeyDxPx = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = {
+                        onDragStart = { startOffset ->
+                            val hit = hitKeyframeAt(startOffset, size.height.toFloat())
+                            if (hit != null) {
+                                val clip = currentProject.clip(hit.clipId)
+                                if (clip != null) {
+                                    draggingKey = hit
+                                    dragKeyStartSeq = clip.sequenceAt(hit.sourceUs)
+                                    dragKeyDxPx = 0f
+                                    currentOnAction(EditorAction.SelectKeyframe(hit.clipId, hit.property, hit.sourceUs))
+                                    return@detectHorizontalDragGestures
+                                }
+                            }
+                            draggingKey = null
                             scrubController.start(currentPlayhead)
                             snappedGuideUs = null
                             currentOnAction(EditorAction.BeginScrub)
                         },
                         onDragEnd = {
-                            snappedGuideUs = null
-                            currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                            if (draggingKey != null) {
+                                draggingKey = null
+                                currentOnAction(EditorAction.CommitPreview("Move keyframe"))
+                            } else {
+                                snappedGuideUs = null
+                                currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                            }
                         },
                         onDragCancel = {
-                            snappedGuideUs = null
-                            currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                            if (draggingKey != null) {
+                                draggingKey = null
+                                currentOnAction(EditorAction.CancelPreview)
+                            } else {
+                                snappedGuideUs = null
+                                currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                            }
                         },
                     ) { change, dragAmount ->
                         change.consume()
-                        if (dragAmount != 0f) {
+                        val dk = draggingKey
+                        if (dk != null) {
+                            dragKeyDxPx += dragAmount
+                            val clip = currentProject.clip(dk.clipId) ?: return@detectHorizontalDragGestures
+                            val deltaUs = (dragKeyDxPx / currentPxPerSecond * 1_000_000f).toLong()
+                            val newSeq = (dragKeyStartSeq + deltaUs).coerceIn(clip.startUs, clip.endUs)
+                            val newSrc = clip.sourceAt(newSeq)
+                            currentOnAction(EditorAction.PreviewMoveKeyframe(dk.clipId, dk.property, dk.sourceUs, newSrc))
+                        } else if (dragAmount != 0f) {
                             val (targetUs, snapUs) = scrubController.dragBy(
                                 dxPx = dragAmount,
                                 pxPerSecond = currentPxPerSecond,
@@ -2012,6 +2211,10 @@ internal fun EditorTimeline(
                             currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, currentCenter, currentPxPerSecond), row))
                         },
                     ) { at ->
+                        hitKeyframeAt(at, size.height.toFloat())?.let { hit ->
+                            currentOnAction(EditorAction.SelectKeyframe(hit.clipId, hit.property, hit.sourceUs))
+                            return@detectTapGestures
+                        }
                         val textStripTop = size.height - Tokens.EditorSubStripHeight.toPx() - Tokens.EditorSubStripGap.toPx()
                         if (at.y >= textStripTop) {
                             val tappedUs = timelineTime(at.x, currentPlayhead, currentCenter, currentPxPerSecond)
@@ -2049,9 +2252,21 @@ internal fun EditorTimeline(
                     if (clip.id in project.selectedClipIds) {
                         drawRoundRect(cyan, Offset(left, top + inset), Size(right - left, rowPx - 2 * inset), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                     }
-                    for (key in clip.keyframes) {
+                    for (key in clip.allPropertyKeys().distinctBy { it.sourceUs }) {
                         val seq = clip.sequenceAt(key.sourceUs)
-                        drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), top + rowPx / 2f))
+                        val kx = timelineX(seq, playhead, center, pxPerSecond)
+                        val ky = top + rowPx / 2f
+                        val isSel = currentSelectedKeyframe?.let { it.clipId == clip.id && kotlin.math.abs(it.sourceUs - key.sourceUs) <= 1_000L } == true
+                        val r = if (isSel) diamondRadius * 1.15f else diamondRadius * 0.8f
+                        val d = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(kx, ky - r)
+                            lineTo(kx + r, ky)
+                            lineTo(kx, ky + r)
+                            lineTo(kx - r, ky)
+                            close()
+                        }
+                        drawPath(d, color = if (isSel) GlassPalette.HudAmber else cyan)
+                        if (isSel) drawPath(d, color = ink, style = Stroke(Tokens.Hairline.toPx()))
                     }
                 }
             }
@@ -2091,9 +2306,21 @@ internal fun EditorTimeline(
                 if (selected) {
                     drawRoundRect(cyan, Offset(left, trackTop), Size(clipW, trackBottom - trackTop), CornerRadius(Tokens.EditorClipCorner.toPx()), style = Stroke(Tokens.SelectionStroke.toPx()))
                 }
-                for (key in clip.keyframes) {
+                for (key in clip.allPropertyKeys().distinctBy { it.sourceUs }) {
                     val seq = clip.sequenceAt(key.sourceUs)
-                    drawCircle(cyan, Tokens.EditorMarkerDot.toPx(), Offset(timelineX(seq, playhead, center, pxPerSecond), trackBottom - Tokens.EditorMarkerDot.toPx() * 2))
+                    val kx = timelineX(seq, playhead, center, pxPerSecond)
+                    val ky = trackBottom - Tokens.Small.toPx()
+                    val isSel = currentSelectedKeyframe?.let { it.clipId == clip.id && kotlin.math.abs(it.sourceUs - key.sourceUs) <= 1_000L } == true
+                    val r = if (isSel) diamondRadius * 1.25f else diamondRadius
+                    val d = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(kx, ky - r)
+                        lineTo(kx + r, ky)
+                        lineTo(kx, ky + r)
+                        lineTo(kx - r, ky)
+                        close()
+                    }
+                    drawPath(d, color = if (isSel) GlassPalette.HudAmber else cyan)
+                    if (isSel) drawPath(d, color = ink, style = Stroke(Tokens.Hairline.toPx()))
                 }
                 // Compact clip length & speed badges (e.g. "0.2s", "0.1x"), clipped to clip bounds.
                 val lenBadge = TimelineRulerModel.formatClipBadgeLength(clip.durationUs)
@@ -3746,7 +3973,9 @@ internal fun VideoEditorHost(
             }
             else -> {
                 // Codex P2: a marker jump moves the player too, like any other seek.
-                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt || action is EditorAction.JumpMarker || (action is EditorAction.SelectTitle && action.id != null)
+                val moves = action is EditorAction.Seek || action is EditorAction.SeekBy || action is EditorAction.SelectAt ||
+                    action is EditorAction.JumpMarker || action is EditorAction.JumpKeyframe || action is EditorAction.SelectKeyframe ||
+                    (action is EditorAction.SelectTitle && action.id != null)
                 if (moves) player.pause()
                 session = session.on(action, clipFrameTimes(), frameTimes)
                 when {
@@ -3789,7 +4018,7 @@ internal fun VideoEditorHost(
                         detectTapGestures(
                             onDoubleTap = {
                                 val clip = currentSession.activeClip ?: return@detectTapGestures
-                                if (clip.keyframes.isNotEmpty()) {
+                                if (clip.hasKeyframes) {
                                     confirmDoubleTapReset = true
                                 } else if (!clip.transform.isNone) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -4064,7 +4293,7 @@ internal fun VideoEditorHost(
         )
     }
     if (confirmDoubleTapReset) {
-        val kfCount = session.activeClip?.keyframes?.size ?: 0
+        val kfCount = session.activeClip?.allPropertyKeys()?.size ?: 0
         EditorDoubleTapResetDialog(
             keyframeCount = kfCount,
             onKeepKeyframes = {

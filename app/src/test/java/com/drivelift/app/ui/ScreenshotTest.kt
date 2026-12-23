@@ -2889,6 +2889,53 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorKeyframesPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L, aspect = 16f / 9f)
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        ).seek(0L).togglePropertyKeyframe(com.drivelift.app.feature.editor.KeyframeProperty.SCALE)
+            .setKeyframeEase(com.drivelift.app.feature.editor.KeyframeProperty.SCALE, com.drivelift.app.feature.editor.KeyframeEase.HOLD)
+            .seek(10 * second).togglePropertyKeyframe(com.drivelift.app.feature.editor.KeyframeProperty.SCALE)
+        val nav = com.drivelift.app.feature.editor.EditorUiNavState(
+            level = 3,
+            category = com.drivelift.app.feature.editor.EditorBarCategory.LAYERS,
+            subToolId = "scale",
+        )
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "VID_0003.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m -> androidx.compose.foundation.layout.Box(m.background(GlassPalette.OledBlack)) },
+                                onAction = {},
+                                navState = nav,
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-keyframes-pixel8pro-$suffix.png")
+            }
+        }
+    }
+
+    @Test
     fun videoEditorTimelinePixel8Pro() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)

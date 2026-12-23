@@ -141,6 +141,47 @@ class EditorLayersTest {
     }
 
     @Test
+    fun perPropertyKeyframesAnimateIndependentlyWithSmoothEaseAndHold() {
+        var p = EditorLayers.togglePropertyKeyframe(base, "c1", KeyframeProperty.SCALE, 0L).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 2f, atSequenceUs = 0L).project()
+        p = EditorLayers.setPropertyKeyframeEase(p, "c1", KeyframeProperty.SCALE, 0L, KeyframeEase.HOLD).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 4f, atSequenceUs = 10 * s).project()
+        p = EditorLayers.setPropertyKeyframeEase(p, "c1", KeyframeProperty.SCALE, 10 * s, KeyframeEase.EASE).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 2f, atSequenceUs = 20 * s).project()
+        // Rotation is NOT keyed and changes independently without disturbing Scale keys.
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.ROTATION, 15f, atSequenceUs = 5 * s).project()
+        val clip = p.mainTrack.clips.single()
+        assertEquals(2f, EditorLayers.transformAt(clip, 0L).scale, 1e-4f)
+        // HOLD keeps scale at 2f right up to 9.99s, then jumps to 4f at 10s.
+        assertEquals(2f, EditorLayers.transformAt(clip, 9_990_000L).scale, 1e-4f)
+        assertEquals(4f, EditorLayers.transformAt(clip, 10 * s).scale, 1e-4f)
+        // EASE smoothstep: at f=0.25 -> 0.15625 (distinct from linear 0.25).
+        assertEquals(4f + (2f - 4f) * (0.25f * 0.25f * (3f - 2f * 0.25f)), EditorLayers.transformAt(clip, 12_500_000L).scale, 1e-3f)
+        assertEquals(15f, EditorLayers.transformAt(clip, 12_500_000L).rotationDeg, 1e-3f)
+        // ExportLayerPlan matches EditorLayers.transformAt exactly.
+        val plan = ExportLayerPlan.of(p)!!
+        assertTrue(plan.mainHasPictureTransform)
+        assertEquals(2f, plan.pictureAt(0, 9_990_000L).scale, 1e-4f)
+        assertEquals(4f, plan.pictureAt(0, 10 * s).scale, 1e-4f)
+    }
+
+    @Test
+    fun keyframeCanBeMovedAndDeletedBySelectionWithoutExactPlayhead() {
+        var p = EditorLayers.togglePropertyKeyframe(base, "c1", KeyframeProperty.OPACITY, 2 * s).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.OPACITY, 0.2f, atSequenceUs = 8 * s).project()
+        val moved = EditorLayers.movePropertyKeyframe(p, "c1", KeyframeProperty.OPACITY, 8 * s, 12 * s).project()
+        val clip = moved.mainTrack.clips.single()
+        assertEquals(12 * s, EditorLayers.jumpPropertyKeyframe(clip, KeyframeProperty.OPACITY, 2 * s, forward = true))
+        assertEquals(2 * s, EditorLayers.jumpPropertyKeyframe(clip, KeyframeProperty.OPACITY, 12 * s, forward = false))
+        // Delete via session selection while playhead is far away.
+        val session = EditorSession.open(moved).seek(20 * s)
+            .copy(selectedKeyframe = SelectedKeyframe("c1", KeyframeProperty.OPACITY, 12 * s))
+        val afterDelete = session.deleteSelectedKeyframe(KeyframeProperty.OPACITY)
+        assertEquals(1, afterDelete.project.mainTrack.clips.single().propertyKeys.size)
+        assertEquals(2 * s, afterDelete.project.mainTrack.clips.single().propertyKeys.single().sourceUs)
+    }
+
+    @Test
     fun keyframesStayOnTheirContentThroughTrimSplitAndCopy() {
         // ED-16: a ramp, then trim, split and a pasted copy that is changed on its own.
         var p = EditorLayers.addKeyframe(base, "c1", 10 * s).project()

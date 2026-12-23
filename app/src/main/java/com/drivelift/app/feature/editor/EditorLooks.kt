@@ -101,10 +101,14 @@ object EditorLooks {
         if (safe == clip.crop) return EditOutcome.NoChange
         val aspect = project.aspectOf(clipId)
         val updatedClip = if (track.kind == TrackKind.MAIN) {
+            val minScale = EditorLayers.coverFrame(ClipTransform(scale = 1f), safe, aspect).scale
             clip.copy(
                 crop = safe,
                 transform = EditorLayers.coverFrame(clip.transform, safe, aspect),
                 keyframes = clip.keyframes.map { k -> k.copy(transform = EditorLayers.coverFrame(k.transform, safe, aspect)) },
+                propertyKeys = clip.propertyKeys.map { k ->
+                    if (k.property == KeyframeProperty.SCALE && k.value < minScale) k.copy(value = minScale) else k
+                },
             )
         } else {
             clip.copy(crop = safe)
