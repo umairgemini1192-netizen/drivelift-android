@@ -248,6 +248,7 @@ internal sealed interface EditorAction {
     data object AddKeyframe : EditorAction
     data object RemoveKeyframe : EditorAction
     data object ResetPicture : EditorAction
+    data object ResetPictureKeepKeyframes : EditorAction
     data object AddLayer : EditorAction
     data object RemoveLayer : EditorAction
     data object PastePicture : EditorAction
@@ -322,6 +323,7 @@ internal fun EditorSession.on(
     EditorAction.AddKeyframe -> addKeyframeHere()
     EditorAction.RemoveKeyframe -> removeKeyframeHere()
     EditorAction.ResetPicture -> resetPicture()
+    EditorAction.ResetPictureKeepKeyframes -> resetPictureKeepKeyframes()
     EditorAction.AddLayer -> addLayer()
     EditorAction.RemoveLayer -> removeEmptyLayer()
     EditorAction.PastePicture -> pastePicture()
@@ -1227,16 +1229,26 @@ private fun EditorLevelThreePanel(
                 },
                 onValueChangeFinished = {},
             )
-            "scale" -> EditorSliderRow(
-                label = "Scale",
-                valueText = "${(transform.scale * 100f).roundToInt()}%",
-                value = transform.scale.coerceIn(0.1f, 4.0f),
-                range = 0.1f..4.0f,
-                tag = "video-editor-picture-scale-slider",
-                enabled = active != null,
-                onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(scale = (v * 10f).roundToInt() / 10f))) },
-                onValueChangeFinished = {},
-            )
+            "scale" -> {
+                val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
+                val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val minScale = if (isMain && active != null) {
+                    com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform.copy(scale = 1f), active.crop, frameAspect).scale
+                } else {
+                    ClipTransform.MIN_SCALE
+                }
+                val sRange = minScale.coerceAtMost(ClipTransform.MAX_SCALE - 0.1f)..ClipTransform.MAX_SCALE
+                EditorSliderRow(
+                    label = "Scale",
+                    valueText = "${(transform.scale * 100f).roundToInt()}%",
+                    value = transform.scale.coerceIn(sRange.start, sRange.endInclusive),
+                    range = sRange,
+                    tag = "video-editor-picture-scale-slider",
+                    enabled = active != null,
+                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(scale = (v * 100f).roundToInt() / 100f))) },
+                    onValueChangeFinished = {},
+                )
+            }
             "rotate" -> {
                 EditorSliderRow(
                     label = "Rotation",
@@ -1267,24 +1279,34 @@ private fun EditorLevelThreePanel(
                 onValueChangeFinished = {},
             )
             "move" -> {
+                val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
+                val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val bounds = com.drivelift.app.feature.editor.EditorLayers.moveBounds(
+                    t = transform,
+                    crop = active?.crop ?: ClipCrop.NONE,
+                    aspect = frameAspect,
+                    isMain = isMain,
+                )
+                val xRange = if (bounds.maxX - bounds.minX > 0.001f) bounds.minX..bounds.maxX else -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE
+                val yRange = if (bounds.maxY - bounds.minY > 0.001f) bounds.minY..bounds.maxY else -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE
                 EditorSliderRow(
                     label = "Move X",
                     valueText = "${(transform.x * 100f).roundToInt()}%",
-                    value = transform.x.coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
-                    range = -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE,
+                    value = transform.x.coerceIn(xRange.start, xRange.endInclusive),
+                    range = xRange,
                     tag = "video-editor-picture-x-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(x = (v * 20f).roundToInt() / 20f))) },
+                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(x = (v * 100f).roundToInt() / 100f))) },
                     onValueChangeFinished = {},
                 )
                 EditorSliderRow(
                     label = "Move Y",
                     valueText = "${(transform.y * 100f).roundToInt()}%",
-                    value = transform.y.coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
-                    range = -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE,
+                    value = transform.y.coerceIn(yRange.start, yRange.endInclusive),
+                    range = yRange,
                     tag = "video-editor-picture-y-slider",
                     enabled = active != null,
-                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(y = (v * 20f).roundToInt() / 20f))) },
+                    onValueChange = { v -> onAction(EditorAction.PreviewTransform(transform.copy(y = (v * 100f).roundToInt() / 100f))) },
                     onValueChangeFinished = {},
                 )
             }
@@ -2434,6 +2456,56 @@ private fun EditorHandleGrip(
 
 // --- Dialogs ----------------------------------------------------------------------------------------
 
+/** Asks before a double-tap reset wipes keyframes on an animated clip. */
+@Composable
+internal fun EditorDoubleTapResetDialog(
+    keyframeCount: Int,
+    onKeepKeyframes: () -> Unit,
+    onClearKeyframes: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.testTag("video-editor-double-tap-reset-dialog"),
+        title = { Text("Reset picture?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                Text(
+                    "This clip has $keyframeCount ${if (keyframeCount == 1) "keyframe" else "keyframes"}. " +
+                        "Reset only this moment and keep keyframes, or clear all keyframes? Undo restores either choice.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(
+                    onClick = onKeepKeyframes,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Tokens.TouchTarget)
+                        .testTag("video-editor-reset-keep-keys"),
+                ) { Text("Reset here (keep keyframes)") }
+                OutlinedButton(
+                    onClick = onClearKeyframes,
+                    border = BorderStroke(Tokens.Hairline, GlassPalette.DestructiveRed),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = GlassPalette.DestructiveRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Tokens.TouchTarget)
+                        .testTag("video-editor-reset-clear-keys"),
+                ) { Text("Reset and clear keyframes") }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = Tokens.TouchTarget)
+                        .testTag("video-editor-reset-cancel"),
+                ) { Text("Cancel") }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
 /** Types an exact time for the active handle: 5, 5.25, 0:05 or 00:12.5. */
 @Composable
 internal fun EditorTimeDialog(label: String, initial: String, onApply: (Long) -> Unit, onCancel: () -> Unit) {
@@ -2941,6 +3013,7 @@ internal fun VideoEditorHost(
     val stepSeconds by (vm?.skipSeconds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(5) }).collectAsState()
     // Asks before Back drops edits that no draft keeps.
     var confirmLeave by remember { mutableStateOf(false) }
+    var confirmDoubleTapReset by remember { mutableStateOf(false) }
     var showingOriginal by remember { mutableStateOf(false) }
     var gestureTransformSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(gestureTransformSeq) {
@@ -3254,7 +3327,13 @@ internal fun VideoEditorHost(
     androidx.compose.runtime.DisposableEffect(player) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val nextAspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                    aspect = nextAspect
+                    val mediaId = session.history.current.mainAt(session.history.current.playheadUs)?.first?.mediaId
+                        ?: session.history.current.mainTrack.clips.firstOrNull()?.mediaId
+                    if (mediaId != null) session = session.updateMediaAspect(mediaId, nextAspect)
+                }
             }
 
             // Codex P2: hide and mute a gap's stand-in the moment it starts, and undo that the
@@ -3265,7 +3344,13 @@ internal fun VideoEditorHost(
             }
         }
         player.addListener(listener)
-        player.videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { aspect = it.width * it.pixelWidthHeightRatio / it.height }
+        player.videoSize.takeIf { it.width > 0 && it.height > 0 }?.let {
+            val nextAspect = it.width * it.pixelWidthHeightRatio / it.height
+            aspect = nextAspect
+            val mediaId = session.history.current.mainAt(session.history.current.playheadUs)?.first?.mediaId
+                ?: session.history.current.mainTrack.clips.firstOrNull()?.mediaId
+            if (mediaId != null) session = session.updateMediaAspect(mediaId, nextAspect)
+        }
         onDispose { player.removeListener(listener) }
     }
     // Draft: saved after every committed edit; the last good one is kept beside it. Keyed on the
@@ -3707,7 +3792,10 @@ internal fun VideoEditorHost(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onDoubleTap = {
-                                if (currentSession.activeClip != null) {
+                                val clip = currentSession.activeClip ?: return@detectTapGestures
+                                if (clip.keyframes.isNotEmpty()) {
+                                    confirmDoubleTapReset = true
+                                } else if (!clip.transform.isNone) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     act(EditorAction.ResetPicture)
                                 }
@@ -3734,6 +3822,7 @@ internal fun VideoEditorHost(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             var base: ClipTransform? = null
+                            var lastRotDeg = 0f
                             var panTotal = Offset.Zero
                             var zoomTotal = 1f
                             var turnTotal = 0f
@@ -3750,24 +3839,33 @@ internal fun VideoEditorHost(
                                 if (!moving) {
                                     val span = event.calculateCentroidSize(useCurrent = false)
                                     moving = panTotal.getDistance() > viewConfiguration.touchSlop ||
-                                        kotlin.math.abs(1f - zoomTotal) * span > viewConfiguration.touchSlop
+                                        kotlin.math.abs(1f - zoomTotal) * span > viewConfiguration.touchSlop ||
+                                        kotlin.math.abs(turnTotal) > 1.5f
                                 }
                                 if (moving) {
+                                    val clip = currentSession.activeClip ?: break
                                     if (base == null) {
-                                        val clip = currentSession.activeClip ?: break
                                         base = com.drivelift.app.feature.editor.EditorLayers.transformAt(clip, currentSession.project.playheadUs)
+                                        lastRotDeg = base!!.rotationDeg
                                     }
                                     val start = base!!
+                                    val isMain = currentSession.project.trackOf(clip.id)?.kind == TrackKind.MAIN
                                     val frameW = if (aspect > size.width.toFloat() / size.height.coerceAtLeast(1)) size.width.toFloat() else size.height * aspect
                                     val frameH = frameW / aspect
-                                    val (rotSnapped, entered) = EditorDetents.rotation(start.rotationDeg + turnTotal, start.rotationDeg)
+                                    val (rotSnapped, entered) = EditorDetents.rotation(start.rotationDeg + turnTotal, lastRotDeg)
+                                    lastRotDeg = rotSnapped
                                     if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val next = start.copy(
+                                    val rawNext = start.copy(
                                         scale = (start.scale * zoomTotal).coerceIn(ClipTransform.MIN_SCALE, ClipTransform.MAX_SCALE),
-                                        x = (start.x + panTotal.x / frameW.coerceAtLeast(1f)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
-                                        y = (start.y + panTotal.y / frameH.coerceAtLeast(1f)).coerceIn(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE),
+                                        x = start.x + panTotal.x / frameW.coerceAtLeast(1f),
+                                        y = start.y + panTotal.y / frameH.coerceAtLeast(1f),
                                         rotationDeg = rotSnapped,
                                     )
+                                    val next = if (isMain) {
+                                        com.drivelift.app.feature.editor.EditorLayers.coverFrame(rawNext, clip.crop, aspect)
+                                    } else {
+                                        com.drivelift.app.feature.editor.EditorLayers.clamp(rawNext)
+                                    }
                                     act(EditorAction.PreviewTransform(next))
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
@@ -3785,8 +3883,13 @@ internal fun VideoEditorHost(
                 val mainPicture = if (showingOriginal) {
                     com.drivelift.app.feature.editor.ClipTransform.NONE
                 } else {
-                    mainClipAt?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs) }
-                        ?: com.drivelift.app.feature.editor.ClipTransform.NONE
+                    mainClipAt?.let {
+                        com.drivelift.app.feature.editor.EditorLayers.coverFrame(
+                            com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs),
+                            it.crop,
+                            aspect,
+                        )
+                    } ?: com.drivelift.app.feature.editor.ClipTransform.NONE
                 }
                 val mainCrop = if (showingOriginal) ClipCrop.NONE else (mainClipAt?.crop ?: ClipCrop.NONE)
                 val cropZoom = if (mainCrop.isNone) 1f else 1f / minOf((mainCrop.right - mainCrop.left).coerceIn(0.1f, 1f), (mainCrop.bottom - mainCrop.top).coerceIn(0.1f, 1f))
@@ -3950,6 +4053,21 @@ internal fun VideoEditorHost(
                     modifier = Modifier.testTag("video-editor-leave-keep"),
                 ) { Text("Keep editing") }
             },
+        )
+    }
+    if (confirmDoubleTapReset) {
+        val kfCount = session.activeClip?.keyframes?.size ?: 0
+        EditorDoubleTapResetDialog(
+            keyframeCount = kfCount,
+            onKeepKeyframes = {
+                confirmDoubleTapReset = false
+                act(EditorAction.ResetPictureKeepKeyframes)
+            },
+            onClearKeyframes = {
+                confirmDoubleTapReset = false
+                act(EditorAction.ResetPicture)
+            },
+            onDismiss = { confirmDoubleTapReset = false },
         )
     }
     if (cropOpen) {

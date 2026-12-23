@@ -39,6 +39,7 @@ object EditorDraftCodec {
                 .put("id", m.id).put("uri", m.uri).put("name", m.name)
                 .put("durationUs", m.durationUs).put("sizeBytes", m.sizeBytes)
                 .put("modifiedMs", m.modifiedMs).put("frameUs", m.frameUs)
+                .apply { if (m.aspect.isFinite() && m.aspect > 0.05f) put("aspect", m.aspect.toDouble()) }
         }))
         put("tracks", JSONArray(project.tracks.map { t ->
             JSONObject()
@@ -88,6 +89,7 @@ object EditorDraftCodec {
                 id = m.getString("id"), uri = m.getString("uri"), name = m.getString("name"),
                 durationUs = m.getLong("durationUs"), sizeBytes = m.getLong("sizeBytes"),
                 modifiedMs = m.getLong("modifiedMs"), frameUs = m.optLong("frameUs", EditorMedia.DEFAULT_FRAME_US),
+                aspect = m.optDouble("aspect", 0.0).toFloat(),
             )
         }
         val tracks = o.getJSONArray("tracks").objects().map { t ->

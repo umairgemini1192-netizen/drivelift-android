@@ -748,4 +748,42 @@ class VideoEditorTest {
             assertTrue("Expected playhead past 2 s after drag, got ${session.project.playheadUs}", session.project.playheadUs >= 2 * s)
         }
     }
+
+    @Test
+    fun doubleTapResetDialogOffersKeepOrClearAndUndoRestores() {
+        var keepTapped = false
+        var clearTapped = false
+        var dismissed = false
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorDoubleTapResetDialog(
+                            keyframeCount = 3,
+                            onKeepKeyframes = { keepTapped = true },
+                            onClearKeyframes = { clearTapped = true },
+                            onDismiss = { dismissed = true },
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-double-tap-reset-dialog").assertExists()
+            tap("video-editor-reset-keep-keys")
+            assertTrue(keepTapped)
+            tap("video-editor-reset-clear-keys")
+            assertTrue(clearTapped)
+            tap("video-editor-reset-cancel")
+            assertTrue(dismissed)
+        }
+        val session = EditorSession.open(EditorProject.startingWith("pk", "clip.mp4", media))
+            .seek(0L).addKeyframeHere()
+            .seek(5 * s).setClipTransform(com.drivelift.app.feature.editor.ClipTransform(scale = 2f))
+        val kept = session.on(EditorAction.ResetPictureKeepKeyframes)
+        assertEquals(2, kept.project.mainTrack.clips.single().keyframes.size)
+        val cleared = kept.on(EditorAction.ResetPicture)
+        assertTrue(cleared.project.mainTrack.clips.single().keyframes.isEmpty())
+        assertEquals(2, cleared.undo().project.mainTrack.clips.single().keyframes.size)
+    }
 }

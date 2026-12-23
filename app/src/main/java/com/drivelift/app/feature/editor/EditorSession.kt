@@ -773,10 +773,27 @@ data class EditorSession(
         return apply(EditorLooks.setCrop(history.current, clipId, crop))
     }
 
+    fun updateMediaAspect(mediaId: String, aspect: Float): EditorSession {
+        if (!aspect.isFinite() || aspect <= 0.05f) return this
+        val existing = history.current.mediaById(mediaId) ?: return this
+        if (kotlin.math.abs(existing.aspect - aspect) <= 0.005f) return this
+        val updatedMedia = history.current.media.map { if (it.id == mediaId) it.copy(aspect = aspect) else it }
+        val nextPending = pending?.let { p ->
+            p.copy(media = p.media.map { if (it.id == mediaId) it.copy(aspect = aspect) else it })
+        }
+        return copy(history = history.move { it.copy(media = updatedMedia) }, pending = nextPending)
+    }
+
     fun setClipTransform(transform: ClipTransform): EditorSession {
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
-        return apply(EditorLayers.setTransform(history.current, clip.id, transform, history.current.playheadUs))
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, transform, at)
+        val applied = apply(outcome)
+        if (outcome !is EditOutcome.Applied) return applied
+        val afterClip = applied.history.current.clip(clip.id) ?: return applied
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, transform.scale, at)
+        return if (notice != null) applied.copy(message = notice) else applied
     }
 
     private fun previewOutcome(outcome: EditOutcome): EditorSession = when (outcome) {
@@ -801,9 +818,15 @@ data class EditorSession(
 
     /** Live slider preview for clip transform; call [commitPreview] when the drag ends. */
     fun previewTransform(transform: ClipTransform): EditorSession {
-        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
-        return previewOutcome(EditorLayers.setTransform(history.current, clipId, transform, history.current.playheadUs))
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, transform, at)
+        val next = previewOutcome(outcome)
+        if (outcome !is EditOutcome.Applied) return next
+        val afterClip = next.pending?.clip(clip.id) ?: return next
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, transform.scale, at)
+        return if (notice != null) next.copy(message = notice) else next
     }
 
     /** Live slider preview for the dissolve length on the nearest cut. */
@@ -820,7 +843,9 @@ data class EditorSession(
     /** Commits the current live preview as one undo step. */
     fun commitPreview(label: String): EditorSession {
         val shown = pending ?: return this
-        return copy(pending = null).apply(EditOutcome.Applied(shown, label))
+        val keptMessage = message
+        val committed = copy(pending = null).apply(EditOutcome.Applied(shown, label))
+        return if (keptMessage != null) committed.copy(message = keptMessage) else committed
     }
 
     fun activeDissolveDurationUs(): Long {
@@ -901,7 +926,12 @@ data class EditorSession(
             PictureNudge.TURN -> t.copy(rotationDeg = t.rotationDeg + steps)
             PictureNudge.OPACITY -> t.copy(opacity = ((t.opacity * 10f).let { kotlin.math.round(it) } + steps) / 10f)
         }
-        return apply(EditorLayers.setTransform(history.current, clip.id, next, at))
+        val outcome = EditorLayers.setTransform(history.current, clip.id, next, at)
+        val applied = apply(outcome)
+        if (outcome !is EditOutcome.Applied) return applied
+        val afterClip = applied.history.current.clip(clip.id) ?: return applied
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, next.scale, at)
+        return if (notice != null) applied.copy(message = notice) else applied
     }
 
     fun addKeyframeHere(): EditorSession {
@@ -931,6 +961,21 @@ data class EditorSession(
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
         return apply(EditorLayers.resetTransform(history.current, clip.id))
+    }
+
+    /** Resets the picture at the playhead back to neutral without clearing existing keyframes. */
+    fun resetPictureKeepKeyframes(): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, ClipTransform.NONE, at)
+        return apply(outcome).let { updated ->
+            if (updated.history !== history) {
+                updated.copy(message = "Reset at ${EditorTime.format(at)} (keyframes kept).")
+            } else {
+                updated
+            }
+        }
     }
 
     /** Adds a picture layer (V2 and up) on top. */

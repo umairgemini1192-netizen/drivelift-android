@@ -1,5 +1,7 @@
 package com.drivelift.app.feature.editor
 
+import kotlin.math.roundToInt
+
 /**
  * Stage 4 of the video editor (brief sections 6 and 7C): overlay tracks above the main strip for
  * picture in picture, and a clip's scale, position, rotation and opacity, fixed or changing over
@@ -68,16 +70,100 @@ object EditorLayers {
         opacity = t.opacity.coerceIn(0f, 1f),
     )
 
+    /** Valid normalized X/Y translation limits for a clip at its current scale, crop, and rotation. */
+    data class MoveBounds(val minX: Float, val maxX: Float, val minY: Float, val maxY: Float)
+
+    /** Minimum scale needed so a rectangle of aspect [aspect] (width / height) rotated by [rotationDeg] leaves no empty corners. */
+    fun minCoverScale(rotationDeg: Float, aspect: Float = 1f): Float {
+        val a = aspect.takeIf { it.isFinite() && it > 0.05f } ?: 1f
+        val rad = Math.toRadians(rotationDeg.toDouble())
+        return (kotlin.math.abs(kotlin.math.cos(rad)).toFloat() + maxOf(a, 1f / a) * kotlin.math.abs(kotlin.math.sin(rad)).toFloat())
+            .coerceAtLeast(1f)
+    }
+
     /**
      * The main video always fills the frame (owner request, 23 December 2026 PKT: "once done it
-     * should allow me what should be in the frame"). The frame stays fixed; the picture is never
-     * smaller than it, and it moves only as far as its own edges allow, so no black gap opens.
-     * Preview and export both read this, so they match.
+     * should allow me what should be in the frame"). Measured on the picture as actually displayed,
+     * including [crop], [t.rotationDeg] + [crop.rotationDeg], and [aspect] (width / height), so
+     * dragging reaches the video's real edge without exposing empty corners.
+     * Preview, Move tool, and export all read this, so they match.
      */
-    fun coverFrame(t: ClipTransform): ClipTransform {
-        val scale = t.scale.coerceIn(1f, ClipTransform.MAX_SCALE)
-        val room = (scale - 1f) / 2f
-        return t.copy(scale = scale, x = t.x.coerceIn(-room, room), y = t.y.coerceIn(-room, room))
+    fun coverFrame(t: ClipTransform, crop: ClipCrop = ClipCrop.NONE, aspect: Float = 1f): ClipTransform {
+        val a = aspect.takeIf { it.isFinite() && it > 0.05f } ?: 1f
+        val cropW = if (crop.isNone) 1f else (crop.right - crop.left).coerceIn(0.1f, 1f)
+        val cropH = if (crop.isNone) 1f else (crop.bottom - crop.top).coerceIn(0.1f, 1f)
+        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
+        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
+        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
+        val rad = Math.toRadians((t.rotationDeg + crop.rotationDeg).toDouble())
+        val cosT = kotlin.math.cos(rad).toFloat()
+        val sinT = kotlin.math.sin(rad).toFloat()
+        val c = kotlin.math.abs(cosT)
+        val s = kotlin.math.abs(sinT)
+        val needU = c + s / a
+        val needV = c + a * s
+        val minScale = (maxOf(needU, needV, 1f) / cropZoom).coerceAtLeast(1f)
+        val scale = t.scale.coerceIn(minScale, ClipTransform.MAX_SCALE)
+        val totalScale = scale * cropZoom
+        val uLimit = ((totalScale - needU) / 2f).coerceAtLeast(0f)
+        val vLimit = ((totalScale - needV) / 2f).coerceAtLeast(0f)
+        val tx = t.x - cropCx * totalScale
+        val ty = t.y - cropCy * totalScale
+        val uShift = (tx * cosT + (ty / a) * sinT).coerceIn(-uLimit, uLimit)
+        val vShift = (-tx * a * sinT + ty * cosT).coerceIn(-vLimit, vLimit)
+        val clampedTx = uShift * cosT - (vShift / a) * sinT
+        val clampedTy = uShift * a * sinT + vShift * cosT
+        return t.copy(
+            scale = scale,
+            x = clampedTx + cropCx * totalScale,
+            y = clampedTy + cropCy * totalScale,
+            opacity = t.opacity.coerceIn(0f, 1f),
+        )
+    }
+
+    /** Normalized X/Y range a user may drag or slide to while keeping a main video covering the frame. */
+    fun moveBounds(t: ClipTransform, crop: ClipCrop = ClipCrop.NONE, aspect: Float = 1f, isMain: Boolean = true): MoveBounds {
+        if (!isMain) return MoveBounds(-ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE, -ClipTransform.MAX_MOVE, ClipTransform.MAX_MOVE)
+        val a = aspect.takeIf { it.isFinite() && it > 0.05f } ?: 1f
+        val cropW = if (crop.isNone) 1f else (crop.right - crop.left).coerceIn(0.1f, 1f)
+        val cropH = if (crop.isNone) 1f else (crop.bottom - crop.top).coerceIn(0.1f, 1f)
+        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
+        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
+        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
+        val covered = coverFrame(t, crop, a)
+        val totalScale = covered.scale * cropZoom
+        val rad = Math.toRadians((covered.rotationDeg + crop.rotationDeg).toDouble())
+        val c = kotlin.math.abs(kotlin.math.cos(rad).toFloat())
+        val s = kotlin.math.abs(kotlin.math.sin(rad).toFloat())
+        val needU = c + s / a
+        val needV = c + a * s
+        val uLimit = ((totalScale - needU) / 2f).coerceAtLeast(0f)
+        val vLimit = ((totalScale - needV) / 2f).coerceAtLeast(0f)
+        val maxTx = uLimit * c + (vLimit / a) * s
+        val maxTy = uLimit * a * s + vLimit * c
+        return MoveBounds(
+            minX = cropCx * totalScale - maxTx,
+            maxX = cropCx * totalScale + maxTx,
+            minY = cropCy * totalScale - maxTy,
+            maxY = cropCy * totalScale + maxTy,
+        )
+    }
+
+    /** Explains which keyframe was changed and/or when auto-enlarge raised the scale to fill the frame. */
+    fun keyframeEditNotice(before: EditorClip, after: EditorClip, requestedScale: Float, atSequenceUs: Long): String? {
+        val at = after.sourceAt(atSequenceUs.coerceIn(after.startUs, after.endUs))
+        val afterScale = if (after.keyframes.isEmpty()) after.transform.scale else after.keyframes.firstOrNull { it.sourceUs == at }?.transform?.scale ?: after.transform.scale
+        val autoScaled = kotlin.math.abs(afterScale - requestedScale) > 0.005f && afterScale > requestedScale
+        val scaleSuffix = if (autoScaled) " (scale ${(afterScale * 100f).roundToInt()}%)" else ""
+        if (before.keyframes.isNotEmpty()) {
+            val idx = after.keyframes.indexOfFirst { it.sourceUs == at }
+            if (idx >= 0) {
+                val existed = before.keyframes.any { it.sourceUs == at }
+                val verb = if (existed) "Editing" else "Added"
+                return "$verb keyframe ${idx + 1} of ${after.keyframes.size} at ${EditorTime.format(atSequenceUs)}$scaleSuffix"
+            }
+        }
+        return if (autoScaled) "Scaled to ${(afterScale * 100f).roundToInt()}% to fill the frame" else null
     }
 
     /**
@@ -85,11 +171,17 @@ object EditorLayers {
      * it sets (or adds) the keyframe at the playhead, so an animated clip is changed where the
      * viewer is, never everywhere at once.
      */
-    fun setTransform(project: EditorProject, clipId: String, transform: ClipTransform, atSequenceUs: Long): EditOutcome {
+    fun setTransform(
+        project: EditorProject,
+        clipId: String,
+        transform: ClipTransform,
+        atSequenceUs: Long,
+        aspect: Float = project.aspectOf(clipId),
+    ): EditOutcome {
         val clip = project.clip(clipId) ?: return EditOutcome.Refused("Select a clip first.")
         val track = project.trackOf(clipId)!!
         if (track.locked) return EditOutcome.Refused(lockedReason(track))
-        val t = if (track.kind == TrackKind.MAIN) coverFrame(clamp(transform)) else clamp(transform)
+        val t = if (track.kind == TrackKind.MAIN) coverFrame(transform, clip.crop, aspect) else clamp(transform)
         val changed = if (clip.keyframes.isEmpty()) {
             if (clip.transform == t) return EditOutcome.NoChange
             clip.copy(transform = t)

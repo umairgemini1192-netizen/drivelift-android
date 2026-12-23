@@ -442,7 +442,7 @@ internal class ClipExporter(private val context: Context) {
                     // When a main-strip dissolve coincides with main picture settings, apply the
                     // main strip's settings before its dissolve overlay so the compositor does not
                     // apply the current clip's transform to the other clip's frozen dissolve frame.
-                    val mainEffectsOnItems = hasDissolves && layers.mainHasPictureTransform
+                    val mainEffectsOnItems = layers.mainHasPictureTransform
                     val sequences = withClips.map { sequenceOf(it.value, isLayer = true, mainEffects = false) } +
                         sequenceOf(layers.main, isLayer = false, mainEffects = mainEffectsOnItems)
                     val inputTracks = withClips.map { it.index } + layers.layers.size
@@ -524,8 +524,12 @@ internal class ClipExporter(private val context: Context) {
             }
 
             override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
-                val t = plan.pictureAt(main, presentationTimeUs)
                 val crop = plan.cropAt(main, presentationTimeUs)
+                val t = com.drivelift.app.feature.editor.EditorLayers.coverFrame(
+                    plan.pictureAt(main, presentationTimeUs),
+                    crop,
+                    aspect,
+                )
                 val cropW = (crop.right - crop.left).coerceIn(0.1f, 1f)
                 val cropH = (crop.bottom - crop.top).coerceIn(0.1f, 1f)
                 val cropZoom = 1f / minOf(cropW, cropH)

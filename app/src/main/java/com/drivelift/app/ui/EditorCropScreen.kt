@@ -121,10 +121,15 @@ internal fun EditorCropScreen(
                 .padding(Tokens.Medium),
             contentAlignment = Alignment.Center,
         ) {
+            val coverScale = com.drivelift.app.feature.editor.EditorLayers.minCoverScale(crop.rotationDeg, sourceAspect)
             previewContent(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { rotationZ = crop.rotationDeg },
+                    .graphicsLayer {
+                        scaleX = coverScale
+                        scaleY = coverScale
+                        rotationZ = crop.rotationDeg
+                    },
             )
             Canvas(Modifier.fillMaxSize().testTag("video-editor-crop-grid")) {
                 val l = crop.left * size.width

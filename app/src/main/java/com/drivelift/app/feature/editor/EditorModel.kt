@@ -19,6 +19,8 @@ data class EditorMedia(
     val modifiedMs: Long,
     /** Average frame length from the file, for frame steps when exact frame times are unknown. */
     val frameUs: Long = DEFAULT_FRAME_US,
+    /** Display aspect ratio (width / height) when known; 0 means unknown (treated as 1f). */
+    val aspect: Float = 0f,
 ) {
     /** Same file, same content: address, size and last change all match. */
     fun sameRevisionAs(other: EditorMedia): Boolean =
@@ -126,6 +128,8 @@ data class EditorProject(
     val mainTrack: EditorTrack get() = tracks.first { it.kind == TrackKind.MAIN }
 
     fun mediaById(id: String): EditorMedia? = media.firstOrNull { it.id == id }
+    fun aspectOf(clipId: String): Float =
+        clip(clipId)?.let { mediaById(it.mediaId)?.aspect }?.takeIf { it.isFinite() && it > 0.05f } ?: 1f
     fun track(id: String): EditorTrack? = tracks.firstOrNull { it.id == id }
     fun clip(id: String): EditorClip? = tracks.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
     fun trackOf(clipId: String): EditorTrack? = tracks.firstOrNull { t -> t.clips.any { it.id == clipId } }

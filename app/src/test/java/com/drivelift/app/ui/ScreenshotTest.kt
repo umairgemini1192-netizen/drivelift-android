@@ -2801,6 +2801,40 @@ class ScreenshotTest {
     }
 
     @Test
+    fun videoEditorResetDialogPixel8Pro() {
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            EditorDoubleTapResetDialog(
+                                keyframeCount = 3,
+                                onKeepKeyframes = {},
+                                onClearKeyframes = {},
+                                onDismiss = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                if (record) {
+                    compose.onNode(
+                        androidx.compose.ui.test.isRoot() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Reset picture?")),
+                    ).captureRoboImage("build/outputs/screenshots/video-editor-reset-dialog-pixel8pro-$suffix.png")
+                }
+            }
+        }
+    }
+
+    @Test
     fun videoEditorTimelinePixel8Pro() {
         val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
         val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L)
