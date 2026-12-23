@@ -1,13 +1,16 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from handoff_check import (failed_runs, form_errors, form_fields, reuse_errors, reuse_findings,
-                           unblocked)
+from handoff_check import (failed_runs, form_errors, form_fields, legacy_move_sheet_errors,
+                           reuse_errors, reuse_findings, unblocked)
 
 FULL = """## Handoff form
 
 - **Item:** Editor export keeps running in the background
 - **Reuses:** shared player, Transfers island pill
 - **New parts:** None
+- **Old versions left:** none
 - **Stable check:** island pill and playback checked in screenshots
 - **Phone test:**
   1. Export a clip, press Home, wait.
@@ -21,6 +24,7 @@ TEMPLATE = """## Handoff form
 - **Item:** <!-- the plan item -->
 - **Reuses:** <!-- shared parts -->
 - **New parts:** <!-- or none -->
+- **Old versions left:** <!-- must be "none" -->
 - **Stable check:** <!-- what still works -->
 - **Phone test:** <!-- steps -->
 """
@@ -46,7 +50,17 @@ class FormTest(unittest.TestCase):
         self.assertIn("stable behaviour", errors[0])
 
     def test_the_untouched_template_fails_every_field(self):
-        self.assertEqual(5, len(form_errors(TEMPLATE)))
+        self.assertEqual(6, len(form_errors(TEMPLATE)))
+
+    def test_old_versions_left_must_be_none(self):
+        for ok in ("none", "None.", "NONE"):
+            self.assertEqual([], form_errors(FULL.replace("Old versions left:** none", f"Old versions left:** {ok}")))
+        bad = form_errors(FULL.replace("Old versions left:** none", "Old versions left:** old MoveSheet still on Phone"))
+        self.assertEqual(1, len(bad))
+        self.assertIn('Old versions left must be "none"', bad[0])
+        empty = form_errors(FULL.replace("Old versions left:** none", "Old versions left:** "))
+        self.assertEqual(1, len(empty))
+        self.assertIn("Old versions left is empty", empty[0])
 
     def test_todo_counts_as_empty(self):
         self.assertEqual(1, len(form_errors(FULL.replace("None", "TODO"))))
@@ -96,6 +110,31 @@ class BlockedTest(unittest.TestCase):
         self.assertTrue(unblocked(FULL + "\nUnblocked: the test needed Robolectric.\n"))
         self.assertFalse(unblocked(FULL))
         self.assertFalse(unblocked(FULL + "\n<!-- Unblocked: hint -->\n"))
+
+
+class LegacyMoveSheetTest(unittest.TestCase):
+    def test_deleted_files_and_references_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_file = root / "app/src/main/java/com/drivelift/app/ui/DestinationSheet.kt"
+            old_file.parent.mkdir(parents=True)
+            old_file.write_text("package com.drivelift.app.ui\n", encoding="utf-8")
+            caller = root / "app/src/main/java/com/drivelift/app/ui/Caller.kt"
+            caller.write_text("val x = PhoneFolderSheet()\n", encoding="utf-8")
+            errors = legacy_move_sheet_errors(root)
+            self.assertTrue(any("DestinationSheet.kt must be deleted" in e for e in errors))
+            self.assertTrue(any("Caller.kt:1 references a deleted move sheet" in e for e in errors))
+
+    def test_unified_move_sheet_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            caller = root / "app/src/main/java/com/drivelift/app/ui/Caller.kt"
+            caller.parent.mkdir(parents=True)
+            caller.write_text("UnifiedMoveSheet()\nMoveDestinationSheet()\n", encoding="utf-8")
+            self.assertEqual([], legacy_move_sheet_errors(root))
+
+    def test_repository_has_no_legacy_move_sheets(self):
+        self.assertEqual([], legacy_move_sheet_errors())
 
 
 if __name__ == "__main__":

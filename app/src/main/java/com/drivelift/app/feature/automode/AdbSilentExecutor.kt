@@ -56,6 +56,12 @@ sealed interface AutoSessionOutcome<out T> {
     data class FallbackToGuided(val reason: String) : AutoSessionOutcome<Nothing>
 }
 
+/** Raw read-only CPU and thermal sensor output fetched in one Wireless debugging session. */
+data class AdbHeatSnapshot(
+    val cpuOutput: String,
+    val thermalOutput: String,
+)
+
 /**
  * Built-in Auto Mode ADB executor implementing [SleepCommandExecutor] without Shizuku or any
  * external helper app.
@@ -472,6 +478,28 @@ class AdbSilentExecutor(
         }
     }
 
+    /**
+     * Read-only: fetches live CPU users and phone thermal sensors in a single Wireless debugging
+     * session for "Why is it hot?". Never alters phone state.
+     */
+    suspend fun readHeatDiagnostics(): Result<AdbHeatSnapshot> {
+        suspend fun readBoth(exec: suspend (String) -> Result<AdbCommandResult>): Result<AdbHeatSnapshot> {
+            val cpu = exec(CMD_CPU_TOP).getOrElse { return Result.failure(it) }
+            val thermal = exec(CMD_THERMAL_SENSORS).getOrElse { return Result.failure(it) }
+            return Result.success(AdbHeatSnapshot(cpuOutput = cpu.stdout, thermalOutput = thermal.stdout))
+        }
+        if (activeAutoSession.get()) {
+            return readBoth(::executeInsideActiveSession)
+        }
+        if (transport.isConnected()) {
+            return readBoth(::executeCheckedShell)
+        }
+        return when (val outcome = runWithAutoSession { readBoth(::executeInsideActiveSession) }) {
+            is AutoSessionOutcome.Completed -> outcome.value
+            is AutoSessionOutcome.FallbackToGuided -> Result.failure(IllegalStateException(outcome.reason))
+        }
+    }
+
     private suspend fun executeInsideActiveSession(command: String): Result<AdbCommandResult> {
         if (!transport.isConnected()) {
             reconnectOnceIfAllowed()
@@ -556,6 +584,12 @@ class AdbSilentExecutor(
 
         /** Read-only: per-app (`pwi`) and summary (`pws`) lines of Android's battery stats. */
         const val CMD_BATTERY_USAGE = "dumpsys batterystats -c | grep -E ',(pws|pwi),' || true"
+
+        /** Read-only: live top CPU users (falls back to dumpsys cpuinfo if top fails). */
+        const val CMD_CPU_TOP = "top -b -n 1 -m 15 || dumpsys cpuinfo | head -n 25 || true"
+
+        /** Read-only: Android thermal service sensors. */
+        const val CMD_THERMAL_SENSORS = "dumpsys thermalservice || true"
         const val FALLBACK_REASON_NO_WIFI = "Auto Mode needs Wi-Fi - using guided steps this time"
         const val FALLBACK_REASON_CONNECT_FAILED = "Could not connect to Auto Mode - using guided steps this time"
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =

@@ -49,4 +49,10 @@ class BatteryFigures105Test {
         // Without the battery's size, the recorded figure stays.
         assertEquals(5.4, BatteryHistoryModel.averageWatts(fast, capacityMah = null)!!, 0.0)
     }
+
+    @Test
+    fun powerAlwaysMatchesCurrentTimesVoltageFromSameReading() {
+        assertEquals("6.3 W", BatteryDetailsModel.powerText(onBattery(-1_500)))
+        assertEquals("3.1 W", BatteryDetailsModel.powerText(onBattery(-733)))
+    }
 }

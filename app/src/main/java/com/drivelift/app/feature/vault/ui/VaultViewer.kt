@@ -14,12 +14,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Close
@@ -66,7 +70,6 @@ import com.drivelift.app.ui.ImageTransformState
 import com.drivelift.app.ui.PdfDocumentView
 import com.drivelift.app.ui.TextDocumentView
 import com.drivelift.app.ui.Tokens
-import com.drivelift.app.ui.VideoFloatingClose
 import com.drivelift.app.ui.VideoMenuItem
 import com.drivelift.app.ui.VideoPlayer
 import com.drivelift.app.ui.VideoProblem
@@ -111,15 +114,14 @@ fun VaultViewer(
     }
     Box(Modifier.fillMaxSize().background(GlassPalette.OledBlack).testTag("vault-viewer")) {
         if (entry.kind == VaultKind.VIDEO) {
-            // The app's video player brings its own controls and close button.
-            var videoFullScreen by remember(entry.id) { mutableStateOf(true) }
-            VaultVideo(appVm, store, entry, actions, saveFrame, saveEditedVideo, onChrome = { chromeVisible = it }, onFullScreen = { videoFullScreen = it })
-            if (chromeVisible) {
-                VideoFloatingClose(
-                    onClose = actions.onClose,
-                    framed = !videoFullScreen,
-                    modifier = Modifier.align(Alignment.TopStart).zIndex(2f),
-                )
+            VaultVideo(appVm, store, entry, actions, saveFrame, saveEditedVideo, onChrome = { chromeVisible = it })
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
+            ) {
+                VaultViewerBar(entry = entry, actions = actions)
             }
         } else {
             when (entry.kind) {
@@ -170,7 +172,6 @@ private fun VaultVideo(
     saveFrame: suspend (android.graphics.Bitmap, String, Long) -> Unit,
     saveEditedVideo: ((java.io.File, String, () -> Boolean, () -> Boolean) -> com.drivelift.app.ui.ClipPublishOutcome)?,
     onChrome: (Boolean) -> Unit,
-    onFullScreen: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var problem by remember(entry.id) { mutableStateOf<VideoProblem?>(null) }
@@ -197,7 +198,6 @@ private fun VaultVideo(
                 source,
                 onProblem = { problem = it },
                 onChromeVisibleChange = onChrome,
-                onFullScreenChange = onFullScreen,
                 infoLine = "${entry.name}  ·  ${formatBytes(context, entry.size)}",
                 menuItems = listOf(
                     VideoMenuItem("Move", "video-menu-move-to-drive", Icons.AutoMirrored.Outlined.DriveFileMove, actions.onMoveToDrive),
@@ -267,7 +267,7 @@ private fun VaultViewerBar(entry: VaultEntry, actions: VaultViewerActions) {
         modifier = Modifier
             .fillMaxWidth()
             .glassBar(Tokens.PanelShape)
-            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = Tokens.Tiny, vertical = Tokens.Tiny)
             .testTag("vault-viewer-bar"),
         verticalAlignment = Alignment.CenterVertically,

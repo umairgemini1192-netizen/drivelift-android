@@ -44,11 +44,11 @@ data class VaultUiState(
     val notice: String? = null,
     /** Files just added, whose originals the user may choose to move to the phone's trash. */
     val originals: VaultOriginalsPlan? = null,
-    val confirmDelete: VaultEntry? = null,
+    val confirmDelete: List<VaultEntry> = emptyList(),
     val viewing: VaultEntry? = null,
-    /** Vault file ids picked with a long press, for Move to Drive. */
+    /** Vault file ids picked with a long press, for Move. */
     val selected: Set<String> = emptySet(),
-    /** Set while the app's Move to Drive destination sheet is open: the ids it is about. */
+    /** Set while the app's unified move sheet is open: the ids it is about. */
     val askMove: List<String>? = null,
     /** True while the app's Drive folder picker is open for that move. */
     val pickingFolder: Boolean = false,
@@ -61,10 +61,6 @@ data class VaultUiState(
      * Gallery (Pictures/DriveLift or Movies/DriveLift). Offered for a move; never moved unasked.
      */
     val gallerySaves: List<String> = emptyList(),
-    /** Set while the phone folder list is open for a move out of the vault: the ids it is about. */
-    val askPhoneMove: List<String>? = null,
-    /** The phone folder chosen for that move, waiting for the owner's confirmation. */
-    val confirmPhoneMove: VaultPhoneMoveAsk? = null,
 ) {
     val selecting: Boolean get() = selected.isNotEmpty()
 }
@@ -78,15 +74,6 @@ sealed interface VaultPhase {
 }
 
 data class VaultBusy(val label: String, val done: Int, val total: Int)
-
-/** A move to a phone folder, shown for confirmation: the files by name and size and the folder. */
-data class VaultPhoneMoveAsk(
-    val ids: List<String>,
-    val names: List<Pair<String, Long>>,
-    val folder: VaultPhoneMoves.Folder,
-    /** Picked files that are not photos or videos and so stay in the vault. */
-    val other: Int,
-)
 
 /** The vault file the app's Transfers queue is working on, as the vault shows it. */
 data class VaultMoveProgress(
@@ -394,59 +381,40 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Opens the phone folder list (the folders the Phone screen shows) for the picked files. */
-    fun askMoveToPhone() = _state.update {
-        val ids = it.entries.filter { e -> e.id in it.selected && e.id !in it.moving }.map { e -> e.id }
-        if (!it.unlocked || ids.isEmpty()) it else it.copy(askPhoneMove = ids, askMove = null, pickingFolder = false)
-    }
-
-    fun cancelMoveToPhone() = _state.update { it.copy(askPhoneMove = null) }
-
-    /** A phone folder was picked from the unified or phone move sheet: shown for confirmation before anything changes. */
-    fun choosePhoneFolder(name: String, path: String, volume: String) = _state.update {
-        val ids = it.askMove ?: it.askPhoneMove ?: return@update it
-        val picked = it.entries.filter { e -> e.id in ids }
+    /**
+     * A phone folder was tapped in [UnifiedMoveSheet]: moves right away with no second dialog.
+     * Each file is written, read back and compared with the vault copy, and only then removed
+     * from the vault.
+     */
+    fun choosePhoneFolder(name: String, path: String, volume: String) {
+        val current = _state.value
+        val ids = current.askMove ?: return
+        val picked = current.entries.filter { e -> e.id in ids && e.id !in current.moving }
         val plan = VaultPhoneMoves.plan(picked)
         if (plan.movable.isEmpty()) {
-            it.copy(askMove = null, askPhoneMove = null, pickingFolder = false).withNotice(
-                "Only photos and videos can go to a phone folder. Export a copy to take other files out.",
-                "Only photos and videos can go to a phone folder.",
-            )
-        } else {
-            it.copy(
-                askMove = null,
-                askPhoneMove = null,
-                pickingFolder = false,
-                confirmPhoneMove = VaultPhoneMoveAsk(
-                    ids = plan.movable.map { e -> e.id },
-                    names = plan.movable.map { e -> e.name to e.size },
-                    folder = VaultPhoneMoves.Folder(name, VaultPhoneMoves.relativePathFor(path), volume),
-                    other = plan.other.size,
-                ),
-            )
+            _state.update {
+                it.copy(askMove = null, pickingFolder = false).withNotice(
+                    "Only photos and videos can go to a phone folder. Export a copy to take other files out.",
+                    "Only photos and videos can go to a phone folder.",
+                )
+            }
+            return
         }
-    }
-
-    fun cancelPhoneMoveConfirm() = _state.update { it.copy(confirmPhoneMove = null) }
-
-    /**
-     * Moves the confirmed files into the phone folder, one at a time: each is written, read back and
-     * compared with the vault copy, and only then removed from the vault.
-     */
-    fun confirmMoveToPhone() {
-        val ask = _state.value.confirmPhoneMove ?: return
-        _state.update { it.copy(confirmPhoneMove = null, selected = emptySet()) }
+        val folder = VaultPhoneMoves.Folder(name, VaultPhoneMoves.relativePathFor(path), volume)
+        val otherCount = plan.other.size
+        val movableIds = plan.movable.map { it.id }.toSet()
+        _state.update { it.copy(askMove = null, pickingFolder = false, selected = emptySet()) }
         viewModelScope.launch {
             val context = getApplication<Application>()
-            val entries = _state.value.entries.filter { it.id in ask.ids && it.id !in _state.value.moving }
+            val entries = _state.value.entries.filter { it.id in movableIds && it.id !in _state.value.moving }
             var moved = 0
             var kept = 0
             val failed = ArrayList<Pair<VaultEntry, String>>()
             entries.forEachIndexed { i, entry ->
                 if (!_state.value.unlocked) return@forEachIndexed
-                _state.update { it.copy(busy = VaultBusy(label = "Moving to ${ask.folder.name}", done = i, total = entries.size)) }
+                _state.update { it.copy(busy = VaultBusy(label = "Moving to ${folder.name}", done = i, total = entries.size)) }
                 val result = withContext(Dispatchers.IO) {
-                    VaultPhoneMoves.moveOne(context.contentResolver, store, entry, ask.folder) { uri -> sameBytes(context, uri, entry) }
+                    VaultPhoneMoves.moveOne(context.contentResolver, store, entry, folder) { uri -> sameBytes(context, uri, entry) }
                 }
                 when (result) {
                     is VaultPhoneMoves.Result.Moved -> {
@@ -460,8 +428,11 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                     is VaultPhoneMoves.Result.Failed -> failed += entry to result.reason
                 }
             }
-            val text = VaultPhoneMoves.message(ask.folder, moved, kept, failed, ask.other)
-            _state.update { it.withNotice(text, if (moved > 0) "Files moved to a phone folder." else "A move to a phone folder did not finish.").copy(busy = null) }
+            val text = VaultPhoneMoves.message(folder, moved, kept, failed, otherCount)
+            _state.update {
+                it.withNotice(text, if (moved > 0) "Files moved to a phone folder." else "A move to a phone folder did not finish.")
+                    .copy(busy = null)
+            }
             refresh()
         }
     }
@@ -821,20 +792,76 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun askDelete(entry: VaultEntry) = _state.update { it.copy(confirmDelete = entry) }
+    fun askDelete(entry: VaultEntry) = _state.update {
+        if (!it.unlocked) return@update it
+        if (entry.id in it.moving) {
+            it.withNotice(
+                private = "Wait for ${entry.name} to finish moving before deleting it.",
+                locked = "Wait for the move to finish before deleting.",
+            )
+        } else {
+            it.copy(confirmDelete = listOf(entry))
+        }
+    }
 
-    fun cancelDelete() = _state.update { it.copy(confirmDelete = null) }
+    fun askDeleteSelected() = _state.update {
+        if (!it.unlocked || it.selected.isEmpty()) return@update it
+        val targets = it.entries.filter { e -> e.id in it.selected && e.id !in it.moving }
+        if (targets.isEmpty()) {
+            it.withNotice(
+                private = "Wait for the move to finish before deleting.",
+                locked = "Wait for the move to finish before deleting.",
+            )
+        } else {
+            it.copy(confirmDelete = targets)
+        }
+    }
+
+    fun cancelDelete() = _state.update { it.copy(confirmDelete = emptyList()) }
 
     fun confirmDelete() {
-        val entry = _state.value.confirmDelete ?: return
-        _state.update { it.copy(confirmDelete = null) }
+        val targets = _state.value.confirmDelete
+        if (targets.isEmpty()) return
+        _state.update { it.copy(confirmDelete = emptyList()) }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { store.delete(entry) }.getOrDefault(false) }
+            val deletedIds = mutableSetOf<String>()
+            var skippedMoving = 0
+            for (entry in targets) {
+                if (entry.id in _state.value.moving) {
+                    skippedMoving++
+                    continue
+                }
+                val ok = withContext(Dispatchers.IO) { runCatching { store.delete(entry) }.getOrDefault(false) }
+                if (ok) deletedIds += entry.id
+            }
+            val failedCount = targets.size - deletedIds.size - skippedMoving
+            val privateNotice = when {
+                targets.size == 1 && deletedIds.size == 1 ->
+                    "${targets.first().name} was deleted from the vault."
+                targets.size == 1 && skippedMoving == 1 ->
+                    "Wait for ${targets.first().name} to finish moving before deleting it."
+                targets.size == 1 ->
+                    "Could not delete ${targets.first().name}. It is still in the vault."
+                deletedIds.size == targets.size ->
+                    "${deletedIds.size} files were deleted from the vault."
+                deletedIds.isNotEmpty() ->
+                    "Deleted ${deletedIds.size} of ${targets.size} files. The rest stayed in the vault."
+                failedCount > 0 ->
+                    "Could not delete the selected files. They are still in the vault."
+                else ->
+                    "Selected files are still moving and stayed in the vault."
+            }
+            val lockedNotice = when {
+                deletedIds.size == 1 && targets.size == 1 -> "A file was deleted from the vault."
+                deletedIds.size > 1 && failedCount == 0 && skippedMoving == 0 -> "Files were deleted from the vault."
+                deletedIds.isNotEmpty() -> "Some files were deleted from the vault."
+                else -> "The selected files could not be deleted and are still in the vault."
+            }
             _state.update {
-                it.withNotice(
-                    private = if (ok) "${entry.name} was deleted from the vault." else "Could not delete ${entry.name}. It is still in the vault.",
-                    locked = if (ok) "A file was deleted from the vault." else "A file could not be deleted. It is still in the vault.",
-                ).copy(viewing = if (ok && it.viewing?.id == entry.id) null else it.viewing)
+                it.withNotice(private = privateNotice, locked = lockedNotice).copy(
+                    selected = it.selected - deletedIds,
+                    viewing = if (it.viewing?.id in deletedIds) null else it.viewing,
+                )
             }
             refresh()
         }

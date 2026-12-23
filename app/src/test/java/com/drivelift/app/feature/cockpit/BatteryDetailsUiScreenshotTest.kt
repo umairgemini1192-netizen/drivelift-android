@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -704,6 +707,7 @@ class BatteryDetailsUiScreenshotTest {
                         history = emptyHistory,
                         nowMs = nowMs,
                         apps = intelligenceApps,
+                        onWhyHot = {},
                         zone = ZoneOffset.UTC,
                         designCapacityMilliAmpHours = 5_050,
                     )
@@ -711,6 +715,7 @@ class BatteryDetailsUiScreenshotTest {
             ) {
                 // Hero + Charger check agree on 4.9 W (1,121 mA x 4.36 V), badge "Optimal" appears once.
                 compose.onNodeWithTag("battery-hero").assertIsDisplayed()
+                compose.onNodeWithTag("battery-why-hot-button").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
                 assertTrue(
                     "Hero shows 4.9 W",
                     compose.onAllNodesWithText("4.9\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
@@ -748,6 +753,187 @@ class BatteryDetailsUiScreenshotTest {
                 scrollTo("drain-warning")
                 compose.onNodeWithTag("battery-drain-warning").assertExists()
             }
+        }
+    }
+
+    @Test
+    fun whyHotMeasuredAndEstimatePixel8Pro() {
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        val pixelVariants = listOf("standard" to 1f, "large_font" to 1.5f)
+        val hotBattery = BatteryDetails(
+            percent = 68,
+            status = BatteryChargeStatus.CHARGING,
+            plug = BatteryPlug.WIRELESS,
+            currentMilliAmps = 2_400,
+            voltageMilliVolts = 4_350,
+            temperatureTenthsC = 418,
+            health = BatteryHealth.GOOD,
+            technology = "Li-ion",
+            chargeMilliAmpHours = 3_400,
+            cycleCount = 92,
+            systemChargeTimeRemainingMs = 24L * 60_000L,
+        )
+        val heatLog = com.drivelift.app.feature.cockpit.hardware.HeatRiseLogState(
+            episodes = listOf(
+                com.drivelift.app.feature.cockpit.hardware.HeatRiseEpisode(
+                    startedAtMs = nowMs - 7_200_000L,
+                    endedAtMs = nowMs - 6_600_000L,
+                    peakTenthsC = 421,
+                    openAppLabel = "Maps",
+                    openAppPackage = "com.example.maps",
+                    charging = true,
+                    highBrightness = true,
+                    weakSignal = false,
+                    driveLiftJobs = listOf("Video export"),
+                    culprits = listOf("Maps", "Wireless charging", "DriveLift: Video export"),
+                ),
+                com.drivelift.app.feature.cockpit.hardware.HeatRiseEpisode(
+                    startedAtMs = nowMs - 3_600_000L,
+                    endedAtMs = nowMs - 3_000_000L,
+                    peakTenthsC = 414,
+                    openAppLabel = "Maps",
+                    openAppPackage = "com.example.maps",
+                    charging = true,
+                    highBrightness = false,
+                    weakSignal = true,
+                    driveLiftJobs = emptyList(),
+                    culprits = listOf("Maps", "Weak signal"),
+                ),
+            ),
+        )
+        val measured = com.drivelift.app.feature.cockpit.hardware.HeatDiagnosis(
+            source = com.drivelift.app.feature.cockpit.hardware.HeatSourceKind.MEASURED,
+            badgeLabel = "Measured via Wireless debugging",
+            summary = "Top CPU: Maps (58.2%). Hottest sensor: CPU 54.6 °C.",
+            measuredCpuUsers = listOf(
+                com.drivelift.app.feature.cockpit.hardware.MeasuredCpuUser("com.example.maps", "Maps", 58.2f),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredCpuUser("com.drivelift.app", "DriveLift", 14.5f),
+            ),
+            thermalSensors = listOf(
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("cpu-big", "CPU", 54.6f, "Severe"),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("skin", "Skin", 42.1f, "Moderate"),
+                com.drivelift.app.feature.cockpit.hardware.MeasuredThermalSensor("battery", "Battery", 41.8f, "Moderate"),
+            ),
+            capturedAtMs = nowMs,
+        )
+        val estimate = com.drivelift.app.feature.cockpit.hardware.BatteryHeatModel.buildEstimateDiagnosis(
+            inputs = com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs(
+                battery = hotBattery,
+                openAppPackage = "com.example.maps",
+                openAppLabel = "Maps",
+                brightnessPercent = 86,
+                weakSignalDetail = "Weak 5G signal",
+                activeDriveLiftJobs = listOf("Drive upload"),
+            ),
+            nowMs = nowMs,
+            fallbackNote = "Link Wireless debugging in Auto Mode to see live processor users and heat sensors.",
+        )
+        for ((suffix, scale) in pixelVariants) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            show(
+                content = {
+                    com.drivelift.app.feature.cockpit.ui.WhyHotSheetContent(
+                        details = hotBattery,
+                        diagnosis = measured,
+                        loading = false,
+                        heatLog = heatLog,
+                        onRefresh = {},
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                    )
+                },
+            ) {
+                compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
+                compose.onNodeWithText("Measured via Wireless debugging").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-cpu-section").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-sensors-section").assertIsDisplayed()
+                // The last section sits below the fold here; the real sheet scrolls to it.
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-why-hot-measured-pixel8pro-$suffix.png",
+                    )
+                }
+            }
+            show(
+                content = {
+                    com.drivelift.app.feature.cockpit.ui.WhyHotSheetContent(
+                        details = hotBattery,
+                        diagnosis = estimate,
+                        loading = false,
+                        heatLog = heatLog,
+                        onRefresh = {},
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
+                    )
+                },
+            ) {
+                compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
+                compose.onNodeWithText("Estimate (not measured)").assertIsDisplayed()
+                compose.onNodeWithTag("why-hot-estimate-section").assertIsDisplayed()
+                // The last section sits below the fold here; the real sheet scrolls to it.
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/cockpit-why-hot-estimate-pixel8pro-$suffix.png",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun powerTileRedrawsWhenSameWidthReadingOrColorChanges() {
+        var reading by mutableStateOf(
+            BatteryDetails(
+                percent = 80,
+                status = BatteryChargeStatus.DISCHARGING,
+                plug = BatteryPlug.NONE,
+                currentMilliAmps = -1_500,
+                voltageMilliVolts = 4_210,
+                temperatureTenthsC = 390,
+                health = BatteryHealth.GOOD,
+                technology = "Li-ion",
+                chargeMilliAmpHours = 4_000,
+                cycleCount = 40,
+                systemChargeTimeRemainingMs = null,
+            ),
+        )
+        // Draws the window straight into a bitmap. captureToImage() waits for a frame, which
+        // never comes while the test clock is paused.
+        fun rootPixels(): IntArray {
+            val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first()
+            val view = activity.window.decorView
+            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val out = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(out, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            return out
+        }
+        show(
+            content = {
+                com.drivelift.app.feature.cockpit.ui.ChargingRingHeroCard(reading)
+            },
+        ) {
+            compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().let { assertTrue("Initial Power shows 6.3 W", it.isNotEmpty()) }
+            val before = rootPixels()
+
+            reading = reading.copy(currentMilliAmps = -733)
+            pump(6)
+            compose.onAllNodesWithText("3.1\u00A0W", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().let { assertTrue("Updated Power shows 3.1 W", it.isNotEmpty()) }
+            assertTrue(
+                "Old 6.3 W must be gone",
+                compose.onAllNodesWithText("6.3\u00A0W", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+            )
+            val afterPower = rootPixels()
+            assertTrue("Power tile must redraw pixels for same-width 6.3 W -> 3.1 W", !before.contentEquals(afterPower))
+
+            reading = reading.copy(temperatureTenthsC = 400)
+            pump(6)
+            val afterColor = rootPixels()
+            assertTrue("Temp tile must redraw pixels when color switches to amber at 40.0 C", !afterPower.contentEquals(afterColor))
         }
     }
 }

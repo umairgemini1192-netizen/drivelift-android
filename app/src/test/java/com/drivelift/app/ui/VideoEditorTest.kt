@@ -5,9 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.editor.EditorMedia
@@ -697,6 +701,226 @@ class VideoEditorTest {
             tap("video-editor-timeline-zoom-in")
             tap("video-editor-timeline-zoom-out")
             compose.onNodeWithTag("video-editor-timeline").assertExists()
+        }
+    }
+
+    @Test
+    fun timelineDragFromZeroOnFortyOneSecondVideoMovesAndStaysOnRelease() {
+        val longMedia = EditorMedia("m41", "content://media/41", "clip41.mp4", 41 * s, 1_000L, 5L)
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p41", "clip41.mp4", longMedia)))
+        val seenPlayheads = mutableListOf<Long>()
+        var ended = false
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorTimeline(
+                            session = session,
+                            thumbs = emptyMap(),
+                            onAction = { action ->
+                                session = session.on(action)
+                                when (action) {
+                                    is EditorAction.Seek -> seenPlayheads += action.us
+                                    is EditorAction.EndScrub -> ended = true
+                                    else -> Unit
+                                }
+                            },
+                            modifier = androidx.compose.ui.Modifier
+                                .fillMaxWidth()
+                                .height(Tokens.EditorTimelineHeight),
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-timeline").performTouchInput {
+                down(Offset(width * 0.75f, height * 0.55f))
+                repeat(20) {
+                    moveBy(Offset(-12f, 0f))
+                }
+                up()
+            }
+            pump()
+            assertTrue("Expected EndScrub on release", ended)
+            assertTrue("Expected seek updates during drag, got $seenPlayheads", seenPlayheads.size >= 5)
+            assertTrue("Drag snapped back to 0:00: $seenPlayheads", seenPlayheads.none { it == 0L })
+            assertTrue("Expected playhead past 2 s after drag, got ${session.project.playheadUs}", session.project.playheadUs >= 2 * s)
+        }
+    }
+
+    @Test
+    fun doubleTapResetDialogOffersKeepOrClearAndUndoRestores() {
+        var keepTapped = false
+        var clearTapped = false
+        var dismissed = false
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorDoubleTapResetDialog(
+                            keyframeCount = 3,
+                            onKeepKeyframes = { keepTapped = true },
+                            onClearKeyframes = { clearTapped = true },
+                            onDismiss = { dismissed = true },
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-double-tap-reset-dialog").assertExists()
+            tap("video-editor-reset-keep-keys")
+            assertTrue(keepTapped)
+            tap("video-editor-reset-clear-keys")
+            assertTrue(clearTapped)
+            tap("video-editor-reset-cancel")
+            assertTrue(dismissed)
+        }
+        val session = EditorSession.open(EditorProject.startingWith("pk", "clip.mp4", media))
+            .seek(0L).addKeyframeHere()
+            .seek(5 * s).setClipTransform(com.drivelift.app.feature.editor.ClipTransform(scale = 2f))
+        val kept = session.on(EditorAction.ResetPictureKeepKeyframes)
+        assertEquals(2, kept.project.mainTrack.clips.single().keyframes.size)
+        val cleared = kept.on(EditorAction.ResetPicture)
+        assertTrue(cleared.project.mainTrack.clips.single().keyframes.isEmpty())
+        assertEquals(2, cleared.undo().project.mainTrack.clips.single().keyframes.size)
+    }
+
+    @Test
+    fun rotationWheelTypesExactAngleStraightensAndSharesWithCrop() {
+        var angle by mutableStateOf(0f)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorRotationWheel(
+                            degrees = angle,
+                            onDegreesChange = { angle = it },
+                            minDeg = -180f,
+                            maxDeg = 360f,
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-rotation-input")
+                .performSemanticsAction(SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("1.4")) }
+            pump()
+            assertEquals(1.4f, angle, 0.001f)
+            compose.onNodeWithTag("video-editor-rotation-angle").assertTextEquals("1.4°")
+            tap("video-editor-rotation-straighten")
+            assertEquals(0f, angle, 0.001f)
+        }
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorCropScreen(
+                            initialCrop = com.drivelift.app.feature.editor.ClipCrop.NONE,
+                            sourceAspect = 16f / 9f,
+                            previewContent = { m -> Box(m.background(GlassPalette.OledBlack)) },
+                            onConfirm = {},
+                            onCancel = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-crop-straighten").assertExists()
+            compose.onNodeWithTag("video-editor-crop-angle-input").assertExists()
+        }
+    }
+
+    @Test
+    fun perPropertyKeyframeBarAddsJumpsSetsHoldAndDeletes() {
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("kf1", "clip.mp4", media)))
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorPropertyKeyframeBar(
+                            session = session,
+                            property = com.drivelift.app.feature.editor.KeyframeProperty.SCALE,
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            tap("video-editor-kf-diamond-scale")
+            assertEquals(1, session.activeClip!!.propertyKeys.size)
+            tap("video-editor-kf-ease-hold")
+            assertEquals(com.drivelift.app.feature.editor.KeyframeEase.HOLD, session.activeClip!!.propertyKeys.single().ease)
+            session = session.seek(10 * s)
+            pump()
+            tap("video-editor-kf-diamond-scale")
+            assertEquals(2, session.activeClip!!.propertyKeys.size)
+            tap("video-editor-kf-prev")
+            assertEquals(0L, session.project.playheadUs)
+            tap("video-editor-kf-next")
+            assertEquals(10 * s, session.project.playheadUs)
+            session = session.seek(20 * s)
+            pump()
+            // Still deletes the selected 10 s keyframe without landing exactly on it.
+            tap("video-editor-kf-delete")
+            assertEquals(1, session.activeClip!!.propertyKeys.size)
+            assertEquals(0L, session.activeClip!!.propertyKeys.single().sourceUs)
+        }
+    }
+
+    @Test
+    fun trimRollSlipSlideShowHintsAndDualInOutFrames() {
+        val base = EditorSession.open(EditorProject.startingWith("eh1", "clip.mp4", media))
+            .seek(10 * s).split().seek(5 * s).selectAt(5 * s)
+        var session by mutableStateOf(base)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "clip.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m ->
+                                Box(m.background(GlassPalette.OledBlack)) {
+                                    EditorDualEdgeFrames(
+                                        leftLabel = "In",
+                                        leftTimeUs = 2 * s,
+                                        leftFrame = null,
+                                        rightLabel = "Out",
+                                        rightTimeUs = 8 * s,
+                                        rightFrame = null,
+                                    )
+                                }
+                            },
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-edge-frame").assertExists()
+            compose.onNodeWithTag("video-editor-edge-frame-in").assertExists()
+            compose.onNodeWithTag("video-editor-edge-frame-out").assertExists()
+            openTab("video-editor-tab-advanced")
+            for ((tag, mode) in listOf(
+                "video-editor-mode-trim" to com.drivelift.app.feature.editor.TrimMode.TRIM,
+                "video-editor-mode-roll" to com.drivelift.app.feature.editor.TrimMode.ROLL,
+                "video-editor-mode-slip" to com.drivelift.app.feature.editor.TrimMode.SLIP,
+                "video-editor-mode-slide" to com.drivelift.app.feature.editor.TrimMode.SLIDE,
+            )) {
+                tap(tag)
+                compose.onNodeWithTag("video-editor-trim-hint").assertTextEquals(mode.hint())
+                tap("video-editor-panel-cancel")
+            }
         }
     }
 }

@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -31,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,18 +39,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.drivelift.app.feature.editor.ClipCrop
 import com.drivelift.app.feature.editor.CropAspect
 import com.drivelift.app.feature.editor.EditorDetents
-import kotlin.math.roundToInt
 
 /**
  * Full-screen CapCut-style Crop tool: rule-of-thirds grid over the frame, ruler-style rotate dial
@@ -69,10 +61,8 @@ internal fun EditorCropScreen(
     modifier: Modifier = Modifier,
 ) {
     var crop by remember(initialCrop) { mutableStateOf(initialCrop) }
-    val haptic = LocalHapticFeedback.current
     val cyan = GlassPalette.PrimaryCyan
     val ink = MaterialTheme.colorScheme.onSurface
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         modifier = modifier
@@ -121,10 +111,15 @@ internal fun EditorCropScreen(
                 .padding(Tokens.Medium),
             contentAlignment = Alignment.Center,
         ) {
+            val coverScale = com.drivelift.app.feature.editor.EditorLayers.minCoverScale(crop.rotationDeg, sourceAspect)
             previewContent(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { rotationZ = crop.rotationDeg },
+                    .graphicsLayer {
+                        scaleX = coverScale
+                        scaleY = coverScale
+                        rotationZ = crop.rotationDeg
+                    },
             )
             Canvas(Modifier.fillMaxSize().testTag("video-editor-crop-grid")) {
                 val l = crop.left * size.width
@@ -162,7 +157,7 @@ internal fun EditorCropScreen(
             }
         }
 
-        // Ruler-style horizontal rotate dial (-45 to +45 deg, magnetic 0 deg detent with vibration).
+        // Shared fine rotation wheel (-45 to +45 deg, 0.1 deg steps, magnetic 0 deg detent, type-in, Straighten).
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,54 +166,16 @@ internal fun EditorCropScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Tokens.Small),
         ) {
-            Text(
-                "${crop.rotationDeg.roundToInt()}°",
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR_DIGITS),
-                color = if (crop.rotationDeg == 0f) cyan else ink,
-                modifier = Modifier.testTag("video-editor-crop-angle"),
+            EditorRotationWheel(
+                degrees = crop.rotationDeg,
+                onDegreesChange = { deg -> crop = crop.copy(rotationDeg = deg) },
+                minDeg = -45f,
+                maxDeg = 45f,
+                dialTag = "video-editor-crop-dial",
+                angleTag = "video-editor-crop-angle",
+                inputTag = "video-editor-crop-angle-input",
+                straightenTag = "video-editor-crop-straighten",
             )
-            var dragDeg by remember { mutableFloatStateOf(crop.rotationDeg) }
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(Tokens.TouchTarget)
-                    .testTag("video-editor-crop-dial")
-                    .semantics { contentDescription = "Rotate dial, ${crop.rotationDeg.roundToInt()} degrees" }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragDeg = crop.rotationDeg },
-                        ) { change, dx ->
-                            change.consume()
-                            val raw = (dragDeg - dx / 6f).coerceIn(-45f, 45f)
-                            val (snapped, entered) = EditorDetents.rotation(raw, crop.rotationDeg)
-                            if (entered) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            dragDeg = raw
-                            crop = crop.copy(rotationDeg = snapped)
-                        }
-                    },
-            ) {
-                val midX = size.width / 2f
-                val pxPerDeg = size.width / 40f
-                for (deg in -45..45) {
-                    val x = midX + (deg - crop.rotationDeg) * pxPerDeg
-                    if (x < 0f || x > size.width) continue
-                    val major = deg % 15 == 0
-                    val zero = deg == 0
-                    val h = when {
-                        zero -> Tokens.EditorTickMajor.toPx() * 1.4f
-                        major -> Tokens.EditorTickMajor.toPx()
-                        else -> Tokens.EditorTick.toPx()
-                    }
-                    drawLine(
-                        color = if (zero) cyan else if (major) ink else muted,
-                        start = Offset(x, size.height - h),
-                        end = Offset(x, size.height),
-                        strokeWidth = if (zero) Tokens.EditorCutLine.toPx() else Tokens.SeekTickWidth.toPx(),
-                    )
-                }
-                // Fixed center indicator needle.
-                drawLine(cyan, Offset(midX, 0f), Offset(midX, size.height), strokeWidth = Tokens.EditorCutLine.toPx())
-            }
 
             // Aspect ratio tiles: Custom, 9:16, 16:9, 1:1, 4:3, 2:1.
             Row(

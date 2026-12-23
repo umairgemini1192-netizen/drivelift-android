@@ -283,7 +283,7 @@ jobs:
       - run:
           name: Require every screenshot and every test class
           command: |
-            expected=423
+            expected=440
             actual=$(ls /tmp/workspace/screenshots/*.png 2>/dev/null | wc -l)
             echo "screenshots from both machines: $actual of $expected"
             test "$actual" -eq "$expected"

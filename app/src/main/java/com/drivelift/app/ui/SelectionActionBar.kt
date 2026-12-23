@@ -40,6 +40,7 @@ internal fun SelectionActionBar(
     moveEnabled: Boolean = true,
     /** The trash button and what it says to a screen reader; no trash button when null. */
     onDelete: (() -> Unit)? = null,
+    deleteEnabled: Boolean = true,
     deleteDescription: String = "Move selected to this phone's trash",
     /** Rename, shown beside the count when exactly one file is selected; no Rename when null. */
     onRename: (() -> Unit)? = null,
@@ -74,7 +75,7 @@ internal fun SelectionActionBar(
             ) {
                 OutlinedButton(onClick = onClear, modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("selection-clear")) { Text("Clear") }
                 if (onDelete != null) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(Tokens.TouchTarget).testTag("selection-delete")) {
+                    IconButton(onClick = onDelete, enabled = deleteEnabled, modifier = Modifier.size(Tokens.TouchTarget).testTag("selection-delete")) {
                         Icon(
                             Icons.Outlined.DeleteOutline,
                             contentDescription = deleteDescription,

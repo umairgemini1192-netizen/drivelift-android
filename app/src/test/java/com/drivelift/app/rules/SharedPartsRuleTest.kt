@@ -65,6 +65,29 @@ class SharedPartsRuleTest {
         )
     }
 
+    @Test
+    fun onlyTheSharedMoveSheetExists() {
+        val legacyFiles = listOf(
+            File(root, "com/drivelift/app/ui/DestinationSheet.kt"),
+            File(root, "com/drivelift/app/ui/PhoneFolderSheet.kt"),
+        )
+        assertEquals(
+            "Old move sheets must stay deleted; use ui/MoveDestinationSheet.kt (UnifiedMoveSheet)",
+            emptyList<String>(),
+            legacyFiles.filter { it.exists() }.map { it.name },
+        )
+        assertEquals(
+            "Nothing in app/src/main may reference deleted move sheets",
+            emptySet<String>(),
+            filesUsing(Regex("""\b(DestinationSheet|PhoneFolderSheet)\b""")),
+        )
+        assertEquals(
+            "Use UnifiedMoveSheet / MoveDestinationSheet in ui/MoveDestinationSheet.kt instead of adding another move sheet or dialog",
+            setOf("com/drivelift/app/ui/MoveDestinationSheet.kt"),
+            filesUsing(Regex("""\bfun\s+\w*(Move|Destination|Folder)\w*(Sheet|Dialog|Menu)\s*\(""")),
+        )
+    }
+
     /** Drops // and block comments, so a note that names a call is not taken for the call. */
     private fun String.withoutComments(): String =
         replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")

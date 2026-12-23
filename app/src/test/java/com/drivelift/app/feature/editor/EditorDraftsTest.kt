@@ -151,4 +151,32 @@ class EditorDraftsTest {
         assertEquals("Second.mp4", summaries.first().name)
         assertTrue(summaries.first().clipCount >= 1)
     }
+
+    @Test
+    fun legacyAllInOneKeyframesDecodeAsPerPropertyKeyframes() {
+        val legacyJson = """
+            {"version":1,"id":"leg1","name":"legacy.mp4","playheadUs":0,"nextSerial":2,
+             "selected":[],"markers":[],"titles":[],"transitions":[],
+             "media":[{"id":"m1","uri":"content://media/1","name":"legacy.mp4","durationUs":20000000,"sizeBytes":1000,"modifiedMs":5,"frameUs":33333}],
+             "tracks":[{"id":"V1","kind":"MAIN","locked":false,"clips":[
+               {"id":"c1","mediaId":"m1","in":0,"out":20000000,"start":0,"speed":100,
+                "keys":[
+                  {"at":0,"scale":1.0,"x":0.0,"y":0.0,"rotation":0.0,"opacity":1.0},
+                  {"at":10000000,"scale":2.0,"x":0.1,"y":0.0,"rotation":0.0,"opacity":0.5}
+                ]}
+             ]}]}
+        """.trimIndent()
+        val decoded = EditorDraftCodec.decode(legacyJson)!!
+        val clip = decoded.mainTrack.clips.single()
+        assertTrue(clip.keyframes.isEmpty())
+        assertEquals(8, clip.propertyKeys.size)
+        assertEquals(1.5f, EditorLayers.transformAt(clip, 5 * s).scale, 1e-4f)
+        assertEquals(0.75f, EditorLayers.transformAt(clip, 5 * s).opacity, 1e-4f)
+
+        // Hold and Ease survive round-trip encoding/decoding.
+        val withHold = (EditorLayers.setPropertyKeyframeEase(decoded, "c1", KeyframeProperty.SCALE, 0L, KeyframeEase.HOLD) as EditOutcome.Applied).project
+        val back = EditorDraftCodec.decode(EditorDraftCodec.encode(withHold))!!
+        assertEquals(1.0f, EditorLayers.transformAt(back.mainTrack.clips.single(), 9 * s).scale, 1e-4f)
+        assertEquals(2.0f, EditorLayers.transformAt(back.mainTrack.clips.single(), 10 * s).scale, 1e-4f)
+    }
 }

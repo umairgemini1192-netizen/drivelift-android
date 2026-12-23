@@ -9,7 +9,6 @@ import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import com.drivelift.app.data.DriveMovePlan
 import com.drivelift.app.data.DriveRenamePlan
 import com.drivelift.app.data.checkDriveRename
 import com.drivelift.app.data.endingChangeNote
@@ -222,10 +221,10 @@ fun DriveBrowser(
     // The confirmed batch runs in the view model, so a rotation does not cancel it halfway.
     val trashRun by vm.driveTrashRun.collectAsStateWithLifecycle()
     val trashing = trashRun?.working == true
-    // Moving selected files to another Drive folder: Move puts them in the move pill, the user
-    // opens the destination, taps "Move here" on the pill, then confirms.
-    val moveClip by vm.driveMoveClip.collectAsStateWithLifecycle()
-    var movePlan by remember { mutableStateOf<DriveMovePlan?>(null) }
+    // Moving selected files to another Drive folder through the shared UnifiedMoveSheet.
+    var showMoveSheet by remember { mutableStateOf(false) }
+    var pickingMoveFolder by remember { mutableStateOf(false) }
+    var movingFiles by remember { mutableStateOf<List<DriveFile>>(emptyList()) }
     val moveRun by vm.driveMoveRun.collectAsStateWithLifecycle()
     val moving = moveRun?.working == true
     // Renaming one selected file (issue #42). [renameTaken] is a name Drive reported as taken.
@@ -259,11 +258,9 @@ fun DriveBrowser(
     LaunchedEffect(accountKey) {
         thumbCache.evictAll()
         thumbAuthExpired = false
-        // Files held for a move belong to the account they were listed for.
-        val held = moveClip
-        if (held != null && accountKey.isNotBlank() && !held.account.equals(accountKey, ignoreCase = true)) {
-            vm.cancelMoveClip()
-        }
+        showMoveSheet = false
+        pickingMoveFolder = false
+        movingFiles = emptyList()
     }
 
 
@@ -353,9 +350,30 @@ fun DriveBrowser(
     // Applies a finished move to whichever folder is shown now, which may not be the one the move
     // started in (the screen can be recreated and navigated while the batch runs): moved files
     // leave the source folder's listing, and the destination's listing is read again.
+    fun startDriveMoveTo(destFolderId: String, destLabel: String) {
+        showMoveSheet = false
+        pickingMoveFolder = false
+        val files = movingFiles
+        movingFiles = emptyList()
+        if (files.isEmpty()) return
+        scope.launch {
+            val plan = vm.planDriveMove(files, here.id, destFolderId, destLabel)
+            if (plan.eligible.isNotEmpty()) {
+                selectedIds = emptySet()
+                vm.startDriveMove(plan)
+            } else {
+                val msg = when {
+                    plan.sameFolder -> "Already in ${plan.toName}."
+                    plan.heldByTransfer.isNotEmpty() ->
+                        "Left in place because a transfer still depends on them. Finish them in Transfers first."
+                    else -> "Nothing was moved."
+                }
+                vm.messages.emit(msg)
+            }
+        }
+    }
     LaunchedEffect(moveRun?.outcome) {
         val outcome = moveRun?.outcome ?: return@LaunchedEffect
-        movePlan = null
         val gone = outcome.moved.map { it.id }.toSet()
         selectedIds = selectedIds - gone
         when (here.id) {
@@ -716,9 +734,13 @@ fun DriveBrowser(
                         OutlinedButton(onClick = { selectedIds = emptySet() }) { Text("Clear") }
                         OutlinedButton(
                             onClick = {
-                                if (vm.holdForMove(chosen, here.id, here.name)) selectedIds = emptySet()
+                                val files = chosen.filter { !it.isFolder }
+                                if (files.isNotEmpty()) {
+                                    movingFiles = files
+                                    showMoveSheet = true
+                                }
                             },
-                            // Folders can't be moved yet; with only folders selected there is nothing to hold.
+                            // Folders can't be moved yet; with only folders selected there is nothing to move.
                             enabled = !moving && chosen.any { !it.isFolder },
                         ) { Text("Move") }
                         IconButton(onClick = { askTrash(chosen) }, modifier = Modifier.size(Tokens.TouchTarget)) {
@@ -730,29 +752,6 @@ fun DriveBrowser(
                         }
                     }
                 }
-            }
-
-            // The pill keeps showing its last files while it sinks away after a move.
-            var pillClip by remember { mutableStateOf(moveClip) }
-            moveClip?.let { pillClip = it }
-            val held = pillClip
-            RisingBar(visible = !pickMode && !selecting && moveClip != null && conn == DriveConn.CONNECTED) {
-                if (held != null) MovePill(
-                    count = held.files.size,
-                    fromName = held.fromName,
-                    sizeLabel = formatBytes(context, held.totalBytes),
-                    canMoveHere = held.canMoveInto(here.id),
-                    hereName = here.name,
-                    // Off while the pill sinks away, so a tap then never plans a move.
-                    enabled = moveClip != null && !moving && movePlan == null,
-                    onMoveHere = {
-                        val to = here.id
-                        val label = path
-                        scope.launch { movePlan = vm.planDriveMove(held.files, held.fromFolderId, to, label) }
-                    },
-                    onCancel = vm::cancelMoveClip,
-                    modifier = Modifier.padding(horizontal = Tokens.Small, vertical = Tokens.Small),
-                )
             }
 
             if (pickMode && onPick != null && conn == DriveConn.CONNECTED) {
@@ -859,13 +858,55 @@ fun DriveBrowser(
                 )
             }
         }
-        movePlan?.let { plan ->
-            DriveMoveDialog(
-                plan = plan,
-                working = moving,
-                onConfirm = { vm.startDriveMove(plan) },
-                onDismiss = { if (!moving) movePlan = null },
+        if (showMoveSheet && !pickingMoveFolder && movingFiles.isNotEmpty() && !pickMode) {
+            val driveTargets = remember(entries, here.id, path) {
+                buildList {
+                    if (here.id != DriveClient.ROOT) {
+                        add(MoveDriveOption("root", "My Drive", Destination(DriveClient.ROOT, "My Drive"), subtitle = "My Drive"))
+                    }
+                    entries.orEmpty().filter { it.isFolder }.forEach { f ->
+                        val label = "$path / ${f.name}"
+                        add(MoveDriveOption(f.id, f.name, Destination(f.id, label), subtitle = label))
+                    }
+                }
+            }
+            UnifiedMoveSheet(
+                vm = vm,
+                title = if (movingFiles.size == 1) "Move 1 file" else "Move ${movingFiles.size} files",
+                subtitle = formatBytes(context, movingFiles.sumOf { it.size }),
+                extraDriveOptions = driveTargets,
+                excludeDriveFolderIds = setOf(here.id),
+                showPhoneFolders = false,
+                showVaultOption = false,
+                onDismiss = { showMoveSheet = false },
+                onBrowseDrive = {
+                    showMoveSheet = false
+                    pickingMoveFolder = true
+                },
+                onPick = { target ->
+                    if (target is MoveDestinationTarget.DriveFolder) {
+                        startDriveMoveTo(target.destination.folderId ?: DriveClient.ROOT, target.destination.label)
+                    }
+                },
             )
+        }
+        if (pickingMoveFolder && movingFiles.isNotEmpty() && !pickMode) {
+            FullScreenOverlay {
+                DriveBrowser(
+                    vm = vm,
+                    pickMode = true,
+                    onClose = {
+                        pickingMoveFolder = false
+                        showMoveSheet = true
+                    },
+                    onPick = { dest, pin ->
+                        if (pin && dest.folderId != null) {
+                            vm.pin(com.drivelift.app.data.PresetEntity(dest.folderId, dest.label.substringAfterLast(" / "), dest.label))
+                        }
+                        startDriveMoveTo(dest.folderId ?: DriveClient.ROOT, dest.label)
+                    },
+                )
+            }
         }
         trashPlan?.let { plan ->
             DriveTrashDialog(

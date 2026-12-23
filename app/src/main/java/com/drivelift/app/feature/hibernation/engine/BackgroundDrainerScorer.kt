@@ -28,6 +28,7 @@ class BackgroundDrainerScorer(
     fun protectionReasonFor(
         snapshot: AppUsageSnapshot,
         userRules: List<ProtectedAppRule> = emptyList(),
+        unprotectedMessengers: Set<String> = emptySet(),
     ): ProtectionReason? {
         val pkg = snapshot.packageName.trim()
         if (pkg.isEmpty()) return ProtectionReason.SYSTEM_APP
@@ -40,7 +41,7 @@ class BackgroundDrainerScorer(
         if (pkg in DEFAULT_CLOCK_PACKAGES || pkg in config.extraClockPackages) {
             return ProtectionReason.CLOCK_OR_ALARM
         }
-        if (pkg in DEFAULT_MESSENGER_PACKAGES) {
+        if (pkg in DEFAULT_MESSENGER_PACKAGES && pkg !in unprotectedMessengers) {
             return ProtectionReason.MESSENGER
         }
         if (snapshot.isSystemApp) {
@@ -60,11 +61,12 @@ class BackgroundDrainerScorer(
         snapshots: List<AppUsageSnapshot>,
         userRules: List<ProtectedAppRule> = emptyList(),
         nowMs: Long,
+        unprotectedMessengers: Set<String> = emptySet(),
     ): List<AppDrainCandidate> {
         return snapshots
             .asSequence()
             .filter { it.packageName.isNotBlank() }
-            .filter { protectionReasonFor(it, userRules) == null }
+            .filter { protectionReasonFor(it, userRules, unprotectedMessengers) == null }
             .filter {
                 it.backgroundTimeMs >= config.minBackgroundTimeMs || it.isRunningInBackground
             }
@@ -198,6 +200,6 @@ class BackgroundDrainerScorer(
         }
 
         val ALWAYS_PROTECTED_PACKAGES: Set<String> =
-            setOf(DEFAULT_SELF_PACKAGE) + DEFAULT_DIALER_PACKAGES + DEFAULT_CLOCK_PACKAGES + DEFAULT_MESSENGER_PACKAGES
+            setOf(DEFAULT_SELF_PACKAGE) + DEFAULT_DIALER_PACKAGES + DEFAULT_CLOCK_PACKAGES
     }
 }

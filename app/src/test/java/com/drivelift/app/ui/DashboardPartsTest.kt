@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -188,10 +189,9 @@ class DashboardPartsTest {
     }
 
     @Test
-    fun moveDestinationSheetShowsWarningSelectionAndConfirmState() {
-        var selected by mutableStateOf<MoveDestinationTarget?>(null)
-        var confirmed = false
-        val phoneFolders = listOf(MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary"))
+    fun moveDestinationSheetTapStartsImmediatelyWithAmberWarning() {
+        var picked by mutableStateOf<MoveDestinationTarget?>(null)
+        val phoneFolders = listOf(MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary", bucketId = 1L))
         val driveOptions = listOf(MoveDriveOption("trips", "Trips", Destination("f1", "My Drive / Trips")))
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -204,9 +204,8 @@ class DashboardPartsTest {
                             warningText = "Files will leave Vault encryption.",
                             phoneFolders = phoneFolders,
                             driveOptions = driveOptions,
-                            selectedTarget = selected,
-                            onSelectTarget = { selected = it },
-                            onConfirm = { confirmed = true },
+                            selectedTarget = picked,
+                            onSelectTarget = { picked = it },
                             modifier = Modifier.padding(Tokens.Edge),
                         )
                     }
@@ -214,19 +213,16 @@ class DashboardPartsTest {
             }
             pump()
             compose.onNodeWithTag("move-sheet-warning").assertExists()
-            compose.onNodeWithTag("move-sheet-confirm").assertIsNotEnabled()
+            assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
             compose.onNodeWithTag("move-sheet-drive-trips").performClick()
             pump()
-            assertTrue(selected is MoveDestinationTarget.DriveFolder)
-            compose.onNodeWithTag("move-sheet-confirm").performClick()
-            pump()
-            assertTrue(confirmed)
+            assertTrue(picked is MoveDestinationTarget.DriveFolder)
         }
     }
 
     @Test
     fun moveDestinationSheetSupportsOptionalVaultTarget() {
-        var selected by mutableStateOf<MoveDestinationTarget?>(null)
+        var picked by mutableStateOf<MoveDestinationTarget?>(null)
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
@@ -236,18 +232,18 @@ class DashboardPartsTest {
                             title = "Save export to",
                             phoneFolders = listOf(MovePhoneFolderItem("movies", "Movies", "Movies/DriveLift", "external_primary")),
                             driveOptions = emptyList(),
-                            selectedTarget = selected,
-                            onSelectTarget = { selected = it },
-                            onConfirm = {},
+                            selectedTarget = picked,
+                            onSelectTarget = { picked = it },
                             showVaultOption = true,
                         )
                     }
                 }
             }
             pump()
+            assertEquals(0, compose.onAllNodesWithTag("move-sheet-confirm").fetchSemanticsNodes().size)
             compose.onNodeWithTag("move-sheet-vault").performClick()
             pump()
-            assertEquals(MoveDestinationTarget.Vault, selected)
+            assertEquals(MoveDestinationTarget.Vault, picked)
         }
     }
 

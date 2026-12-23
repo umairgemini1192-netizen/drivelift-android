@@ -130,8 +130,12 @@ class CockpitAccessibilityService :
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Observes foreground package transitions only; window content is read only by the cache clean.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank() && pkg != applicationContext.packageName && pkg != "com.android.systemui") {
+                lastForegroundPackage = pkg
+            }
             Graph.get(applicationContext).appLock.onForegroundWindowChanged(
-                packageName = event.packageName?.toString(),
+                packageName = pkg,
                 className = event.className?.toString(),
             )
         }
@@ -299,6 +303,11 @@ class CockpitAccessibilityService :
          */
         @Volatile
         var keyFilterGranted: Boolean? = null
+            private set
+
+        /** Last non-system foreground app package seen by accessibility events. */
+        @Volatile
+        var lastForegroundPackage: String? = null
             private set
 
         /** When Android last connected the service; 0 before it has. */

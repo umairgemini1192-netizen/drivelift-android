@@ -222,12 +222,6 @@ fun LocalFileExplorerScreen(
 
     // The shared actions, for the files in [acting].
     fun startMoveToDrive(files: List<LocalFsEntry>) {
-        // Move to Drive removes the phone copy once Drive's copy is checked, which the queue does
-        // for photos and videos. Other files stay out rather than wait in Transfers for ever.
-        if (!files.all { LocalFileActions.movesToDrive(it.mimeType) }) {
-            vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder, sent or put in the trash.")
-            return
-        }
         acting = files
         showDestination = true
     }
@@ -601,8 +595,6 @@ fun LocalFileExplorerScreen(
                 ) { Text("Cancel") }
                 Button(
                     onClick = {
-                        // Names, sizes, total and the folder are confirmed first (invariant 3), as on
-                        // the Phone screen.
                         moveAsk = heldForMove to currentPath
                     },
                     enabled = canMove,
@@ -661,26 +653,21 @@ fun LocalFileExplorerScreen(
         )
     }
     val successTick = LocalSuccessTick.current
-    moveAsk?.let { (paths, folder) ->
-        MoveHereDialog(
-            paths = paths,
-            folder = folder,
-            onConfirm = {
-                moveAsk = null
-                scope.launch {
-                    // Transfers are read again just before each file moves, so a file queued
-                    // while the earlier ones were moving stays where it is.
-                    val result = LocalFileActions.moveInto(context, paths, folder) { path ->
-                        LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
-                    }
-                    vm.messages.tryEmit(moveResultMessage(result))
-                    if (result.moved.isNotEmpty()) successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
-                    heldForMove = emptyList()
-                    reload++
-                }
-            },
-            onDismiss = { moveAsk = null },
-        )
+    // Move here starts at once, with no second dialog (one move flow app-wide, owner rule
+    // 23 Dec 2026). A move on this phone copies nothing and deletes nothing; the result says
+    // what moved and what stayed.
+    LaunchedEffect(moveAsk) {
+        val (paths, folder) = moveAsk ?: return@LaunchedEffect
+        moveAsk = null
+        // Transfers are read again just before each file moves, so a file queued while the
+        // earlier ones were moving stays where it is.
+        val result = LocalFileActions.moveInto(context, paths, folder) { path ->
+            LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
+        }
+        vm.messages.tryEmit(moveResultMessage(result))
+        if (result.moved.isNotEmpty()) successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
+        heldForMove = emptyList()
+        reload++
     }
     trashAsk?.let { ask ->
         TrashConfirmDialog(
@@ -697,19 +684,55 @@ fun LocalFileExplorerScreen(
     }
     if (showDestination && acting.isNotEmpty()) {
         val bytes = acting.sumOf { it.sizeBytes }
-        DestinationSheet(
+        UnifiedMoveSheet(
             vm = vm,
-            title = "Move ${acting.size} ${if (acting.size == 1) "file" else "files"} to Drive",
-            body = "${formatBytes(context, bytes)}. Each file is checked against its Drive copy before " +
-                "anything is removed from this phone.",
-            autoLabel = "Auto-organize by phone folder",
-            autoNote = "Puts each file in My Drive, in \"${com.drivelift.app.transfer.Destination.AUTO_ROOT}\", in a folder named after its phone folder.",
+            title = if (acting.size == 1) "Move 1 file" else "Move ${acting.size} files",
+            subtitle = formatBytes(context, bytes),
+            autoDriveOption = MoveDriveOption(
+                id = "auto",
+                label = "Auto-organize by phone folder",
+                destination = com.drivelift.app.transfer.Destination.Auto,
+                subtitle = "My Drive / ${com.drivelift.app.transfer.Destination.AUTO_ROOT}",
+            ),
+            showVaultOption = true,
             onDismiss = { showDestination = false },
-            onBrowseFolders = {
-                showDestination = false
-                pickingDriveFolder = true
+            onBrowseDrive = {
+                if (!acting.all { LocalFileActions.movesToDrive(it.mimeType) }) {
+                    showDestination = false
+                    vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder or to the vault.")
+                } else {
+                    showDestination = false
+                    pickingDriveFolder = true
+                }
             },
-            onChosen = { dest -> moveToDrive(dest) },
+            onPick = { target ->
+                showDestination = false
+                when (target) {
+                    is MoveDestinationTarget.DriveFolder -> {
+                        if (!acting.all { LocalFileActions.movesToDrive(it.mimeType) }) {
+                            vm.messages.tryEmit("Move to Drive takes photos and videos. Other files can be moved to another folder or to the vault.")
+                        } else {
+                            moveToDrive(target.destination)
+                        }
+                    }
+                    is MoveDestinationTarget.PhoneFolder -> {
+                        val folderDir = File(android.os.Environment.getExternalStorageDirectory(), target.path).absolutePath
+                        val files = acting
+                        scope.launch {
+                            val result = LocalFileActions.moveInto(context, files.map { it.path }, folderDir) { path ->
+                                LocalFileActions.mediaUriFor(context, path)?.let { vm.filesHeldByTransfers(listOf(it)).isEmpty() } ?: true
+                            }
+                            vm.messages.tryEmit(moveResultMessage(result))
+                            if (result.moved.isNotEmpty()) {
+                                successTick?.show(if (result.moved.size == 1) "Moved" else "Moved ${result.moved.size}")
+                            }
+                            selected = emptyList()
+                            reload++
+                        }
+                    }
+                    MoveDestinationTarget.Vault -> sendToVault(acting)
+                }
+            },
         )
     }
     if (pickingDriveFolder) {
@@ -1114,29 +1137,3 @@ private data class TrashAsk(
     val held: List<Pair<String, Long>>,
 )
 
-/** Move here, confirmed: the files by name and size, the total and the folder they go to. */
-@Composable
-private fun MoveHereDialog(paths: List<String>, folder: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val files = remember(paths) { paths.map { java.io.File(it).let { f -> f.name to f.length() } } }
-    val count = files.size
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("explorer-move-confirm"),
-        title = { Text(if (count == 1) "Move 1 file to ${java.io.File(folder).name}?" else "Move $count files to ${java.io.File(folder).name}?") },
-        text = {
-            androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                Text(
-                    "Moving to $folder on this phone. Each file keeps its name and content; nothing is copied or deleted, " +
-                        "and nothing in Google Drive is changed. ${formatBytes(context, files.sumOf { it.second })} in total.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                NamedSizes(files)
-            }
-        },
-        confirmButton = {
-            Button(onClick = onConfirm, modifier = Modifier.testTag("explorer-move-confirm-go")) { Text("Move") }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}

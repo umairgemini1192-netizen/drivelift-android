@@ -1546,7 +1546,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Drive files held in the move pill: chosen with Move in one folder, waiting for "Move here"
      * in another (two taps instead of a separate folder picker). Kept in the view model, so it
      * stays while the user browses, opens Favorites or switches tabs; nothing changes on Drive
-     * until a move is confirmed in DriveMoveDialog.
+     * until a move is started.
      */
     val driveMoveClip = MutableStateFlow<com.drivelift.app.data.DriveMoveClip?>(null)
 
@@ -1703,6 +1703,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val failed = mutableListOf<Pair<com.drivelift.app.data.MediaItem, String>>()
         val skipped = mutableListOf<com.drivelift.app.data.MediaItem>()
         val needConsent = mutableListOf<com.drivelift.app.data.MediaItem>()
+    }
+
+    /**
+     * Moves the current phone selection straight into a chosen phone folder (one tap from
+     * [UnifiedMoveSheet]). Transfers, collisions, and cross-volume guards run before moving,
+     * and every moved file is read back to confirm its new folder.
+     */
+    fun moveSelectionToPhoneFolder(toBucketId: Long?, toPath: String, toName: String, toVolume: String) {
+        val chosen = selection.value
+        val items = media.value.filter { it.id in chosen }
+        if (items.isEmpty()) return
+        selection.value = emptySet()
+        viewModelScope.launch {
+            val relPath = toPath.trim().trim('/') + "/"
+            val bucket = toBucketId
+                ?: media.value.firstOrNull { it.relativePath == relPath && it.volume == toVolume }?.bucketId
+                ?: -1L
+            val listed = media.value
+                .filter { it.bucketId == bucket && it.relativePath == relPath && it.volume == toVolume }
+                .map { it.name }
+            val resolver = getApplication<android.app.Application>().contentResolver
+            val others = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                graph.folderNames(resolver, relPath)
+            }
+            val rows = graph.db.transfers().byMediaUris(items.map { it.uri.toString() })
+            val plan = com.drivelift.app.data.planPhoneMove(
+                items, rows, bucket, relPath, toName, (listed + others).distinct(), toVolume,
+            )
+            if (plan.eligible.isNotEmpty()) {
+                startPhoneMove(plan)
+            } else {
+                val msg = when {
+                    plan.heldByTransfer.isNotEmpty() ->
+                        "Left in place because a transfer still depends on them. Finish them in Transfers first."
+                    plan.alreadyThere.isNotEmpty() ->
+                        "Already in $toName."
+                    plan.nameTaken.isNotEmpty() ->
+                        "$toName already has a file with the same name."
+                    plan.otherVolume.isNotEmpty() ->
+                        "Android moves files only between folders on the same storage."
+                    else ->
+                        "Nothing was moved."
+                }
+                lastPhoneMove = msg
+                messages.emit(msg)
+            }
+        }
     }
 
     /**

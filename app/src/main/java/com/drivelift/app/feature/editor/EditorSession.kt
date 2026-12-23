@@ -53,7 +53,33 @@ enum class TrimMode {
 
     /** The clip moves between its neighbours; they give and take the time. */
     SLIDE,
+    ;
+
+    /** Short plain-language hint shown under the tool title in the editor panel. */
+    fun hint(): String = when (this) {
+        TRIM -> "Shortens or extends this clip's start or end. Later clips shift to keep no gap."
+        ROLL -> "Moves the cut between two touching clips. Total video length stays the same."
+        SLIP -> "Shifts which part of the source video plays in this clip without moving it."
+        SLIDE -> "Moves this clip earlier or later between its neighbours without changing its length."
+    }
 }
+
+/** The two source frames (In and Out, or outgoing and incoming cut frames) shown while dragging a fine edit. */
+data class FineEditPreviewFrames(
+    val leftLabel: String,
+    val leftClip: EditorClip,
+    val leftSourceUs: Long,
+    val rightLabel: String,
+    val rightClip: EditorClip,
+    val rightSourceUs: Long,
+)
+
+/** The keyframe tapped on the timeline so it can be edited, re-eased, dragged, or deleted directly. */
+data class SelectedKeyframe(
+    val clipId: String,
+    val property: KeyframeProperty,
+    val sourceUs: Long,
+)
 
 data class EditorSession(
     val history: EditorHistory,
@@ -68,6 +94,8 @@ data class EditorSession(
     val snapping: Boolean = true,
     /** Title selected for editing or removal in stage 5. */
     val selectedTitleId: String? = null,
+    /** Keyframe selected on the timeline for deletion, curve change, or dragging. */
+    val selectedKeyframe: SelectedKeyframe? = null,
     /** Transient in-memory person-only scan results (PR 8); never written to drafts or disk. */
     val personSamples: List<PersonSample> = emptyList(),
     val personSettings: PersonFilterSettings = PersonFilterSettings(),
@@ -424,6 +452,84 @@ data class EditorSession(
         }
     }
 
+    /** Previews a timeline handle drag according to the active [trimMode] (Trim, Roll, Slip, or Slide). */
+    fun dragFineEdit(clipId: String, handle: EditorHandle, deltaTimelineUs: Long): EditorSession {
+        val clip = history.current.clip(clipId) ?: return this
+        val track = history.current.trackOf(clipId) ?: return this
+        val outcome = when (trimMode) {
+            TrimMode.TRIM -> {
+                if (clip.ramp != SpeedRamp.NONE) {
+                    return copy(message = "This clip has a speed ramp. Set its ramp to No ramp in Speed before trimming or splitting it.")
+                }
+                val sourceDelta = deltaTimelineUs * clip.speedHundredths / 100L
+                val target = (if (handle == EditorHandle.IN) clip.sourceInUs else clip.sourceOutUs) + sourceDelta
+                EditorEdits.trim(
+                    history.current,
+                    clipId,
+                    if (handle == EditorHandle.IN) target else null,
+                    if (handle == EditorHandle.OUT) target else null,
+                    ripple = true,
+                )
+            }
+            TrimMode.ROLL -> {
+                val cutUs = if (handle == EditorHandle.IN) clip.startUs else clip.endUs
+                EditorFineEdits.roll(history.current, track.id, cutUs, deltaTimelineUs)
+            }
+            TrimMode.SLIP -> {
+                val sourceDelta = deltaTimelineUs * clip.speedHundredths / 100L
+                EditorFineEdits.slip(history.current, clipId, sourceDelta)
+            }
+            TrimMode.SLIDE -> EditorFineEdits.slide(history.current, clipId, deltaTimelineUs)
+        }
+        return when (outcome) {
+            is EditOutcome.Applied -> copy(pending = outcome.project, message = null, handle = handle)
+            is EditOutcome.Refused -> copy(message = outcome.reason)
+            EditOutcome.NoChange -> copy(pending = null, handle = handle)
+        }
+    }
+
+    /** Pair of In and Out (or cut-neighbour) source frames to show during an active Trim/Roll/Slip/Slide drag. */
+    fun fineEditPreviewFrames(): FineEditPreviewFrames? {
+        val p = pending ?: return null
+        val activeId = (selectedClip ?: activeClip)?.id ?: return null
+        val clip = p.clip(activeId) ?: return null
+        val track = p.trackOf(clip.id) ?: return null
+        val clipIn = clip.sourceInUs
+        val clipOut = (clip.sourceOutUs - 1L).coerceAtLeast(clip.sourceInUs)
+        return when (trimMode) {
+            TrimMode.TRIM, TrimMode.SLIP -> FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+            TrimMode.ROLL -> {
+                if (handle == EditorHandle.IN) {
+                    val left = track.clips.firstOrNull { it.endUs == clip.startUs }
+                    if (left != null) {
+                        FineEditPreviewFrames("Out", left, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), "In", clip, clipIn)
+                    } else {
+                        FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+                    }
+                } else {
+                    val right = track.clips.firstOrNull { it.startUs == clip.endUs }
+                    if (right != null) {
+                        FineEditPreviewFrames("Out", clip, clipOut, "In", right, right.sourceInUs)
+                    } else {
+                        FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+                    }
+                }
+            }
+            TrimMode.SLIDE -> {
+                val left = track.clips.firstOrNull { it.id != clip.id && it.endUs == clip.startUs }
+                val right = track.clips.firstOrNull { it.id != clip.id && it.startUs == clip.endUs }
+                FineEditPreviewFrames(
+                    leftLabel = if (left != null) "Prev Out" else "In",
+                    leftClip = left ?: clip,
+                    leftSourceUs = if (left != null) (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs) else clipIn,
+                    rightLabel = if (right != null) "Next In" else "Out",
+                    rightClip = right ?: clip,
+                    rightSourceUs = right?.sourceInUs ?: clipOut,
+                )
+            }
+        }
+    }
+
     /** The drag ended: the shown trim becomes one undo step. */
     fun releaseTrim(): EditorSession {
         val shown = pending ?: return this
@@ -660,7 +766,7 @@ data class EditorSession(
         val t = EditorLayers.transformAt(clip, project.playheadUs)
         fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
         val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
-        val keys = if (clip.keyframes.isEmpty()) "" else " · ${clip.keyframes.size} keyframes"
+        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().map { it.sourceUs }.distinct().size} keyframes"
         return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
     }
 
@@ -773,10 +879,27 @@ data class EditorSession(
         return apply(EditorLooks.setCrop(history.current, clipId, crop))
     }
 
+    fun updateMediaAspect(mediaId: String, aspect: Float): EditorSession {
+        if (!aspect.isFinite() || aspect <= 0.05f) return this
+        val existing = history.current.mediaById(mediaId) ?: return this
+        if (kotlin.math.abs(existing.aspect - aspect) <= 0.005f) return this
+        val updatedMedia = history.current.media.map { if (it.id == mediaId) it.copy(aspect = aspect) else it }
+        val nextPending = pending?.let { p ->
+            p.copy(media = p.media.map { if (it.id == mediaId) it.copy(aspect = aspect) else it })
+        }
+        return copy(history = history.move { it.copy(media = updatedMedia) }, pending = nextPending)
+    }
+
     fun setClipTransform(transform: ClipTransform): EditorSession {
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
-        return apply(EditorLayers.setTransform(history.current, clip.id, transform, history.current.playheadUs))
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, transform, at)
+        val applied = apply(outcome)
+        if (outcome !is EditOutcome.Applied) return applied
+        val afterClip = applied.history.current.clip(clip.id) ?: return applied
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, transform.scale, at)
+        return if (notice != null) applied.copy(message = notice) else applied
     }
 
     private fun previewOutcome(outcome: EditOutcome): EditorSession = when (outcome) {
@@ -801,9 +924,15 @@ data class EditorSession(
 
     /** Live slider preview for clip transform; call [commitPreview] when the drag ends. */
     fun previewTransform(transform: ClipTransform): EditorSession {
-        val clipId = selectedClip?.id ?: history.current.mainAt(history.current.playheadUs)?.first?.id
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
-        return previewOutcome(EditorLayers.setTransform(history.current, clipId, transform, history.current.playheadUs))
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, transform, at)
+        val next = previewOutcome(outcome)
+        if (outcome !is EditOutcome.Applied) return next
+        val afterClip = next.pending?.clip(clip.id) ?: return next
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, transform.scale, at)
+        return if (notice != null) next.copy(message = notice) else next
     }
 
     /** Live slider preview for the dissolve length on the nearest cut. */
@@ -820,7 +949,13 @@ data class EditorSession(
     /** Commits the current live preview as one undo step. */
     fun commitPreview(label: String): EditorSession {
         val shown = pending ?: return this
-        return copy(pending = null).apply(EditOutcome.Applied(shown, label))
+        val keptMessage = message
+        val keptKf = selectedKeyframe
+        val committed = copy(pending = null).apply(EditOutcome.Applied(shown, label))
+        return committed.copy(
+            message = keptMessage ?: committed.message,
+            selectedKeyframe = keptKf,
+        )
     }
 
     fun activeDissolveDurationUs(): Long {
@@ -882,7 +1017,7 @@ data class EditorSession(
         val t = EditorLayers.transformAt(clip, project.playheadUs)
         fun pct(f: Float) = kotlin.math.round(f * 100f).toInt()
         val turn = (kotlin.math.round(t.rotationDeg * 10f) / 10f).let { if (it == kotlin.math.floor(it)) it.toInt().toString() else it.toString() }
-        val keys = if (clip.keyframes.isEmpty()) "" else " · ${clip.keyframes.size} keyframes"
+        val keys = if (!clip.hasKeyframes) "" else " · ${clip.allPropertyKeys().map { it.sourceUs }.distinct().size} keyframes"
         return "Scale ${pct(t.scale)}% · Move ${pct(t.x)}%, ${pct(t.y)}% · Turn $turn° · Opacity ${pct(t.opacity)}%$keys"
     }
 
@@ -901,7 +1036,12 @@ data class EditorSession(
             PictureNudge.TURN -> t.copy(rotationDeg = t.rotationDeg + steps)
             PictureNudge.OPACITY -> t.copy(opacity = ((t.opacity * 10f).let { kotlin.math.round(it) } + steps) / 10f)
         }
-        return apply(EditorLayers.setTransform(history.current, clip.id, next, at))
+        val outcome = EditorLayers.setTransform(history.current, clip.id, next, at)
+        val applied = apply(outcome)
+        if (outcome !is EditOutcome.Applied) return applied
+        val afterClip = applied.history.current.clip(clip.id) ?: return applied
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, next.scale, at)
+        return if (notice != null) applied.copy(message = notice) else applied
     }
 
     fun addKeyframeHere(): EditorSession {
@@ -930,7 +1070,117 @@ data class EditorSession(
     fun resetPicture(): EditorSession {
         val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
             ?: return copy(message = "Select a clip first.")
-        return apply(EditorLayers.resetTransform(history.current, clip.id))
+        return apply(EditorLayers.resetTransform(history.current, clip.id)).copy(selectedKeyframe = null)
+    }
+
+    fun selectKeyframe(clipId: String, property: KeyframeProperty, sourceUs: Long): EditorSession {
+        val clip = project.clip(clipId) ?: return this
+        val seqUs = clip.sequenceAt(sourceUs)
+        return seek(seqUs).copy(
+            history = history.move { it.copy(playheadUs = seqUs, selectedClipIds = setOf(clipId)) },
+            selectedKeyframe = SelectedKeyframe(clipId, property, sourceUs),
+            message = "${property.label} keyframe at ${EditorTime.format(seqUs)}. Drag to move or tap Delete.",
+        )
+    }
+
+    fun togglePropertyKeyframe(property: KeyframeProperty): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.togglePropertyKeyframe(history.current, clip.id, property, at)
+        val applied = apply(outcome)
+        if (outcome !is EditOutcome.Applied) return applied
+        val srcAt = clip.sourceAt(at.coerceIn(clip.startUs, clip.endUs))
+        val exists = applied.history.current.clip(clip.id)?.allPropertyKeys()
+            ?.any { it.property == property && kotlin.math.abs(it.sourceUs - srcAt) <= 1_000L } == true
+        return applied.copy(
+            selectedKeyframe = if (exists) SelectedKeyframe(clip.id, property, srcAt) else null,
+            message = if (exists) "${property.label} keyframe added at ${EditorTime.format(at)}." else "${property.label} keyframe removed.",
+        )
+    }
+
+    fun previewPropertyValue(property: KeyframeProperty, value: Float, valueY: Float = 0f): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setPropertyValue(history.current, clip.id, property, value, valueY, at)
+        val next = previewOutcome(outcome)
+        if (outcome !is EditOutcome.Applied) return next
+        val afterClip = next.pending?.clip(clip.id) ?: return next
+        val srcAt = afterClip.sourceAt(at.coerceIn(afterClip.startUs, afterClip.endUs))
+        val requestedScale = if (property == KeyframeProperty.SCALE) value else EditorLayers.transformAt(clip, at).scale
+        val notice = EditorLayers.keyframeEditNotice(clip, afterClip, requestedScale, at)
+        val keyed = afterClip.allPropertyKeys().any { it.property == property && kotlin.math.abs(it.sourceUs - srcAt) <= 1_000L }
+        return next.copy(
+            message = notice ?: next.message,
+            selectedKeyframe = if (keyed) SelectedKeyframe(clip.id, property, srcAt) else next.selectedKeyframe,
+        )
+    }
+
+    fun jumpKeyframe(property: KeyframeProperty?, forward: Boolean): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val targetSeq = EditorLayers.jumpPropertyKeyframe(clip, property, project.playheadUs, forward)
+            ?: return copy(message = if (forward) "No later keyframe." else "No earlier keyframe.")
+        val targetSrc = clip.sourceAt(targetSeq)
+        val match = clip.allPropertyKeys().firstOrNull {
+            (property == null || it.property == property) && kotlin.math.abs(it.sourceUs - targetSrc) <= 1_000L
+        }
+        return seek(targetSeq).copy(
+            selectedKeyframe = match?.let { SelectedKeyframe(clip.id, it.property, it.sourceUs) },
+            message = match?.let { "${it.property.label} keyframe at ${EditorTime.format(targetSeq)} (${it.ease.label})." },
+        )
+    }
+
+    fun deleteSelectedKeyframe(property: KeyframeProperty?): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val sel = selectedKeyframe?.takeIf { it.clipId == clip.id && (property == null || it.property == property) }
+        val target = sel ?: run {
+            val srcAt = clip.sourceAt(history.current.playheadUs.coerceIn(clip.startUs, clip.endUs))
+            clip.allPropertyKeys()
+                .firstOrNull { (property == null || it.property == property) && kotlin.math.abs(it.sourceUs - srcAt) <= 1_000L }
+                ?.let { SelectedKeyframe(clip.id, it.property, it.sourceUs) }
+        } ?: return copy(message = "Tap a keyframe diamond first to delete it.")
+        return apply(EditorLayers.deletePropertyKeyframe(history.current, target.clipId, target.property, target.sourceUs))
+            .copy(selectedKeyframe = null)
+    }
+
+    fun previewMoveKeyframe(clipId: String, property: KeyframeProperty, fromSourceUs: Long, toSourceUs: Long): EditorSession {
+        val outcome = EditorLayers.movePropertyKeyframe(history.current, clipId, property, fromSourceUs, toSourceUs)
+        val next = previewOutcome(outcome)
+        if (outcome !is EditOutcome.Applied) return next
+        val moved = next.pending?.clip(clipId) ?: return next
+        val clampedTo = toSourceUs.coerceIn(moved.sourceInUs, moved.sourceOutUs)
+        return next.copy(selectedKeyframe = SelectedKeyframe(clipId, property, clampedTo))
+    }
+
+    fun setKeyframeEase(property: KeyframeProperty, ease: KeyframeEase): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val srcAt = clip.sourceAt(history.current.playheadUs.coerceIn(clip.startUs, clip.endUs))
+        val target = selectedKeyframe?.takeIf { it.clipId == clip.id && it.property == property }
+            ?: clip.allPropertyKeys()
+                .firstOrNull { it.property == property && kotlin.math.abs(it.sourceUs - srcAt) <= 1_000L }
+                ?.let { SelectedKeyframe(clip.id, it.property, it.sourceUs) }
+            ?: return copy(message = "Add or tap a ${property.label.lowercase()} keyframe first.")
+        return apply(EditorLayers.setPropertyKeyframeEase(history.current, target.clipId, target.property, target.sourceUs, ease))
+            .copy(selectedKeyframe = target)
+    }
+
+    /** Resets the picture at the playhead back to neutral without clearing existing keyframes. */
+    fun resetPictureKeepKeyframes(): EditorSession {
+        val clip = selectedClip ?: history.current.mainAt(history.current.playheadUs)?.first
+            ?: return copy(message = "Select a clip first.")
+        val at = history.current.playheadUs
+        val outcome = EditorLayers.setTransform(history.current, clip.id, ClipTransform.NONE, at)
+        return apply(outcome).let { updated ->
+            if (updated.history !== history) {
+                updated.copy(message = "Reset at ${EditorTime.format(at)} (keyframes kept).")
+            } else {
+                updated
+            }
+        }
     }
 
     /** Adds a picture layer (V2 and up) on top. */
@@ -1032,7 +1282,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         project.tracks.filter { it.kind == TrackKind.OVERLAY }.map { it.id }.reversed() + project.mainTrack.id
 
     val mainHasPictureTransform: Boolean
-        get() = project.mainTrack.clips.any { !it.transform.isNone || it.keyframes.isNotEmpty() || !it.crop.isNone }
+        get() = project.mainTrack.clips.any { !it.transform.isNone || it.hasKeyframes || !it.crop.isNone }
 
     fun cropAt(input: Int, timeUs: Long): ClipCrop {
         val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipCrop.NONE
@@ -1058,7 +1308,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
         fun of(project: EditorProject): ExportLayerPlan? {
             val overlays = project.tracks.filter { it.kind == TrackKind.OVERLAY && it.clips.isNotEmpty() }
             val mainChanged = project.mainTrack.clips.any {
-                !it.transform.isNone || it.keyframes.isNotEmpty() || !it.color.isNone || !it.crop.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
+                !it.transform.isNone || it.hasKeyframes || !it.color.isNone || !it.crop.isNone || it.speedHundredths != 100 || it.ramp != SpeedRamp.NONE
             }
             val layersHaveLooks = overlays.any { t -> t.clips.any { !it.color.isNone || it.speedHundredths != 100 } }
             val hasStage5 = project.titles.isNotEmpty() || project.transitions.isNotEmpty()

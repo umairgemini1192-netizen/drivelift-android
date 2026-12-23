@@ -927,7 +927,40 @@ class AdbSilentExecutorTest {
         val res = configuredExecutor(transport = transport, gateway = gateway).sleepApp(sampleCandidate("com.example.social"))
         assertTrue(res.isFailure)
         assertTrue(res.exceptionOrNull()!!.message!!.contains("did not stay asleep"))
-        // Messengers are never slept.
-        assertTrue(configuredExecutor(transport = FakeAdbTransport(), gateway = gateway).sleepApp(sampleCandidate("com.whatsapp")).isFailure)
+        // Messengers are protected by default via protectedPackagesProvider, not hardcoded in ALWAYS_PROTECTED_PACKAGES.
+        assertTrue(
+            configuredExecutor(
+                transport = FakeAdbTransport(),
+                gateway = gateway,
+                protectedPackages = setOf("com.whatsapp"),
+            ).sleepApp(sampleCandidate("com.whatsapp")).isFailure,
+        )
+    }
+
+    @Test
+    fun readHeatDiagnosticsRunsReadOnlyCpuAndThermalCommandsInOneSession() = runBlocking {
+        val transport = FakeAdbTransport(
+            shellHandler = { cmd ->
+                when (cmd) {
+                    AdbSilentExecutor.CMD_CPU_TOP ->
+                        Result.success(AdbCommandResult(0, "45.0% 100/com.example.game: 45% user"))
+                    AdbSilentExecutor.CMD_THERMAL_SENSORS ->
+                        Result.success(AdbCommandResult(0, "Temperature{mValue=43.5, mType=3, mName=skin, mStatus=2}"))
+                    else -> Result.success(AdbCommandResult(0, ""))
+                }
+            },
+        )
+        val gateway = FakeSystemGateway(onWifi = true, writeSecureSettings = true, adbWifiEnabled = false)
+        val result = configuredExecutor(transport = transport, gateway = gateway).readHeatDiagnostics()
+        assertTrue(result.isSuccess)
+        val snap = result.getOrThrow()
+        assertTrue(snap.cpuOutput.contains("com.example.game"))
+        assertTrue(snap.thermalOutput.contains("skin"))
+        assertEquals(listOf(AdbSilentExecutor.CMD_CPU_TOP, AdbSilentExecutor.CMD_THERMAL_SENSORS), transport.executedCommands)
+        assertEquals(1, transport.connectCount)
+        assertEquals(1, transport.disconnectCount)
+        // Wireless debugging was off: it is turned on for the read and back off after, as found.
+        assertEquals(listOf(true, false), gateway.adbWifiWrites)
+        assertFalse(gateway.adbWifiEnabled)
     }
 }

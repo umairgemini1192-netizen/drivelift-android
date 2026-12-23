@@ -19,6 +19,8 @@ data class EditorMedia(
     val modifiedMs: Long,
     /** Average frame length from the file, for frame steps when exact frame times are unknown. */
     val frameUs: Long = DEFAULT_FRAME_US,
+    /** Display aspect ratio (width / height) when known; 0 means unknown (treated as 1f). */
+    val aspect: Float = 0f,
 ) {
     /** Same file, same content: address, size and last change all match. */
     fun sameRevisionAs(other: EditorMedia): Boolean =
@@ -53,6 +55,8 @@ data class EditorClip(
     val transform: ClipTransform = ClipTransform.NONE,
     /** Changes over time, in source time so trims and slips keep them on the same content (stage 4). */
     val keyframes: List<TransformKey> = emptyList(),
+    /** Per-property keyframes with independent channels and Smooth/Ease/Hold curves. */
+    val propertyKeys: List<PropertyKey> = emptyList(),
     /** Brightness, contrast and saturation (stage 5). */
     val color: ClipColor = ClipColor.NONE,
     /** A speed ramp between 1.00x and [speedHundredths] (stage 5c); see [EditorRamps]. */
@@ -61,6 +65,9 @@ data class EditorClip(
     val crop: ClipCrop = ClipCrop.NONE,
 ) {
     val sourceLengthUs: Long get() = sourceOutUs - sourceInUs
+    val hasKeyframes: Boolean get() = propertyKeys.isNotEmpty() || keyframes.isNotEmpty()
+    fun allPropertyKeys(): List<PropertyKey> =
+        if (propertyKeys.isNotEmpty()) propertyKeys else EditorLayers.expandLegacyKeyframes(keyframes)
     val durationUs: Long
         get() = if (ramp == SpeedRamp.NONE) sourceLengthUs * 100 / speedHundredths
         else EditorRamps.durationUs(sourceInUs, sourceOutUs, speedHundredths, ramp)
@@ -126,6 +133,8 @@ data class EditorProject(
     val mainTrack: EditorTrack get() = tracks.first { it.kind == TrackKind.MAIN }
 
     fun mediaById(id: String): EditorMedia? = media.firstOrNull { it.id == id }
+    fun aspectOf(clipId: String): Float =
+        clip(clipId)?.let { mediaById(it.mediaId)?.aspect }?.takeIf { it.isFinite() && it > 0.05f } ?: 1f
     fun track(id: String): EditorTrack? = tracks.firstOrNull { it.id == id }
     fun clip(id: String): EditorClip? = tracks.firstNotNullOfOrNull { t -> t.clips.firstOrNull { it.id == id } }
     fun trackOf(clipId: String): EditorTrack? = tracks.firstOrNull { t -> t.clips.any { it.id == clipId } }
@@ -242,6 +251,35 @@ data class EditorTitle(
 /** A dissolve across the cut where [leftClipId] meets [rightClipId] on the main strip (stage 5). */
 data class EditorTransition(val leftClipId: String, val rightClipId: String, val durationUs: Long)
 
+/** Which clip picture property a [PropertyKey] controls independently. */
+enum class KeyframeProperty(val label: String) {
+    SCALE("Scale"),
+    POSITION("Position"),
+    ROTATION("Rotation"),
+    OPACITY("Opacity"),
+}
+
+/** Motion curve from a keyframe to the next one on the same property. */
+enum class KeyframeEase(val label: String) {
+    SMOOTH("Smooth"),
+    EASE("Ease"),
+    HOLD("Hold"),
+    ;
+
+    companion object {
+        fun of(name: String?): KeyframeEase = entries.firstOrNull { it.name == name } ?: SMOOTH
+    }
+}
+
+/** One per-property keyframe stored in source time so trims and slips keep it on the same content. */
+data class PropertyKey(
+    val sourceUs: Long,
+    val property: KeyframeProperty,
+    val value: Float,
+    val valueY: Float = 0f,
+    val ease: KeyframeEase = KeyframeEase.SMOOTH,
+)
+
 /** A transform reached at [sourceUs] in the clip's own video. */
 data class TransformKey(val sourceUs: Long, val transform: ClipTransform)
 
@@ -262,6 +300,7 @@ data class EditorClipboard(
         /** The copied clip's picture settings, so a pasted copy looks the same (stage 4). */
         val transform: ClipTransform = ClipTransform.NONE,
         val keyframes: List<TransformKey> = emptyList(),
+        val propertyKeys: List<PropertyKey> = emptyList(),
         val color: ClipColor = ClipColor.NONE,
         /** A whole copied clip keeps its speed ramp (stage 5c). */
         val ramp: SpeedRamp = SpeedRamp.NONE,

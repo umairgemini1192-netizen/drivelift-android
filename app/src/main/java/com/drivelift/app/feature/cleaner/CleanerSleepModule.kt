@@ -85,6 +85,10 @@ class CleanerSleepModule(
         context = app,
         nowMs = { graph.clock() },
     )
+    private val protectionPrefs = app.getSharedPreferences("sleep_protection_prefs", android.content.Context.MODE_PRIVATE)
+    private val unprotectedMessengers = MutableStateFlow<Set<String>>(
+        protectionPrefs.getStringSet("unprotected_messengers", emptySet())?.toSet().orEmpty(),
+    )
     private val userWhitelistPackages = MutableStateFlow<List<ProtectedAppRule>>(emptyList())
 
     private val autoModeKeyStorage = AndroidKeystoreAdbKeyStorage(app)
@@ -99,7 +103,10 @@ class CleanerSleepModule(
         keyStorage = autoModeKeyStorage,
         preferences = autoModePrefs,
         protectedPackagesProvider = {
-            userWhitelistPackages.value.map { it.packageName }.toSet()
+            val activeMessengers =
+                com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES -
+                    unprotectedMessengers.value
+            userWhitelistPackages.value.map { it.packageName }.toSet() + activeMessengers
         },
     )
 
@@ -890,6 +897,7 @@ class CleanerSleepModule(
                     snapshots = usageSnapshots,
                     userRules = allRules,
                     nowMs = graph.clock(),
+                    unprotectedMessengers = unprotectedMessengers.value,
                 )
                 _sleepState.update {
                     it.copy(
@@ -911,18 +919,22 @@ class CleanerSleepModule(
         }
     }
 
-    /** Messengers on this phone, shown as always protected. */
+    /** Messengers on this phone, protected by default until the owner removes one. */
     private fun installedMessengerRules(): List<ProtectedAppRule> {
         val pm = app.packageManager
-        return com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES.mapNotNull { pkg ->
-            val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
-            ProtectedAppRule(
-                packageName = pkg,
-                reason = ProtectionReason.MESSENGER,
-                label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg),
-                immutable = true,
-            )
-        }.sortedBy { it.label.lowercase() }
+        val removed = unprotectedMessengers.value
+        return com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES
+            .filter { it !in removed }
+            .mapNotNull { pkg ->
+                val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
+                ProtectedAppRule(
+                    packageName = pkg,
+                    reason = ProtectionReason.MESSENGER,
+                    label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg),
+                    immutable = false,
+                )
+            }
+            .sortedBy { it.label.lowercase() }
     }
 
     /**
@@ -950,25 +962,37 @@ class CleanerSleepModule(
     }
 
     fun protectApp(candidate: AppDrainCandidate) {
-        val rule = ProtectedAppRule(
-            packageName = candidate.packageName,
-            reason = ProtectionReason.USER_WHITELIST,
-            label = candidate.appLabel,
-            immutable = false,
-        )
-        userWhitelistPackages.update { existing ->
-            if (existing.any { it.packageName == rule.packageName }) existing else existing + rule
+        val pkg = candidate.packageName
+        if (pkg in com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES) {
+            val next = unprotectedMessengers.value - pkg
+            unprotectedMessengers.value = next
+            protectionPrefs.edit().putStringSet("unprotected_messengers", next).apply()
+        } else {
+            val rule = ProtectedAppRule(
+                packageName = pkg,
+                reason = ProtectionReason.USER_WHITELIST,
+                label = candidate.appLabel,
+                immutable = false,
+            )
+            userWhitelistPackages.update { existing ->
+                if (existing.any { it.packageName == rule.packageName }) existing else existing + rule
+            }
         }
         _sleepState.update { state ->
             state.copy(
-                candidates = state.candidates.filterNot { it.packageName == candidate.packageName },
-                selectedPackages = state.selectedPackages - candidate.packageName,
-                protectedRules = defaultProtectedRules() + userWhitelistPackages.value,
+                candidates = state.candidates.filterNot { it.packageName == pkg },
+                selectedPackages = state.selectedPackages - pkg,
+                protectedRules = defaultProtectedRules() + installedMessengerRules() + userWhitelistPackages.value,
             )
         }
     }
 
     fun unprotectApp(packageName: String) {
+        if (packageName in com.drivelift.app.feature.hibernation.engine.BackgroundDrainerScorer.DEFAULT_MESSENGER_PACKAGES) {
+            val next = unprotectedMessengers.value + packageName
+            unprotectedMessengers.value = next
+            protectionPrefs.edit().putStringSet("unprotected_messengers", next).apply()
+        }
         userWhitelistPackages.update { existing ->
             existing.filterNot { it.packageName == packageName }
         }

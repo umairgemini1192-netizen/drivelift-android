@@ -10,9 +10,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.ImageBitmap
@@ -37,7 +40,10 @@ import com.drivelift.app.feature.vault.engine.VaultOriginalsPlan
 import com.drivelift.app.feature.vault.engine.VaultStore
 import com.drivelift.app.ui.AppViewModel
 import com.drivelift.app.ui.DriveLiftTheme
+import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.LocalVideoSurfaceOverride
 import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.formatBytes
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.After
@@ -293,17 +299,23 @@ class VaultUiScreenshotTest {
 
     @Test
     fun deleteAsksFirstAndSaysItIsPermanent() {
+        val target = entries[2]
+        val sizeText = formatBytes(RuntimeEnvironment.getApplication(), target.size)
         capture(
             name = "vault-delete",
             content = {
                 VaultScreen(
-                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, confirmDelete = entries[2]),
+                    VaultUiState(unlocked = true, phase = VaultPhase.Ready, entries = entries, confirmDelete = listOf(target)),
                     VaultActions(),
                     loadThumbnail = thumbs,
                 )
             },
             verify = {
                 compose.onNodeWithTag("vault-delete").assertIsDisplayed()
+                compose.onNodeWithText("Delete 1 file from the vault?").assertIsDisplayed()
+                compose.onNodeWithText("permanently deleted", substring = true).assertExists()
+                // The tile behind the dialog shows the size too; the dialog's own line names the file and size.
+                compose.onNodeWithText("${target.name} ($sizeText) will be permanently deleted", substring = true).assertExists()
                 compose.onNodeWithText("Delete for good").assertIsDisplayed()
                 compose.onNodeWithTag("vault-delete-secondary").assertHeightIsAtLeast(Tokens.TouchTarget)
             },
@@ -355,7 +367,7 @@ class VaultUiScreenshotTest {
     fun aLongPressPicksFilesAndTheSharedBarOffersMoveToDrive() {
         var picked: String? = null
         var sendAsked = 0
-        var phoneAsked = 0
+        var deleteAsked = 0
         val withDone = entries.mapIndexed { i, e -> if (i == 1) e.copy(driveFileId = "drive1", sentToDriveAtMs = 2_000L) else e }
         capture(
             name = "vault-selecting",
@@ -367,7 +379,11 @@ class VaultUiScreenshotTest {
                         entries = withDone,
                         selected = setOf(withDone[0].id, withDone[2].id),
                     ),
-                    VaultActions(onToggleSelect = { picked = it.id }, onMoveToDrive = { sendAsked++ }, onMoveToPhone = { phoneAsked++ }),
+                    VaultActions(
+                        onToggleSelect = { picked = it.id },
+                        onMoveToDrive = { sendAsked++ },
+                        onAskDeleteSelected = { deleteAsked++ },
+                    ),
                     loadThumbnail = thumbs,
                 )
             },
@@ -376,9 +392,10 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithText("2 selected").assertIsDisplayed()
                 compose.onNodeWithTag("vault-on-drive-item0000a2", useUnmergedTree = true).assertExists()
                 compose.onNodeWithTag("vault-check-item0000a1", useUnmergedTree = true).assertExists()
-                // The Phone screen's own selection bar: count, size, Clear and Move to Drive.
+                // The Phone screen's own selection bar: count, size, Clear, Delete and Move.
                 compose.onNodeWithTag("selection-action-bar").assertIsDisplayed()
                 compose.onNodeWithText("2 items").assertIsDisplayed()
+                compose.onNodeWithTag("selection-delete").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("selection-move-to-drive").assertHeightIsAtLeast(Tokens.TouchTarget)
                 compose.onNodeWithTag("vault-move-note").assertExists()
                 compose.onNodeWithTag("vault-select-all").assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -386,6 +403,7 @@ class VaultUiScreenshotTest {
                 // While picking, a tap picks or unpicks instead of opening the file.
                 compose.onNodeWithTag("vault-tile-item0000a2").performClick()
                 assertEquals("item0000a2", picked)
+                compose.onNodeWithTag("selection-delete").performClick()
                 compose.onNodeWithTag("selection-move-to-drive").performClick()
                 // PR #249's separate vault phone-folder button is removed in favor of the unified move sheet.
                 assertEquals(0, compose.onAllNodesWithTagCount("vault-move-to-phone"))
@@ -395,7 +413,7 @@ class VaultUiScreenshotTest {
             },
         )
         assertEquals(Variant.entries.size, sendAsked)
-        assertEquals(0, phoneAsked)
+        assertEquals(Variant.entries.size, deleteAsked)
     }
 
     @Test
@@ -589,6 +607,141 @@ class VaultUiScreenshotTest {
                 compose.onNodeWithText("Filter (1)").assertIsDisplayed()
                 if (record) captureScreenRoboImage("build/outputs/screenshots/v3/vault-filter-p8p-$suffix.png")
             }
+        }
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun vaultSelectionDeleteAndConfirmPixel8Pro() {
+        val p8pVariants = listOf(
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1f to "pixel8pro-standard",
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1.5f to "pixel8pro-large_font",
+        )
+        if (record) File("build/outputs/screenshots").mkdirs()
+        val deleting = listOf(entries[0], entries[1])
+        val totalSize = formatBytes(RuntimeEnvironment.getApplication(), deleting.sumOf { it.size })
+        for ((spec, suffix) in p8pVariants) {
+            val (qualifiers, fontScale) = spec
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            RuntimeEnvironment.setFontScale(fontScale)
+            compose.mainClock.autoAdvance = false
+            pump(4)
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VaultScreen(
+                                VaultUiState(
+                                    unlocked = true,
+                                    phase = VaultPhase.Ready,
+                                    entries = entries,
+                                    selected = deleting.map { it.id }.toSet(),
+                                ),
+                                VaultActions(),
+                                loadThumbnail = thumbs,
+                            )
+                        }
+                    }
+                }
+                pump(10)
+                compose.onNodeWithTag("selection-delete").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
+                compose.onNodeWithTag("selection-move-to-drive").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget)
+                if (record) captureScreenRoboImage("build/outputs/screenshots/vault-selection-delete-$suffix.png")
+            }
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VaultScreen(
+                                VaultUiState(
+                                    unlocked = true,
+                                    phase = VaultPhase.Ready,
+                                    entries = entries,
+                                    confirmDelete = deleting,
+                                ),
+                                VaultActions(),
+                                loadThumbnail = thumbs,
+                            )
+                        }
+                    }
+                }
+                pump(10)
+                compose.onNodeWithTag("vault-delete").assertIsDisplayed()
+                compose.onNodeWithText("Delete 2 files from the vault?").assertIsDisplayed()
+                compose.onNodeWithText(totalSize, substring = true).assertExists()
+                compose.onNodeWithText("permanently deleted", substring = true).assertExists()
+                compose.onNodeWithText("Delete for good").assertIsDisplayed()
+                if (record) captureScreenRoboImage("build/outputs/screenshots/vault-delete-multi-$suffix.png")
+            }
+        }
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun vaultVideoTopBarPixel8Pro() {
+        val p8pVariants = listOf(
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1f to "pixel8pro-standard",
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1.5f to "pixel8pro-large_font",
+        )
+        if (record) File("build/outputs/screenshots").mkdirs()
+        val store = VaultStore(File(RuntimeEnvironment.getApplication().cacheDir, "vault-video-ui-test"), VaultKeys { error("not used") })
+        val appVm = AppViewModel(RuntimeEnvironment.getApplication())
+        for ((spec, suffix) in p8pVariants) {
+            val (qualifiers, fontScale) = spec
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            RuntimeEnvironment.setFontScale(fontScale)
+            compose.mainClock.autoAdvance = false
+            pump(4)
+            var closed = 0
+            var moved = 0
+            var exported = 0
+            var deleted = 0
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        DriveLiftTheme {
+                            CompositionLocalProvider(
+                                LocalVideoSurfaceOverride provides { mod -> Box(mod.background(GlassPalette.OledBlack)) },
+                            ) {
+                                VaultScreen(
+                                    VaultUiState(
+                                        unlocked = true,
+                                        phase = VaultPhase.Ready,
+                                        entries = entries,
+                                        viewing = entries[1],
+                                    ),
+                                    VaultActions(
+                                        onCloseViewer = { closed++ },
+                                        onMoveToDrive = { moved++ },
+                                        onExport = { exported++ },
+                                        onAskDelete = { deleted++ },
+                                    ),
+                                    viewer = { entry, actions ->
+                                        VaultViewer(appVm, store, entry, actions, saveFrame = { _, _, _ -> })
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                pump(10)
+                compose.onNodeWithTag("vault-viewer-bar").assertIsDisplayed()
+                compose.onNodeWithTag("vault-viewer-close").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+                compose.onNodeWithTag("vault-viewer-move").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+                compose.onNodeWithTag("vault-viewer-export").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+                compose.onNodeWithTag("vault-viewer-delete").assertIsDisplayed().assertHeightIsAtLeast(Tokens.TouchTarget).performClick()
+                if (record) captureScreenRoboImage("build/outputs/screenshots/vault-video-topbar-$suffix.png")
+            }
+            assertTrue(closed >= 1)
+            assertTrue(moved >= 1)
+            assertTrue(exported >= 1)
+            assertTrue(deleted >= 1)
         }
     }
 }

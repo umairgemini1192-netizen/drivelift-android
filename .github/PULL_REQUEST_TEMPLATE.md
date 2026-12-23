@@ -1,11 +1,12 @@
 ## Handoff form
 
-Fill all five fields. CI (pr-guard) fails the pull request while any field is empty, before the
+Fill all six fields. CI (pr-guard) fails the pull request while any field is empty, before the
 build starts. Write each answer in plain words after the colon; the hints in comments do not count.
 
 - **Item:** <!-- the plan item or the owner's ask this pull request delivers -->
 - **Reuses:** <!-- the shared parts it uses: player (ui/DriveVideo.kt), Move to Drive sheet (UnifiedMoveSheet), Transfers, selection sheet; or none -->
-- **New parts:** <!-- anything new that a shared part could not do, and why; or none. A new player, move sheet or transfer worker fails CI unless this says why -->
+- **New parts:** <!-- anything new that a shared part could not do, and why it is better; or none. A new player, move sheet or transfer worker fails CI unless this says why -->
+- **Old versions left:** <!-- must be "none": delete any replaced version in the same pull request -->
 - **Stable check:** <!-- what stable behaviour you checked still works (island, playback, moves, transfers) and how -->
 - **Phone test:** <!-- the steps the owner follows on his Pixel to confirm it, one per line -->
 

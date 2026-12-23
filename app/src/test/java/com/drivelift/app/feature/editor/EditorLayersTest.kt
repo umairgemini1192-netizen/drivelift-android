@@ -76,6 +76,116 @@ class EditorLayersTest {
     }
 
     @Test
+    fun highZoomMainVideoReachesRealTopAndBottomEdges() {
+        val zoomed = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 3f, y = 1f), 0L).project()
+        assertEquals(1f, zoomed.mainTrack.clips.single().transform.y, 1e-4f)
+        val top = EditorLayers.setTransform(base, "c1", ClipTransform(scale = 3f, y = -1f), 0L).project()
+        assertEquals(-1f, top.mainTrack.clips.single().transform.y, 1e-4f)
+        val bounds = EditorLayers.moveBounds(ClipTransform(scale = 3f), ClipCrop.NONE, aspect = 1f, isMain = true)
+        assertEquals(-1f, bounds.minY, 1e-4f)
+        assertEquals(1f, bounds.maxY, 1e-4f)
+    }
+
+    @Test
+    fun croppedMainVideoDragReachesRealVideoEdgeAndRespectsMoveBounds() {
+        val cropped = EditorLooks.setCrop(base, "c1", ClipCrop(left = 0f, top = 0f, right = 1f, bottom = 0.5f)).project()
+        val allowed = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = -0.8f), 0L).project()
+        assertEquals(-0.8f, allowed.mainTrack.clips.single().transform.y, 1e-4f)
+        // Past the crop's top edge the drag stops at the edge; here that is the clip's current
+        // picture, so nothing changes.
+        val clamped = EditorLayers.setTransform(cropped, "c1", ClipTransform(scale = 1f, y = 0.2f), 0L)
+        val clampedY = (clamped as? EditOutcome.Applied)?.project?.mainTrack?.clips?.single()?.transform?.y
+            ?: cropped.mainTrack.clips.single().transform.y
+        assertEquals(0f, clampedY, 1e-4f)
+        val bounds = EditorLayers.moveBounds(ClipTransform.NONE, ClipCrop(0f, 0f, 1f, 0.5f), aspect = 1f, isMain = true)
+        assertEquals(-1f, bounds.minY, 1e-4f)
+        assertEquals(0f, bounds.maxY, 1e-4f)
+    }
+
+    @Test
+    fun rotatedMainVideoAutoEnlargesToCoverEmptyCorners() {
+        val wide = EditorMedia("m1", "content://media/1", "wide.mp4", 30 * s, 1_000L, 5L, aspect = 16f / 9f)
+        val wideProject = EditorProject.startingWith("pw", "wide.mp4", wide)
+        val rotated = EditorLayers.setTransform(wideProject, "c1", ClipTransform(scale = 1f, rotationDeg = 20f), 0L).project()
+        val t = rotated.mainTrack.clips.single().transform
+        val expected = EditorLayers.minCoverScale(20f, 16f / 9f)
+        assertEquals(expected, t.scale, 1e-3f)
+        assertTrue("Expected scale > 1.5 for 16:9 rotated 20 deg, got ${t.scale}", t.scale > 1.5f)
+        val rad = Math.toRadians(20.0)
+        val cosT = kotlin.math.cos(rad).toFloat()
+        val sinT = kotlin.math.sin(rad).toFloat()
+        val a = 16f / 9f
+        for (sx in listOf(-0.5f, 0.5f)) {
+            for (sy in listOf(-0.5f, 0.5f)) {
+                val u = (sx * cosT + (sy / a) * sinT) / t.scale
+                val v = (-sx * a * sinT + sy * cosT) / t.scale
+                assertTrue("Corner ($sx,$sy) exposed X: u=$u", kotlin.math.abs(u) <= 0.5005f)
+                assertTrue("Corner ($sx,$sy) exposed Y: v=$v", kotlin.math.abs(v) <= 0.5005f)
+            }
+        }
+    }
+
+    @Test
+    fun keyframedClipTransformNoticeNamesKeyframeAndResetKeepKeyframesPreservesKeys() {
+        var session = EditorSession.open(base)
+        session = session.seek(0L).addKeyframeHere()
+        session = session.seek(10 * s).setClipTransform(ClipTransform(scale = 2f))
+        assertTrue("Expected added keyframe notice, got ${session.message}", session.message?.contains("Added keyframe 2 of 2") == true)
+        session = session.previewTransform(ClipTransform(scale = 2.5f))
+        assertTrue("Expected editing keyframe notice, got ${session.message}", session.message?.contains("Editing keyframe 2 of 2") == true)
+        session = session.commitPreview("Transform")
+        assertTrue("Expected commit to keep notice, got ${session.message}", session.message?.contains("Editing keyframe 2 of 2") == true)
+        val kept = session.resetPictureKeepKeyframes()
+        assertEquals(2, kept.project.mainTrack.clips.single().keyframes.size)
+        assertEquals(1f, EditorLayers.transformAt(kept.project.mainTrack.clips.single(), 10 * s).scale, 1e-4f)
+        val cleared = kept.resetPicture()
+        assertTrue(cleared.project.mainTrack.clips.single().keyframes.isEmpty())
+        val undone = cleared.undo()
+        assertEquals(2, undone.project.mainTrack.clips.single().keyframes.size)
+    }
+
+    @Test
+    fun perPropertyKeyframesAnimateIndependentlyWithSmoothEaseAndHold() {
+        var p = EditorLayers.togglePropertyKeyframe(base, "c1", KeyframeProperty.SCALE, 0L).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 2f, atSequenceUs = 0L).project()
+        p = EditorLayers.setPropertyKeyframeEase(p, "c1", KeyframeProperty.SCALE, 0L, KeyframeEase.HOLD).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 4f, atSequenceUs = 10 * s).project()
+        p = EditorLayers.setPropertyKeyframeEase(p, "c1", KeyframeProperty.SCALE, 10 * s, KeyframeEase.EASE).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.SCALE, 2f, atSequenceUs = 20 * s).project()
+        // Rotation is NOT keyed and changes independently without disturbing Scale keys.
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.ROTATION, 15f, atSequenceUs = 5 * s).project()
+        val clip = p.mainTrack.clips.single()
+        assertEquals(2f, EditorLayers.transformAt(clip, 0L).scale, 1e-4f)
+        // HOLD keeps scale at 2f right up to 9.99s, then jumps to 4f at 10s.
+        assertEquals(2f, EditorLayers.transformAt(clip, 9_990_000L).scale, 1e-4f)
+        assertEquals(4f, EditorLayers.transformAt(clip, 10 * s).scale, 1e-4f)
+        // EASE smoothstep: at f=0.25 -> 0.15625 (distinct from linear 0.25).
+        assertEquals(4f + (2f - 4f) * (0.25f * 0.25f * (3f - 2f * 0.25f)), EditorLayers.transformAt(clip, 12_500_000L).scale, 1e-3f)
+        assertEquals(15f, EditorLayers.transformAt(clip, 12_500_000L).rotationDeg, 1e-3f)
+        // ExportLayerPlan matches EditorLayers.transformAt exactly.
+        val plan = ExportLayerPlan.of(p)!!
+        assertTrue(plan.mainHasPictureTransform)
+        assertEquals(2f, plan.pictureAt(0, 9_990_000L).scale, 1e-4f)
+        assertEquals(4f, plan.pictureAt(0, 10 * s).scale, 1e-4f)
+    }
+
+    @Test
+    fun keyframeCanBeMovedAndDeletedBySelectionWithoutExactPlayhead() {
+        var p = EditorLayers.togglePropertyKeyframe(base, "c1", KeyframeProperty.OPACITY, 2 * s).project()
+        p = EditorLayers.setPropertyValue(p, "c1", KeyframeProperty.OPACITY, 0.2f, atSequenceUs = 8 * s).project()
+        val moved = EditorLayers.movePropertyKeyframe(p, "c1", KeyframeProperty.OPACITY, 8 * s, 12 * s).project()
+        val clip = moved.mainTrack.clips.single()
+        assertEquals(12 * s, EditorLayers.jumpPropertyKeyframe(clip, KeyframeProperty.OPACITY, 2 * s, forward = true))
+        assertEquals(2 * s, EditorLayers.jumpPropertyKeyframe(clip, KeyframeProperty.OPACITY, 12 * s, forward = false))
+        // Delete via session selection while playhead is far away.
+        val session = EditorSession.open(moved).seek(20 * s)
+            .copy(selectedKeyframe = SelectedKeyframe("c1", KeyframeProperty.OPACITY, 12 * s))
+        val afterDelete = session.deleteSelectedKeyframe(KeyframeProperty.OPACITY)
+        assertEquals(1, afterDelete.project.mainTrack.clips.single().propertyKeys.size)
+        assertEquals(2 * s, afterDelete.project.mainTrack.clips.single().propertyKeys.single().sourceUs)
+    }
+
+    @Test
     fun keyframesStayOnTheirContentThroughTrimSplitAndCopy() {
         // ED-16: a ramp, then trim, split and a pasted copy that is changed on its own.
         var p = EditorLayers.addKeyframe(base, "c1", 10 * s).project()

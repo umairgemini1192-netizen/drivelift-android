@@ -3,9 +3,10 @@
 Runs first in every pipeline, before android-build, so a pull request that cannot pass spends no
 build time. It checks three things:
 
-1. Handoff form. The pull request description fills all five fields of the "Handoff form" section
-   (Item, Reuses, New parts, Stable check, Phone test). An empty field, or one that still holds only
-   the template's hint, fails the check with the field's name and what to write.
+1. Handoff form. The pull request description fills all six fields of the "Handoff form" section
+   (Item, Reuses, New parts, Old versions left, Stable check, Phone test). An empty field, or one that
+   still holds only the template's hint, fails the check with the field's name and what to write.
+   Old versions left must be "none".
 2. Reuse check. Lines this pull request adds under app/src/main may not start a new video player,
    a new move sheet or dialog, or a new transfer worker outside the shared ones (see SHARED below),
    unless the New parts field says why. The check names the file and line it found.
@@ -35,11 +36,12 @@ EVENT = "/tmp/handoff_event.json"
 NO_PULL_REQUEST_EXIT = 3
 API = "https://api.github.com/repos/umairgemini1192-netizen/drivelift-android"
 
-FIELDS = ("Item", "Reuses", "New parts", "Stable check", "Phone test")
+FIELDS = ("Item", "Reuses", "New parts", "Old versions left", "Stable check", "Phone test")
 HINTS = {
     "Item": "the plan item or the owner's ask this pull request delivers",
     "Reuses": "the shared parts it uses (player, Move to Drive sheet, Transfers, selection sheet), or none",
-    "New parts": "anything new it adds that a shared part could not do, and why; or none",
+    "New parts": "anything new it adds that a shared part could not do, and why it is better; or none",
+    "Old versions left": 'must be "none" (delete any replaced version in the same pull request)',
     "Stable check": "what stable behaviour you checked still works (island, playback, moves) and how",
     "Phone test": "the steps the owner follows on his phone to confirm it",
 }
@@ -57,10 +59,8 @@ SHARED = (
     },
     {
         "what": "a new move sheet or dialog",
-        "pattern": re.compile(r"\bfun\s+\w*Move\w*(Sheet|Dialog|Menu)\s*\("),
-        "allowed": ("app/src/main/java/com/drivelift/app/ui/MoveDestinationSheet.kt",
-                    "app/src/main/java/com/drivelift/app/ui/DriveMove.kt",
-                    "app/src/main/java/com/drivelift/app/ui/PhoneMove.kt"),
+        "pattern": re.compile(r"\bfun\s+\w*(Move|Destination|Folder)\w*(Sheet|Dialog|Menu)\s*\("),
+        "allowed": ("app/src/main/java/com/drivelift/app/ui/MoveDestinationSheet.kt",),
         "shared": "the shared move sheet in ui/MoveDestinationSheet.kt (UnifiedMoveSheet)",
     },
     {
@@ -72,6 +72,37 @@ SHARED = (
         "shared": "the shared Transfers flow in transfer/ (TransferWorker)",
     },
 )
+
+
+LEGACY_MOVE_FILES = (
+    "app/src/main/java/com/drivelift/app/ui/DestinationSheet.kt",
+    "app/src/main/java/com/drivelift/app/ui/PhoneFolderSheet.kt",
+)
+LEGACY_MOVE_RE = re.compile(r"\b(DestinationSheet|PhoneFolderSheet)\b")
+LEGACY_MOVE_EXCLUDED_TESTS = {"app/src/test/java/com/drivelift/app/rules/SharedPartsRuleTest.kt"}
+
+
+def legacy_move_sheet_errors(repo_root=None):
+    """Unwaivable check: old move sheets must stay deleted with zero references under app/src."""
+    root = Path(repo_root) if repo_root is not None else GATE.parent.parent
+    errors = []
+    for rel in LEGACY_MOVE_FILES:
+        if (root / rel).exists():
+            errors.append(f"Legacy move sheet: {rel} must be deleted; use ui/MoveDestinationSheet.kt (UnifiedMoveSheet).")
+    src_root = root / "app" / "src"
+    if src_root.is_dir():
+        for kt in sorted(src_root.rglob("*.kt")):
+            rel = kt.relative_to(root).as_posix()
+            if rel in LEGACY_MOVE_EXCLUDED_TESTS:
+                continue
+            text = kt.read_text(encoding="utf-8", errors="replace")
+            for idx, line in enumerate(text.splitlines(), start=1):
+                if LEGACY_MOVE_RE.search(line):
+                    errors.append(
+                        f"Legacy move sheet: {rel}:{idx} references a deleted move sheet; "
+                        "use ui/MoveDestinationSheet.kt (UnifiedMoveSheet)."
+                    )
+    return errors
 
 
 def strip_comments(text):
@@ -106,10 +137,19 @@ def is_empty(value):
 def form_errors(body):
     if "handoff form" not in strip_comments(body).lower():
         return ["Handoff form: the description has no Handoff form section. Copy it from "
-                ".github/PULL_REQUEST_TEMPLATE.md and fill all five fields."]
+                ".github/PULL_REQUEST_TEMPLATE.md and fill all six fields."]
     values = form_fields(body)
-    return [f"Handoff form: {f} is empty. Write {HINTS[f]}."
-            for f in FIELDS if is_empty(values.get(f))]
+    errors = [f"Handoff form: {f} is empty. Write {HINTS[f]}."
+              for f in FIELDS if is_empty(values.get(f))]
+    left = values.get("Old versions left")
+    if not is_empty(left):
+        normalized = left.strip().strip(".").strip().lower()
+        if normalized != "none":
+            errors.append(
+                f'Handoff form: Old versions left must be "none" (got "{left.strip()}"). '
+                "Delete any replaced version in the same pull request."
+            )
+    return errors
 
 
 def added_lines(diff_text):
@@ -241,6 +281,7 @@ def main():
         print("Waiting a minute for the description to be filled in...")
         time.sleep(60)
     errors = list(form)
+    errors += legacy_move_sheet_errors()
     errors += reuse_errors(reuse_findings(diff_of(pr)), form_fields(body).get("New parts"))
     if "number" in pr:
         errors += blocked_errors(pr, body)

@@ -27,8 +27,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,9 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +57,12 @@ import com.drivelift.app.transfer.Destination
 
 /** Destination chosen inside the shared Phone + Google Drive move sheet. */
 sealed interface MoveDestinationTarget {
-    data class PhoneFolder(val name: String, val path: String, val volume: String) : MoveDestinationTarget
+    data class PhoneFolder(
+        val name: String,
+        val path: String,
+        val volume: String,
+        val bucketId: Long? = null,
+    ) : MoveDestinationTarget
     data class DriveFolder(val destination: Destination) : MoveDestinationTarget
     data object Vault : MoveDestinationTarget
 }
@@ -73,6 +74,7 @@ data class MovePhoneFolderItem(
     val path: String,
     val volume: String,
     val subtitle: String? = null,
+    val bucketId: Long? = null,
 )
 
 /** One Google Drive destination row rendered in [MoveDestinationSheetContent]. */
@@ -93,17 +95,17 @@ fun MoveDestinationSheet(
     title: String,
     phoneFolders: List<MovePhoneFolderItem>,
     driveOptions: List<MoveDriveOption>,
-    selectedTarget: MoveDestinationTarget?,
+    selectedTarget: MoveDestinationTarget? = null,
     onSelectTarget: (MoveDestinationTarget) -> Unit,
-    onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     subtitle: String? = null,
     warningText: String? = null,
-    confirmLabel: String = "Move here",
     driveConnected: Boolean = true,
     driveConn: DriveConn = if (driveConnected) DriveConn.CONNECTED else DriveConn.DISCONNECTED,
     onConnectDrive: (() -> Unit)? = null,
     onBrowseDrive: (() -> Unit)? = null,
+    showPhoneFolders: Boolean = true,
+    showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
@@ -122,22 +124,22 @@ fun MoveDestinationSheet(
             driveOptions = driveOptions,
             selectedTarget = selectedTarget,
             onSelectTarget = onSelectTarget,
-            onConfirm = onConfirm,
             subtitle = subtitle,
             warningText = warningText,
-            confirmLabel = confirmLabel,
             driveConnected = driveConnected,
             driveConn = driveConn,
             onConnectDrive = onConnectDrive,
             onBrowseDrive = onBrowseDrive,
+            showPhoneFolders = showPhoneFolders,
+            showDriveOptions = showDriveOptions,
             showVaultOption = showVaultOption,
             state = state,
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Tokens.Edge)
-                .padding(bottom = Tokens.Edge)
-                .navigationBarsPadding(),
+                .padding(bottom = Tokens.Edge),
         )
     }
 }
@@ -148,23 +150,22 @@ fun MoveDestinationSheetContent(
     title: String,
     phoneFolders: List<MovePhoneFolderItem>,
     driveOptions: List<MoveDriveOption>,
-    selectedTarget: MoveDestinationTarget?,
+    selectedTarget: MoveDestinationTarget? = null,
     onSelectTarget: (MoveDestinationTarget) -> Unit,
-    onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     warningText: String? = null,
-    confirmLabel: String = "Move here",
     driveConnected: Boolean = true,
     driveConn: DriveConn = if (driveConnected) DriveConn.CONNECTED else DriveConn.DISCONNECTED,
     onConnectDrive: (() -> Unit)? = null,
     onBrowseDrive: (() -> Unit)? = null,
+    showPhoneFolders: Boolean = true,
+    showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
     val highlighted = state == DashboardPartState.HIGHLIGHTED
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
-    val confirmEnabled = selectedTarget != null && state != DashboardPartState.EMPTY && state != DashboardPartState.LOADING
 
     Column(
         modifier = modifier
@@ -212,57 +213,65 @@ fun MoveDestinationSheetContent(
                 Text(warningText, style = MaterialTheme.typography.bodyMedium, color = GlassPalette.HudAmber)
             }
         }
-        Text("Phone folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-        when {
-            state == DashboardPartState.LOADING -> MoveSheetSkeletonRows()
-            state == DashboardPartState.EMPTY || phoneFolders.isEmpty() -> MoveSheetEmptyBox(Icons.Outlined.Folder, "No phone folders yet")
-            else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                phoneFolders.forEach { folder ->
-                    val target = MoveDestinationTarget.PhoneFolder(folder.name, folder.path, folder.volume)
-                    MoveSheetDestinationRow(
-                        label = folder.name,
-                        subtitle = folder.subtitle,
-                        icon = Icons.Outlined.Folder,
-                        selected = selectedTarget == target,
-                        tag = "move-sheet-phone-${folder.id}",
-                        onClick = { onSelectTarget(target) },
-                    )
+        if (showPhoneFolders) {
+            Text("Phone folders", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            when {
+                state == DashboardPartState.LOADING -> MoveSheetSkeletonRows()
+                state == DashboardPartState.EMPTY || phoneFolders.isEmpty() -> MoveSheetEmptyBox(Icons.Outlined.Folder, "No phone folders yet")
+                else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    phoneFolders.forEach { folder ->
+                        val target = MoveDestinationTarget.PhoneFolder(folder.name, folder.path, folder.volume, folder.bucketId)
+                        MoveSheetDestinationRow(
+                            label = folder.name,
+                            subtitle = folder.subtitle,
+                            icon = Icons.Outlined.Folder,
+                            selected = selectedTarget == target,
+                            tag = "move-sheet-phone-${folder.id}",
+                            onClick = { onSelectTarget(target) },
+                        )
+                    }
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text("Google Drive", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-        when {
-            state == DashboardPartState.LOADING -> MoveSheetSkeletonRows()
-            !driveConnected && onConnectDrive != null -> {
-                DriveStatusRow(conn = driveConn, label = null, onConnect = onConnectDrive)
-            }
-            state == DashboardPartState.EMPTY || (driveOptions.isEmpty() && onBrowseDrive == null) -> {
-                MoveSheetEmptyBox(Icons.Outlined.Cloud, "No Drive folders yet")
-            }
-            else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                driveOptions.forEach { option ->
-                    val target = MoveDestinationTarget.DriveFolder(option.destination)
-                    MoveSheetDestinationRow(
-                        label = option.label,
-                        subtitle = option.subtitle,
-                        icon = Icons.Outlined.Cloud,
-                        selected = selectedTarget == target,
-                        tag = "move-sheet-drive-${option.id}",
-                        onClick = { onSelectTarget(target) },
-                    )
+        if (showPhoneFolders && showDriveOptions) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        if (showDriveOptions) {
+            Text("Google Drive", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            when {
+                state == DashboardPartState.LOADING -> MoveSheetSkeletonRows()
+                !driveConnected && onConnectDrive != null -> {
+                    DriveStatusRow(conn = driveConn, label = null, onConnect = onConnectDrive)
                 }
-                if (onBrowseDrive != null) {
-                    OutlinedButton(
-                        onClick = onBrowseDrive,
-                        border = BorderStroke(Tokens.Hairline, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("move-sheet-browse-drive"),
-                    ) { Text("Choose a Drive folder", color = MaterialTheme.colorScheme.onSurface) }
+                state == DashboardPartState.EMPTY || (driveOptions.isEmpty() && onBrowseDrive == null) -> {
+                    MoveSheetEmptyBox(Icons.Outlined.Cloud, "No Drive folders yet")
+                }
+                else -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
+                    driveOptions.forEach { option ->
+                        val target = MoveDestinationTarget.DriveFolder(option.destination)
+                        MoveSheetDestinationRow(
+                            label = option.label,
+                            subtitle = option.subtitle,
+                            icon = Icons.Outlined.Cloud,
+                            selected = selectedTarget == target,
+                            tag = "move-sheet-drive-${option.id}",
+                            onClick = { onSelectTarget(target) },
+                        )
+                    }
+                    if (onBrowseDrive != null) {
+                        OutlinedButton(
+                            onClick = onBrowseDrive,
+                            border = BorderStroke(Tokens.Hairline, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("move-sheet-browse-drive"),
+                        ) { Text("Choose a Drive folder", color = MaterialTheme.colorScheme.onSurface) }
+                    }
                 }
             }
         }
         if (showVaultOption) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (showPhoneFolders || showDriveOptions) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             Text("Vault", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             MoveSheetDestinationRow(
                 label = "Encrypted Vault",
@@ -272,19 +281,6 @@ fun MoveDestinationSheetContent(
                 tag = "move-sheet-vault",
                 onClick = { onSelectTarget(MoveDestinationTarget.Vault) },
             )
-        }
-        Button(
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = GlassPalette.PrimaryCyan,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor = GlassPalette.HudTileDisabled,
-                disabledContentColor = MaterialTheme.colorScheme.outline,
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).testTag("move-sheet-confirm"),
-        ) {
-            Text(confirmLabel)
         }
     }
 }
@@ -394,11 +390,16 @@ fun UnifiedMoveSheet(
     title: String,
     onDismiss: () -> Unit,
     onBrowseDrive: () -> Unit,
-    onConfirm: (MoveDestinationTarget) -> Unit,
+    onPick: (MoveDestinationTarget) -> Unit,
     subtitle: String? = null,
     warningText: String? = null,
     autoDriveOption: MoveDriveOption? = null,
-    confirmLabel: String = "Move here",
+    extraDriveOptions: List<MoveDriveOption> = emptyList(),
+    excludePhoneBucketIds: Set<Long> = emptySet(),
+    excludeDriveFolderIds: Set<String> = emptySet(),
+    selectedTarget: MoveDestinationTarget? = null,
+    showPhoneFolders: Boolean = true,
+    showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
@@ -406,50 +407,65 @@ fun UnifiedMoveSheet(
     val presets by vm.presets.collectAsStateWithLifecycle()
     val conn by vm.driveConn.collectAsStateWithLifecycle()
     val volumes = remember(media) { media.associate { it.bucketId to it.volume } }
-    LaunchedEffect(Unit) { vm.refreshMedia() }
-
-    val phoneItems = remember(folders, volumes) {
-        folders.filter { it.path.isNotEmpty() }.sortedBy { it.name.lowercase() }.map { f ->
-            MovePhoneFolderItem(
-                id = f.bucketId.toString(),
-                name = f.name,
-                path = f.path,
-                volume = volumes[f.bucketId] ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
-                subtitle = f.path,
-            )
-        }
+    LaunchedEffect(showPhoneFolders) {
+        if (showPhoneFolders) vm.refreshMedia()
     }
-    val driveItems = remember(presets, autoDriveOption) {
-        buildList {
-            if (autoDriveOption != null) add(autoDriveOption)
-            presets.forEach { preset ->
-                add(
-                    MoveDriveOption(
-                        id = preset.folderId,
-                        label = preset.name,
-                        destination = Destination(preset.folderId, preset.path),
-                        subtitle = preset.path,
-                    ),
+
+    val phoneItems = remember(folders, volumes, excludePhoneBucketIds) {
+        folders
+            .filter { it.path.isNotEmpty() && it.bucketId !in excludePhoneBucketIds }
+            .sortedBy { it.name.lowercase() }
+            .map { f ->
+                MovePhoneFolderItem(
+                    id = f.bucketId.toString(),
+                    name = f.name,
+                    path = f.path,
+                    volume = volumes[f.bucketId] ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                    subtitle = f.path,
+                    bucketId = f.bucketId,
                 )
             }
+    }
+    val driveItems = remember(presets, autoDriveOption, extraDriveOptions, excludeDriveFolderIds) {
+        buildList {
+            if (autoDriveOption != null) add(autoDriveOption)
+            val seenIds = mutableSetOf<String>()
+            extraDriveOptions
+                .filter { it.destination.folderId !in excludeDriveFolderIds }
+                .forEach { option ->
+                    if (option.destination.folderId == null || seenIds.add(option.destination.folderId)) {
+                        add(option)
+                    }
+                }
+            presets
+                .filter { it.folderId !in excludeDriveFolderIds && seenIds.add(it.folderId) }
+                .forEach { preset ->
+                    add(
+                        MoveDriveOption(
+                            id = preset.folderId,
+                            label = preset.name,
+                            destination = Destination(preset.folderId, preset.path),
+                            subtitle = preset.path,
+                        ),
+                    )
+                }
         }
     }
-    var selectedTarget by remember { mutableStateOf<MoveDestinationTarget?>(null) }
     MoveDestinationSheet(
         title = title,
         phoneFolders = phoneItems,
         driveOptions = driveItems,
         selectedTarget = selectedTarget,
-        onSelectTarget = { selectedTarget = it },
-        onConfirm = { selectedTarget?.let(onConfirm) },
+        onSelectTarget = onPick,
         onDismiss = onDismiss,
         subtitle = subtitle,
         warningText = warningText,
-        confirmLabel = confirmLabel,
         driveConnected = conn == DriveConn.CONNECTED,
         driveConn = conn,
         onConnectDrive = { vm.connectDrive(interactive = true) },
         onBrowseDrive = onBrowseDrive,
+        showPhoneFolders = showPhoneFolders,
+        showDriveOptions = showDriveOptions,
         showVaultOption = showVaultOption,
     )
 }

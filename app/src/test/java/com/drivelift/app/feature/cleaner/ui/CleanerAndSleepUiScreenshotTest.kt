@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -653,6 +654,78 @@ class CleanerAndSleepUiScreenshotTest {
                 }
             },
         )
+    }
+
+    @Test
+    fun sleepModeRemovableDefaultMessengerPixel8Pro() {
+        val variants = listOf(
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1f to "pixel8pro-standard",
+            "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav" to 1.5f to "pixel8pro-large_font",
+        )
+        if (record) java.io.File("build/outputs/screenshots").mkdirs()
+        val state = SleepModeUiState(
+            candidates = emptyList(),
+            selectedPackages = emptySet(),
+            protectedRules = defaultProtectedRules() + ProtectedAppRule(
+                packageName = "com.whatsapp",
+                reason = ProtectionReason.MESSENGER,
+                label = "WhatsApp",
+            ),
+            autoModeStatus = AutoModeStatusSnapshot(
+                availability = AutoModeAvailability.READY,
+                effectiveMode = HibernationMode.AUTO_SILENT,
+                detail = "Auto Mode is on.",
+                isConfigured = true,
+            ),
+        )
+        for ((spec, suffix) in variants) {
+            val (qualifiers, fontScale) = spec
+            org.robolectric.RuntimeEnvironment.setQualifiers(qualifiers)
+            org.robolectric.RuntimeEnvironment.setFontScale(fontScale)
+            compose.mainClock.autoAdvance = false
+            var removedPkg: String? = null
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                    activity.setContent {
+                        com.drivelift.app.ui.DriveLiftTheme {
+                            SleepModeContent(
+                                state = state,
+                                onBack = {},
+                                onRefresh = {},
+                                onGrantUsageAccess = {},
+                                onToggleSelectCandidate = {},
+                                onProtectCandidate = {},
+                                onRemoveProtectedRule = { removedPkg = it },
+                                onStartSleep = {},
+                                onDismissReport = {},
+                                onOpenGuidedAppInfo = {},
+                                onConfirmGuidedStep = {},
+                                onSkipGuidedStep = {},
+                                onCancelGuidedSession = {},
+                            )
+                        }
+                    }
+                }
+                pump(10)
+                // The protected list sits below the fold on the Pixel 8 Pro: scroll it in first.
+                // Jumps without an animated scroll, which never ends on a paused clock.
+                compose.onNodeWithTag("sleep-mode-list").performScrollToKey("protected:com.whatsapp")
+                pump(4)
+                compose.onNodeWithText("Protected by default (Messages and calls)").assertIsDisplayed()
+                compose.onNodeWithTag("sleep-unprotect-com.whatsapp")
+                    .assertIsDisplayed()
+                    .assertHeightIsAtLeast(Tokens.TouchTarget)
+                if (record) {
+                    compose.onRoot().captureRoboImage(
+                        "build/outputs/screenshots/sleep-messenger-removable-$suffix.png",
+                    )
+                }
+                compose.onNodeWithTag("sleep-unprotect-com.whatsapp").performClick()
+                org.junit.Assert.assertEquals("com.whatsapp", removedPkg)
+            }
+        }
     }
 
     private companion object {

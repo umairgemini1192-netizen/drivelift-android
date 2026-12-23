@@ -39,6 +39,7 @@ object EditorDraftCodec {
                 .put("id", m.id).put("uri", m.uri).put("name", m.name)
                 .put("durationUs", m.durationUs).put("sizeBytes", m.sizeBytes)
                 .put("modifiedMs", m.modifiedMs).put("frameUs", m.frameUs)
+                .apply { if (m.aspect.isFinite() && m.aspect > 0.05f) put("aspect", m.aspect.toDouble()) }
         }))
         put("tracks", JSONArray(project.tracks.map { t ->
             JSONObject()
@@ -59,6 +60,19 @@ object EditorDraftCodec {
                         .apply {
                             if (c.keyframes.isNotEmpty()) {
                                 put("keys", JSONArray(c.keyframes.map { k -> transformJson(k.transform).put("at", k.sourceUs) }))
+                            }
+                            if (c.propertyKeys.isNotEmpty()) {
+                                put(
+                                    "pkeys",
+                                    JSONArray(c.propertyKeys.map { k ->
+                                        JSONObject()
+                                            .put("at", k.sourceUs)
+                                            .put("p", k.property.name)
+                                            .put("v", k.value.toDouble())
+                                            .put("vy", k.valueY.toDouble())
+                                            .put("e", k.ease.name)
+                                    }),
+                                )
                             }
                         }
                         .apply {
@@ -88,6 +102,7 @@ object EditorDraftCodec {
                 id = m.getString("id"), uri = m.getString("uri"), name = m.getString("name"),
                 durationUs = m.getLong("durationUs"), sizeBytes = m.getLong("sizeBytes"),
                 modifiedMs = m.getLong("modifiedMs"), frameUs = m.optLong("frameUs", EditorMedia.DEFAULT_FRAME_US),
+                aspect = m.optDouble("aspect", 0.0).toFloat(),
             )
         }
         val tracks = o.getJSONArray("tracks").objects().map { t ->
@@ -96,6 +111,24 @@ object EditorDraftCodec {
                 kind = TrackKind.valueOf(t.getString("kind")),
                 locked = t.optBoolean("locked", false),
                 clips = t.getJSONArray("clips").objects().map { c ->
+                    val rawLegacyKeys = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
+                        ?.sortedBy { it.sourceUs }
+                    val rawPKeys = c.optJSONArray("pkeys")?.objects()?.mapNotNull { k ->
+                        val prop = runCatching { KeyframeProperty.valueOf(k.getString("p")) }.getOrNull() ?: return@mapNotNull null
+                        PropertyKey(
+                            sourceUs = k.getLong("at"),
+                            property = prop,
+                            value = k.optDouble("v", 0.0).toFloat(),
+                            valueY = k.optDouble("vy", 0.0).toFloat(),
+                            ease = KeyframeEase.of(k.optString("e", KeyframeEase.SMOOTH.name)),
+                        )
+                    }?.sortedWith(compareBy({ it.sourceUs }, { it.property.ordinal }))
+                    // Old all-in-one drafts (keys without pkeys) load as one keyframe per property.
+                    val migratedKeys = when {
+                        rawPKeys != null -> (rawLegacyKeys ?: emptyList()) to rawPKeys
+                        !rawLegacyKeys.isNullOrEmpty() -> emptyList<TransformKey>() to EditorLayers.expandLegacyKeyframes(rawLegacyKeys)
+                        else -> emptyList<TransformKey>() to emptyList()
+                    }
                     EditorClip(
                         id = c.getString("id"), mediaId = c.getString("mediaId"),
                         sourceInUs = c.getLong("in"), sourceOutUs = c.getLong("out"),
@@ -106,8 +139,8 @@ object EditorDraftCodec {
                         color = c.optJSONObject("color")?.let {
                             ClipColor(it.optDouble("b", 0.0).toFloat(), it.optDouble("c", 0.0).toFloat(), it.optDouble("s", 0.0).toFloat())
                         } ?: ClipColor.NONE,
-                        keyframes = c.optJSONArray("keys")?.objects()?.map { k -> TransformKey(k.getLong("at"), readTransform(k)) }
-                            ?.sortedBy { it.sourceUs } ?: emptyList(),
+                        keyframes = migratedKeys.first,
+                        propertyKeys = migratedKeys.second,
                         crop = c.optJSONObject("crop")?.let {
                             val asp = runCatching { CropAspect.valueOf(it.optString("a", "CUSTOM")) }.getOrDefault(CropAspect.CUSTOM)
                             ClipCrop(

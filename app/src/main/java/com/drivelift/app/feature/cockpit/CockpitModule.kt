@@ -259,11 +259,88 @@ class CockpitModule(
         } else {
             runCatching { batteryHistory.record(now, read) }
         }
+        runCatching {
+            heatLog.record(now, read.temperatureTenthsC) { currentHeatEstimateInputs(read, now) }
+        }
         read
     }
 
     /** Charges and recent drain kept on the phone for the island and the Battery screen. */
     val batteryHistory: BatteryHistoryStore by lazy { BatteryHistoryStore(app) }
+
+    /** Recorded rises above 40.0 C, fed by existing island battery readings (no extra polling loop). */
+    val heatLog: com.drivelift.app.feature.cockpit.hardware.BatteryHeatLogStore by lazy {
+        com.drivelift.app.feature.cockpit.hardware.BatteryHeatLogStore(app)
+    }
+
+    /** Reads current non-ADB signals for the clearly labelled heat estimate and >40 C log. */
+    fun currentHeatEstimateInputs(
+        details: BatteryDetails,
+        nowMs: Long = System.currentTimeMillis(),
+    ): com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs {
+        val openPkg = CockpitAccessibilityService.lastForegroundPackage
+            ?: if (com.drivelift.app.feature.cockpit.hardware.AppUsageReader.hasUsageAccess(app)) {
+                runCatching {
+                    com.drivelift.app.feature.cockpit.hardware.AppUsageReader
+                        .spans(app, nowMs - 15 * 60_000L, nowMs)
+                        .lastOrNull { it.packageName != app.packageName }
+                        ?.packageName
+                }.getOrNull()
+            } else {
+                null
+            }
+        val openLabel = openPkg?.let {
+            runCatching { com.drivelift.app.feature.cockpit.hardware.AppUsageReader.label(app, it) }.getOrNull()
+                ?: com.drivelift.app.feature.cockpit.hardware.AppBatteryModel.fallbackLabel(it)
+        }
+        val brightnessPercent = runCatching {
+            android.provider.Settings.System.getInt(
+                app.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+            )
+        }.getOrNull()?.let { (it * 100 / 255).coerceIn(0, 100) }
+        val signal = runCatching {
+            com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader.read(app)
+        }.getOrNull()
+        val weakSignal = signal?.let { s ->
+            when {
+                s.mobile.state == com.drivelift.app.feature.cockpit.widget.MobileSignalState.NO_SERVICE ->
+                    "No mobile signal"
+                com.drivelift.app.feature.cockpit.widget.CockpitSignalModel.mobileQuality(s.mobile) ==
+                    com.drivelift.app.feature.cockpit.widget.SignalQuality.WEAK ->
+                    "Weak ${s.mobile.networkType ?: "mobile"} signal"
+                com.drivelift.app.feature.cockpit.widget.CockpitSignalModel.wifiQuality(s.wifi) ==
+                    com.drivelift.app.feature.cockpit.widget.SignalQuality.WEAK ->
+                    "Weak Wi-Fi signal"
+                else -> null
+            }
+        }
+        val jobs = buildList {
+            if (com.drivelift.app.transfer.LiveProgress.state.value.phase != com.drivelift.app.transfer.LiveProgress.Phase.IDLE) {
+                add("Drive upload")
+            }
+            if (com.drivelift.app.feature.savelink.SaveProgress.state.value.id >= 0L) {
+                add("Link download")
+            }
+            if (graph.desktopDrop.controller.isServerRunning.value) {
+                add("Desktop Drop")
+            }
+            if (graph.editorExportManager.active.value != null) {
+                add("Video export")
+            }
+            if (graph.cleanerAndSleep.sleepState.value.isSleepingBatch) {
+                add("Sleep Mode")
+            }
+        }
+        return com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs(
+            battery = details,
+            openAppPackage = openPkg,
+            openAppLabel = openLabel,
+            brightnessPercent = brightnessPercent,
+            weakSignalDetail = weakSignal,
+            activeDriveLiftJobs = jobs,
+        )
+    }
 
     /** The island's heat warning state, shared by the collapsed chip and the expanded banner. */
     val heatWarningTracker: com.drivelift.app.feature.cockpit.ui.HeatWarningTracker by lazy {

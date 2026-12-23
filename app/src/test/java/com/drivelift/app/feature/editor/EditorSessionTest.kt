@@ -121,6 +121,38 @@ class EditorSessionTest {
     }
 
     @Test
+    fun trimRollSlipSlideHaveHintsAndInOutPreviewTargets() {
+        val hints = TrimMode.entries.map { it.hint() }
+        assertTrue(hints.all { it.isNotBlank() && !it.contains("\u2014") })
+        assertEquals(4, hints.distinct().size)
+
+        var session = EditorSession.open(project).seek(10 * s).split().seek(20 * s).split().seek(15 * s).selectAt(15 * s)
+        val middle = session.selectedClip!!
+        // Trim drag previews In & Out on the middle clip.
+        val trimmed = session.chooseTrimMode(TrimMode.TRIM).dragFineEdit(middle.id, EditorHandle.IN, s)
+        assertEquals("In", trimmed.fineEditPreviewFrames()!!.leftLabel)
+        assertEquals("Out", trimmed.fineEditPreviewFrames()!!.rightLabel)
+        assertEquals(11 * s, trimmed.fineEditPreviewFrames()!!.leftSourceUs)
+        assertEquals(middle.startUs, trimmed.releaseTrim().undo().selectedClip!!.startUs)
+
+        // Roll drag previews outgoing left Out and incoming right In.
+        val rolled = session.chooseTrimMode(TrimMode.ROLL).dragFineEdit(middle.id, EditorHandle.OUT, s)
+        assertEquals("Out", rolled.fineEditPreviewFrames()!!.leftLabel)
+        assertEquals("In", rolled.fineEditPreviewFrames()!!.rightLabel)
+        assertEquals(21 * s, rolled.fineEditPreviewFrames()!!.rightSourceUs)
+
+        // Slip drag shifts source In & Out without moving timeline start.
+        val slipped = session.chooseTrimMode(TrimMode.SLIP).dragFineEdit(middle.id, EditorHandle.IN, s)
+        assertEquals(11 * s, slipped.fineEditPreviewFrames()!!.leftSourceUs)
+        assertEquals(10 * s, slipped.selectedClip!!.startUs)
+
+        // Slide drag previews previous clip Out and next clip In.
+        val slid = session.chooseTrimMode(TrimMode.SLIDE).dragFineEdit(middle.id, EditorHandle.IN, s)
+        assertEquals("Prev Out", slid.fineEditPreviewFrames()!!.leftLabel)
+        assertEquals("Next In", slid.fineEditPreviewFrames()!!.rightLabel)
+    }
+
+    @Test
     fun aMarkKeptFromBeforeAShorterTimelineStaysInsideIt() {
         // Codex P1 on 62b4b87: mark 25-30, trim the clip to 20 s, then move Out: no crash.
         var e = EditorSession.open(project).chooseTool(EditorTool.MARK)

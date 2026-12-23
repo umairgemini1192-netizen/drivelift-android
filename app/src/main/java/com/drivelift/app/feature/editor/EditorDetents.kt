@@ -1,6 +1,8 @@
 package com.drivelift.app.feature.editor
 
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Pure magnetic haptic detent helpers for editor sliders/dials and aspect-ratio crop math.
@@ -13,7 +15,7 @@ object EditorDetents {
         return snapped to entered
     }
 
-    private val ROTATION_DETENTS = floatArrayOf(-180f, -90f, 0f, 90f, 180f)
+    private val ROTATION_DETENTS = floatArrayOf(-270f, -180f, -90f, 0f, 90f, 180f, 270f)
 
     fun rotation(deg: Float, previousDeg: Float, threshold: Float = 2f): Pair<Float, Boolean> {
         val target = ROTATION_DETENTS.firstOrNull { abs(deg - it) <= threshold }
@@ -22,6 +24,24 @@ object EditorDetents {
             return target to entered
         }
         return deg to false
+    }
+
+    /** Rounds an angle to 0.1 degree steps and normalizes -0.0f to 0f. */
+    fun roundTenth(deg: Float): Float =
+        ((deg * 10f).roundToInt() / 10f).let { if (it == 0f) 0f else it }
+
+    /** Formats an angle with one decimal place, e.g. "0.0°" or "90.5°". */
+    fun formatDegrees(deg: Float): String = String.format(Locale.US, "%.1f°", roundTenth(deg))
+
+    /** True when [deg] sits on a cardinal rotation detent (0, +/-90, +/-180, +/-270). */
+    fun isRotationDetent(deg: Float): Boolean = ROTATION_DETENTS.any { abs(deg - it) < 0.05f }
+
+    /** Parses a typed exact angle without snapping to detents, clamped to [minDeg]..[maxDeg]. */
+    fun parseExactAngle(text: String, minDeg: Float, maxDeg: Float): Float? {
+        val cleaned = text.trim().removeSuffix("°").trim()
+        if (cleaned.isEmpty()) return null
+        val parsed = cleaned.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        return roundTenth(parsed).coerceIn(minDeg, maxDeg)
     }
 
     fun color(value: Float, previous: Float, threshold: Float = 0.04f): Pair<Float, Boolean> {
