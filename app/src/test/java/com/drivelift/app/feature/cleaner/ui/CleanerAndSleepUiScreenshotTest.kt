@@ -21,7 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -710,8 +710,9 @@ class CleanerAndSleepUiScreenshotTest {
                 }
                 pump(10)
                 // The protected list sits below the fold on the Pixel 8 Pro: scroll it in first.
-                compose.onNodeWithTag("sleep-unprotect-com.whatsapp").performScrollTo()
-                pump(2)
+                // Jumps without an animated scroll, which never ends on a paused clock.
+                compose.onNodeWithTag("sleep-mode-list").performScrollToKey("protected:com.whatsapp")
+                pump(4)
                 compose.onNodeWithText("Protected by default (Messages and calls)").assertIsDisplayed()
                 compose.onNodeWithTag("sleep-unprotect-com.whatsapp")
                     .assertIsDisplayed()

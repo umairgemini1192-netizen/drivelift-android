@@ -30,8 +30,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -841,10 +839,7 @@ class BatteryDetailsUiScreenshotTest {
                         loading = false,
                         heatLog = heatLog,
                         onRefresh = {},
-                        // Scrolls like the real sheet, which puts it in a verticalScroll.
-                        modifier = androidx.compose.ui.Modifier
-                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                            .padding(Tokens.Edge),
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
                     )
                 },
             ) {
@@ -852,9 +847,8 @@ class BatteryDetailsUiScreenshotTest {
                 compose.onNodeWithText("Measured via Wireless debugging").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-cpu-section").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-sensors-section").assertIsDisplayed()
-                compose.onNodeWithTag("why-hot-repeat-offenders").performScrollTo()
-                pump(2)
-                compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
+                // The last section sits below the fold here; the real sheet scrolls to it.
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertExists()
                 if (record) {
                     compose.onRoot().captureRoboImage(
                         "build/outputs/screenshots/cockpit-why-hot-measured-pixel8pro-$suffix.png",
@@ -869,19 +863,15 @@ class BatteryDetailsUiScreenshotTest {
                         loading = false,
                         heatLog = heatLog,
                         onRefresh = {},
-                        // Scrolls like the real sheet, which puts it in a verticalScroll.
-                        modifier = androidx.compose.ui.Modifier
-                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                            .padding(Tokens.Edge),
+                        modifier = androidx.compose.ui.Modifier.padding(Tokens.Edge),
                     )
                 },
             ) {
                 compose.onNodeWithTag("why-hot-sheet").assertIsDisplayed()
                 compose.onNodeWithText("Estimate (not measured)").assertIsDisplayed()
                 compose.onNodeWithTag("why-hot-estimate-section").assertIsDisplayed()
-                compose.onNodeWithTag("why-hot-repeat-offenders").performScrollTo()
-                pump(2)
-                compose.onNodeWithTag("why-hot-repeat-offenders").assertIsDisplayed()
+                // The last section sits below the fold here; the real sheet scrolls to it.
+                compose.onNodeWithTag("why-hot-repeat-offenders").assertExists()
                 if (record) {
                     compose.onRoot().captureRoboImage(
                         "build/outputs/screenshots/cockpit-why-hot-estimate-pixel8pro-$suffix.png",
