@@ -74,4 +74,68 @@ class TimelineRulerModelTest {
         assertNotNull(TimelineRulerModel.findSnapPoint(9_850_000L, targets, 200_000L))
         assertNull(TimelineRulerModel.findSnapPoint(7 * s, targets, 200_000L))
     }
+
+    @Test
+    fun scrubDragFromZeroOnFortyOneSecondVideoMovesSmoothlyAndStays() {
+        val durationUs = 41 * s
+        val targets = listOf(0L, durationUs)
+        for (pxPerSec in listOf(48f, 28f)) {
+            val controller = TimelineScrubController()
+            controller.start(0L)
+            var last = 0L
+            repeat(25) { step ->
+                val (pos, _) = controller.dragBy(
+                    dxPx = -10f,
+                    pxPerSecond = pxPerSec,
+                    durationUs = durationUs,
+                    snapping = true,
+                    snapTargetsUs = targets,
+                    snapThresholdPx = 36f,
+                )
+                assertTrue("pxPerSec=$pxPerSec step=$step went backwards from $last to $pos", pos >= last)
+                assertTrue("pxPerSec=$pxPerSec step=$step snapped back to 0", pos > 0L)
+                last = pos
+            }
+            val expectedUs = (250f / pxPerSec * 1_000_000f).toLong()
+            assertEquals(expectedUs.toDouble(), last.toDouble(), 50_000.0)
+            assertEquals(last, controller.end())
+        }
+        // Very small drags (2 px/frame) at default zoom also escape 0:00 without snapping back.
+        val fine = TimelineScrubController()
+        fine.start(0L)
+        var prev = 0L
+        repeat(15) {
+            val (pos, _) = fine.dragBy(-2f, 48f, durationUs, snapping = true, targets, snapThresholdPx = 36f)
+            assertTrue("fine drag went backwards from $prev to $pos", pos >= prev)
+            assertTrue("fine drag snapped back to 0", pos > 0L)
+            prev = pos
+        }
+        assertEquals(prev, fine.end())
+    }
+
+    @Test
+    fun scrubDragCrossesInteriorCutWithoutGettingTrapped() {
+        val durationUs = 41 * s
+        val targets = listOf(0L, 10 * s, durationUs)
+        val controller = TimelineScrubController()
+        controller.start(8 * s)
+        var sawSnap = false
+        var last = 8 * s
+        repeat(24) {
+            val (pos, snap) = controller.dragBy(
+                dxPx = -8f,
+                pxPerSecond = 48f,
+                durationUs = durationUs,
+                snapping = true,
+                snapTargetsUs = targets,
+                snapThresholdPx = 36f,
+            )
+            if (snap == 10 * s) sawSnap = true
+            assertTrue("drag jumped backwards from $last to $pos", pos >= last)
+            last = pos
+        }
+        assertTrue("expected drag to pass cleanly past the 10 s cut, stopped at $last", last >= 11_800_000L)
+        assertTrue("expected brief magnetic snap at the 10 s cut", sawSnap)
+        assertEquals(last, controller.end())
+    }
 }

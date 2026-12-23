@@ -157,3 +157,67 @@ object TimelineRulerModel {
         return best
     }
 }
+
+/**
+ * Stateful controller for scrubbing the editor timeline.
+ *
+ * Accumulates finger movement from the gesture-start anchor rather than re-adding each frame's
+ * delta to a post-snap playhead, so snapping never pulls the playhead back to 0:00 or traps it
+ * on a cut or marker. Caps magnetic snap reach at [MAX_SCRUB_SNAP_US] so zoomed-out scrubbing
+ * stays smooth.
+ */
+class TimelineScrubController {
+    var anchorPlayheadUs: Long = 0L
+        private set
+    var cumulativeDxPx: Float = 0f
+        private set
+    var lastOutputUs: Long = 0L
+        private set
+    var escapedAnchor: Boolean = false
+        private set
+
+    fun start(playheadUs: Long) {
+        anchorPlayheadUs = playheadUs
+        cumulativeDxPx = 0f
+        lastOutputUs = playheadUs
+        escapedAnchor = false
+    }
+
+    fun dragBy(
+        dxPx: Float,
+        pxPerSecond: Float,
+        durationUs: Long,
+        snapping: Boolean,
+        snapTargetsUs: List<Long>,
+        snapThresholdPx: Float,
+    ): Pair<Long, Long?> {
+        if (pxPerSecond <= 0f || durationUs <= 0L) return lastOutputUs to null
+        cumulativeDxPx += dxPx
+        val rawUs = (anchorPlayheadUs + (-cumulativeDxPx / pxPerSecond * 1_000_000.0).roundToLong())
+            .coerceIn(0L, durationUs)
+        val pxThresholdUs = (snapThresholdPx / pxPerSecond * 1_000_000.0).roundToLong().coerceAtLeast(0L)
+        val thresholdUs = minOf(pxThresholdUs, MAX_SCRUB_SNAP_US)
+        if (!escapedAnchor && kotlin.math.abs(rawUs - anchorPlayheadUs) > maxOf(thresholdUs * 2L, 1L)) {
+            escapedAnchor = true
+        }
+        val snapUs = if (snapping && thresholdUs > 0L) {
+            val eligible = if (escapedAnchor) {
+                snapTargetsUs
+            } else {
+                snapTargetsUs.filter { it != anchorPlayheadUs }
+            }
+            TimelineRulerModel.findSnapPoint(rawUs, eligible, thresholdUs)
+        } else {
+            null
+        }
+        val output = snapUs ?: rawUs
+        lastOutputUs = output
+        return output to snapUs
+    }
+
+    fun end(): Long = lastOutputUs
+
+    companion object {
+        const val MAX_SCRUB_SNAP_US = 150_000L
+    }
+}

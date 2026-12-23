@@ -5,9 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.editor.EditorMedia
@@ -697,6 +701,51 @@ class VideoEditorTest {
             tap("video-editor-timeline-zoom-in")
             tap("video-editor-timeline-zoom-out")
             compose.onNodeWithTag("video-editor-timeline").assertExists()
+        }
+    }
+
+    @Test
+    fun timelineDragFromZeroOnFortyOneSecondVideoMovesAndStaysOnRelease() {
+        val longMedia = EditorMedia("m41", "content://media/41", "clip41.mp4", 41 * s, 1_000L, 5L)
+        var session by mutableStateOf(EditorSession.open(EditorProject.startingWith("p41", "clip41.mp4", longMedia)))
+        val seenPlayheads = mutableListOf<Long>()
+        var ended = false
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        EditorTimeline(
+                            session = session,
+                            thumbs = emptyMap(),
+                            onAction = { action ->
+                                session = session.on(action)
+                                when (action) {
+                                    is EditorAction.Seek -> seenPlayheads += action.us
+                                    is EditorAction.EndScrub -> ended = true
+                                    else -> Unit
+                                }
+                            },
+                            modifier = androidx.compose.ui.Modifier
+                                .fillMaxWidth()
+                                .height(Tokens.EditorTimelineHeight),
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-timeline").performTouchInput {
+                down(Offset(width * 0.75f, height * 0.55f))
+                repeat(20) {
+                    moveBy(Offset(-12f, 0f))
+                }
+                up()
+            }
+            pump()
+            assertTrue("Expected EndScrub on release", ended)
+            assertTrue("Expected seek updates during drag, got $seenPlayheads", seenPlayheads.size >= 5)
+            assertTrue("Drag snapped back to 0:00: $seenPlayheads", seenPlayheads.none { it == 0L })
+            assertTrue("Expected playhead past 2 s after drag, got ${session.project.playheadUs}", session.project.playheadUs >= 2 * s)
         }
     }
 }

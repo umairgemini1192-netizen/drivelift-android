@@ -21,7 +21,6 @@ import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.drivelift.app.feature.editor.ClipCrop
@@ -207,6 +206,8 @@ internal sealed interface EditorAction {
     data object PlayPause : EditorAction
     data class Frame(val forward: Boolean) : EditorAction
     data class Seek(val us: Long) : EditorAction
+    data object BeginScrub : EditorAction
+    data class EndScrub(val us: Long) : EditorAction
     /** A scrub by a distance, applied to the playhead as it is when it arrives. */
     data class SeekBy(val deltaUs: Long) : EditorAction
     /** A tap on the timeline; [trackId] is the row tapped (null for the main strip). */
@@ -284,6 +285,8 @@ internal fun EditorSession.on(
     frameIndex: Map<String, LongArray> = emptyMap(),
 ): EditorSession = when (action) {
     is EditorAction.Seek -> seek(action.us)
+    EditorAction.BeginScrub -> this
+    is EditorAction.EndScrub -> seek(action.us)
     is EditorAction.SeekBy -> seek(project.playheadUs + action.deltaUs)
     is EditorAction.SelectAt -> seek(action.us).selectAt(action.us, trackId = action.trackId)
     is EditorAction.SelectAdd -> selectAt(action.us, add = true, trackId = action.trackId)
@@ -1867,7 +1870,7 @@ internal fun EditorTimeline(
         val frameUs = project.media.firstOrNull()?.frameUs?.takeIf { it > 0L } ?: 33_333L
         (1_000_000f / frameUs.toFloat()).coerceIn(12f, 120f)
     }
-    val snapTargets = remember(project.mainTrack.clips, project.markers, project.playheadUs) {
+    val snapTargets = remember(project.mainTrack.clips, project.markers, project.playheadUs, project.durationUs) {
         buildList {
             add(0L)
             add(project.durationUs)
@@ -1879,8 +1882,25 @@ internal fun EditorTimeline(
             for (m in project.markers) add(m.timeUs)
         }
     }
+    val scrubSnapTargets = remember(project.mainTrack.clips, project.markers, project.durationUs) {
+        buildList {
+            add(0L)
+            add(project.durationUs)
+            for (c in project.mainTrack.clips) {
+                add(c.startUs)
+                add(c.endUs)
+            }
+            for (m in project.markers) add(m.timeUs)
+        }
+    }
+    val scrubController = remember { com.drivelift.app.feature.editor.TimelineScrubController() }
     val currentPlayhead by rememberUpdatedState(project.playheadUs)
+    val currentDurationUs by rememberUpdatedState(project.durationUs)
+    val currentPxPerSecond by rememberUpdatedState(pxPerSecond)
+    val currentSnapping by rememberUpdatedState(session.snapping)
     val currentSnapTargets by rememberUpdatedState(snapTargets)
+    val currentScrubSnapTargets by rememberUpdatedState(scrubSnapTargets)
+    val currentTitles by rememberUpdatedState(project.titles)
     val layerIds = project.tracks.filter { it.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY }.map { it.id }.reversed()
     val currentLayers by rememberUpdatedState(layerIds)
     val currentOnAction by rememberUpdatedState(onAction)
@@ -1925,55 +1945,67 @@ internal fun EditorTimeline(
     ) {
         val width = with(density) { maxWidth.toPx() }
         val center = width / 2f
+        val currentCenter by rememberUpdatedState(center)
         val playhead = project.playheadUs
         val fontScale = density.fontScale
         Canvas(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .pointerInput(project.durationUs) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        // Pinch is handled for the whole timeline above; one finger scrubs.
-                        if (zoom == 1f && pan.x != 0f) {
-                            val rawUs = (currentPlayhead + (-pan.x / pxPerSecond * 1_000_000f).toLong())
-                                .coerceIn(0L, project.durationUs)
-                            val snapUs = if (session.snapping) {
-                                TimelineRulerModel.findSnapPoint(
-                                    rawUs,
-                                    currentSnapTargets.filter { it != currentPlayhead },
-                                    (snapPx / pxPerSecond * 1_000_000f).toLong(),
-                                )
-                            } else {
-                                null
-                            }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            scrubController.start(currentPlayhead)
+                            snappedGuideUs = null
+                            currentOnAction(EditorAction.BeginScrub)
+                        },
+                        onDragEnd = {
+                            snappedGuideUs = null
+                            currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                        },
+                        onDragCancel = {
+                            snappedGuideUs = null
+                            currentOnAction(EditorAction.EndScrub(scrubController.end()))
+                        },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        if (dragAmount != 0f) {
+                            val (targetUs, snapUs) = scrubController.dragBy(
+                                dxPx = dragAmount,
+                                pxPerSecond = currentPxPerSecond,
+                                durationUs = currentDurationUs,
+                                snapping = currentSnapping,
+                                snapTargetsUs = currentScrubSnapTargets,
+                                snapThresholdPx = snapPx,
+                            )
                             if (snapUs != null && snapUs != snappedGuideUs) {
                                 snappedGuideUs = snapUs
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             } else if (snapUs == null) {
                                 snappedGuideUs = null
                             }
-                            currentOnAction(EditorAction.Seek(snapUs ?: rawUs))
+                            currentOnAction(EditorAction.Seek(targetUs))
                         }
                     }
                 }
-                .pointerInput(project.durationUs) {
+                .pointerInput(Unit) {
                     detectTapGestures(
                         onLongPress = { at ->
                             val row = timelineRowAt(at.y, Tokens.EditorTrackTop.toPx(), Tokens.EditorLayerRow.toPx(), currentLayers)
-                            currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
+                            currentOnAction(EditorAction.SelectAdd(timelineTime(at.x, currentPlayhead, currentCenter, currentPxPerSecond), row))
                         },
                     ) { at ->
                         val textStripTop = size.height - Tokens.EditorSubStripHeight.toPx() - Tokens.EditorSubStripGap.toPx()
                         if (at.y >= textStripTop) {
-                            val tappedUs = timelineTime(at.x, currentPlayhead, center, pxPerSecond)
-                            val titleHit = project.titles.firstOrNull { tappedUs in it.startUs..it.endUs }
+                            val tappedUs = timelineTime(at.x, currentPlayhead, currentCenter, currentPxPerSecond)
+                            val titleHit = currentTitles.firstOrNull { tappedUs in it.startUs..it.endUs }
                             if (titleHit != null) {
                                 currentOnAction(EditorAction.SelectTitle(titleHit.id))
                                 return@detectTapGestures
                             }
                         }
                         val row = timelineRowAt(at.y, Tokens.EditorTrackTop.toPx(), Tokens.EditorLayerRow.toPx(), currentLayers)
-                        currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, center, pxPerSecond), row))
+                        currentOnAction(EditorAction.SelectAt(timelineTime(at.x, currentPlayhead, currentCenter, currentPxPerSecond), row))
                     }
                 },
         ) {
@@ -2237,7 +2269,6 @@ internal fun EditorTimeline(
         val trimClip = if (rangeMode) null else session.activeClip
         val currentRangeMode by rememberUpdatedState(rangeMode)
         val currentTrimClip by rememberUpdatedState(trimClip)
-        val currentPxPerSecond by rememberUpdatedState(pxPerSecond)
         val handles: List<Pair<EditorHandle, Long>> = if (rangeMode) {
             project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
         } else {
@@ -2272,7 +2303,7 @@ internal fun EditorTimeline(
                     val snapUs = (snapPx / scale * 1_000_000f).toLong()
                     if (currentRangeMode) {
                         val candidate = startUs + deltaUs
-                        val snapped = if (session.snapping) {
+                        val snapped = if (currentSnapping) {
                             TimelineRulerModel.findSnapPoint(candidate, currentSnapTargets, snapUs)
                         } else {
                             null
@@ -3104,25 +3135,39 @@ internal fun VideoEditorHost(
     }
     colorMatrixRef.set(EditorLookRender.openGlRgbMatrix(activeMainColor))
 
+    // The player plays the main strip: one clipped item per clip, and for a gap left by Lift a
+    // muted stand-in shown behind black (stage 3), rebuilt after each edit.
+    // The timeline length is a key too: a layer that outlasts the main strip adds stand-ins (Codex P2).
+    val slots = remember(committed.mainTrack, committed.media, committed.durationUs) { com.drivelift.app.feature.editor.EditorPlayback.slots(committed) }
+    val currentSlots by rememberUpdatedState(slots)
+    var isScrubbing by remember(player) { mutableStateOf(false) }
+    var pendingLiveSeekUs by remember(player) { mutableStateOf<Long?>(null) }
     var lastScrubSeekMs by remember(player) { androidx.compose.runtime.mutableLongStateOf(0L) }
     var scrubSettleJob by remember(player) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun seekPlayer(us: Long, livePreview: Boolean = false) {
-        val (index, ms) = editorLocate(session.history.current, us)
+        val (index, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(currentSlots, us)
         if (index >= player.mediaItemCount) return
         if (livePreview) {
-            val nowMs = android.os.SystemClock.elapsedRealtime()
-            if (nowMs - lastScrubSeekMs < Tokens.EDITOR_SCRUB_THROTTLE_MS) return
-            lastScrubSeekMs = nowMs
-            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-            player.seekTo(index, ms)
+            pendingLiveSeekUs = us
             scrubSettleJob?.cancel()
             scrubSettleJob = scope.launch {
                 kotlinx.coroutines.delay(Tokens.EDITOR_EXACT_SETTLE_MS)
-                player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
-                player.seekTo(index, ms)
+                val finalUs = pendingLiveSeekUs ?: return@launch
+                pendingLiveSeekUs = null
+                val (settleIndex, settleMs) = com.drivelift.app.feature.editor.EditorPlayback.locate(currentSlots, finalUs)
+                if (settleIndex < player.mediaItemCount) {
+                    player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                    player.seekTo(settleIndex, settleMs)
+                }
             }
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (nowMs - lastScrubSeekMs < Tokens.EDITOR_SCRUB_THROTTLE_MS) return
+            lastScrubSeekMs = nowMs
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+            player.seekTo(index, ms)
         } else {
+            pendingLiveSeekUs = null
             scrubSettleJob?.cancel()
             scrubSettleJob = null
             player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
@@ -3130,10 +3175,6 @@ internal fun VideoEditorHost(
         }
     }
 
-    // The player plays the main strip: one clipped item per clip, and for a gap left by Lift a
-    // muted stand-in shown behind black (stage 3), rebuilt after each edit.
-    // The timeline length is a key too: a layer that outlasts the main strip adds stand-ins (Codex P2).
-    val slots = remember(committed.mainTrack, committed.media, committed.durationUs) { com.drivelift.app.feature.editor.EditorPlayback.slots(committed) }
     androidx.compose.runtime.LaunchedEffect(slots) {
         val items = slots.map { slot ->
             androidx.media3.common.MediaItem.Builder()
@@ -3202,7 +3243,7 @@ internal fun VideoEditorHost(
             // The transition callback does this at once; this keeps it right if one was missed.
             applyGap(itemId)
             applySlotSpeed(itemId)
-            if (player.isPlaying) {
+            if (player.isPlaying && !isScrubbing) {
                 com.drivelift.app.feature.editor.EditorPlayback.sequenceTime(slots, itemId, player.currentPosition)?.let {
                     session = session.seek(it)
                 }
@@ -3608,6 +3649,19 @@ internal fun VideoEditorHost(
                 } else {
                     session = session.copy(message = "Tap a clip or set a range first.")
                 }
+            }
+            EditorAction.BeginScrub -> {
+                isScrubbing = true
+                player.pause()
+                scrubSettleJob?.cancel()
+                scrubSettleJob = null
+                pendingLiveSeekUs = null
+            }
+            is EditorAction.EndScrub -> {
+                isScrubbing = false
+                player.pause()
+                session = session.on(action, clipFrameTimes(), frameTimes)
+                seekPlayer(session.project.playheadUs, livePreview = false)
             }
             else -> {
                 // Codex P2: a marker jump moves the player too, like any other seek.
