@@ -683,6 +683,21 @@ object Tokens {
         const val EDGE_CORE_ALPHA = 0.90f
         const val INDETERMINATE_BAND = 0.28f
     }
+
+    /** Full-screen Edge Light overlay dimensions and animation phase timings. */
+    object EdgeLight {
+        val FallbackCornerRadius = 36.dp
+        val ThinLineWidth = 3.dp
+        val GlowStrokeWidth = 10.dp
+        val SmokyDriftWidth = 28.dp
+        val CutoutClearance = 6.dp
+        val SparkRadius = 44.dp
+        const val SPARK_CIRCLE_MS = 1000L
+        const val BLOOM_STRETCH_MS = 600L
+        const val SMOKY_DRIFT_MS = 3200L
+        const val CLOSE_FADE_MS = 1200L
+        const val FRAME_MS = 33L
+    }
 }
 
 /** User-selected thumbnail size / column density shared across Phone and Drive grids. */

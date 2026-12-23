@@ -1,0 +1,254 @@
+package com.drivelift.app.feature.edgelight
+
+import android.content.Context
+import android.os.PowerManager
+import android.provider.Settings
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
+import com.drivelift.app.feature.cockpit.ui.HeatWarningTracker
+import com.drivelift.app.feature.editor.ActiveEditorExport
+import com.drivelift.app.feature.savelink.SaveProgress
+import com.drivelift.app.transfer.LiveProgress
+import com.drivelift.app.ui.LightFillStatus
+import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Coordinates Edge Light state strictly from existing app flows with zero new polling:
+ * - [LiveProgress.state] for uploads and Save-to-Phone downloads
+ * - [SaveProgress.state] for link downloads
+ * - [editorExportFlow] for active video exports (`EditorExportManager.active`)
+ * - [batteryDetailsFlow] fed through [HeatWarningTracker] (40.0 C enter / 39.0 C clear)
+ */
+class EdgeLightController(
+    private val context: Context,
+    private val prefs: EdgeLightPrefs,
+    private val batteryDetailsFlow: StateFlow<BatteryDetails>,
+    private val editorExportFlow: StateFlow<ActiveEditorExport?>,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val heatTracker = HeatWarningTracker()
+    private val _state = MutableStateFlow(EdgeLightState())
+    val state: StateFlow<EdgeLightState> = _state.asStateFlow()
+
+    private var lastSource = EdgeLightSource.NONE
+    private var sourceStartedAtMs = 0L
+    private var finishStartedAtMs = 0L
+    private var lastActiveStatus = LightFillStatus.RUNNING
+    private var lastActiveProgress = 0f
+    private var finishing = false
+    private var previewUntilMs = 0L
+    private var finishJob: Job? = null
+    private var screenInteractive = true
+    private var started = false
+
+    private data class Candidate(
+        val source: EdgeLightSource,
+        val progress: Float,
+        val status: LightFillStatus,
+    )
+
+    fun start() {
+        if (started) return
+        started = true
+        screenInteractive = readInteractive()
+        scope.launch {
+            combine(
+                prefs.state,
+                LiveProgress.state,
+                SaveProgress.state,
+                editorExportFlow,
+                batteryDetailsFlow,
+            ) { settings, live, save, export, battery ->
+                resolveCandidate(settings, live, save, export, battery)
+            }.collect { candidate ->
+                applyCandidate(candidate)
+            }
+        }
+    }
+
+    fun triggerPreview() {
+        val now = clockMs()
+        previewUntilMs = now + Tokens.EdgeLight.SPARK_CIRCLE_MS +
+            Tokens.EdgeLight.BLOOM_STRETCH_MS +
+            Tokens.EdgeLight.SMOKY_DRIFT_MS + 1500L
+        lastSource = EdgeLightSource.PREVIEW
+        sourceStartedAtMs = now
+        finishing = false
+        finishStartedAtMs = 0L
+        finishJob?.cancel()
+        val still = isStillMode()
+        _state.value = EdgeLightState(
+            active = true,
+            phase = computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = still),
+            source = EdgeLightSource.PREVIEW,
+            progress = 0.72f,
+            status = LightFillStatus.RUNNING,
+            color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING),
+            startedAtMs = now,
+            phaseElapsedMs = 0L,
+            stillMode = still,
+        )
+        finishJob = scope.launch {
+            delay((previewUntilMs - now).coerceAtLeast(100L))
+            if (lastSource == EdgeLightSource.PREVIEW) {
+                previewUntilMs = 0L
+                applyCandidate(null)
+            }
+        }
+    }
+
+    fun onScreenInteractiveChanged(interactive: Boolean) {
+        screenInteractive = interactive
+        if (!interactive) {
+            _state.value = EdgeLightState()
+        }
+    }
+
+    /** Advances [phaseElapsedMs] and [phase] during animation ticks. */
+    fun refreshPhase(nowMs: Long = clockMs()): EdgeLightState {
+        val current = _state.value
+        if (!current.active) return current
+        val still = isStillMode()
+        val elapsed = (nowMs - sourceStartedAtMs).coerceAtLeast(0L)
+        val finElapsed = if (finishing) (nowMs - finishStartedAtMs).coerceAtLeast(0L) else 0L
+        val nextPhase = computeEdgeLightPhase(elapsed, finishing, finElapsed, still)
+        if (nextPhase == EdgeLightPhase.IDLE) {
+            finishing = false
+            lastSource = EdgeLightSource.NONE
+            _state.value = EdgeLightState()
+            return _state.value
+        }
+        val next = current.copy(
+            phase = nextPhase,
+            phaseElapsedMs = if (finishing) finElapsed else elapsed,
+            stillMode = still,
+        )
+        _state.value = next
+        return next
+    }
+
+    private fun resolveCandidate(
+        settings: EdgeLightSettings,
+        live: LiveProgress.State,
+        save: SaveProgress.State,
+        export: ActiveEditorExport?,
+        battery: BatteryDetails,
+    ): Candidate? {
+        val isHot = heatTracker.update(battery.temperatureTenthsC)
+        if (!settings.masterEnabled) return null
+        if (settings.forHeat && isHot) {
+            return Candidate(EdgeLightSource.HEAT, 1f, LightFillStatus.FAILED)
+        }
+        if (settings.forExports && export != null) {
+            val status = when (export.state.name) {
+                "FAILED" -> LightFillStatus.FAILED
+                "PAUSED" -> LightFillStatus.PAUSED
+                "FINISHED" -> LightFillStatus.DONE
+                else -> LightFillStatus.RUNNING
+            }
+            val pct = export.percent?.let { it / 100f } ?: 0.25f
+            return Candidate(EdgeLightSource.EXPORT, normalizeEdgeProgress(pct), status)
+        }
+        if (settings.forUploads && live.phase == LiveProgress.Phase.UPLOADING) {
+            val frac = if (live.total > 0L) live.sent.toFloat() / live.total else 0.15f
+            return Candidate(EdgeLightSource.UPLOAD, normalizeEdgeProgress(frac), LightFillStatus.RUNNING)
+        }
+        if (settings.forDownloads && live.phase == LiveProgress.Phase.DOWNLOADING) {
+            val frac = if (live.total > 0L) live.sent.toFloat() / live.total else 0.15f
+            return Candidate(EdgeLightSource.DOWNLOAD, normalizeEdgeProgress(frac), LightFillStatus.RUNNING)
+        }
+        if (settings.forDownloads && (save.id >= 0L || save.reading)) {
+            val frac = if (save.total > 0L) save.bytes.toFloat() / save.total else 0.15f
+            return Candidate(EdgeLightSource.DOWNLOAD, normalizeEdgeProgress(frac), LightFillStatus.RUNNING)
+        }
+        if ((settings.forUploads || settings.forDownloads) && live.phase == LiveProgress.Phase.RETRY_WAIT) {
+            return Candidate(lastSource.takeIf { it != EdgeLightSource.NONE } ?: EdgeLightSource.UPLOAD, lastActiveProgress, LightFillStatus.WAITING)
+        }
+        return null
+    }
+
+    private fun applyCandidate(candidate: Candidate?) {
+        val now = clockMs()
+        if (previewUntilMs > now) return
+        if (!screenInteractive) {
+            _state.value = EdgeLightState()
+            return
+        }
+        val still = isStillMode()
+        if (candidate != null) {
+            val isNew = candidate.source != lastSource || finishing || !_state.value.active
+            if (isNew) {
+                sourceStartedAtMs = now
+                lastSource = candidate.source
+            }
+            finishing = false
+            finishStartedAtMs = 0L
+            finishJob?.cancel()
+            lastActiveStatus = candidate.status
+            lastActiveProgress = candidate.progress
+            val elapsed = (now - sourceStartedAtMs).coerceAtLeast(0L)
+            val phase = computeEdgeLightPhase(elapsed, finishing = false, finishElapsedMs = 0L, stillMode = still)
+            _state.value = EdgeLightState(
+                active = true,
+                phase = phase,
+                source = candidate.source,
+                progress = candidate.progress,
+                status = candidate.status,
+                color = edgeLightColorFor(candidate.source, candidate.status),
+                startedAtMs = sourceStartedAtMs,
+                phaseElapsedMs = elapsed,
+                stillMode = still,
+            )
+        } else if (lastSource != EdgeLightSource.NONE && _state.value.active && !finishing) {
+            if (still) {
+                lastSource = EdgeLightSource.NONE
+                _state.value = EdgeLightState()
+                return
+            }
+            finishing = true
+            finishStartedAtMs = now
+            val color = edgeLightColorFor(lastSource, LightFillStatus.DONE)
+            _state.value = _state.value.copy(
+                active = true,
+                phase = EdgeLightPhase.CLOSE_AND_FADE,
+                progress = 1f,
+                status = LightFillStatus.DONE,
+                color = color,
+                phaseElapsedMs = 0L,
+            )
+            finishJob?.cancel()
+            finishJob = scope.launch {
+                delay(Tokens.EdgeLight.CLOSE_FADE_MS)
+                if (finishing) {
+                    finishing = false
+                    lastSource = EdgeLightSource.NONE
+                    _state.value = EdgeLightState()
+                }
+            }
+        }
+    }
+
+    private fun readInteractive(): Boolean = runCatching {
+        context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+    }.getOrDefault(true)
+
+    private fun isStillMode(): Boolean = runCatching {
+        val scale = Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        val powerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+        scale == 0f || powerSave
+    }.getOrDefault(false)
+}
