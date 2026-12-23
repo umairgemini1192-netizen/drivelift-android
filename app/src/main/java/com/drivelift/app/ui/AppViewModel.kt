@@ -409,6 +409,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun forgetVideoStream(file: com.drivelift.app.drive.DriveFile) = driveFolders.forgetVideoStream(file)
 
     /**
+     * Enqueues copy-only Drive-to-Phone downloads into the shared Transfers queue after checking
+     * available phone storage first. Drive files are never moved or deleted.
+     */
+    fun saveDriveFilesToPhone(
+        files: List<com.drivelift.app.drive.DriveFile>,
+        folderRelativePath: String,
+        folderLabel: String,
+    ) {
+        val targetFiles = files.filterNot { it.isFolder }
+        if (targetFiles.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val totalKnown = targetFiles.fold(0L) { acc, f ->
+                if (f.size <= 0L) acc else if (Long.MAX_VALUE - acc < f.size) Long.MAX_VALUE else acc + f.size
+            }
+            val freeBytes = com.drivelift.app.transfer.DriveSaveToPhone.availablePhoneBytes()
+            if (!com.drivelift.app.transfer.DriveSaveToPhone.hasEnoughFreeSpace(freeBytes, totalKnown)) {
+                messages.emit("Not enough free space on phone to save these files.")
+                return@launch
+            }
+            val hash = connectedAccountHash.value.orEmpty()
+            val rows = targetFiles.map { file ->
+                com.drivelift.app.transfer.DriveSaveToPhone.rowFor(
+                    file = file,
+                    folderRelativePath = folderRelativePath,
+                    folderLabel = folderLabel,
+                    accountHash = hash,
+                )
+            }
+            val added = graph.transfers.enqueueRows(rows)
+            messages.emit(
+                when {
+                    added == 1 -> "Saving 1 file to $folderLabel"
+                    added > 1 -> "Saving $added files to $folderLabel"
+                    else -> "Already in Transfers queue"
+                },
+            )
+        }
+    }
+
+    /**
      * Downloads a Drive file (or exports Google Docs/Sheets/Slides to PDF) into app-private cache
      * so it can be opened natively via FileProvider.
      */

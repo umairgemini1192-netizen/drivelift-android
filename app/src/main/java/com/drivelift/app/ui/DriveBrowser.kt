@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -177,7 +179,7 @@ private const val THUMB_FETCH_EDGE_PX = 512
  * Browses Google Drive. As a tab it displays a media gallery grid (with list toggle) and opens
  * supported files inside DriveLift. In pick mode it shows folders only and ends with "Move here".
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DriveBrowser(
     vm: AppViewModel,
@@ -227,6 +229,9 @@ fun DriveBrowser(
     var movingFiles by remember { mutableStateOf<List<DriveFile>>(emptyList()) }
     val moveRun by vm.driveMoveRun.collectAsStateWithLifecycle()
     val moving = moveRun?.working == true
+    // Copy-only "Save to Phone" through the shared UnifiedMoveSheet + Transfers queue.
+    var savingToPhoneFiles by remember { mutableStateOf<List<DriveFile>>(emptyList()) }
+    var pendingMobileSave by remember { mutableStateOf<Triple<List<DriveFile>, String, String>?>(null) }
     // Renaming one selected file (issue #42). [renameTaken] is a name Drive reported as taken.
     var renamePlan by remember { mutableStateOf<DriveRenamePlan?>(null) }
     var renameTaken by remember { mutableStateOf<String?>(null) }
@@ -726,12 +731,22 @@ fun DriveBrowser(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth().padding(top = Tokens.Small),
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
                     ) {
                         OutlinedButton(onClick = { selectedIds = emptySet() }) { Text("Clear") }
+                        OutlinedButton(
+                            onClick = {
+                                val files = chosen.filter { !it.isFolder }
+                                if (files.isNotEmpty()) {
+                                    savingToPhoneFiles = files
+                                }
+                            },
+                            enabled = chosen.any { !it.isFolder },
+                            modifier = Modifier.testTag("drive-save-to-phone"),
+                        ) { Text("Save to Phone") }
                         OutlinedButton(
                             onClick = {
                                 val files = chosen.filter { !it.isFolder }
@@ -857,6 +872,58 @@ fun DriveBrowser(
                     },
                 )
             }
+        }
+        if (savingToPhoneFiles.isNotEmpty() && !pickMode) {
+            val toSave = savingToPhoneFiles
+            UnifiedMoveSheet(
+                vm = vm,
+                title = if (toSave.size == 1) "Save 1 file to Phone" else "Save ${toSave.size} files to Phone",
+                subtitle = formatBytes(context, toSave.sumOf { it.size }),
+                warningText = "Copies to your phone. The Drive file stays untouched.",
+                showPhoneFolders = true,
+                showDriveOptions = false,
+                showVaultOption = false,
+                includeSaveDestinations = true,
+                confirmLabel = "Save",
+                onDismiss = { savingToPhoneFiles = emptyList() },
+                onBrowseDrive = {},
+                onPick = { target ->
+                    if (target is MoveDestinationTarget.PhoneFolder) {
+                        savingToPhoneFiles = emptyList()
+                        val totalBytes = toSave.fold(0L) { acc, f ->
+                            if (f.size <= 0L) acc else if (Long.MAX_VALUE - acc < f.size) Long.MAX_VALUE else acc + f.size
+                        }
+                        if (!com.drivelift.app.transfer.DriveSaveToPhone.hasEnoughFreeSpace(
+                                com.drivelift.app.transfer.DriveSaveToPhone.availablePhoneBytes(),
+                                totalBytes,
+                            )
+                        ) {
+                            vm.messages.tryEmit("Not enough free space on phone to save these files.")
+                        } else if (com.drivelift.app.transfer.DriveSaveToPhone.needsMobileDataConfirm(
+                                toSave,
+                                isOnMobileData(context),
+                            )
+                        ) {
+                            pendingMobileSave = Triple(toSave, target.path, target.name)
+                        } else {
+                            vm.saveDriveFilesToPhone(toSave, target.path, target.name)
+                            selectedIds = emptySet()
+                        }
+                    }
+                },
+            )
+        }
+        pendingMobileSave?.let { (files, relPath, label) ->
+            MobileDataSaveConfirmDialog(
+                fileCount = files.size,
+                totalBytes = files.sumOf { it.size.coerceAtLeast(0L) },
+                onConfirm = {
+                    pendingMobileSave = null
+                    vm.saveDriveFilesToPhone(files, relPath, label)
+                    selectedIds = emptySet()
+                },
+                onCancel = { pendingMobileSave = null },
+            )
         }
         if (showMoveSheet && !pickingMoveFolder && movingFiles.isNotEmpty() && !pickMode) {
             val driveTargets = remember(entries, here.id, path) {

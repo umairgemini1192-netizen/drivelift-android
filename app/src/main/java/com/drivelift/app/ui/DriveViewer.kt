@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +59,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -313,6 +315,8 @@ fun DriveFileViewer(
     val favoriteIds by vm.favoriteIds.collectAsStateWithLifecycle()
     val favoriteAccount by vm.connectedAccountHash.collectAsStateWithLifecycle()
     val kind = remember(file.mimeType, file.name) { classifyDriveFile(file) }
+    var saveToPhoneTarget by remember { mutableStateOf<DriveFile?>(null) }
+    var pendingMobileSave by remember { mutableStateOf<Triple<DriveFile, String, String>?>(null) }
 
     BackHandler(onBack = onClose)
 
@@ -411,6 +415,11 @@ fun DriveFileViewer(
                                 },
                                 menuItems = buildList {
                                     add(
+                                        VideoMenuItem("Save to Phone", "video-menu-save-phone", Icons.Outlined.Download) {
+                                            saveToPhoneTarget = pageFile
+                                        },
+                                    )
+                                    add(
                                         VideoMenuItem("Share", "video-menu-share", Icons.Outlined.Share) {
                                             shareDriveLink(context, pageFile)?.let { vm.messages.tryEmit(it) }
                                         },
@@ -475,6 +484,7 @@ fun DriveFileViewer(
                             externalLabel = "Open in Google Drive",
                             onOpenExternally = openActiveExternally,
                             onShare = { shareDriveLink(context, activeFile)?.let { vm.messages.tryEmit(it) } },
+                            onSaveToPhone = { saveToPhoneTarget = activeFile },
                             onDelete = deleteActive,
                             deleteLabel = "Move to Google Drive's trash",
                             favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, activeFile.id) },
@@ -524,6 +534,7 @@ fun DriveFileViewer(
                             file = file,
                             kind = kind,
                             cachedThumb = cachedThumb,
+                            onSaveToPhone = { saveToPhoneTarget = file },
                             onOpenExternally = onOpenExternally,
                         )
                     }
@@ -552,6 +563,7 @@ fun DriveFileViewer(
                         onOpenExternally = onOpenExternally,
                         modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                         onShare = { shareDriveLink(context, file)?.let { vm.messages.tryEmit(it) } },
+                        onSaveToPhone = { saveToPhoneTarget = file },
                         onDelete = onDelete,
                         deleteLabel = "Move to Google Drive's trash",
                         favorite = favoriteAccount?.let { vm.isDriveFavorite(favoriteIds, it, file.id) },
@@ -561,6 +573,90 @@ fun DriveFileViewer(
             }
         }
     }
+
+    saveToPhoneTarget?.let { targetFile ->
+        UnifiedMoveSheet(
+            vm = vm,
+            title = "Save to Phone",
+            subtitle = if (targetFile.size > 0L) formatBytes(context, targetFile.size) else null,
+            warningText = "Copies to your phone. The Drive file stays untouched.",
+            showPhoneFolders = true,
+            showDriveOptions = false,
+            showVaultOption = false,
+            includeSaveDestinations = true,
+            confirmLabel = "Save",
+            onDismiss = { saveToPhoneTarget = null },
+            onBrowseDrive = {},
+            onPick = { target ->
+                if (target is MoveDestinationTarget.PhoneFolder) {
+                    saveToPhoneTarget = null
+                    if (!com.drivelift.app.transfer.DriveSaveToPhone.hasEnoughFreeSpace(
+                            com.drivelift.app.transfer.DriveSaveToPhone.availablePhoneBytes(),
+                            targetFile.size,
+                        )
+                    ) {
+                        vm.messages.tryEmit("Not enough free space on phone to save this file.")
+                    } else if (com.drivelift.app.transfer.DriveSaveToPhone.needsMobileDataConfirm(
+                            listOf(targetFile),
+                            isOnMobileData(context),
+                        )
+                    ) {
+                        pendingMobileSave = Triple(targetFile, target.path, target.name)
+                    } else {
+                        vm.saveDriveFilesToPhone(listOf(targetFile), target.path, target.name)
+                    }
+                }
+            },
+        )
+    }
+    pendingMobileSave?.let { (targetFile, relPath, label) ->
+        MobileDataSaveConfirmDialog(
+            fileCount = 1,
+            totalBytes = targetFile.size.coerceAtLeast(0L),
+            onConfirm = {
+                pendingMobileSave = null
+                vm.saveDriveFilesToPhone(listOf(targetFile), relPath, label)
+            },
+            onCancel = { pendingMobileSave = null },
+        )
+    }
+}
+
+/** Shared confirmation dialog before large (or unknown-size) Save-to-Phone downloads on mobile data. */
+@Composable
+internal fun MobileDataSaveConfirmDialog(
+    fileCount: Int,
+    totalBytes: Long,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sizeText = if (totalBytes > 0L) formatBytes(context, totalBytes) else "an unknown size"
+    val subject = if (fileCount == 1) "This file" else "These $fileCount files"
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Save over mobile data?") },
+        text = {
+            Text(
+                "$subject ($sizeText) will be copied to your phone using mobile data. The Drive copy stays untouched.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("save-mobile-dialog"),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-mobile-confirm"),
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.heightIn(min = Tokens.TouchTarget).testTag("save-mobile-cancel"),
+            ) { Text("Cancel") }
+        },
+    )
 }
 
 /** Shares a Drive file's view link via Android's standard `ACTION_SEND` chooser. */
@@ -596,6 +692,8 @@ internal fun ViewerTopBar(
     modifier: Modifier = Modifier,
     /** Shares this item via Android's standard ACTION_SEND chooser. */
     onShare: (() -> Unit)? = null,
+    /** Opens Save to Phone for this Drive file without moving or deleting the original. */
+    onSaveToPhone: (() -> Unit)? = null,
     /** Moves this file to the trash after confirmation (the phone's or Google Drive's). */
     onDelete: (() -> Unit)? = null,
     deleteLabel: String = "Move to this phone's trash",
@@ -666,6 +764,14 @@ internal fun ViewerTopBar(
                 if (showResetZoom) {
                     IconButton(onClick = onResetZoom, modifier = Modifier.size(Tokens.ViewerControl)) {
                         Icon(Icons.Outlined.CenterFocusWeak, contentDescription = "Reset zoom")
+                    }
+                }
+                if (onSaveToPhone != null) {
+                    IconButton(
+                        onClick = onSaveToPhone,
+                        modifier = Modifier.size(Tokens.ViewerControl).testTag("viewer-save-phone"),
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = "Save to Phone")
                     }
                 }
                 if (onShare != null) {
@@ -973,6 +1079,7 @@ private fun FileDetailsPreview(
     file: DriveFile,
     kind: DrivePreviewKind,
     cachedThumb: ImageBitmap?,
+    onSaveToPhone: (() -> Unit)? = null,
     onOpenExternally: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1104,6 +1211,24 @@ private fun FileDetailsPreview(
                     }
                     Spacer(Modifier.width(Tokens.Small))
                     Text(if (downloading) "Downloading..." else "Download and open")
+                }
+                if (onSaveToPhone != null) {
+                    Spacer(Modifier.height(Tokens.Small))
+                    OutlinedButton(
+                        onClick = onSaveToPhone,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = Tokens.TouchTarget)
+                            .testTag("viewer-details-save-phone"),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(Tokens.IconSmall),
+                        )
+                        Spacer(Modifier.width(Tokens.Small))
+                        Text("Save to Phone")
+                    }
                 }
                 Spacer(Modifier.height(Tokens.Small))
                 Button(

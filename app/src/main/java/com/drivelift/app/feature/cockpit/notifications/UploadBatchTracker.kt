@@ -116,9 +116,15 @@ class UploadBatchTracker {
         if (grew > 0L) completed += grew
         lastSettled = settledBytes
         // The live bytes count only while the ledger, in the same reading as the byte counts, still
-        // marks their file as uploading (Codex review): the worker marks a file uploaded before the
+        // marks their file as active (Codex review): the worker marks a file settled before the
         // next one publishes, so the file would otherwise count twice for that moment.
-        val partial = if (live.phase == LiveProgress.Phase.UPLOADING && live.itemId == uploadingId) {
+        val isActiveTransfer = live.phase == LiveProgress.Phase.UPLOADING || live.phase == LiveProgress.Phase.DOWNLOADING
+        val direction = if (live.phase == LiveProgress.Phase.DOWNLOADING) {
+            CockpitLiveActivity.TransferDirection.DOWN
+        } else {
+            CockpitLiveActivity.TransferDirection.UP
+        }
+        val partial = if (isActiveTransfer && live.itemId == uploadingId) {
             live.sent.coerceIn(0L, live.total.coerceAtLeast(0L))
         } else {
             0L
@@ -166,7 +172,7 @@ class UploadBatchTracker {
             } else {
                 -1L
             },
-            direction = CockpitLiveActivity.TransferDirection.UP,
+            direction = direction,
             status = status,
         )
     }

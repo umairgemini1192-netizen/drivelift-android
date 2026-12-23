@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
  * A failed verification sends the row back to QUEUED. FAILED is reserved for
  * things no retry can fix (the source file is gone). CANCELLED is user choice.
  */
-enum class TransferStatus { QUEUED, UPLOADING, UPLOADED, VERIFIED, REMOVED, FAILED, CANCELLED }
+enum class TransferStatus { QUEUED, UPLOADING, UPLOADED, VERIFIED, REMOVED, SAVED, FAILED, CANCELLED }
 
 @Entity(
     tableName = "transfers",
@@ -65,7 +65,7 @@ interface TransferDao {
     @Query(
         """SELECT * FROM transfers ORDER BY CASE status
             WHEN 'UPLOADING' THEN 0 WHEN 'QUEUED' THEN 1 WHEN 'UPLOADED' THEN 2
-            WHEN 'FAILED' THEN 3 WHEN 'VERIFIED' THEN 4 ELSE 5 END, id LIMIT :limit"""
+            WHEN 'FAILED' THEN 3 WHEN 'VERIFIED' THEN 4 WHEN 'SAVED' THEN 5 ELSE 6 END, id LIMIT :limit"""
     )
     fun observeRecent(limit: Int): Flow<List<TransferEntity>>
 
@@ -79,7 +79,7 @@ interface TransferDao {
     )
     fun observeLedger(): Flow<List<LedgerCount>>
 
-    @Query("SELECT mediaUri FROM transfers WHERE status NOT IN ('REMOVED', 'CANCELLED', 'FAILED')")
+    @Query("SELECT mediaUri FROM transfers WHERE status NOT IN ('REMOVED', 'SAVED', 'CANCELLED', 'FAILED')")
     fun observeTrackedUris(): Flow<List<String>>
 
     @Query(
@@ -178,10 +178,10 @@ interface TransferDao {
     @Query("UPDATE transfers SET status = 'REMOVED', lastError = NULL WHERE mediaUri IN (:uris) AND status = 'VERIFIED'")
     suspend fun markRemoved(uris: List<String>)
 
-    @Query("DELETE FROM transfers WHERE mediaUri IN (:uris) AND status IN ('REMOVED', 'FAILED', 'CANCELLED')")
+    @Query("DELETE FROM transfers WHERE mediaUri IN (:uris) AND status IN ('REMOVED', 'SAVED', 'FAILED', 'CANCELLED')")
     suspend fun purgeFinished(uris: List<String>)
 
-    @Query("DELETE FROM transfers WHERE status IN ('REMOVED', 'CANCELLED', 'FAILED')")
+    @Query("DELETE FROM transfers WHERE status IN ('REMOVED', 'SAVED', 'CANCELLED', 'FAILED')")
     suspend fun clearFinished()
 
     @Query("UPDATE transfers SET status = 'CANCELLED' WHERE id = :id AND status IN ('QUEUED', 'UPLOADING')")

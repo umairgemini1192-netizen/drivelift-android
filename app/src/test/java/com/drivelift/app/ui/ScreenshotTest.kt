@@ -2522,6 +2522,164 @@ class ScreenshotTest {
         }
     }
 
+    /** Pixel 8 Pro (1.0x and 1.5x text) captures for Save to Phone (shared UnifiedMoveSheet, Drive selection bar, and Transfers LightFill). */
+    @Test
+    fun saveToPhoneSheetPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        val folders = listOf(
+            MovePhoneFolderItem("default-download", "DriveLift Downloads", "Download/DriveLift", "external_primary", subtitle = "Download/DriveLift"),
+            MovePhoneFolderItem("default-documents", "DriveLift Documents", "Documents/DriveLift", "external_primary", subtitle = "Documents/DriveLift"),
+            MovePhoneFolderItem("cam", "Camera", "DCIM/Camera", "external_primary", subtitle = "DCIM/Camera", bucketId = 100L),
+        )
+        val selected = MoveDestinationTarget.PhoneFolder("DriveLift Downloads", "Download/DriveLift", "external_primary")
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            MoveDestinationSheet(
+                                title = "Save 2 files to Phone",
+                                subtitle = "18.4 MB",
+                                warningText = "Copies to your phone. The Drive file stays untouched.",
+                                phoneFolders = folders,
+                                driveOptions = emptyList(),
+                                selectedTarget = selected,
+                                onSelectTarget = {},
+                                onDismiss = {},
+                                showPhoneFolders = true,
+                                showDriveOptions = false,
+                                showVaultOption = false,
+                                confirmLabel = "Save",
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("move-sheet-action", useUnmergedTree = true).assertExists()
+                if (record) {
+                    compose.onNode(
+                        isRoot() and hasAnyDescendant(hasTestTag("move-sheet")),
+                    ).captureRoboImage("build/outputs/screenshots/save-to-phone-sheet-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @Test
+    fun driveSaveToPhoneSelectionPixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Box(
+                                    androidx.compose.ui.Modifier.fillMaxSize(),
+                                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                                ) {
+                                    androidx.compose.foundation.layout.Column(
+                                        androidx.compose.ui.Modifier
+                                            .fillMaxWidth()
+                                            .glassBar()
+                                            .padding(horizontal = Tokens.Edge, vertical = Tokens.Medium),
+                                    ) {
+                                        androidx.compose.material3.Text("2 items", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                                        androidx.compose.material3.Text("18.4 MB", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            androidx.compose.ui.Modifier.fillMaxWidth().padding(top = Tokens.Small),
+                                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Small),
+                                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Tiny),
+                                        ) {
+                                            androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Clear") }
+                                            androidx.compose.material3.OutlinedButton(
+                                                onClick = {},
+                                                modifier = androidx.compose.ui.Modifier.testTag("drive-save-to-phone"),
+                                            ) { androidx.compose.material3.Text("Save to Phone") }
+                                            androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Move") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("drive-save-to-phone").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/drive-save-selection-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun transfersSaveToPhonePixel8Pro() {
+        val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
+        for (variant in variants) {
+            RuntimeEnvironment.setQualifiers(variant.qualifiers)
+            RuntimeEnvironment.setFontScale(variant.fontScale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            GlassBackdrop {
+                                androidx.compose.foundation.layout.Column(
+                                    androidx.compose.ui.Modifier
+                                        .fillMaxSize()
+                                        .padding(Tokens.Edge),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Tokens.Medium),
+                                ) {
+                                    LightFillCard(
+                                        fraction = 0.64f,
+                                        label = "64%",
+                                        title = "Saving clip.mp4 to DriveLift Downloads",
+                                        subtitle = "19.2 MB of 30.0 MB",
+                                        status = LightFillStatus.RUNNING,
+                                        level = GlassLevel.Hero,
+                                    )
+                                    LightFillCard(
+                                        fraction = 1f,
+                                        label = "Saved",
+                                        title = "Report.pdf",
+                                        subtitle = "420 KB · DriveLift Documents · Drive copy untouched",
+                                        status = LightFillStatus.DONE,
+                                        compact = true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithText("Saved").assertExists()
+                if (record) {
+                    compose.onRoot().captureRoboImage("build/outputs/screenshots/transfers-save-to-phone-${variant.fileSuffix}.png")
+                }
+            }
+        }
+    }
+
     /** Pixel 8 Pro (1.0x and 1.5x text) showcase for all LightFill progress statuses, segmented bar, and island strip. */
     @Test
     fun lightFillShowcasePixel8Pro() {

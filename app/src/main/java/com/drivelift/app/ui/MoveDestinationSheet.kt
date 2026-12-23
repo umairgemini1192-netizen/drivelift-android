@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -107,6 +108,7 @@ fun MoveDestinationSheet(
     showPhoneFolders: Boolean = true,
     showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
+    confirmLabel: String? = null,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -133,6 +135,7 @@ fun MoveDestinationSheet(
             showPhoneFolders = showPhoneFolders,
             showDriveOptions = showDriveOptions,
             showVaultOption = showVaultOption,
+            confirmLabel = confirmLabel,
             state = state,
             modifier = Modifier
                 .fillMaxWidth()
@@ -162,10 +165,15 @@ fun MoveDestinationSheetContent(
     showPhoneFolders: Boolean = true,
     showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
+    confirmLabel: String? = null,
     state: DashboardPartState = DashboardPartState.NORMAL,
 ) {
     val highlighted = state == DashboardPartState.HIGHLIGHTED
     val shape = RoundedCornerShape(Tokens.Dashboard.InnerCorner)
+    val localSelectedState = androidx.compose.runtime.remember(selectedTarget, confirmLabel) {
+        androidx.compose.runtime.mutableStateOf(selectedTarget)
+    }
+    val activeSelection = if (confirmLabel != null) localSelectedState.value else selectedTarget
 
     Column(
         modifier = modifier
@@ -225,9 +233,12 @@ fun MoveDestinationSheetContent(
                             label = folder.name,
                             subtitle = folder.subtitle,
                             icon = Icons.Outlined.Folder,
-                            selected = selectedTarget == target,
+                            selected = activeSelection == target,
                             tag = "move-sheet-phone-${folder.id}",
-                            onClick = { onSelectTarget(target) },
+                            onClick = {
+                                if (confirmLabel != null) localSelectedState.value = target
+                                else onSelectTarget(target)
+                            },
                         )
                     }
                 }
@@ -281,6 +292,18 @@ fun MoveDestinationSheetContent(
                 tag = "move-sheet-vault",
                 onClick = { onSelectTarget(MoveDestinationTarget.Vault) },
             )
+        }
+        if (confirmLabel != null) {
+            Button(
+                onClick = { activeSelection?.let(onSelectTarget) },
+                enabled = activeSelection != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget)
+                    .testTag("move-sheet-action"),
+            ) {
+                Text(confirmLabel)
+            }
         }
     }
 }
@@ -401,6 +424,8 @@ fun UnifiedMoveSheet(
     showPhoneFolders: Boolean = true,
     showDriveOptions: Boolean = true,
     showVaultOption: Boolean = false,
+    confirmLabel: String? = null,
+    includeSaveDestinations: Boolean = false,
 ) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
@@ -411,20 +436,44 @@ fun UnifiedMoveSheet(
         if (showPhoneFolders) vm.refreshMedia()
     }
 
-    val phoneItems = remember(folders, volumes, excludePhoneBucketIds) {
-        folders
-            .filter { it.path.isNotEmpty() && it.bucketId !in excludePhoneBucketIds }
-            .sortedBy { it.name.lowercase() }
-            .map { f ->
-                MovePhoneFolderItem(
-                    id = f.bucketId.toString(),
-                    name = f.name,
-                    path = f.path,
-                    volume = volumes[f.bucketId] ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
-                    subtitle = f.path,
-                    bucketId = f.bucketId,
+    val phoneItems = remember(folders, volumes, excludePhoneBucketIds, includeSaveDestinations) {
+        buildList {
+            if (includeSaveDestinations) {
+                add(
+                    MovePhoneFolderItem(
+                        id = "default-download",
+                        name = "DriveLift Downloads",
+                        path = com.drivelift.app.transfer.DriveSaveToPhone.DOWNLOAD_DEFAULT_PATH,
+                        volume = MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                        subtitle = com.drivelift.app.transfer.DriveSaveToPhone.DOWNLOAD_DEFAULT_PATH,
+                    ),
+                )
+                add(
+                    MovePhoneFolderItem(
+                        id = "default-documents",
+                        name = "DriveLift Documents",
+                        path = com.drivelift.app.transfer.DriveSaveToPhone.DOCUMENTS_DEFAULT_PATH,
+                        volume = MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                        subtitle = com.drivelift.app.transfer.DriveSaveToPhone.DOCUMENTS_DEFAULT_PATH,
+                    ),
                 )
             }
+            folders
+                .filter { it.path.isNotEmpty() && it.bucketId !in excludePhoneBucketIds }
+                .sortedBy { it.name.lowercase() }
+                .forEach { f ->
+                    add(
+                        MovePhoneFolderItem(
+                            id = f.bucketId.toString(),
+                            name = f.name,
+                            path = f.path,
+                            volume = volumes[f.bucketId] ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                            subtitle = f.path,
+                            bucketId = f.bucketId,
+                        ),
+                    )
+                }
+        }
     }
     val driveItems = remember(presets, autoDriveOption, extraDriveOptions, excludeDriveFolderIds) {
         buildList {
@@ -467,5 +516,6 @@ fun UnifiedMoveSheet(
         showPhoneFolders = showPhoneFolders,
         showDriveOptions = showDriveOptions,
         showVaultOption = showVaultOption,
+        confirmLabel = confirmLabel,
     )
 }

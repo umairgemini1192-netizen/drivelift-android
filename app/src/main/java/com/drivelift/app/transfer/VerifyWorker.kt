@@ -51,6 +51,11 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         try {
             while (true) {
                 val item = dao.byStatus(TransferStatus.UPLOADED.name, 1).firstOrNull() ?: break
+                if (DriveSaveToPhone.isSave(item.mediaUri)) {
+                    // Drive-to-Phone saves are verified inline before marking SAVED; never treat as uploads.
+                    dao.setStatus(item.id, TransferStatus.FAILED.name, "Unexpected download state; retry to save again")
+                    continue
+                }
                 try {
                     if (verify(item)) requeued = true
                     else if (VaultMoves.isVault(item.mediaUri)) finishVaultMove(item.id)

@@ -52,7 +52,11 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             while (true) {
                 val item = dao.nextPending() ?: break
                 try {
-                    upload(item)
+                    if (DriveSaveToPhone.isSave(item.mediaUri)) {
+                        downloadToPhone(item)
+                    } else {
+                        upload(item)
+                    }
                     backoff.reset()
                 } catch (e: CancellationException) {
                     throw e
@@ -216,9 +220,121 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    /**
+     * Copy-only Drive-to-Phone save inside the shared Transfers worker. Checks free space first,
+     * streams to app cache with `LiveProgress.Phase.DOWNLOADING`, writes into MediaStore with
+     * `IS_PENDING = 1`, reads back and verifies size + MD5 (size only for Google Docs PDF export),
+     * and marks `SAVED` only after verification passes. The Drive file is never moved or deleted.
+     */
+    private suspend fun downloadToPhone(item: TransferEntity) {
+        val context = applicationContext
+        val fileId = item.driveFileId?.takeIf { it.isNotBlank() }
+        if (fileId == null) {
+            dao.setStatus(item.id, TransferStatus.FAILED.name, "Missing Google Drive file ID")
+            return
+        }
+        dao.markUploading(item.id)
+        val remote = drive.getFile(fileId)
+        if (remote == null || remote.trashed) {
+            dao.setStatus(item.id, TransferStatus.FAILED.name, "This Drive file is no longer available")
+            return
+        }
+        val workspacePdf = DriveSaveToPhone.isWorkspacePdf(remote)
+        val expectedBytes = remote.size.takeIf { it > 0L } ?: item.size
+        if (expectedBytes > 0L && expectedBytes != item.size) {
+            dao.setSize(item.id, expectedBytes)
+        }
+        val freeBytes = DriveSaveToPhone.availablePhoneBytes()
+        if (!DriveSaveToPhone.hasEnoughFreeSpace(freeBytes, expectedBytes)) {
+            dao.setStatus(item.id, TransferStatus.FAILED.name, "Not enough free space on phone")
+            return
+        }
+
+        val done = dao.count(DONE)
+        val all = done + dao.count(TransferRepository.PENDING)
+        val title = "Saving ${done + 1} of $all"
+        val meter = SpeedMeter()
+        var lastUi = 0L
+        var lastNotification = 0L
+        var fileLast = 0L
+        fun publishDownload(received: Long, totalHint: Long, force: Boolean = false) {
+            val now = SystemClock.elapsedRealtime()
+            runBytes += (received - fileLast).coerceAtLeast(0L)
+            fileLast = received
+            if (!force && now - lastUi < 250) return
+            lastUi = now
+            val total = totalHint.takeIf { it > 0L } ?: expectedBytes
+            LiveProgress.state.value = LiveProgress.State(
+                phase = LiveProgress.Phase.DOWNLOADING,
+                itemId = item.id,
+                name = item.name,
+                sent = received,
+                total = total,
+                bytesPerSec = meter.record(now, received),
+                batchBytesPerSec = batchMeter.record(now, runBytes),
+            )
+            if (now - lastNotification > 1000) {
+                lastNotification = now
+                val percent = if (total > 0L) (received * 100 / total).toInt().coerceIn(0, 100) else -1
+                Notifications.updateProgress(context, title, item.name, percent)
+            }
+        }
+        publishDownload(0L, expectedBytes, force = true)
+
+        val tempDir = java.io.File(context.cacheDir, "drive_save_to_phone").apply { mkdirs() }
+        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "file" }
+        val tempFile = java.io.File(tempDir, "${item.id}_$safeName")
+        try {
+            drive.downloadToFile(remote, tempFile) { received, total ->
+                if (LiveProgress.cancelItemId == item.id) {
+                    throw CancellationException("Save cancelled")
+                }
+                publishDownload(received, total)
+            }
+            val downloadedBytes = tempFile.length()
+            if (downloadedBytes > 0L && downloadedBytes != item.size) {
+                dao.setSize(item.id, downloadedBytes)
+            }
+            val target = DriveSaveToPhone.mediaStoreTarget(
+                mimeType = item.mime,
+                displayName = item.name,
+                requestedRelativePath = item.destFolderId ?: DriveSaveToPhone.DOWNLOAD_DEFAULT_PATH,
+            )
+            val result = DriveSaveToPhone.commitVerifiedCopy(
+                context = context,
+                tempFile = tempFile,
+                target = target,
+                isWorkspacePdf = workspacePdf,
+                remoteSize = remote.size,
+                remoteMd5 = remote.md5,
+                downloadedBytes = downloadedBytes,
+            )
+            when (result) {
+                is DriveSaveToPhone.VerifyResult.Ok -> {
+                    dao.setStatus(item.id, TransferStatus.SAVED.name, null)
+                    publishDownload(downloadedBytes, downloadedBytes, force = true)
+                }
+                is DriveSaveToPhone.VerifyResult.Mismatch -> {
+                    dao.setStatus(item.id, TransferStatus.FAILED.name, result.reason)
+                }
+            }
+        } catch (e: CancellationException) {
+            if (dao.get(item.id)?.status == TransferStatus.CANCELLED.name || LiveProgress.cancelItemId == item.id) {
+                LiveProgress.cancelItemId = -1
+                dao.setStatus(item.id, TransferStatus.CANCELLED.name, null)
+                return
+            }
+            throw e
+        } finally {
+            tempFile.delete()
+            java.io.File(tempFile.parentFile, "${tempFile.name}.part").delete()
+        }
+    }
+
     private companion object {
         val DONE = listOf(
-            TransferStatus.UPLOADED.name, TransferStatus.VERIFIED.name, TransferStatus.REMOVED.name,
+            TransferStatus.UPLOADED.name, TransferStatus.VERIFIED.name,
+            TransferStatus.REMOVED.name, TransferStatus.SAVED.name,
         )
     }
 }
