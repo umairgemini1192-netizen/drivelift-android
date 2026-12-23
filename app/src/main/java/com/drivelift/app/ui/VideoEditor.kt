@@ -1251,9 +1251,10 @@ private fun EditorLevelThreePanel(
             "scale" -> {
                 EditorPropertyKeyframeBar(session, KeyframeProperty.SCALE, onAction)
                 val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
-                val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val srcAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val outAspect = session.project.outputAspect(srcAspect)
                 val minScale = if (isMain && active != null) {
-                    com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform.copy(scale = 1f), active.crop, frameAspect).scale
+                    com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform.copy(scale = 1f), active.crop, outAspect, srcAspect).scale
                 } else {
                     ClipTransform.MIN_SCALE
                 }
@@ -1300,12 +1301,14 @@ private fun EditorLevelThreePanel(
             "move" -> {
                 EditorPropertyKeyframeBar(session, KeyframeProperty.POSITION, onAction)
                 val isMain = active?.let { session.project.trackOf(it.id)?.kind == TrackKind.MAIN } ?: true
-                val frameAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val srcAspect = active?.let { session.project.aspectOf(it.id) } ?: 1f
+                val outAspect = session.project.outputAspect(srcAspect)
                 val bounds = com.drivelift.app.feature.editor.EditorLayers.moveBounds(
                     t = transform,
                     crop = active?.crop ?: ClipCrop.NONE,
-                    aspect = frameAspect,
+                    aspect = outAspect,
                     isMain = isMain,
+                    sourceAspect = srcAspect,
                 )
                 val xRange = if (bounds.maxX - bounds.minX > 0.001f) bounds.minX..bounds.maxX else -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE
                 val yRange = if (bounds.maxY - bounds.minY > 0.001f) bounds.minY..bounds.maxY else -ClipTransform.MAX_MOVE..ClipTransform.MAX_MOVE
@@ -4175,8 +4178,10 @@ internal fun VideoEditorHost(
                                     }
                                     val start = base!!
                                     val isMain = currentSession.project.trackOf(clip.id)?.kind == TrackKind.MAIN
-                                    val frameW = if (aspect > size.width.toFloat() / size.height.coerceAtLeast(1)) size.width.toFloat() else size.height * aspect
-                                    val frameH = frameW / aspect
+                                    val clipSrcAspect = currentSession.project.mediaById(clip.mediaId)?.aspect?.takeIf { it.isFinite() && it > 0.05f } ?: aspect
+                                    val outAspect = if (showingOriginal) aspect else currentSession.project.outputAspect(aspect)
+                                    val frameW = if (outAspect > size.width.toFloat() / size.height.coerceAtLeast(1)) size.width.toFloat() else size.height * outAspect
+                                    val frameH = frameW / outAspect
                                     val roundedTurn = EditorDetents.roundTenth(start.rotationDeg + turnTotal)
                                     val (rotSnapped, entered) = EditorDetents.rotation(roundedTurn, lastRotDeg)
                                     lastRotDeg = rotSnapped
@@ -4189,7 +4194,7 @@ internal fun VideoEditorHost(
                                         rotationDeg = rotSnapped,
                                     )
                                     val next = if (isMain) {
-                                        com.drivelift.app.feature.editor.EditorLayers.coverFrame(rawNext, clip.crop, aspect)
+                                        com.drivelift.app.feature.editor.EditorLayers.coverFrame(rawNext, clip.crop, outAspect, clipSrcAspect)
                                     } else {
                                         com.drivelift.app.feature.editor.EditorLayers.clamp(rawNext)
                                     }
@@ -4202,12 +4207,16 @@ internal fun VideoEditorHost(
                         }
                     },
                 contentAlignment = Alignment.Center,
-            ) { Box(
-                Modifier.aspectRatio(aspect.coerceIn(0.3f, 3f)).clipToBounds(),
+            ) {
+                val outputAspect = if (showingOriginal) aspect else previewProject.outputAspect(aspect)
+                Box(
+                Modifier.aspectRatio(outputAspect.coerceIn(0.3f, 3f)).clipToBounds().testTag("video-editor-output-frame"),
                 contentAlignment = Alignment.Center,
             ) {
                 // The main strip's own picture settings at the playhead (bypassed while holding Original).
                 val mainClipAt = previewProject.mainAt(previewProject.playheadUs)?.first
+                val mainSrcAspect = mainClipAt?.let { previewProject.mediaById(it.mediaId)?.aspect }?.takeIf { it.isFinite() && it > 0.05f } ?: aspect
+                val mainCrop = if (showingOriginal) ClipCrop.NONE else (mainClipAt?.crop ?: ClipCrop.NONE)
                 val mainPicture = if (showingOriginal) {
                     com.drivelift.app.feature.editor.ClipTransform.NONE
                 } else {
@@ -4215,29 +4224,31 @@ internal fun VideoEditorHost(
                         com.drivelift.app.feature.editor.EditorLayers.coverFrame(
                             com.drivelift.app.feature.editor.EditorLayers.transformAt(it, previewProject.playheadUs),
                             it.crop,
-                            aspect,
+                            outputAspect,
+                            mainSrcAspect,
                         )
                     } ?: com.drivelift.app.feature.editor.ClipTransform.NONE
                 }
-                val mainCrop = if (showingOriginal) ClipCrop.NONE else (mainClipAt?.crop ?: ClipCrop.NONE)
-                val cropZoom = if (mainCrop.isNone) 1f else 1f / minOf((mainCrop.right - mainCrop.left).coerceIn(0.1f, 1f), (mainCrop.bottom - mainCrop.top).coerceIn(0.1f, 1f))
-                val cropCx = if (mainCrop.isNone) 0f else (mainCrop.left + mainCrop.right) / 2f - 0.5f
-                val cropCy = if (mainCrop.isNone) 0f else (mainCrop.top + mainCrop.bottom) / 2f - 0.5f
                 EditorMonitor(
-                    aspect,
+                    mainSrcAspect,
                     onTexture = {
                         monitorTexture = it
                         player.setVideoTextureView(it)
                     },
                     modifier = Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = mainPicture.scale * cropZoom
-                        scaleY = mainPicture.scale * cropZoom
-                        val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
-                        // Same order as the export's matrix: the crop's offset is zoomed with the picture.
-                        translationX = (mainPicture.x - cropCx * cropZoom * mainPicture.scale) * fitWidth
-                        translationY = (mainPicture.y - cropCy * cropZoom * mainPicture.scale) * (fitWidth / aspect)
-                        rotationZ = mainPicture.rotationDeg + mainCrop.rotationDeg
-                        alpha = mainPicture.opacity
+                        val placement = com.drivelift.app.feature.editor.EditorCropMath.previewPlacement(
+                            outWidthPx = size.width,
+                            outHeightPx = size.height,
+                            srcAspect = mainSrcAspect,
+                            crop = mainCrop,
+                            transform = mainPicture,
+                        )
+                        scaleX = placement.scale
+                        scaleY = placement.scale
+                        translationX = placement.translationXPx
+                        translationY = placement.translationYPx
+                        rotationZ = placement.rotationDeg
+                        alpha = placement.alpha
                     },
                 )
                 // A gap on the main strip is black under the layers, never over them (Codex P2).
@@ -4252,7 +4263,13 @@ internal fun VideoEditorHost(
                         val beforeCut = committed.playheadUs < leftClip.endUs
                         val blendClip = if (beforeCut) rightClip else leftClip
                         val targetTimeline = if (beforeCut) rightClip.startUs else (leftClip.endUs - 1L).coerceAtLeast(leftClip.startUs)
-                        val blendLook = com.drivelift.app.feature.editor.EditorLayers.transformAt(blendClip, targetTimeline)
+                        val blendSrcAspect = previewProject.mediaById(blendClip.mediaId)?.aspect?.takeIf { it.isFinite() && it > 0.05f } ?: aspect
+                        val blendLook = com.drivelift.app.feature.editor.EditorLayers.coverFrame(
+                            com.drivelift.app.feature.editor.EditorLayers.transformAt(blendClip, targetTimeline),
+                            blendClip.crop,
+                            outputAspect,
+                            blendSrcAspect,
+                        )
                         val cachedPair = dissolveFrames?.takeIf { it.first == dissolveKey }?.second
                         val blendFrame = if (beforeCut) cachedPair?.second else cachedPair?.first
                         val blendAlpha = if (beforeCut) progress else 1f - progress
@@ -4263,19 +4280,25 @@ internal fun VideoEditorHost(
                                 contentDescription = "Dissolve preview",
                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    scaleX = blendLook.scale
-                                    scaleY = blendLook.scale
-                                    val fitWidth = if (aspect > size.width / size.height) size.width else size.height * aspect
-                                    translationX = blendLook.x * fitWidth
-                                    translationY = blendLook.y * (fitWidth / aspect)
-                                    rotationZ = blendLook.rotationDeg
-                                    alpha = (blendLook.opacity * blendAlpha).coerceIn(0f, 1f)
+                                    val placement = com.drivelift.app.feature.editor.EditorCropMath.previewPlacement(
+                                        outWidthPx = size.width,
+                                        outHeightPx = size.height,
+                                        srcAspect = blendSrcAspect,
+                                        crop = blendClip.crop,
+                                        transform = blendLook,
+                                    )
+                                    scaleX = placement.scale
+                                    scaleY = placement.scale
+                                    translationX = placement.translationXPx
+                                    translationY = placement.translationYPx
+                                    rotationZ = placement.rotationDeg
+                                    alpha = (placement.alpha * blendAlpha).coerceIn(0f, 1f)
                                 }.testTag("video-editor-dissolve-preview"),
                             )
                         }
                     }
                 }
-                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize(), edge = null)
+                EditorLayerPreview(session.project, thumbs, outputAspect, Modifier.fillMaxSize(), edge = null)
                 finePreviewTargets?.let { targets ->
                     EditorDualEdgeFrames(
                         leftLabel = targets.leftLabel,
@@ -4327,7 +4350,8 @@ internal fun VideoEditorHost(
                         )
                     }
                 }
-            } }
+            }
+            }
         },
         onAction = ::act,
         modifier = modifier,
@@ -4407,9 +4431,10 @@ internal fun VideoEditorHost(
     }
     if (cropOpen) {
         val activeClip = session.activeClip
+        val cropSrcAspect = activeClip?.let { session.project.mediaById(it.mediaId)?.aspect }?.takeIf { it.isFinite() && it > 0.05f } ?: aspect
         EditorCropScreen(
             initialCrop = activeClip?.crop ?: ClipCrop.NONE,
-            sourceAspect = aspect,
+            sourceAspect = cropSrcAspect,
             previewContent = { pm ->
                 val frame = cropFrame
                 if (frame != null) {

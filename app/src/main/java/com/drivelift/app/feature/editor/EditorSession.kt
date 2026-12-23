@@ -1433,6 +1433,11 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
     val mainHasPictureTransform: Boolean
         get() = project.mainTrack.clips.any { !it.transform.isNone || it.hasKeyframes || !it.crop.isNone }
 
+    /** First main-track clip's crop, setting the output video shape. */
+    val outputCrop: ClipCrop get() = project.outputCrop()
+
+    val hasOutputCrop: Boolean get() = !outputCrop.isNone
+
     fun cropAt(input: Int, timeUs: Long): ClipCrop {
         val track = trackIds.getOrNull(input)?.let { project.track(it) } ?: return ClipCrop.NONE
         val clip = track.clips.firstOrNull { it.contains(timeUs) } ?: return ClipCrop.NONE
@@ -1471,7 +1476,7 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
                 for (c in t.clips.sortedBy { it.startUs }) {
                     val media = project.mediaById(c.mediaId) ?: continue
                     if (c.startUs > cursor) out += ExportPiece(null, 0L, c.startUs - cursor)
-                    out += rampPieces(media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths, c.ramp, c.color)
+                    out += rampPieces(media.uri, c.sourceInUs, c.sourceOutUs, c.speedHundredths, c.ramp, c.color, clipId = c.id, crop = c.crop)
                     cursor = c.endUs
                 }
                 // An empty layer stays empty; an empty main strip is black for the whole timeline.
@@ -1488,18 +1493,37 @@ data class ExportLayerPlan(val main: List<ExportPiece>, val layers: List<List<Ex
  * A clip's source as export pieces: one piece, or with a speed ramp one constant-speed piece per
  * ramp step, so the export follows the same steps as the timeline and the preview (stage 5c).
  */
-internal fun rampPieces(uri: String, sourceInUs: Long, sourceOutUs: Long, hundredths: Int, ramp: SpeedRamp, color: ClipColor): List<ExportPiece> =
+internal fun rampPieces(
+    uri: String,
+    sourceInUs: Long,
+    sourceOutUs: Long,
+    hundredths: Int,
+    ramp: SpeedRamp,
+    color: ClipColor,
+    clipId: String? = null,
+    crop: ClipCrop = ClipCrop.NONE,
+): List<ExportPiece> =
     EditorRamps.steps(sourceInUs, sourceOutUs, hundredths, ramp).map { s ->
-        ExportPiece(uri, sourceInUs + s.sourceStartUs, sourceInUs + s.sourceEndUs, speedHundredths = s.hundredths, color = color)
+        ExportPiece(
+            uri,
+            sourceInUs + s.sourceStartUs,
+            sourceInUs + s.sourceEndUs,
+            speedHundredths = s.hundredths,
+            color = color,
+            clipId = clipId,
+            crop = crop,
+        )
     }
 
-/** One stretch of a source to render, in source time, with optional stage 5 speed and color. */
+/** One stretch of a source to render, in source time, with optional stage 5 speed, color, and crop. */
 data class ExportPiece(
     val uri: String?,
     val startUs: Long,
     val endUs: Long,
     val speedHundredths: Int = 100,
     val color: ClipColor = ClipColor.NONE,
+    val clipId: String? = null,
+    val crop: ClipCrop = ClipCrop.NONE,
 ) {
     val sourceDurationUs: Long get() = endUs - startUs
     val durationUs: Long get() = if (isGap || speedHundredths == 100) sourceDurationUs else EditorLooks.durationAt(sourceDurationUs, speedHundredths)

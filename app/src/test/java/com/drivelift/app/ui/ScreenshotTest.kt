@@ -30,6 +30,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -3512,6 +3513,63 @@ class ScreenshotTest {
                         isRoot() and hasAnyDescendant(hasTestTag("video-editor-color-apply-all")),
                     ).captureRoboImage("build/outputs/screenshots/video-editor-apply-all-pixel8pro-$suffix.png")
                 }
+            }
+        }
+    }
+
+    @Test
+    fun videoEditorCroppedPreviewPixel8Pro() {
+        val second = com.drivelift.app.feature.editor.EditorTime.SECOND_US
+        val media = com.drivelift.app.feature.editor.EditorMedia("m1", "content://media/1", "VID_0003.mp4", 30 * second, 1_000L, 5L, aspect = 16f / 9f)
+        val crop = com.drivelift.app.feature.editor.EditorDetents.cropForAspect(
+            com.drivelift.app.feature.editor.CropAspect.RATIO_9_16,
+            sourceAspect = 16f / 9f,
+        )
+        val session = com.drivelift.app.feature.editor.EditorSession.open(
+            com.drivelift.app.feature.editor.EditorProject.startingWith("p1", "VID_0003.mp4", media),
+        ).setClipCrop(crop)
+        val outAspect = session.project.outputAspect(16f / 9f)
+        val pixel8ProQualifier = "w448dp-h997dp-normal-long-notround-any-480dpi-keyshidden-nonav"
+        for ((suffix, scale) in listOf("standard" to 1f, "large_font" to 1.5f)) {
+            RuntimeEnvironment.setQualifiers(pixel8ProQualifier)
+            RuntimeEnvironment.setFontScale(scale)
+            compose.mainClock.autoAdvance = false
+            androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        DriveLiftTheme {
+                            VideoEditorWorkspace(
+                                session = session,
+                                title = "VID_0003.mp4",
+                                saved = true,
+                                playing = false,
+                                landscape = false,
+                                thumbs = emptyMap(),
+                                monitor = { m ->
+                                    androidx.compose.foundation.layout.Box(
+                                        m.fillMaxSize(),
+                                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(
+                                            androidx.compose.ui.Modifier
+                                                .aspectRatio(outAspect.coerceIn(0.3f, 3f))
+                                                .background(GlassPalette.PrimaryCyan.copy(alpha = 0.25f))
+                                                .testTag("video-editor-output-frame"),
+                                        )
+                                    }
+                                },
+                                onAction = {},
+                            )
+                        }
+                    }
+                }
+                repeat(6) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    compose.mainClock.advanceTimeBy(64)
+                }
+                compose.onNodeWithTag("video-editor-output-frame").assertExists()
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/video-editor-cropped-preview-pixel8pro-$suffix.png")
             }
         }
     }

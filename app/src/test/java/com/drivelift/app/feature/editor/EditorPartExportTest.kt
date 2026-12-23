@@ -70,7 +70,7 @@ class EditorPartExportTest {
         partPlan!!
 
         assertEquals(10 * s, partPlan.project.durationUs)
-        assertEquals(listOf(ExportPiece(media.uri, 10 * s, 20 * s, color = mainClip.color)), partPlan.main)
+        assertEquals(listOf(ExportPiece(media.uri, 10 * s, 20 * s, color = mainClip.color, clipId = mainClip.id, crop = mainClip.crop)), partPlan.main)
         assertEquals(partPlan.main, session.exportPieces(selectionOnly = true))
 
         // Input 0 is overlay V2, input 1 is main V1.

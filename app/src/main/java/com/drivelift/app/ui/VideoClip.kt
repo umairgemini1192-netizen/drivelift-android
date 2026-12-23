@@ -216,11 +216,12 @@ internal class ClipExporter(private val context: Context) {
             piece: com.drivelift.app.feature.editor.ExportPiece,
             removeAudio: Boolean = false,
             mainEffects: androidx.media3.transformer.Effects? = null,
+            directCrop: com.drivelift.app.feature.editor.ClipCrop? = null,
             pieceDissolve: androidx.media3.effect.TextureOverlay? = null,
         ): androidx.media3.transformer.EditedMediaItem {
             val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-            // Effect order matches preview: speed, then color, then picture transform, then main-strip dissolve.
+            // Effect order matches preview: speed, then color, then crop/picture transform, then main-strip dissolve.
             if (piece.speedHundredths != 100) {
                 val speed = piece.speedHundredths / 100f
                 val speedProvider = object : SpeedProvider {
@@ -233,6 +234,10 @@ internal class ClipExporter(private val context: Context) {
             if (!piece.color.isNone) {
                 val rgb = com.drivelift.app.feature.editor.EditorLookRender.openGlRgbMatrix(piece.color)
                 videoEffects += androidx.media3.effect.RgbMatrix { _, _ -> rgb }
+            }
+            if (directCrop != null && !directCrop.isNone) {
+                val ndc = com.drivelift.app.feature.editor.EditorCropMath.media3CropBounds(directCrop)
+                videoEffects += androidx.media3.effect.Crop(ndc[0], ndc[1], ndc[2], ndc[3])
             }
             if (mainEffects != null) {
                 videoEffects += mainEffects.videoEffects
@@ -356,18 +361,18 @@ internal class ClipExporter(private val context: Context) {
             return
         }
         if (layers != null) {
-            val rawFrame = (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri?.let { frameSizeOf(it, openMediaDataSource) }
+            val firstMainClip = layers.project.mainTrack.clips.minByOrNull { it.startUs }
+            val shapeSourceUri = firstMainClip?.let { layers.project.mediaById(it.mediaId)?.uri }
+                ?: (layers.main + layers.layers.flatten()).firstOrNull { !it.isGap }?.uri
+            val rawFrame = shapeSourceUri?.let { frameSizeOf(it, openMediaDataSource) }
                 ?: androidx.media3.common.util.Size(FALLBACK_WIDTH, FALLBACK_HEIGHT)
-            val frame = if (exportOptions != null) {
-                val (scaledW, scaledH) = com.drivelift.app.feature.editor.EditorExportSpec.scaledOutputSize(
-                    rawFrame.width,
-                    rawFrame.height,
-                    exportOptions.resolution.shortSidePx,
-                )
-                androidx.media3.common.util.Size(scaledW, scaledH)
-            } else {
-                rawFrame
-            }
+            val (outW, outH) = com.drivelift.app.feature.editor.EditorCropMath.outputSize(
+                rawFrame.width,
+                rawFrame.height,
+                layers.outputCrop,
+                exportOptions?.resolution?.shortSidePx,
+            )
+            val frame = androidx.media3.common.util.Size(outW, outH)
             val emptyOverlayBitmap = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
             val dissolveCache = BoundedDissolveFrameCache(layers.project, frame, emptyOverlayBitmap, openMediaDataSource)
             val hasDissolves = layers.project.transitions.isNotEmpty()
@@ -389,11 +394,26 @@ internal class ClipExporter(private val context: Context) {
                             } else {
                                 null
                             }
+                            val pieceClip = piece.clipId?.let { layers.project.clip(it) }
+                            val useDirectMainCrop = !isLayer &&
+                                mainEffects &&
+                                dissolve == null &&
+                                pieceClip != null &&
+                                com.drivelift.app.feature.editor.EditorCropMath.canUseDirectMedia3Crop(
+                                    piece.crop,
+                                    pieceClip.transform,
+                                    pieceClip.hasKeyframes,
+                                )
+                            val useDirectLayerCrop = isLayer &&
+                                !piece.crop.isNone &&
+                                kotlin.math.abs(piece.crop.rotationDeg) < 0.01f
+                            val directCrop = if (useDirectMainCrop || useDirectLayerCrop) piece.crop else null
                             addItem(
                                 item(
                                     piece,
                                     removeAudio = isLayer,
-                                    mainEffects = if (mainEffects) mainPictureEffects(layers) else null,
+                                    mainEffects = if (mainEffects && !useDirectMainCrop) mainPictureEffects(layers, frame) else null,
+                                    directCrop = directCrop,
                                     pieceDissolve = dissolve,
                                 ),
                             )
@@ -409,7 +429,7 @@ internal class ClipExporter(private val context: Context) {
                 androidx.media3.effect.Presentation.createForWidthAndHeight(
                     frame.width,
                     frame.height,
-                    androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT,
+                    androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP,
                 ),
             )
             if (exportOptions != null) {
@@ -422,10 +442,11 @@ internal class ClipExporter(private val context: Context) {
             }
             val fixedFrame = androidx.media3.transformer.Effects(emptyList(), compositionVideoEffects)
             try {
+                val mainEffectsOnItems = layers.mainHasPictureTransform || layers.hasOutputCrop
                 if (withClips.isEmpty()) {
                     // Only the main strip has clips: attach picture transform effects only when needed.
                     t.start(
-                        Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = layers.mainHasPictureTransform)))
+                        Composition.Builder(listOf(sequenceOf(layers.main, isLayer = false, mainEffects = mainEffectsOnItems)))
                             .apply {
                                 if (titleOverlay != null || hasDissolves) {
                                     setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
@@ -442,7 +463,6 @@ internal class ClipExporter(private val context: Context) {
                     // When a main-strip dissolve coincides with main picture settings, apply the
                     // main strip's settings before its dissolve overlay so the compositor does not
                     // apply the current clip's transform to the other clip's frozen dissolve frame.
-                    val mainEffectsOnItems = layers.mainHasPictureTransform
                     val sequences = withClips.map { sequenceOf(it.value, isLayer = true, mainEffects = false) } +
                         sequenceOf(layers.main, isLayer = false, mainEffects = mainEffectsOnItems)
                     val inputTracks = withClips.map { it.index } + layers.layers.size
@@ -513,14 +533,18 @@ internal class ClipExporter(private val context: Context) {
      * layers: a matrix for scale, turn and position (kept square on a wide frame) and a color
      * matrix that fades toward black for opacity. Frame times are timeline times.
      */
-    private fun mainPictureEffects(plan: com.drivelift.app.feature.editor.ExportLayerPlan): androidx.media3.transformer.Effects {
+    private fun mainPictureEffects(
+        plan: com.drivelift.app.feature.editor.ExportLayerPlan,
+        frame: androidx.media3.common.util.Size,
+    ): androidx.media3.transformer.Effects {
         val main = plan.layers.size
+        val outAspect = if (frame.height > 0) frame.width.toFloat() / frame.height.toFloat() else 1f
         val matrix = object : androidx.media3.effect.MatrixTransformation {
-            private var aspect = 1f
+            private var srcAspect = outAspect
 
             override fun configure(inputWidth: Int, inputHeight: Int): androidx.media3.common.util.Size {
-                aspect = if (inputHeight > 0) inputWidth.toFloat() / inputHeight else 1f
-                return androidx.media3.common.util.Size(inputWidth, inputHeight)
+                srcAspect = if (inputHeight > 0) inputWidth.toFloat() / inputHeight else outAspect
+                return frame
             }
 
             override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
@@ -528,25 +552,11 @@ internal class ClipExporter(private val context: Context) {
                 val t = com.drivelift.app.feature.editor.EditorLayers.coverFrame(
                     plan.pictureAt(main, presentationTimeUs),
                     crop,
-                    aspect,
+                    outAspect,
+                    srcAspect,
                 )
-                val cropW = (crop.right - crop.left).coerceIn(0.1f, 1f)
-                val cropH = (crop.bottom - crop.top).coerceIn(0.1f, 1f)
-                val cropZoom = 1f / minOf(cropW, cropH)
-                val cropCx = (crop.left + crop.right) / 2f - 0.5f
-                val cropCy = (crop.top + crop.bottom) / 2f - 0.5f
-                return android.graphics.Matrix().apply {
-                    // In the frame's -1 to 1 space: widen to square, turn clockwise, narrow back,
-                    // apply crop zoom/offset, scale about the centre, then move.
-                    postScale(aspect, 1f)
-                    postRotate(-(t.rotationDeg + crop.rotationDeg))
-                    postScale(1f / aspect, 1f)
-                    if (!crop.isNone) {
-                        postTranslate(-2f * cropCx, 2f * cropCy)
-                        postScale(cropZoom, cropZoom)
-                    }
-                    postScale(t.scale, t.scale)
-                    postTranslate(2f * t.x, -2f * t.y)
+                return android.graphics.Matrix().also { m ->
+                    com.drivelift.app.feature.editor.EditorCropMath.applyExportMatrix(m, srcAspect, crop, outAspect, t)
                 }
             }
         }
@@ -725,40 +735,40 @@ internal class ClipExporter(private val context: Context) {
         openMediaDataSource: (() -> android.media.MediaDataSource)? = null,
     ): android.graphics.Bitmap {
         val out = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+        val decodeCap = maxOf(width, height).coerceAtLeast(1)
         val raw = runCatching {
             val dataSource = openMediaDataSource?.invoke()
             try {
                 android.media.MediaMetadataRetriever().use { r ->
                     if (dataSource != null) r.setDataSource(dataSource) else r.setDataSource(context, Uri.parse(uri))
-                    r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height)
+                    r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, decodeCap, decodeCap)
                 }
             } finally {
                 dataSource?.close()
             }
         }.getOrNull() ?: return out
         val coloredRaw = if (color.isNone) raw else com.drivelift.app.feature.editor.EditorLookRender.applyLinearColor(raw, color)
-        val effective = com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform, crop, aspect)
-        val cropW = (crop.right - crop.left).coerceIn(0.1f, 1f)
-        val cropH = (crop.bottom - crop.top).coerceIn(0.1f, 1f)
-        val cropZoom = if (crop.isNone) 1f else 1f / minOf(cropW, cropH)
-        val cropCx = if (crop.isNone) 0f else (crop.left + crop.right) / 2f - 0.5f
-        val cropCy = if (crop.isNone) 0f else (crop.top + crop.bottom) / 2f - 0.5f
+        val outAspect = if (height > 0) width.toFloat() / height.toFloat() else aspect
+        val srcAspect = if (coloredRaw.height > 0) coloredRaw.width.toFloat() / coloredRaw.height.toFloat() else aspect
+        val effective = com.drivelift.app.feature.editor.EditorLayers.coverFrame(transform, crop, outAspect, srcAspect)
+        val placement = com.drivelift.app.feature.editor.EditorCropMath.previewPlacement(
+            outWidthPx = width.toFloat(),
+            outHeightPx = height.toFloat(),
+            srcAspect = srcAspect,
+            crop = crop,
+            transform = effective,
+        )
+        val drawnW = if (srcAspect > outAspect) width.toFloat() else height.toFloat() * srcAspect
+        val drawnH = drawnW / srcAspect
         val canvas = android.graphics.Canvas(out)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            alpha = (effective.opacity.coerceIn(0f, 1f) * 255f).toInt()
+            alpha = (placement.alpha * 255f).toInt()
         }
-        val scale = minOf(width.toFloat() / coloredRaw.width.coerceAtLeast(1), height.toFloat() / coloredRaw.height.coerceAtLeast(1))
-        val drawW = coloredRaw.width * scale
-        val drawH = coloredRaw.height * scale
         canvas.save()
-        canvas.translate(width / 2f + effective.x * width, height / 2f + effective.y * height)
-        canvas.scale(effective.scale, effective.scale)
-        if (!crop.isNone) {
-            canvas.scale(cropZoom, cropZoom)
-            canvas.translate(-cropCx * drawW, -cropCy * drawH)
-        }
-        canvas.rotate(effective.rotationDeg + crop.rotationDeg)
-        canvas.drawBitmap(coloredRaw, null, android.graphics.RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f), paint)
+        canvas.translate(width / 2f + placement.translationXPx, height / 2f + placement.translationYPx)
+        canvas.rotate(placement.rotationDeg)
+        canvas.scale(placement.scale, placement.scale)
+        canvas.drawBitmap(coloredRaw, null, android.graphics.RectF(-drawnW / 2f, -drawnH / 2f, drawnW / 2f, drawnH / 2f), paint)
         canvas.restore()
         if (coloredRaw !== raw) coloredRaw.recycle()
         raw.recycle()
