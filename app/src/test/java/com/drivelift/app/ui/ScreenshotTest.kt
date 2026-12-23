@@ -2846,7 +2846,7 @@ class ScreenshotTest {
                                             androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Clear") }
                                             androidx.compose.material3.OutlinedButton(
                                                 onClick = {},
-                                                modifier = androidx.compose.ui.Modifier.testTag("drive-save-to-phone"),
+                                                modifier = androidx.compose.ui.Modifier.testTag("drive-save-to-phone"), // Save to Phone sits beside Move in the selection bar
                                             ) { androidx.compose.material3.Text("Save to Phone") }
                                             androidx.compose.material3.OutlinedButton(onClick = {}) { androidx.compose.material3.Text("Move") }
                                         }
