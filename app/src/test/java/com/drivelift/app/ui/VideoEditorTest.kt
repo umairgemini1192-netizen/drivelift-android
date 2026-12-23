@@ -871,4 +871,56 @@ class VideoEditorTest {
             assertEquals(0L, session.activeClip!!.propertyKeys.single().sourceUs)
         }
     }
+
+    @Test
+    fun trimRollSlipSlideShowHintsAndDualInOutFrames() {
+        val base = EditorSession.open(EditorProject.startingWith("eh1", "clip.mp4", media))
+            .seek(10 * s).split().seek(5 * s).selectAt(5 * s)
+        var session by mutableStateOf(base)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                it.setContent {
+                    DriveLiftTheme {
+                        VideoEditorWorkspace(
+                            session = session,
+                            title = "clip.mp4",
+                            saved = true,
+                            playing = false,
+                            landscape = false,
+                            thumbs = emptyMap(),
+                            monitor = { m ->
+                                Box(m.background(GlassPalette.OledBlack)) {
+                                    EditorDualEdgeFrames(
+                                        leftLabel = "In",
+                                        leftTimeUs = 2 * s,
+                                        leftFrame = null,
+                                        rightLabel = "Out",
+                                        rightTimeUs = 8 * s,
+                                        rightFrame = null,
+                                    )
+                                }
+                            },
+                            onAction = { a -> session = session.on(a) },
+                        )
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("video-editor-edge-frame").assertExists()
+            compose.onNodeWithTag("video-editor-edge-frame-in").assertExists()
+            compose.onNodeWithTag("video-editor-edge-frame-out").assertExists()
+            openTab("video-editor-tab-advanced")
+            for ((tag, mode) in listOf(
+                "video-editor-mode-trim" to com.drivelift.app.feature.editor.TrimMode.TRIM,
+                "video-editor-mode-roll" to com.drivelift.app.feature.editor.TrimMode.ROLL,
+                "video-editor-mode-slip" to com.drivelift.app.feature.editor.TrimMode.SLIP,
+                "video-editor-mode-slide" to com.drivelift.app.feature.editor.TrimMode.SLIDE,
+            )) {
+                tap(tag)
+                compose.onNodeWithTag("video-editor-trim-hint").assertTextEquals(mode.hint())
+                tap("video-editor-panel-cancel")
+            }
+        }
+    }
 }

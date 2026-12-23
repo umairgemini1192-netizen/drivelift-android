@@ -227,6 +227,8 @@ internal sealed interface EditorAction {
     data class DragHandle(val handle: EditorHandle, val us: Long, val snapUs: Long = 0L) : EditorAction
     /** Direct clip edge drag on the main timeline without entering a separate Trim mode. */
     data class DragClipTrim(val clipId: String, val handle: EditorHandle, val sourceUs: Long) : EditorAction
+    /** Handle drag routed through Trim, Roll, Slip, or Slide based on the active trim mode. */
+    data class DragFineEdit(val clipId: String, val handle: EditorHandle, val deltaTimelineUs: Long) : EditorAction
     data object ReleaseHandle : EditorAction
     data object Compare : EditorAction
     data object TypeTime : EditorAction
@@ -309,6 +311,7 @@ internal fun EditorSession.on(
     EditorAction.ClearRange -> clearMark()
     is EditorAction.DragHandle -> if (tool == EditorTool.TRIM) dragTrim(action.handle, action.us) else dragMarkEdge(action.handle, action.us, action.snapUs)
     is EditorAction.DragClipTrim -> dragClipTrim(action.clipId, action.handle, action.sourceUs)
+    is EditorAction.DragFineEdit -> dragFineEdit(action.clipId, action.handle, action.deltaTimelineUs)
     EditorAction.ReleaseHandle -> releaseTrim()
     EditorAction.Copy -> copyNow()
     EditorAction.PasteInsert -> pasteInsert()
@@ -1355,12 +1358,20 @@ private fun EditorLevelThreePanel(
                 }
             }
             "trim" -> {
+                Text(
+                    session.trimMode.hint(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("video-editor-trim-hint"),
+                )
                 session.fineTrimSummary()?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                    EditorChip("Start", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
-                    EditorChip("End", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
+                    if (session.trimMode == TrimMode.TRIM || session.trimMode == TrimMode.ROLL) {
+                        EditorChip("Start", "video-editor-handle-in", selected = session.handle == EditorHandle.IN) { onAction(EditorAction.Handle(EditorHandle.IN)) }
+                        EditorChip("End", "video-editor-handle-out", selected = session.handle == EditorHandle.OUT) { onAction(EditorAction.Handle(EditorHandle.OUT)) }
+                    }
                     EditorButton("−1s", "video-editor-minus-second") { onAction(EditorAction.Step(seconds = -1)) }
                     EditorButton("+1s", "video-editor-plus-second") { onAction(EditorAction.Step(seconds = 1)) }
                     EditorButton("−1f", "video-editor-minus-frame") { onAction(EditorAction.Step(frames = -1)) }
@@ -1889,26 +1900,81 @@ private fun rememberLinearColoredFrame(frame: ImageBitmap, color: ClipColor): Im
         if (color.isNone) frame else EditorLookRender.applyLinearColor(frame.asAndroidBitmap(), color).asImageBitmap()
     }
 
+/** Side-by-side In and Out (or cut-neighbour) preview frames shown while dragging Trim, Roll, Slip, or Slide. */
 @Composable
-private fun EditorEdgeFrame(frame: androidx.compose.ui.graphics.ImageBitmap, clip: com.drivelift.app.feature.editor.EditorClip?, atUs: Long, onLayer: Boolean) {
-    val look = clip?.let { com.drivelift.app.feature.editor.EditorLayers.transformAt(it, atUs) }
-        ?: com.drivelift.app.feature.editor.ClipTransform.NONE
-    val color = clip?.color ?: ClipColor.NONE
-    val shown = rememberLinearColoredFrame(frame, color)
-    Box(Modifier.fillMaxSize().then(if (onLayer) Modifier else Modifier.background(GlassPalette.OledBlack)).testTag("video-editor-edge-frame")) {
-        androidx.compose.foundation.Image(
-            shown,
-            contentDescription = "Frame at the edge",
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = look.scale
-                scaleY = look.scale
-                translationX = look.x * size.width
-                translationY = look.y * size.height
-                rotationZ = look.rotationDeg
-                alpha = look.opacity
-            },
+internal fun EditorDualEdgeFrames(
+    leftLabel: String,
+    leftTimeUs: Long,
+    leftFrame: ImageBitmap?,
+    rightLabel: String,
+    rightTimeUs: Long,
+    rightFrame: ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .background(GlassPalette.OledBlack)
+            .testTag("video-editor-edge-frame"),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .testTag("video-editor-edge-frame-in"),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (leftFrame != null) {
+                androidx.compose.foundation.Image(
+                    leftFrame,
+                    contentDescription = "$leftLabel preview frame",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Text(
+                "$leftLabel  ${EditorTime.format(leftTimeUs)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_DIGITS),
+                color = GlassPalette.HudGaugeTextPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = Tokens.Small)
+                    .background(GlassPalette.OledBlack.copy(alpha = 0.78f), Tokens.PillShape)
+                    .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(Tokens.Hairline)
+                .fillMaxHeight()
+                .background(GlassPalette.PrimaryCyan),
         )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .testTag("video-editor-edge-frame-out"),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (rightFrame != null) {
+                androidx.compose.foundation.Image(
+                    rightFrame,
+                    contentDescription = "$rightLabel preview frame",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Text(
+                "$rightLabel  ${EditorTime.format(rightTimeUs)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TABULAR_DIGITS),
+                color = GlassPalette.HudGaugeTextPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = Tokens.Small)
+                    .background(GlassPalette.OledBlack.copy(alpha = 0.78f), Tokens.PillShape)
+                    .padding(horizontal = Tokens.Small, vertical = Tokens.Tiny),
+            )
+        }
     }
 }
 
@@ -2513,6 +2579,7 @@ internal fun EditorTimeline(
         val trimClip = if (rangeMode) null else session.activeClip
         val currentRangeMode by rememberUpdatedState(rangeMode)
         val currentTrimClip by rememberUpdatedState(trimClip)
+        val currentTrimMode by rememberUpdatedState(session.trimMode)
         val handles: List<Pair<EditorHandle, Long>> = if (rangeMode) {
             project.mark?.let { listOf(EditorHandle.IN to it.startUs, EditorHandle.OUT to it.endUs) }.orEmpty()
         } else {
@@ -2561,8 +2628,12 @@ internal fun EditorTimeline(
                         onAction(EditorAction.DragHandle(handle, snapped ?: candidate, snapUs))
                     } else {
                         val clip = currentTrimClip ?: return@EditorHandleGrip
-                        val sourceDelta = deltaUs * clip.speedHundredths / 100L
-                        onAction(EditorAction.DragClipTrim(clip.id, handle, startUs + sourceDelta))
+                        if (currentTrimMode == TrimMode.TRIM) {
+                            val sourceDelta = deltaUs * clip.speedHundredths / 100L
+                            onAction(EditorAction.DragClipTrim(clip.id, handle, startUs + sourceDelta))
+                        } else {
+                            onAction(EditorAction.DragFineEdit(clip.id, handle, deltaUs))
+                        }
                     }
                 },
                 startValue = {
@@ -3245,7 +3316,9 @@ internal fun VideoEditorHost(
             if (session.pending != null) session = session.commitPreview("Transform")
         }
     }
-    var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var activeFineEditDrag by remember { mutableStateOf(false) }
+    var leftPreviewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var rightPreviewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     // Bounded single-transition cache holding the exact decoded boundary frames for dissolve preview.
     var dissolveFrames by remember { mutableStateOf<Pair<String, Pair<ImageBitmap?, ImageBitmap?>>?>(null) }
     var inGap by remember { mutableStateOf(false) }
@@ -3647,17 +3720,27 @@ internal fun VideoEditorHost(
             if (times != null) frameTimes = frameTimes + (m.id to times)
         }
     }
-    // While a trim edge is dragged, the frame it now starts or ends on.
-    val pendingClip = session.pending?.let { p -> (session.selectedClip ?: session.activeClip)?.let { p.clip(it.id) } }
-    val previewKey = pendingClip?.let { if (session.handle == EditorHandle.IN) it.sourceInUs else it.sourceOutUs - 1L }
-    androidx.compose.runtime.LaunchedEffect(previewKey, openMediaDataSource) {
-        if (previewKey == null || pendingClip == null) {
-            previewFrame = null
+    // While dragging in Trim, Roll, Slip, or Slide mode, decode both In and Out (or cut-neighbour) frames.
+    val finePreviewTargets = if (activeFineEditDrag) session.fineEditPreviewFrames() else null
+    val finePreviewKey = finePreviewTargets?.let {
+        "${it.leftClip.mediaId}@${it.leftSourceUs}|${it.rightClip.mediaId}@${it.rightSourceUs}"
+    }
+    androidx.compose.runtime.LaunchedEffect(finePreviewKey, openMediaDataSource) {
+        val targets = finePreviewTargets
+        if (targets == null) {
+            leftPreviewFrame = null
+            rightPreviewFrame = null
             return@LaunchedEffect
         }
         kotlinx.coroutines.delay(Tokens.Motion.EDITOR_PREVIEW_DELAY.toLong())
-        val uri = session.project.mediaById(pendingClip.mediaId)?.uri?.let(android.net.Uri::parse) ?: return@LaunchedEffect
-        previewFrame = decodeSourceFrame(context, uri, previewKey / 1000L, openMediaDataSource)?.let { it.asImageBitmap() }
+        val leftUri = session.project.mediaById(targets.leftClip.mediaId)?.uri?.let(android.net.Uri::parse)
+        val rightUri = session.project.mediaById(targets.rightClip.mediaId)?.uri?.let(android.net.Uri::parse)
+        leftPreviewFrame = leftUri?.let {
+            decodeSourceFrame(context, it, targets.leftSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
+        }
+        rightPreviewFrame = rightUri?.let {
+            decodeSourceFrame(context, it, targets.rightSourceUs / 1000L, openMediaDataSource)?.asImageBitmap()
+        }
     }
     // Decode and cache the actual outgoing/incoming boundary frames for an active dissolve,
     // matching ClipExporter.scaledFrameWithColor instead of picking from the 24 timeline thumbnails.
@@ -3982,14 +4065,28 @@ internal fun VideoEditorHost(
                     action is EditorAction.SeekBy || action is EditorAction.Seek ->
                         seekPlayer(session.project.playheadUs, livePreview = true)
                     moves -> seekPlayer(session.project.playheadUs, livePreview = false)
-                    action is EditorAction.DragClipTrim ->
+                    action is EditorAction.DragClipTrim || action is EditorAction.DragFineEdit -> {
+                        activeFineEditDrag = true
                         session.pending?.let { p ->
-                            p.clip(action.clipId)?.let { c ->
-                                val edgeSeq = if (action.handle == EditorHandle.IN) c.startUs else (c.endUs - 1L).coerceAtLeast(c.startUs)
-                                seekPlayer(edgeSeq, livePreview = true)
+                            val targetId = if (action is EditorAction.DragClipTrim) action.clipId else (action as EditorAction.DragFineEdit).clipId
+                            val targetHandle = if (action is EditorAction.DragClipTrim) action.handle else (action as EditorAction.DragFineEdit).handle
+                            p.clip(targetId)?.let { c ->
+                                val edgeSeq = if (targetHandle == EditorHandle.IN) c.startUs else (c.endUs - 1L).coerceAtLeast(c.startUs)
+                                val (idx, ms) = com.drivelift.app.feature.editor.EditorPlayback.locate(
+                                    com.drivelift.app.feature.editor.EditorPlayback.slots(p),
+                                    edgeSeq,
+                                )
+                                if (idx < player.mediaItemCount) {
+                                    player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                                    player.seekTo(idx, ms)
+                                }
                             }
                         }
-                    action is EditorAction.ReleaseHandle -> seekPlayer(session.project.playheadUs, livePreview = false)
+                    }
+                    action is EditorAction.ReleaseHandle || action == EditorAction.CancelPreview -> {
+                        activeFineEditDrag = false
+                        seekPlayer(session.project.playheadUs, livePreview = false)
+                    }
                     // Dragging a range edge shows the frame there.
                     // Codex P2: at the edge as it was set, after any snap, so the picture matches the range.
                     action is EditorAction.DragHandle && session.hasActiveRange ->
@@ -4175,19 +4272,17 @@ internal fun VideoEditorHost(
                         }
                     }
                 }
-                // The trim edge frame takes the trimmed clip's place: a main-strip clip's under the
-                // layers, a layer's over the rest, each with its own picture settings (Codex P2).
-                val edgeClip = pendingClip ?: session.selectedClip
-                val edgeUs = edgeClip?.let { if (session.handle == EditorHandle.IN) it.startUs else it.endUs - 1L } ?: 0L
-                val edgeOnLayer = edgeClip?.let { committed.trackOf(it.id)?.kind == com.drivelift.app.feature.editor.TrackKind.OVERLAY } == true
-                if (!edgeOnLayer) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = false) }
-                // A trimmed layer shown at the playhead takes its edge frame in its own slot, once;
-                // a layer away from the playhead is drawn over the rest while it is trimmed.
-                val layerEdge = if (edgeOnLayer && edgeClip != null) previewFrame?.let { edgeClip.id to it } else null
-                val layerShown = layerEdge != null &&
-                    com.drivelift.app.feature.editor.EditorLayers.layersAt(session.project, session.project.playheadUs).any { it.first.id == layerEdge.first }
-                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize(), edge = layerEdge.takeIf { layerShown })
-                if (edgeOnLayer && !layerShown) previewFrame?.let { frame -> EditorEdgeFrame(frame, edgeClip, edgeUs, onLayer = true) }
+                EditorLayerPreview(session.project, thumbs, aspect, Modifier.fillMaxSize(), edge = null)
+                finePreviewTargets?.let { targets ->
+                    EditorDualEdgeFrames(
+                        leftLabel = targets.leftLabel,
+                        leftTimeUs = targets.leftSourceUs,
+                        leftFrame = leftPreviewFrame,
+                        rightLabel = targets.rightLabel,
+                        rightTimeUs = targets.rightSourceUs,
+                        rightFrame = rightPreviewFrame,
+                    )
+                }
                 // Stage 5: bilingual titles drawn with the exact same renderer used by export.
                 val activeTitles = EditorLooks.titlesAt(committed, committed.playheadUs)
                 if (activeTitles.isNotEmpty()) {

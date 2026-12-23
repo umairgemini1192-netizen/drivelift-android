@@ -53,7 +53,26 @@ enum class TrimMode {
 
     /** The clip moves between its neighbours; they give and take the time. */
     SLIDE,
+    ;
+
+    /** Short plain-language hint shown under the tool title in the editor panel. */
+    fun hint(): String = when (this) {
+        TRIM -> "Shortens or extends this clip's start or end. Later clips shift to keep no gap."
+        ROLL -> "Moves the cut between two touching clips. Total video length stays the same."
+        SLIP -> "Shifts which part of the source video plays in this clip without moving it."
+        SLIDE -> "Moves this clip earlier or later between its neighbours without changing its length."
+    }
 }
+
+/** The two source frames (In and Out, or outgoing and incoming cut frames) shown while dragging a fine edit. */
+data class FineEditPreviewFrames(
+    val leftLabel: String,
+    val leftClip: EditorClip,
+    val leftSourceUs: Long,
+    val rightLabel: String,
+    val rightClip: EditorClip,
+    val rightSourceUs: Long,
+)
 
 /** The keyframe tapped on the timeline so it can be edited, re-eased, dragged, or deleted directly. */
 data class SelectedKeyframe(
@@ -430,6 +449,84 @@ data class EditorSession(
             is EditOutcome.Applied -> selected.copy(pending = outcome.project, handle = handle, message = null)
             is EditOutcome.Refused -> selected.copy(message = outcome.reason)
             EditOutcome.NoChange -> selected.copy(pending = null, handle = handle)
+        }
+    }
+
+    /** Previews a timeline handle drag according to the active [trimMode] (Trim, Roll, Slip, or Slide). */
+    fun dragFineEdit(clipId: String, handle: EditorHandle, deltaTimelineUs: Long): EditorSession {
+        val clip = history.current.clip(clipId) ?: return this
+        val track = history.current.trackOf(clipId) ?: return this
+        val outcome = when (trimMode) {
+            TrimMode.TRIM -> {
+                if (clip.ramp != SpeedRamp.NONE) {
+                    return copy(message = "This clip has a speed ramp. Set its ramp to No ramp in Speed before trimming or splitting it.")
+                }
+                val sourceDelta = deltaTimelineUs * clip.speedHundredths / 100L
+                val target = (if (handle == EditorHandle.IN) clip.sourceInUs else clip.sourceOutUs) + sourceDelta
+                EditorEdits.trim(
+                    history.current,
+                    clipId,
+                    if (handle == EditorHandle.IN) target else null,
+                    if (handle == EditorHandle.OUT) target else null,
+                    ripple = true,
+                )
+            }
+            TrimMode.ROLL -> {
+                val cutUs = if (handle == EditorHandle.IN) clip.startUs else clip.endUs
+                EditorFineEdits.roll(history.current, track.id, cutUs, deltaTimelineUs)
+            }
+            TrimMode.SLIP -> {
+                val sourceDelta = deltaTimelineUs * clip.speedHundredths / 100L
+                EditorFineEdits.slip(history.current, clipId, sourceDelta)
+            }
+            TrimMode.SLIDE -> EditorFineEdits.slide(history.current, clipId, deltaTimelineUs)
+        }
+        return when (outcome) {
+            is EditOutcome.Applied -> copy(pending = outcome.project, message = null, handle = handle)
+            is EditOutcome.Refused -> copy(message = outcome.reason)
+            EditOutcome.NoChange -> copy(pending = null, handle = handle)
+        }
+    }
+
+    /** Pair of In and Out (or cut-neighbour) source frames to show during an active Trim/Roll/Slip/Slide drag. */
+    fun fineEditPreviewFrames(): FineEditPreviewFrames? {
+        val p = pending ?: return null
+        val activeId = (selectedClip ?: activeClip)?.id ?: return null
+        val clip = p.clip(activeId) ?: return null
+        val track = p.trackOf(clip.id) ?: return null
+        val clipIn = clip.sourceInUs
+        val clipOut = (clip.sourceOutUs - 1L).coerceAtLeast(clip.sourceInUs)
+        return when (trimMode) {
+            TrimMode.TRIM, TrimMode.SLIP -> FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+            TrimMode.ROLL -> {
+                if (handle == EditorHandle.IN) {
+                    val left = track.clips.firstOrNull { it.endUs == clip.startUs }
+                    if (left != null) {
+                        FineEditPreviewFrames("Out", left, (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs), "In", clip, clipIn)
+                    } else {
+                        FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+                    }
+                } else {
+                    val right = track.clips.firstOrNull { it.startUs == clip.endUs }
+                    if (right != null) {
+                        FineEditPreviewFrames("Out", clip, clipOut, "In", right, right.sourceInUs)
+                    } else {
+                        FineEditPreviewFrames("In", clip, clipIn, "Out", clip, clipOut)
+                    }
+                }
+            }
+            TrimMode.SLIDE -> {
+                val left = track.clips.firstOrNull { it.id != clip.id && it.endUs == clip.startUs }
+                val right = track.clips.firstOrNull { it.id != clip.id && it.startUs == clip.endUs }
+                FineEditPreviewFrames(
+                    leftLabel = if (left != null) "Prev Out" else "In",
+                    leftClip = left ?: clip,
+                    leftSourceUs = if (left != null) (left.sourceOutUs - 1L).coerceAtLeast(left.sourceInUs) else clipIn,
+                    rightLabel = if (right != null) "Next In" else "Out",
+                    rightClip = right ?: clip,
+                    rightSourceUs = right?.sourceInUs ?: clipOut,
+                )
+            }
         }
     }
 
