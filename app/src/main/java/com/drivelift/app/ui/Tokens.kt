@@ -694,14 +694,17 @@ object Tokens {
         val NotchTouchThreshold = 2.dp
         val SparkRadius = 44.dp
         /** Grid cell of the smoke below Android 13, where it is drawn coarse and stretched. */
-        val SmokeCell = 4.dp
+        val SmokeCell = 5.dp
         const val SPARK_CIRCLE_MS = 1000L
         const val BLOOM_STRETCH_MS = 600L
         /** The smoke starts this long before the ring lands on the screen edge, and takes this long to rise. */
         const val SMOKE_LEAD_MS = 300L
         const val SMOKE_RISE_MS = 700L
-        /** Smoke never gets further in than this share of the screen's width. */
-        const val SMOKE_INWARD_FRACTION = 0.20f
+        /**
+         * The clouds end about a fifth of the screen's width in. The last faint haze fades out by this
+         * share of it: stopping it dead at a fifth would draw a straight line.
+         */
+        const val SMOKE_INWARD_FRACTION = 0.25f
         /** Below Android 13 a new smoke grid is worked out at most this often. */
         const val SMOKE_GRID_SECONDS = 0.066f
         /** The rim is lit all the way round; the part that shows progress is brighter still. */

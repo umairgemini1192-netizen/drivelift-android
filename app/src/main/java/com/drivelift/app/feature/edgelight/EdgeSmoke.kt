@@ -8,19 +8,23 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
 import com.drivelift.app.ui.Tokens
 import kotlin.math.abs
 import kotlin.math.ceil
 
 /*
- * The edge light's smoke (owner request, 24 December 2026: match the reference picture). Thick,
- * uneven clouds roll in from all four edges, thickest at the sides, and thin out before a fifth of
- * the screen's width, so the middle stays clear.
+ * The edge light's smoke (owner request, 24 December 2026: match the reference). Thick, uneven clouds
+ * billow in from all four edges, brightest at the rim. They end about a fifth of the screen's width
+ * in, so the middle stays clear, and they form and fade where they are instead of sliding past.
  *
- * There is one cloud recipe. It reads a small seamless noise picture (EdgeSmokeTile) three times:
- * once slowly, to bend the other two so the clouds curl; once for where the smoke is thick or thin;
- * and once for the billows and folds inside it. The numbers live in EdgeSmokeRecipe and nowhere else:
+ * There is one cloud recipe, fitted to the smoke in the owner's reference video: its thickness at
+ * every depth, the length of its clouds and how fast they change. It reads a small seamless noise
+ * picture (EdgeSmokeTile) five times: once slowly, to bend the rest so the clouds curl; twice for
+ * where the smoke is thick or thin; and twice for the folds inside it. The two copies of a layer
+ * slide in opposite directions, which is what makes the clouds change in place. The numbers live in
+ * EdgeSmokeRecipe and nowhere else:
  *
  * - Android 13 and later: EDGE_SMOKE_AGSL runs the recipe for every pixel on the graphics chip.
  * - Android 11 to 12L, and any software canvas: EdgeSmokeField runs it on a coarse grid that is
@@ -50,10 +54,17 @@ float2 depthAt(float2 p) {
     float corner = c.x < 0.0 ? (c.y < 0.0 ? corners.x : corners.w) : (c.y < 0.0 ? corners.y : corners.z);
     float2 a = abs(c) - h + corner;
     float near = (corner - length(max(a, 0.0)) - min(max(a.x, a.y), 0.0)) / reach;
-    float2 e = (h - abs(c)) / reach * float2(1.0, ${EdgeSmokeRecipe.CAP_DEPTH});
-    float meet = max(1.0 - abs(e.x - e.y) / ${EdgeSmokeRecipe.CORNER_ROUND}, 0.0);
-    float deep = min(e.x, e.y) - meet * meet * ${EdgeSmokeRecipe.CORNER_ROUND} * 0.25;
-    return float2(max(deep, near * ${EdgeSmokeRecipe.CORNER_FLOOR}), near);
+    float2 e = (h - abs(c)) / reach;
+    e.y *= c.y < 0.0 ? ${EdgeSmokeRecipe.TOP_DEPTH} : ${EdgeSmokeRecipe.BOTTOM_DEPTH};
+    e = max(e, 0.0001);
+    float2 e2 = e * e;
+    return float2(e.x * e.y / sqrt(sqrt(dot(e2, e2))), near);
+}
+
+// A layer and its copy, sliding in opposite directions, with the contrast of a single one.
+float2 changing(float2 at, float2 drift) {
+    float2 sum = float2(clouds.eval(at + drift).rg) + float2(clouds.eval(at - drift + ${EdgeSmokeRecipe.COPY_OFFSET}).rg);
+    return (sum - 1.0) * ${EdgeSmokeRecipe.COPY_CONTRAST} + 0.5;
 }
 
 float sweepLight(float2 c) {
@@ -69,13 +80,15 @@ half4 main(float2 p) {
     float2 q = p * texels;
     float3 slow = float3(clouds.eval(q * ${EdgeSmokeRecipe.SLOW_SCALE} + slowDrift).rgb);
     float2 bend = (slow.rg - 0.5) * ${EdgeSmokeRecipe.BEND};
-    float puff = float(clouds.eval(q * ${EdgeSmokeRecipe.MASS_SCALE} + bend + massDrift).r);
-    float fold = float(clouds.eval(q.yx * ${EdgeSmokeRecipe.FOLD_SCALE} - bend + foldDrift).g);
+    float puff = changing(q * ${EdgeSmokeRecipe.MASS_SCALE} + bend, massDrift).x;
+    float fold = changing(q.yx * ${EdgeSmokeRecipe.FOLD_SCALE} - bend, foldDrift).y;
     float mass = smoothstep(${EdgeSmokeRecipe.MASS_THIN}, ${EdgeSmokeRecipe.MASS_THICK}, mix(puff, slow.b, ${EdgeSmokeRecipe.MASS_SLOW_SHARE}));
-    float billow = (0.5 - mix(fold, puff, ${EdgeSmokeRecipe.BILLOW_MASS_SHARE})) * ${EdgeSmokeRecipe.BILLOW}
-        * smoothstep(0.0, ${EdgeSmokeRecipe.BILLOW_FROM}, d);
-    float x = max(d * mix(${EdgeSmokeRecipe.THIN_STRETCH}, ${EdgeSmokeRecipe.THICK_STRETCH}, mass) + billow, 0.0);
-    float fade = exp(-${EdgeSmokeRecipe.FALLOFF} * x) * (1.0 - smoothstep(${EdgeSmokeRecipe.TAIL_START}, 1.0, d));
+    float billow = 0.5 - mix(fold, puff, ${EdgeSmokeRecipe.BILLOW_MASS_SHARE});
+    float x = max(d * mix(${EdgeSmokeRecipe.THIN_STRETCH}, ${EdgeSmokeRecipe.THICK_STRETCH}, mass)
+        + billow * ${EdgeSmokeRecipe.BILLOW} * smoothstep(0.0, ${EdgeSmokeRecipe.BILLOW_FROM}, d), 0.0);
+    float fade = exp(-${EdgeSmokeRecipe.FALLOFF} * x)
+        * (1.0 - smoothstep(${EdgeSmokeRecipe.TAIL_START}, 1.0, d + billow * ${EdgeSmokeRecipe.TAIL_BILLOW}))
+        * (1.0 - smoothstep(${EdgeSmokeRecipe.HAZE_START}, 1.0, d));
     float density = fade * mix(${EdgeSmokeRecipe.THIN_DENSITY}, ${EdgeSmokeRecipe.THICK_DENSITY}, mass)
         * (${EdgeSmokeRecipe.FOLD_BASE} + ${EdgeSmokeRecipe.FOLD_GAIN} * fold);
     float smoke = ${EdgeSmokeRecipe.MAX_ALPHA} * (1.0 - exp(-${EdgeSmokeRecipe.DENSITY} * density));
@@ -88,8 +101,8 @@ half4 main(float2 p) {
 
 /** Runs [EDGE_SMOKE_AGSL] over the edge bands only; the clear middle costs nothing. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class EdgeSmokeShader {
-    private val shader = RuntimeShader(EDGE_SMOKE_AGSL).apply {
+internal class EdgeSmokeShader(agsl: String = EDGE_SMOKE_AGSL) {
+    private val shader = RuntimeShader(agsl).apply {
         val size = EdgeSmokeTile.SIZE
         val tile = Bitmap.createBitmap(EdgeSmokeTile.argb, size, size, Bitmap.Config.ARGB_8888)
         val noise = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
@@ -159,7 +172,7 @@ private class EdgeSmokeGrid(val shape: EdgeSmokeShape, cellPx: Float) {
 internal class EdgeSmoke(private val density: Float) {
     private var grid: EdgeSmokeGrid? = null
     private var shader: EdgeSmokeShader? = null
-    private var shaderTried = false
+    private var shaderRefused = false
 
     /** [color] must be opaque; [strength] runs from 0 (no smoke) to 1. */
     fun draw(
@@ -172,18 +185,23 @@ internal class EdgeSmoke(private val density: Float) {
     ) {
         if (strength <= 0.01f) return
         // Android draws a RuntimeShader only on a hardware canvas; screenshots use a software one.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated) {
-            if (!shaderTried) {
-                shaderTried = true
-                shader = runCatching { EdgeSmokeShader() }.getOrNull()
-            }
-            shader?.let {
-                it.draw(canvas, shape, color, seconds, strength, sweep)
-                return
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated && !shaderRefused) {
+            val refusal = runCatching {
+                val chip = shader ?: EdgeSmokeShader().also { shader = it }
+                chip.draw(canvas, shape, color, seconds, strength, sweep)
+            }.exceptionOrNull() ?: return
+            // This phone's graphics code refuses the shader. The grid looks the same, so it takes
+            // over for good: a light must never bring down the service that shows it.
+            Log.w(TAG, "Shader refused, using the grid: ${refusal.javaClass.simpleName}")
+            shader = null
+            shaderRefused = true
         }
         val current = grid?.takeIf { it.shape == shape }
             ?: EdgeSmokeGrid(shape, Tokens.EdgeLight.SmokeCell.value * density).also { grid = it }
         current.draw(canvas, color, seconds, strength, sweep)
+    }
+
+    private companion object {
+        const val TAG = "EdgeSmoke"
     }
 }

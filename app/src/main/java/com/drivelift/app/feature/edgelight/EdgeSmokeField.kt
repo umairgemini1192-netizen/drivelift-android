@@ -19,53 +19,64 @@ import kotlin.math.sqrt
  * there is one recipe for the graphics chip and the grid, is in EdgeSmoke.kt.
  */
 
-/** Every number of the cloud recipe. The shader text is built from these, so the two cannot differ. */
+/**
+ * Every number of the cloud recipe. The shader text is built from these, so the two cannot differ.
+ * Fitted to the owner's reference video (24 December 2026). A depth of 1 is where the last haze ends.
+ */
 internal object EdgeSmokeRecipe {
-    /** The noise picture spans this many screen widths, so no repeat is ever on screen at once. */
+    /** The noise picture spans this many screen widths. */
     const val TILE_SPAN = 4f
 
-    /** Top and bottom clouds are this much shallower than the sides, as in the reference. */
-    const val CAP_DEPTH = 1.55f
-
-    /** Where a side meets the top or bottom the smoke fills in, so its inner edge is round, not square. */
-    const val CORNER_ROUND = 1.0f
-    const val CORNER_FLOOR = 0.8f
+    /** The smoke is this much shallower along the top and the bottom than at the sides. */
+    const val TOP_DEPTH = 2.54f
+    const val BOTTOM_DEPTH = 1.32f
 
     /** Size of each layer of noise, and how hard the slow layer bends the others (in texels). */
-    const val SLOW_SCALE = 0.5f
-    const val MASS_SCALE = 0.8f
-    const val FOLD_SCALE = 1.7f
-    const val BEND = 34f
+    const val SLOW_SCALE = 0.55f
+    const val MASS_SCALE = 0.92f
+    const val FOLD_SCALE = 2.3f
+    const val BEND = 44f
+
+    /** The second copy of a layer starts half a noise picture away. Together they lose contrast; this returns it. */
+    const val COPY_OFFSET = 128f
+    const val COPY_CONTRAST = 0.7071f
 
     /** Where the smoke counts as thin and as thick, and how much of that is up to the slow layer. */
-    const val MASS_THIN = 0.20f
-    const val MASS_THICK = 0.62f
-    const val MASS_SLOW_SHARE = 0.45f
+    const val MASS_THIN = -0.06f
+    const val MASS_THICK = 0.46f
+    const val MASS_SLOW_SHARE = 0.11f
 
     /** How far the smoke gets: thin spots stretch the depth by the first number, thick ones by the second. */
-    const val THIN_STRETCH = 3.3f
-    const val THICK_STRETCH = 1.08f
+    const val THIN_STRETCH = 5.2f
+    const val THICK_STRETCH = 1.54f
 
     /** Billows push the smoke in or hold it back, fully from [BILLOW_FROM] of the depth on. */
-    const val BILLOW = 1.65f
-    const val BILLOW_FROM = 0.85f
-    const val BILLOW_MASS_SHARE = 0.25f
+    const val BILLOW = 0.55f
+    const val BILLOW_FROM = 0.74f
+    const val BILLOW_MASS_SHARE = 0.3f
 
-    /** Fade with depth, density in thin and thick spots, and the light and dark folds. */
-    const val FALLOFF = 2.05f
-    const val TAIL_START = 0.55f
-    const val THIN_DENSITY = 0.66f
-    const val THICK_DENSITY = 1.18f
-    const val FOLD_BASE = 0.46f
-    const val FOLD_GAIN = 1.08f
+    /**
+     * Fade with depth. The end of the fade follows the billows too, or every thick cloud would stop
+     * along one straight line. From [HAZE_START] on, only a faint haze is left.
+     */
+    const val FALLOFF = 1.85f
+    const val TAIL_START = 0.24f
+    const val TAIL_BILLOW = 1.6f
+    const val HAZE_START = 0.54f
+
+    /** Density in thin and thick spots, and the light and dark folds. */
+    const val THIN_DENSITY = 0.95f
+    const val THICK_DENSITY = 1.40f
+    const val FOLD_BASE = 0.30f
+    const val FOLD_GAIN = 1.12f
 
     /** The densest smoke still lets the screen through. */
     const val MAX_ALPHA = 0.88f
-    const val DENSITY = 1.45f
+    const val DENSITY = 0.91f
 
     /** The soft glow that hugs the rim all the way round, also where the smoke is thin. */
-    const val RIM_GLOW = 0.45f
-    const val RIM_FALLOFF = 28f
+    const val RIM_GLOW = 0.50f
+    const val RIM_FALLOFF = 21.4f
 
     /** A message sweep: how soft its front is, in turns, and how much of its trail stays at full strength. */
     const val SWEEP_FRONT = 0.03f
@@ -75,15 +86,19 @@ internal object EdgeSmokeRecipe {
     const val ROLL_IN = 1.4f
 
     /** Drift of each layer in texels a second (one texel is about 1.5 percent of the width). */
-    const val MASS_DRIFT_X = 0.9f
-    const val MASS_DRIFT_Y = -1.5f
-    const val FOLD_DRIFT_X = -1.3f
-    const val FOLD_DRIFT_Y = 0.8f
-    const val SLOW_DRIFT_X = 0.35f
-    const val SLOW_DRIFT_Y = 0.5f
+    const val MASS_DRIFT_X = 2.2f
+    const val MASS_DRIFT_Y = -3.0f
+    const val FOLD_DRIFT_X = -6.6f
+    const val FOLD_DRIFT_Y = 8.8f
+    const val SLOW_DRIFT_X = 1.0f
+    const val SLOW_DRIFT_Y = 1.3f
 
-    /** The moment the still picture holds: of the first twenty minutes, the closest to the reference. */
-    const val STILL_SECONDS = 8f
+    /**
+     * Where in the drift the light starts: of twenty minutes, one of the stretches closest to the
+     * reference. The still picture is the best moment of the first ten seconds after it.
+     */
+    const val START_SECONDS = 412f
+    const val STILL_AFTER_SECONDS = 5f
 }
 
 /**
@@ -107,7 +122,7 @@ internal fun edgeSmokeDrift(seconds: Float, out: FloatArray = FloatArray(6)): Fl
 
 /** Where in its drift the smoke is, in seconds. A still picture always shows the same moment. */
 internal fun edgeSmokeSeconds(state: EdgeLightState): Float =
-    if (state.stillMode) EdgeSmokeRecipe.STILL_SECONDS else state.elapsedMs / 1000f
+    EdgeSmokeRecipe.START_SECONDS + if (state.stillMode) EdgeSmokeRecipe.STILL_AFTER_SECONDS else state.elapsedMs / 1000f
 
 /**
  * Seamless cloud noise, made once from fixed numbers (no random seed), so every phone and every test
@@ -119,9 +134,9 @@ internal object EdgeSmokeTile {
 
     val argb: IntArray by lazy {
         // Three octaves, not more: a finer one combs the clouds into fur once the layers bend them.
-        val red = layer(cells = 8, octaves = 3, seed = 11, gain = 0.5f)
-        val green = layer(cells = 8, octaves = 3, seed = 71, gain = 0.5f)
-        val blue = layer(cells = 4, octaves = 2, seed = 131, gain = 0.5f)
+        val red = layer(cells = 4, octaves = 3, seed = 11, gain = 0.5f)
+        val green = layer(cells = 4, octaves = 3, seed = 71, gain = 0.5f)
+        val blue = layer(cells = 2, octaves = 2, seed = 131, gain = 0.5f)
         IntArray(SIZE * SIZE) { i -> (0xFF shl 24) or (red[i] shl 16) or (green[i] shl 8) or blue[i] }
     }
 
@@ -238,7 +253,7 @@ internal class EdgeSmokeField(
                 val near = shape.nearAt(middle(column), middle(row))
                 if (near > margin && near < 1f) {
                     found[count] = row * columns + column
-                    foundDepth[count] = max(shape.depthAt(middle(column), middle(row), near), 0f)
+                    foundDepth[count] = shape.depthAt(middle(column), middle(row))
                     foundGlow[count] = EdgeSmokeRecipe.RIM_GLOW * exp(-EdgeSmokeRecipe.RIM_FALLOFF * max(near, 0f))
                     count++
                 }
@@ -268,21 +283,44 @@ internal class EdgeSmokeField(
     /** The smoke alone, without the rim's glow. Same steps, in the same order, as [EDGE_SMOKE_AGSL]. */
     private fun cloud(qx: Float, qy: Float, d: Float): Float {
         noise.aim(qx * EdgeSmokeRecipe.SLOW_SCALE + drift[4], qy * EdgeSmokeRecipe.SLOW_SCALE + drift[5])
-        val bendX = (noise.red() - 0.5f) * EdgeSmokeRecipe.BEND
-        val bendY = (noise.green() - 0.5f) * EdgeSmokeRecipe.BEND
-        val broad = noise.blue()
-        noise.aim(qx * EdgeSmokeRecipe.MASS_SCALE + bendX + drift[0], qy * EdgeSmokeRecipe.MASS_SCALE + bendY + drift[1])
-        val puff = noise.red()
-        noise.aim(qy * EdgeSmokeRecipe.FOLD_SCALE - bendX + drift[2], qx * EdgeSmokeRecipe.FOLD_SCALE - bendY + drift[3])
-        val fold = noise.green()
+        val bendX = (noise.read(EdgeSmokeNoise.RED) - 0.5f) * EdgeSmokeRecipe.BEND
+        val bendY = (noise.read(EdgeSmokeNoise.GREEN) - 0.5f) * EdgeSmokeRecipe.BEND
+        val broad = noise.read(EdgeSmokeNoise.BLUE)
+        val puff = changing(
+            qx * EdgeSmokeRecipe.MASS_SCALE + bendX,
+            qy * EdgeSmokeRecipe.MASS_SCALE + bendY,
+            drift[0],
+            drift[1],
+            EdgeSmokeNoise.RED,
+        )
+        val fold = changing(
+            qy * EdgeSmokeRecipe.FOLD_SCALE - bendX,
+            qx * EdgeSmokeRecipe.FOLD_SCALE - bendY,
+            drift[2],
+            drift[3],
+            EdgeSmokeNoise.GREEN,
+        )
         val mass = smoothstep(EdgeSmokeRecipe.MASS_THIN, EdgeSmokeRecipe.MASS_THICK, lerp(puff, broad, EdgeSmokeRecipe.MASS_SLOW_SHARE))
-        val billow = (0.5f - lerp(fold, puff, EdgeSmokeRecipe.BILLOW_MASS_SHARE)) * EdgeSmokeRecipe.BILLOW *
-            smoothstep(0f, EdgeSmokeRecipe.BILLOW_FROM, d)
-        val x = max(d * lerp(EdgeSmokeRecipe.THIN_STRETCH, EdgeSmokeRecipe.THICK_STRETCH, mass) + billow, 0f)
-        val fade = exp(-EdgeSmokeRecipe.FALLOFF * x) * (1f - smoothstep(EdgeSmokeRecipe.TAIL_START, 1f, d))
+        val billow = 0.5f - lerp(fold, puff, EdgeSmokeRecipe.BILLOW_MASS_SHARE)
+        val x = max(
+            d * lerp(EdgeSmokeRecipe.THIN_STRETCH, EdgeSmokeRecipe.THICK_STRETCH, mass) +
+                billow * EdgeSmokeRecipe.BILLOW * smoothstep(0f, EdgeSmokeRecipe.BILLOW_FROM, d),
+            0f,
+        )
+        val fade = exp(-EdgeSmokeRecipe.FALLOFF * x) *
+            (1f - smoothstep(EdgeSmokeRecipe.TAIL_START, 1f, d + billow * EdgeSmokeRecipe.TAIL_BILLOW)) *
+            (1f - smoothstep(EdgeSmokeRecipe.HAZE_START, 1f, d))
         val density = fade * lerp(EdgeSmokeRecipe.THIN_DENSITY, EdgeSmokeRecipe.THICK_DENSITY, mass) *
             (EdgeSmokeRecipe.FOLD_BASE + EdgeSmokeRecipe.FOLD_GAIN * fold)
         return EdgeSmokeRecipe.MAX_ALPHA * (1f - exp(-EdgeSmokeRecipe.DENSITY * density))
+    }
+
+    /** A layer and its copy, sliding in opposite directions, with the contrast of a single one. */
+    private fun changing(u: Float, v: Float, driftU: Float, driftV: Float, layer: Int): Float {
+        noise.aim(u + driftU, v + driftV)
+        val one = noise.read(layer)
+        noise.aim(u - driftU + EdgeSmokeRecipe.COPY_OFFSET, v - driftV + EdgeSmokeRecipe.COPY_OFFSET)
+        return (one + noise.read(layer) - 1f) * EdgeSmokeRecipe.COPY_CONTRAST + 0.5f
     }
 
     private fun sweepLight(dx: Float, dy: Float, sweep: EdgeSmokeSweep): Float {
@@ -307,9 +345,9 @@ private class EdgeSmokeNoise {
     private var down = 0f
 
     fun aim(u: Float, v: Float) {
-        // Half a texel back to the texels' middles, and one whole picture on, so never below zero.
-        val x = u + (EdgeSmokeTile.SIZE - 0.5f)
-        val y = v + (EdgeSmokeTile.SIZE - 0.5f)
+        // Half a texel back to the texels' middles, and two whole pictures on, so never below zero.
+        val x = u + (2 * EdgeSmokeTile.SIZE - 0.5f)
+        val y = v + (2 * EdgeSmokeTile.SIZE - 0.5f)
         val left = x.toInt()
         val top = y.toInt()
         across = x - left
@@ -322,18 +360,19 @@ private class EdgeSmokeNoise {
         bottomRight = rowBelow + ((left + 1) and MASK)
     }
 
-    fun red(): Float = channel(16)
-    fun green(): Float = channel(8)
-    fun blue(): Float = channel(0)
-
-    private fun channel(shift: Int): Float {
-        val above = lerp((argb[topLeft] ushr shift and 0xFF).toFloat(), (argb[topRight] ushr shift and 0xFF).toFloat(), across)
-        val below = lerp((argb[bottomLeft] ushr shift and 0xFF).toFloat(), (argb[bottomRight] ushr shift and 0xFF).toFloat(), across)
+    /** One layer at the spot [aim] found, 0 to 1. */
+    fun read(layer: Int): Float {
+        val above = lerp((argb[topLeft] ushr layer and 0xFF).toFloat(), (argb[topRight] ushr layer and 0xFF).toFloat(), across)
+        val below = lerp((argb[bottomLeft] ushr layer and 0xFF).toFloat(), (argb[bottomRight] ushr layer and 0xFF).toFloat(), across)
         return lerp(above, below, down) / 255f
     }
 
-    private companion object {
-        const val MASK = EdgeSmokeTile.SIZE - 1
+    companion object {
+        /** The layers, by where their eight bits sit in a texel. */
+        const val RED = 16
+        const val GREEN = 8
+        const val BLUE = 0
+        private const val MASK = EdgeSmokeTile.SIZE - 1
     }
 }
 
@@ -364,13 +403,17 @@ internal data class EdgeSmokeShape(
         return (corner - sqrt(ox * ox + oy * oy) - min(max(ax, ay), 0f)) / reach
     }
 
-    /** How deep that point is for the smoke, which fills in the corners and is shallower top and bottom. */
-    fun depthAt(x: Float, y: Float, near: Float): Float {
-        val side = (width / 2f - abs(x - width / 2f)) / reach
-        val end = (height / 2f - abs(y - height / 2f)) / reach * EdgeSmokeRecipe.CAP_DEPTH
-        val meet = max(1f - abs(side - end) / EdgeSmokeRecipe.CORNER_ROUND, 0f)
-        val deep = min(side, end) - meet * meet * EdgeSmokeRecipe.CORNER_ROUND * 0.25f
-        return max(deep, near * EdgeSmokeRecipe.CORNER_FLOOR)
+    /**
+     * How deep that point is for the smoke: 1 where the last of it ends. In a corner both edges count,
+     * blended smoothly, so the smoke fills the corner in and shows no crease where they meet.
+     */
+    fun depthAt(x: Float, y: Float): Float {
+        val shallower = if (y < height / 2f) EdgeSmokeRecipe.TOP_DEPTH else EdgeSmokeRecipe.BOTTOM_DEPTH
+        val side = max((width / 2f - abs(x - width / 2f)) / reach, 0.0001f)
+        val end = max((height / 2f - abs(y - height / 2f)) / reach * shallower, 0.0001f)
+        val side2 = side * side
+        val end2 = end * end
+        return side * end / sqrt(sqrt(side2 * side2 + end2 * end2))
     }
 }
 

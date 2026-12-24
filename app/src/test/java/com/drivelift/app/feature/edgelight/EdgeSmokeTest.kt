@@ -28,11 +28,20 @@ class EdgeSmokeTest {
     private val cellPx = Tokens.EdgeLight.SmokeCell.value * 3f
     private val field = EdgeSmokeField(screen, cellPx)
 
-    private enum class Edge(val depthPx: Float) { LEFT(67f), RIGHT(67f), TOP(47f), BOTTOM(47f) }
+    /** Where each edge is measured, in px from it: close by for how much smoke, further in for its shape. */
+    private enum class Edge(val closePx: Float, val furtherPx: Float) {
+        LEFT(67f, 120f),
+        RIGHT(67f, 120f),
+        TOP(27f, 60f),
+        BOTTOM(47f, 100f),
+    }
 
-    /** Opacity along one edge, a little way in, leaving out the corners. */
-    private fun along(edge: Edge): FloatArray {
-        val k = (edge.depthPx / cellPx).toInt()
+    private fun close(edge: Edge) = along(edge, edge.closePx)
+    private fun further(edge: Edge) = along(edge, edge.furtherPx)
+
+    /** Opacity along one edge, [px] in from it, leaving out the corners. */
+    private fun along(edge: Edge, px: Float): FloatArray {
+        val k = (px / cellPx).toInt()
         val whole = when (edge) {
             Edge.LEFT -> FloatArray(field.rows) { at(k, it) }
             Edge.RIGHT -> FloatArray(field.rows) { at(field.columns - 1 - k, it) }
@@ -69,38 +78,46 @@ class EdgeSmokeTest {
         for (elapsedMs in moments) {
             field.update(edgeSmokeSeconds(light(elapsedMs)), strength = 1f)
             for (edge in Edge.entries) {
-                val smoke = along(edge)
                 val where = "$edge at ${elapsedMs / 1000} s"
-                assertTrue("$where is almost bare: ${smoke.average()}", smoke.average() > 0.10)
-                assertTrue("$where is even, like a glow: ${smoke.unevenness()}", smoke.unevenness() > 0.05f)
-                assertTrue("$where has no folds: ${smoke.folds()}", smoke.folds() > 0.02f)
+                val shape = further(edge)
+                assertTrue("$where is almost bare: ${close(edge).average()}", close(edge).average() > MIN_COVER)
+                assertTrue("$where is even, like a glow: ${shape.unevenness()}", shape.unevenness() > MIN_UNEVEN)
+                assertTrue("$where has no folds: ${shape.folds()}", shape.folds() > MIN_FOLDS)
             }
         }
     }
 
     @Test
     fun theMiddleOfTheScreenStaysClear() {
-        val fifth = 0.20f * screen.width
-        for (seconds in listOf(2f, 10f, EdgeSmokeRecipe.STILL_SECONDS, 60f, 3_600f)) {
-            field.update(seconds, strength = 1f)
+        for (elapsedMs in (0..60).map { it * 10_000L } + listOf(2_000L, 3_600_000L)) {
+            field.update(edgeSmokeSeconds(light(elapsedMs)), strength = 1f)
             for (row in 0 until field.rows) {
                 for (column in 0 until field.columns) {
                     val x = (column + 0.5f) * cellPx
                     val y = (row + 0.5f) * cellPx
-                    val fromEdge = min(min(x, screen.width - x), min(y, screen.height - y))
-                    if (fromEdge > fifth) {
-                        assertEquals("smoke $fromEdge px in at $seconds s", 0f, at(column, row), 0f)
-                    }
+                    val fromEdge = min(min(x, screen.width - x), min(y, screen.height - y)) / screen.width
+                    val smoke = at(column, row)
+                    // The clouds end about a fifth of the width in; only a faint haze goes on, to a quarter.
+                    if (fromEdge > 0.20f) assertTrue("$smoke at $fromEdge of the width, $elapsedMs ms", smoke < 0.15f)
+                    if (fromEdge > 0.25f) assertEquals("haze at $fromEdge of the width, $elapsedMs ms", 0f, smoke, 0f)
                 }
             }
-            assertTrue("no smoke at all at $seconds s", field.alpha.max() > 0.5f)
-            assertTrue("solid colour at $seconds s", field.alpha.max() < 0.95f)
+            assertTrue("no thick smoke at $elapsedMs ms", field.alpha.max() > 0.5f)
+            assertTrue("solid colour at $elapsedMs ms", field.alpha.max() < 0.95f)
         }
     }
 
     @Test
     fun theSmokeDriftsSlowlyAndNeverJumps() {
-        for (elapsedMs in listOf(2_000L, 10_000L, 170_600L, 284_400L, 3_600_000L)) {
+        // Each layer runs round the noise picture and starts again. No one may see that happen, so
+        // these include every frame of ten minutes in which one of them does.
+        val wraps = (0L..600_000L step 33L).filter { elapsedMs ->
+            val here = edgeSmokeDrift(edgeSmokeSeconds(light(elapsedMs)))
+            val next = edgeSmokeDrift(edgeSmokeSeconds(light(elapsedMs + 33L)))
+            here.indices.any { abs(next[it] - here[it]) > 1f }
+        }
+        assertTrue("no layer went round in ten minutes", wraps.isNotEmpty())
+        for (elapsedMs in wraps + listOf(2_000L, 10_000L, 3_600_000L)) {
             field.update(edgeSmokeSeconds(light(elapsedMs)), strength = 1f)
             val before = field.alpha.copyOf()
 
@@ -120,17 +137,17 @@ class EdgeSmokeTest {
         field.update(edgeSmokeSeconds(light(0L, still = true)), strength = 1f)
         val first = field.alpha.copyOf()
         for (edge in Edge.entries) {
-            val smoke = along(edge)
-            assertTrue("$edge is almost bare: ${smoke.average()}", smoke.average() > 0.15)
-            assertTrue("$edge is a flat glow: ${smoke.unevenness()}", smoke.unevenness() > 0.10f)
-            assertTrue("$edge has no folds: ${smoke.folds()}", smoke.folds() > 0.05f)
+            val shape = further(edge)
+            assertTrue("$edge is almost bare: ${close(edge).average()}", close(edge).average() > 0.25)
+            assertTrue("$edge is a flat glow: ${shape.unevenness()}", shape.unevenness() > 0.15f)
+            assertTrue("$edge has no folds: ${shape.folds()}", shape.folds() > 0.04f)
         }
         for (elapsedMs in listOf(33L, 5_000L, 3_600_000L)) {
             field.update(edgeSmokeSeconds(light(elapsedMs, still = true)), strength = 1f)
             assertTrue("the still picture changed after $elapsedMs ms", first.contentEquals(field.alpha))
         }
         // It is one moment of the drifting smoke, not a picture of its own.
-        field.update(edgeSmokeSeconds(light((EdgeSmokeRecipe.STILL_SECONDS * 1000f).toLong())), strength = 1f)
+        field.update(edgeSmokeSeconds(light((EdgeSmokeRecipe.STILL_AFTER_SECONDS * 1000f).toLong())), strength = 1f)
         assertTrue(first.contentEquals(field.alpha))
     }
 
@@ -138,9 +155,9 @@ class EdgeSmokeTest {
     fun aMessageLightsOnlyTheSidesItIsPassing() {
         // The light is halfway down the right side with a short trail behind it.
         field.update(10f, strength = 1f, sweep = EdgeSmokeSweep(head = 0.25f, trail = 0.15f))
-        val left = along(Edge.LEFT).max()
-        val bottom = along(Edge.BOTTOM).max()
-        assertTrue("no smoke behind the light", along(Edge.RIGHT).max() > 0.3f)
+        val left = close(Edge.LEFT).max()
+        val bottom = close(Edge.BOTTOM).max()
+        assertTrue("no smoke behind the light", close(Edge.RIGHT).max() > 0.3f)
         assertEquals("smoke on the far side", 0f, left, 0f)
         assertEquals("smoke ahead of the light", 0f, bottom, 0f)
     }
@@ -156,5 +173,12 @@ class EdgeSmokeTest {
         val full = field.alpha.sum()
         field.update(2f, edgeSmokeStrength(atLanding))
         assertTrue("the smoke starts at full size", field.alpha.sum() < full * 0.6f)
+    }
+
+    private companion object {
+        /** What the thinnest edge of the thinnest moment must still have. */
+        const val MIN_COVER = 0.12
+        const val MIN_UNEVEN = 0.05f
+        const val MIN_FOLDS = 0.02f
     }
 }

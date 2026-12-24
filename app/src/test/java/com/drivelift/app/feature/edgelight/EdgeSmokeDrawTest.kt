@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RenderNode
-import android.graphics.RuntimeShader
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -16,8 +15,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The edge light's smoke drawn with Android's own graphics code: once into a picture, the way
- * Android 11 to 12L and the screenshots draw it, and once through the Android 13 shader.
+ * The edge light's smoke drawn with Android's own graphics code: into a picture, the way Android 11
+ * to 12L and the screenshots draw it, and through the Android 13 shader.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -58,18 +57,37 @@ class EdgeSmokeDrawTest {
         }
     }
 
-    @Test
-    fun theAndroid13ShaderCompilesAndTakesEverySetting() {
-        // Throws with the compiler's own message when the shader text is wrong. The app would
-        // quietly use the grid instead, so nothing else would notice.
-        RuntimeShader(EDGE_SMOKE_AGSL)
-
+    /** Records what [draw] draws on a hardware canvas, the kind a phone's screen has. */
+    private fun onHardware(draw: (Canvas) -> Unit): RenderNode {
         val node = RenderNode("edge smoke").apply { setPosition(0, 0, width, height) }
         val canvas = node.beginRecording()
         try {
             assertTrue("not a hardware canvas, so the shader would not be used", canvas.isHardwareAccelerated)
-            // A setting the shader does not know, or one of the wrong size, throws here.
-            EdgeSmoke(density = 1f).draw(
+            draw(canvas)
+        } finally {
+            node.endRecording()
+        }
+        return node
+    }
+
+    /**
+     * The test engine carries Android 12's shader compiler, one version older than the shader needs.
+     * It spells two things differently, so those two are translated here and nothing else is.
+     */
+    @Test
+    fun theAndroid13ShaderCompilesAndTakesEverySetting() {
+        // Android 13 takes a colour only where the shader marks one. The test engine cannot tell.
+        assertTrue("the colour is not marked", "layout(color) uniform half4 accent;" in EDGE_SMOKE_AGSL)
+        val olderSpelling = EDGE_SMOKE_AGSL
+            .replace("layout(color) uniform", "uniform")
+            .replace("clouds.eval(", "sample(clouds, ")
+
+        // Throws with the compiler's own message when the shader text is wrong. The app would
+        // quietly use the grid instead, so nothing else would notice.
+        val shader = EdgeSmokeShader(olderSpelling)
+        // A setting the shader does not know, or one of the wrong size, throws here.
+        val node = onHardware { canvas ->
+            shader.draw(
                 canvas = canvas,
                 shape = shape,
                 color = EdgeLightColorChoice.CORAL.color.toArgb(),
@@ -77,9 +95,19 @@ class EdgeSmokeDrawTest {
                 strength = 1f,
                 sweep = EdgeSmokeSweep(head = 0.25f, trail = 0.4f),
             )
-        } finally {
-            node.endRecording()
         }
         assertTrue(node.hasDisplayList())
+    }
+
+    /** The test engine refuses the app's own spelling, so here it stands for a phone that does. */
+    @Test
+    fun aPhoneThatRefusesTheShaderStillShowsTheSmoke() {
+        val smoke = EdgeSmoke(density = 1f)
+        repeat(2) { frame ->
+            val node = onHardware { canvas ->
+                smoke.draw(canvas, shape, EdgeLightColorChoice.CORAL.color.toArgb(), seconds = 10f + frame, strength = 1f)
+            }
+            assertTrue("nothing was drawn", node.hasDisplayList())
+        }
     }
 }
