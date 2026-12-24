@@ -44,6 +44,9 @@ class EdgeSmokeDrawTest {
         val first = picture(EdgeLightColorChoice.entries.first().color.toArgb())
         assertTrue("no thick smoke", first.maxOf { Color.alpha(it) } > 160)
         assertEquals("the middle is not clear", 0, Color.alpha(first[height / 2 * width + width / 2]))
+        // On the corner's diagonal the 40 px arc passes 11.7 px in: nothing outside it, smoke inside.
+        assertEquals("smoke sticks out of the rounded corner", 0, Color.alpha(first[8 * width + 8]))
+        assertTrue("no smoke inside the rounded corner", Color.alpha(first[16 * width + 16]) > 60)
         for (choice in EdgeLightColorChoice.entries) {
             val wanted = choice.color.toArgb()
             val drawn = picture(wanted)

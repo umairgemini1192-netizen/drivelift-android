@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -147,6 +148,12 @@ private class EdgeSmokeGrid(val shape: EdgeSmokeShape, cellPx: Float) {
     private val bitmap = Bitmap.createBitmap(field.columns, field.rows, Bitmap.Config.ARGB_8888)
     private val target = RectF(0f, 0f, field.columns * cellPx, field.rows * cellPx)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
+
+    /** The screen's rounded outline. The grid's cells are square, so they would stick out of its corners. */
+    private val screen = Path().apply {
+        val corners = floatArrayOf(shape.topLeft, shape.topRight, shape.bottomRight, shape.bottomLeft)
+        addRoundRect(RectF(0f, 0f, shape.width, shape.height), FloatArray(8) { corners[it / 2] }, Path.Direction.CW)
+    }
     private var shown: Moment? = null
 
     private data class Moment(val color: Int, val seconds: Float, val strength: Float, val sweep: EdgeSmokeSweep)
@@ -164,7 +171,10 @@ private class EdgeSmokeGrid(val shape: EdgeSmokeShape, cellPx: Float) {
             bitmap.setPixels(pixels, 0, field.columns, 0, 0, field.columns, field.rows)
             shown = next
         }
+        canvas.save()
+        canvas.clipPath(screen)
         canvas.drawBitmap(bitmap, null, target, paint)
+        canvas.restore()
     }
 }
 
