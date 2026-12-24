@@ -39,6 +39,17 @@ workflows:
               only:
                 - main
                 - /.*launch-smoke.*/
+      # Signs the APK that just passed with the owner's private key. The key lives only in the
+      # CircleCI context "drivelift-signing", which is restricted to main, so no pull request
+      # branch can read it, and Gradle and its dependencies never see it.
+      - android-sign-release:
+          context: drivelift-signing
+          requires:
+            - android-ui-contract
+            - android-launch-smoke
+          filters:
+            branches:
+              only: main
 
 jobs:
   pr-guard:
@@ -141,7 +152,7 @@ jobs:
           destination: unit-test-report
           when: on_fail
       - run:
-          name: Build debug APK (machine 0)
+          name: Build release APK, unsigned (machine 0)
           command: |
             if [ "$CIRCLE_NODE_INDEX" != "0" ]; then echo "machine 0 builds the APK"; exit 0; fi
             short_sha=$(printf '%s' "$CIRCLE_SHA1" | cut -c1-7)
@@ -151,11 +162,11 @@ jobs:
             else
               stamp="main @ ${short_sha}"
             fi
-            ./gradlew assembleDebug -PbuildStamp="$stamp" --max-workers=2
-            cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/apk/app-debug.apk
+            ./gradlew assembleRelease -PbuildStamp="$stamp" --max-workers=2
+            cp app/build/outputs/apk/release/app-release-unsigned.apk /tmp/out/apk/app-release-unsigned.apk
       - store_artifacts:
           path: /tmp/out/apk
-          destination: drivelift-debug-apk
+          destination: drivelift-release-unsigned
       - persist_to_workspace:
           root: /tmp/out
           paths:
@@ -176,8 +187,21 @@ jobs:
           name: Record which APK is tested
           command: |
             mkdir -p /tmp/launch-smoke
-            sha256sum /tmp/apk/apk/app-debug.apk | awk '{print $1"  app-debug.apk"}' > /tmp/launch-smoke/tested-apk.sha256
+            sha256sum /tmp/apk/apk/app-release-unsigned.apk | awk '{print $1"  app-release-unsigned.apk"}' > /tmp/launch-smoke/tested-apk.sha256
             cat /tmp/launch-smoke/tested-apk.sha256
+      - run:
+          name: Refuse a debuggable build, then sign a copy for the emulator only
+          command: |
+            tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            "$tools/aapt2" dump badging /tmp/apk/apk/app-release-unsigned.apk > /tmp/launch-smoke/badging.txt
+            grep -q "^package: name='com.drivelift.app'" /tmp/launch-smoke/badging.txt
+            if grep -q "application-debuggable" /tmp/launch-smoke/badging.txt; then
+              echo "the release APK is debuggable"; exit 1
+            fi
+            # A key made here and thrown away with the machine. The copy it signs is not stored.
+            mkdir -p /tmp/smoke
+            keytool -genkeypair -keystore /tmp/smoke/throwaway.p12 -storetype PKCS12 -storepass throwaway -alias smoke -keyalg RSA -keysize 2048 -validity 2 -dname CN=smoke
+            "$tools/apksigner" sign --ks /tmp/smoke/throwaway.p12 --ks-pass pass:throwaway --ks-key-alias smoke --v4-signing-enabled false --out /tmp/smoke/app.apk /tmp/apk/apk/app-release-unsigned.apk
       - run:
           name: Create the emulator
           no_output_timeout: 15m
@@ -219,9 +243,9 @@ jobs:
             for attempt in 1 2 3; do
               echo "install attempt $attempt"
               adb wait-for-device
-              if timeout 600 adb push /tmp/apk/apk/app-debug.apk /data/local/tmp/app-debug.apk; then
+              if timeout 600 adb push /tmp/smoke/app.apk /data/local/tmp/app.apk; then
                 echo "push done"; timeout 20 adb shell df /data | tail -n 1 || true
-                if timeout 600 adb shell pm install -r -g /data/local/tmp/app-debug.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
+                if timeout 600 adb shell pm install -r -g /data/local/tmp/app.apk 2>&1 | tee /tmp/launch-smoke/install.txt | grep -q Success; then installed=1; break; fi
               fi
               echo "install attempt $attempt failed"; adb devices -l; tail -n 20 /tmp/launch-smoke/install.txt || true
               adb reconnect offline || true
@@ -271,6 +295,38 @@ jobs:
       - store_artifacts:
           path: /tmp/launch-smoke
           destination: launch-smoke
+
+  android-sign-release:
+    docker:
+      - image: cimg/android:2024.11.1
+    resource_class: medium
+    steps:
+      - attach_workspace:
+          at: /tmp/apk
+      - run:
+          name: Sign the tested APK with the private key
+          command: |
+            if [ -z "${DRIVELIFT_KEYSTORE_BASE64:-}" ] || [ -z "${DRIVELIFT_KEYSTORE_PASSWORD:-}" ]; then
+              echo "DRIVELIFT_KEYSTORE_BASE64 and DRIVELIFT_KEYSTORE_PASSWORD must be set in the drivelift-signing context (docs/RELEASE_SIGNING.md)"
+              exit 1
+            fi
+            umask 077
+            keystore=$(mktemp)
+            trap 'rm -f "$keystore"' EXIT
+            printf '%s' "$DRIVELIFT_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            mkdir -p /tmp/release
+            "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-pass env:DRIVELIFT_KEYSTORE_PASSWORD --ks-key-alias drivelift --v4-signing-enabled false --out /tmp/release/drivelift-release.apk /tmp/apk/apk/app-release-unsigned.apk
+            "$tools/apksigner" verify --print-certs /tmp/release/drivelift-release.apk | tee /tmp/release/certificate.txt
+            if grep -qE "CN=Android Debug|48cfb2cdacdee31e1122ce4319cc4d354bb6586c" /tmp/release/certificate.txt; then
+              echo "this is the public debug key; refusing to publish"; rm -f /tmp/release/drivelift-release.apk; exit 1
+            fi
+            (cd /tmp/release && sha256sum drivelift-release.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+            # The hash of the file that was signed: it must equal launch-smoke's tested-apk.sha256.
+            sha256sum /tmp/apk/apk/app-release-unsigned.apk | awk '{print $1"  app-release-unsigned.apk"}' | tee /tmp/release/signed-from.sha256
+      - store_artifacts:
+          path: /tmp/release
+          destination: drivelift-release
 
   ui-evidence-sheets:
     docker:

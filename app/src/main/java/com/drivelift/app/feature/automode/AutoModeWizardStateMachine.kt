@@ -10,7 +10,7 @@ enum class AutoModeWizardStep {
     /** Step 2: Require Wi-Fi and pair with Wireless debugging using a 6-digit pairing code. */
     PAIR_WIRELESS_DEBUGGING,
 
-    /** Step 3: Connect once to grant WRITE_SECURE_SETTINGS and disable ADB authorization timeout. */
+    /** Step 3: Connect once to grant WRITE_SECURE_SETTINGS. */
     GRANT_PERMISSIONS_AND_VERIFY,
 
     /** Setup complete: green "Auto Mode is on" state. */
@@ -30,6 +30,7 @@ data class AutoModeEnvironmentSnapshot(
     val isAutoModeEnabled: Boolean,
     val notificationAccess: NotificationAccessState = NotificationAccessState.ALLOWED,
     val keepWirelessDebuggingOn: Boolean = false,
+    val pairingNeverExpires: Boolean = false,
     /** The owner said Developer options is on ("I've turned it on, continue"). */
     val developerOptionsConfirmedByOwner: Boolean = false,
     /** What Android reports about Developer options, shown on step 1. */
@@ -51,6 +52,7 @@ data class AutoModeWizardState(
     val pairingNotificationPosted: Boolean = false,
     val notificationAccess: NotificationAccessState = NotificationAccessState.ALLOWED,
     val keepWirelessDebuggingOn: Boolean = false,
+    val pairingNeverExpires: Boolean = false,
     val isDiscoveringPairingService: Boolean = false,
     val discoveredPairingPort: Int? = null,
     val discoveryErrorMessage: String? = null,
@@ -115,6 +117,7 @@ class AutoModeWizardStateMachine {
             isBootstrapComplete = env.isBootstrapComplete,
             notificationAccess = env.notificationAccess,
             keepWirelessDebuggingOn = env.keepWirelessDebuggingOn,
+            pairingNeverExpires = env.pairingNeverExpires,
             developerOptionsDiagnostics = env.developerOptionsDiagnostics,
             isDiscoveringPairingService = if (stillInStep2 && env.isOnWifi) current.isDiscoveringPairingService else false,
             discoveredPairingPort = if (stillInStep2 && env.isOnWifi) current.discoveredPairingPort else null,

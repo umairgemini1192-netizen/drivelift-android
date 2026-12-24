@@ -123,13 +123,13 @@ Claude Stance for ChatGPT:
 - **Exact-Head Merge Gate:** Merge **only** the exact reviewed head SHA, and **only** after both `VERDICT: PASS <sha>` and green required CI checks are confirmed[cite: 1].
 - **Stacked PRs:** If a second PR is stacked on the merged branch, rebase it onto the newly merged `main` head, re-run full validation, regenerate `evidence` screenshots for the new SHA, and request a fresh review[cite: 1].
 - **In-PR Version Bump:** Increment both `versionCode` and `versionName` *inside* the reviewed PR before final review so the published release APK is the unmodified CI artifact built directly from the reviewed head[cite: 1].
-- **Signing & Release Notes:** Sign every preview build with `keystore/debug.keystore`[cite: 1]. In the GitHub Release notes, record (matching earlier preview releases)[cite: 1]:
+- **Signing & Release Notes:** A build that goes to a phone is the signed release APK from CircleCI's `android-sign-release` job (`docs/RELEASE_SIGNING.md`), never one signed with `keystore/debug.keystore`. In the GitHub Release notes, record (matching earlier preview releases)[cite: 1]:
   - Application `package` ID[cite: 1]
   - `versionName` and `versionCode`[cite: 1]
   - Signing certificate `SHA-1` and `SHA-256` fingerprints[cite: 1]
   - Published APK file `SHA-256` checksum[cite: 1]
 - **On-Phone Checklist:** With every release, tell the owner in chat exactly what to check on the phone: the version label to confirm, each new feature to try step by step, what a pass looks like, and what to report back. Do not rely on the release notes alone.
-- **Phone Notification With Direct APK Link:** When a release is published, send the owner a mobile push notification that includes the direct APK download link (`https://github.com/umairgemini1192-netizen/drivelift-android/releases/download/<tag>/DriveLift-<version>-debug.apk`), not only the release page, and repeat the direct link in chat with the checklist.
+- **Phone Notification With Direct APK Link:** When a release is published, send the owner a mobile push notification that includes the direct APK download link (the signed release APK, never a debug one), not only the release page, and repeat the direct link in chat with the checklist.
 - **Copy Hygiene:** Zero emojis anywhere in code, commits, PRs, or release notes, and zero em-dashes (`—`) in UI copy[cite: 1].
 
 ---

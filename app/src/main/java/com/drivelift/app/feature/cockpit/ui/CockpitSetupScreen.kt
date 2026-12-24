@@ -111,7 +111,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.drivelift.app.BuildConfig
 import com.drivelift.app.Graph
 import com.drivelift.app.R
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
@@ -461,7 +460,7 @@ fun CockpitSetupContent(
     onToggleLedFlash: (Boolean) -> Unit = {},
     onToggleLedSuppressWhenScreenOn: (Boolean) -> Unit = {},
     onOpenBattery: () -> Unit = {},
-    showSimulatorControls: Boolean = BuildConfig.DEBUG,
+    showSimulatorControls: Boolean = true,
 ) {
     var previewAlertChoice by rememberSaveable { mutableStateOf<CockpitPreviewAlert?>(null) }
     var previewExpanded by rememberSaveable { mutableStateOf(false) }

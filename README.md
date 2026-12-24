@@ -14,7 +14,7 @@ copy is intact, and only then removes the originals from the phone.
 
 | Check | Result |
 |---|---|
-| Compiles, debug APK builds | Yes, locally and in GitHub Actions |
+| Compiles, release APK builds | Checked by CircleCI on every change |
 | Unit tests (retry timing, resume offset, speed meter, verification and removal safety, full folder listing) | 19 of 19 pass |
 | Screens rendered in CI (9 scenarios, each at standard size, large text and a narrow phone) | 27 screenshots per run, in the `screenshots` artifact |
 | Run on a real phone against a real Google account | Not yet. No device was attached when this was built |
@@ -25,12 +25,8 @@ The first real run needs the one-time Google Cloud setup below. Start with a few
 ## Get it on your phone
 
 1. Do the one-time setup in [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md) (about ten minutes, free).
-2. Download the APK: open the **Actions** tab of this repository, open the latest green run,
-   and download the `drivelift-debug-apk` artifact. Or build it yourself:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-   The APK lands in `app/build/outputs/apk/debug/app-debug.apk`.
+2. Download `drivelift-release.apk` from the `android-sign-release` job of the latest green
+   CircleCI run on main. See [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 3. Copy the APK to the phone and install it (Android asks you to allow installs from that source).
 4. Open DriveLift, allow access to photos and videos, tap **Connect** and choose your Google account.
 

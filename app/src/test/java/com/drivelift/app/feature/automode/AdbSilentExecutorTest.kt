@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -219,7 +220,7 @@ class AdbSilentExecutorTest {
     }
 
     @Test
-    fun oneTimePairingAndBootstrapRunsExactGrantAndTimeoutCommands() = runBlocking {
+    fun oneTimePairingAndBootstrapRunsOnlyTheGrantCommand() = runBlocking {
         val transport = FakeAdbTransport()
         val gateway = FakeSystemGateway(writeSecureSettings = false, onWifi = true)
         val keyStorage = FakeAdbKeyStorage()
@@ -243,7 +244,6 @@ class AdbSilentExecutorTest {
         assertEquals(
             listOf(
                 "pm grant com.drivelift.app android.permission.WRITE_SECURE_SETTINGS",
-                "settings put global adb_allowed_connection_time 0",
             ),
             transport.executedCommands,
         )
@@ -876,7 +876,8 @@ class AdbSilentExecutorTest {
         assertTrue(executor.runOneTimeBootstrap().isSuccess)
         assertEquals(0, transport.connectCount)
         assertTrue(transport.executedCommands.isEmpty())
-        assertEquals(0L, gateway.adbTimeout)
+        // Setup leaves Android's expiry of debugging approvals as it was.
+        assertNull(gateway.adbTimeout)
         assertTrue(prefs.isBootstrapComplete)
         assertEquals(HibernationMode.AUTO_SILENT, prefs.storedHibernationMode)
         // Wireless debugging goes back off, as after a normal Finish.
@@ -908,6 +909,21 @@ class AdbSilentExecutorTest {
         assertTrue(prefs.isBootstrapComplete)
         assertTrue(gateway.adbWifiEnabled)
         assertTrue(gateway.adbWifiWrites.isEmpty())
+    }
+
+    @Test
+    fun pairingExpiryChangesOnlyThroughTheOwnersSwitch() {
+        val gateway = FakeSystemGateway(writeSecureSettings = true)
+        val executor = configuredExecutor(transport = FakeAdbTransport(), gateway = gateway)
+        assertFalse(executor.pairingNeverExpires)
+
+        assertTrue(executor.setPairingNeverExpires(true))
+        assertEquals(0L, gateway.adbTimeout)
+        assertTrue(executor.pairingNeverExpires)
+
+        assertTrue(executor.setPairingNeverExpires(false))
+        assertEquals(AdbSilentExecutor.ANDROID_DEFAULT_APPROVAL_MS, gateway.adbTimeout)
+        assertFalse(executor.pairingNeverExpires)
     }
 
     private fun sleepLine(pkg: String) =

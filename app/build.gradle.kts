@@ -15,8 +15,8 @@ android {
         applicationId = "com.drivelift.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.0.0-preview.108"
+        versionCode = 101
+        versionName = "1.0.0-preview.109"
         buildConfigField(
             "String",
             "BUILD_STAMP",
@@ -25,8 +25,8 @@ android {
     }
 
     signingConfigs {
-        // Shared debug key, committed on purpose: the Google Cloud OAuth client is
-        // bound to this key's SHA-1, so local and CI builds must sign identically.
+        // Shared debug key, committed on purpose, for test builds only. It is public, so no
+        // build that goes on a phone may be signed with it.
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
             storePassword = "android"
@@ -39,9 +39,10 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Not debuggable, and deliberately unsigned here: the release key is private. CircleCI's
+        // android-sign-release job signs the tested APK with it, outside Gradle.
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

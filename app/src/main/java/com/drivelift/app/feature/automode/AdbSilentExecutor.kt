@@ -67,8 +67,8 @@ data class AdbHeatSnapshot(
  * external helper app.
  *
  * Manages:
- * - One-time pairing & bootstrap (`pm grant <appId> android.permission.WRITE_SECURE_SETTINGS` and
- *   `settings put global adb_allowed_connection_time 0`)
+ * - One-time pairing & bootstrap (`pm grant <appId> android.permission.WRITE_SECURE_SETTINGS`).
+ *   Setup leaves Android's expiry of debugging approvals on; only the owner's switch turns it off.
  * - Fully automatic Clean/Sleep runs on Wi-Fi: enables `adb_wifi_enabled = 1` via
  *   `WRITE_SECURE_SETTINGS`, discovers the localhost TLS connect port, connects strictly to
  *   `127.0.0.1` with DriveLift's Keystore-protected key pair, executes validated commands with
@@ -100,6 +100,18 @@ class AdbSilentExecutor(
         set(value) {
             preferences.keepWirelessDebuggingOn = value
         }
+
+    /**
+     * True while Android's expiry of debugging approvals is off. It is one phone-wide setting, so
+     * it covers every computer the owner has approved, not only DriveLift's own pairing.
+     */
+    val pairingNeverExpires: Boolean
+        get() = runCatching { systemGateway.getAdbAllowedConnectionTime() }.getOrNull() == 0L
+
+    /** The owner's switch. False when Android did not let DriveLift write the setting. */
+    fun setPairingNeverExpires(on: Boolean): Boolean = runCatching {
+        systemGateway.setAdbAllowedConnectionTime(if (on) 0L else ANDROID_DEFAULT_APPROVAL_MS)
+    }.getOrDefault(false)
 
     /**
      * Startup crash-recovery check: if a previous Auto Mode run crashed before its finally block
@@ -171,6 +183,7 @@ class AdbSilentExecutor(
         hasWriteSecureSettings = runCatching { systemGateway.hasWriteSecureSettings() }.getOrDefault(false),
         isBootstrapComplete = preferences.isBootstrapComplete,
         isAutoModeEnabled = preferences.isEnabled,
+        pairingNeverExpires = pairingNeverExpires,
         notificationAccess = runCatching { systemGateway.notificationAccessState() }
             .getOrDefault(NotificationAccessState.ALLOWED),
         keepWirelessDebuggingOn = preferences.keepWirelessDebuggingOn,
@@ -248,8 +261,7 @@ class AdbSilentExecutor(
 
     /**
      * Step 3: After first pairing, connect once to `127.0.0.1`, grant `WRITE_SECURE_SETTINGS`,
-     * set `adb_allowed_connection_time = 0` so authorization never silently expires, and
-     * automatically turn Wireless debugging OFF once setup completes (unless keep-on is enabled).
+     * and automatically turn Wireless debugging OFF once setup completes (unless keep-on is enabled).
      */
     suspend fun runOneTimeBootstrap(): Result<Unit> {
         // Android already holds the grant (an earlier Finish got that far before DriveLift was
@@ -274,9 +286,6 @@ class AdbSilentExecutor(
         return try {
             val grantCmd = buildGrantWriteSecureSettingsCommand(appId)
             executeCheckedShell(grantCmd).getOrThrow()
-
-            val timeoutCmd = buildDisableAdbTimeoutCommand()
-            executeCheckedShell(timeoutCmd).getOrThrow()
 
             preferences.isPaired = true
             preferences.isBootstrapComplete = true
@@ -590,6 +599,9 @@ class AdbSilentExecutor(
 
         /** Read-only: Android thermal service sensors. */
         const val CMD_THERMAL_SENSORS = "dumpsys thermalservice || true"
+        /** Android's own expiry for an unused debugging approval: 7 days. */
+        const val ANDROID_DEFAULT_APPROVAL_MS = 7L * 24 * 60 * 60 * 1000
+
         const val FALLBACK_REASON_NO_WIFI = "Auto Mode needs Wi-Fi - using guided steps this time"
         const val FALLBACK_REASON_CONNECT_FAILED = "Could not connect to Auto Mode - using guided steps this time"
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =
@@ -646,13 +658,12 @@ class AdbSilentExecutor(
         }
 
         /**
-         * Step 3 is two commands: grant `WRITE_SECURE_SETTINGS`, then keep the pairing from
-         * expiring. If DriveLift is closed after the grant but before setup is saved (the owner's
+         * Step 3 is one command: grant `WRITE_SECURE_SETTINGS`. If DriveLift is closed after the grant but before setup is saved (the owner's
          * report on preview.94: Finish closed the app and the island), the next launch would show
-         * step 3 again and repeat the same connection. Once the grant is in place DriveLift can
-         * write the timeout setting itself, so this finishes setup with no connection and returns
-         * true. It returns false, changing nothing, when setup is already complete, the phone was
-         * never paired, the grant is missing or the setting cannot be written.
+         * step 3 again and repeat the same connection. Once the grant is in place nothing is left
+         * to run, so this finishes setup with no connection and returns true. It returns false,
+         * changing nothing, when setup is already complete, the phone was never paired or the
+         * grant is missing.
          */
         fun completeBootstrapIfGranted(
             preferences: AutoModePreferences,
@@ -660,9 +671,6 @@ class AdbSilentExecutor(
         ): Boolean {
             if (preferences.isBootstrapComplete || !preferences.isPaired) return false
             if (!runCatching { systemGateway.hasWriteSecureSettings() }.getOrDefault(false)) return false
-            val timeoutSet = runCatching { systemGateway.getAdbAllowedConnectionTime() }.getOrNull() == 0L ||
-                runCatching { systemGateway.setAdbAllowedConnectionTime(0L) }.getOrDefault(false)
-            if (!timeoutSet) return false
             preferences.isBootstrapComplete = true
             preferences.isEnabled = true
             preferences.storedHibernationMode = HibernationMode.AUTO_SILENT
@@ -709,9 +717,6 @@ class AdbSilentExecutor(
             val validAppId = HibernationCommandBuilder.validatePackageName(applicationId)
             return "pm grant $validAppId android.permission.WRITE_SECURE_SETTINGS"
         }
-
-        fun buildDisableAdbTimeoutCommand(): String =
-            "settings put global ${AndroidAutoModeSystemGateway.SETTING_ADB_ALLOWED_CONNECTION_TIME} 0"
 
         /**
          * Builds an Android App Info settings intent for Guided Clean and Guided Sleep fallback steps.

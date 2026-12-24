@@ -590,6 +590,11 @@ class CleanerSleepModule(
         refreshAutoModeStatus()
     }
 
+    fun setPairingNeverExpires(on: Boolean) {
+        adbSilentExecutor.setPairingNeverExpires(on)
+        refreshAutoModeStatus()
+    }
+
     fun postPairingNotification(): Boolean {
         refreshAutoModeStatus()
         val current = _autoModeWizardState.value

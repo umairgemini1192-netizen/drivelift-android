@@ -10,6 +10,8 @@ captures/
 # Release signing material never belongs in the repo. The debug keystore in
 # keystore/ is intentionally committed so every build has the same SHA-1.
 *.jks
+*.p12
+*.pfx
 release.keystore
 hs_err_pid*.log
 replay_pid*.log

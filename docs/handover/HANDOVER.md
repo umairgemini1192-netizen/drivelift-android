@@ -76,7 +76,7 @@ Other spinners (`CircularProgressIndicator` while a list or page loads, in Phone
 
 ## 8. CI and merge steps (no local Gradle, ever)
 - Never run `./gradlew` locally (owner rule). All builds and tests run on CircleCI. Do not cancel `main` builds; batch pushes because each push starts a ~25 minute build.
-- PR checks: `android-build`, `ui-evidence-sheets`, `android-ui-contract`. Main also runs `android-launch-smoke`.
+- PR checks: `android-build`, `ui-evidence-sheets`, `android-ui-contract`. Main also runs `android-launch-smoke` and then `android-sign-release`.
 - A PR that changes UI carries one fenced `ui-review` JSON block (see `docs/UI_WORKFLOW.md` and the PR template) with the full head SHA and links to three evidence sheets (`standard`, `large_font`, `compact`) on the `evidence` branch at `<sha>/_sheet-<variant>.png`. Get the sheets from the `ui-evidence-sheets` job's artifacts (`evidence/_sheet-*.png`), commit them under `<sha>/` on the `evidence` branch, and point the block at that SHA. `android-ui-contract` checks the block against the PR's current head, so an older run fails once a new commit is pushed; that is expected.
 - Codex: comment `@codex review`, fix valid findings, reply on each thread, wait for a clean receipt (Codex adds a thumbs-up reaction, or its summary says no findings on the current head). Do not resolve Codex threads yourself.
 - Merge with a merge commit only after all required checks are green and the exact-head `VERDICT: PASS <sha>` requirement in `docs/AI_CONTEXT.md` (Engineering rules) and `AI_HANDOFF.md` is satisfied (a Codex reaction or clean receipt alone does not replace an explicit full-SHA verdict, except when Umair explicitly waives reviewer review). Commits end with a `Co-Authored-By` line naming the agent.
@@ -84,8 +84,8 @@ Other spinners (`CircularProgressIndicator` while a list or page loads, in Phone
 
 ## 9. How a release kit is built (only when Umair asks for an APK)
 1. Release PR: bump `versionCode` and `versionName` in `app/build.gradle.kts`, update the build labels in the tests that assert them (`ScreenshotTest`, `CockpitUiScreenshotTest`: "DriveLift 1.0.0-preview.N (build M"), add a release paragraph to `docs/AI_CONTEXT.md`. CI plus Codex, then merge.
-2. On main's run, wait for all four checks including `android-launch-smoke`.
-3. Download `drivelift-debug-apk/app-debug.apk` from main's `android-build` artifacts; check its sha256 equals `launch-smoke/launched-apk.sha256`.
+2. On main's run, wait for every job including `android-launch-smoke` and `android-sign-release`.
+3. Download `drivelift-release/drivelift-release.apk` from main's `android-sign-release` artifacts. Check it against `SHA256SUMS.txt`, and check `signed-from.sha256` equals `launch-smoke/launched-apk.sha256`. Never ship a debug APK (`docs/RELEASE_SIGNING.md`).
 4. Put the kit in `/mnt/project-files/releases/v1.0.0-preview.N/`: `drivelift-1.0.0-preview.N.apk`, `SHA256SUMS.txt`, `release-notes.md` (opens with a Claude Stance block, plain English, no dashes, then a numbered phone test list).
 5. Nothing counts as fixed until Umair's phone confirms it.
 
