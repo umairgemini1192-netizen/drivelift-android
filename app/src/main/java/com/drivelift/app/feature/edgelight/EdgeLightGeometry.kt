@@ -189,12 +189,13 @@ fun buildSparkCirclePath(
 /**
  * Morphs [startPath] into [endPath] by interpolating [samples] evenly spaced matched points
  * along both paths, so the spark circle itself stretches out into the screen's rounded edge.
+ * Enough points that the rounded corners stay round until the real edge takes over.
  */
 fun buildMorphedEdgePath(
     startPath: Path,
     endPath: Path,
     fraction: Float,
-    samples: Int = 96,
+    samples: Int = 288,
 ): Path {
     val t = fraction.coerceIn(0f, 1f)
     val count = samples.coerceAtLeast(16)

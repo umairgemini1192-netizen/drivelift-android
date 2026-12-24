@@ -129,6 +129,13 @@ object MotionKit {
     const val WARM_THERMAL_STATUS = PowerManager.THERMAL_STATUS_MODERATE
 }
 
+/** The one rule for how much may move, for screens and for overlays that are not Compose. */
+fun motionLevelOf(reducedMotion: Boolean, batterySaver: Boolean, thermalStatus: Int): MotionLevel = when {
+    reducedMotion -> MotionLevel.STILL
+    batterySaver || thermalStatus >= MotionKit.WARM_THERMAL_STATUS -> MotionLevel.CALM
+    else -> MotionLevel.FULL
+}
+
 /**
  * Works out [MotionLevel] from the phone: the animator scale, battery saver and heat. Battery
  * saver and heat are watched while the app is open, so the level follows them.
@@ -159,11 +166,7 @@ fun rememberMotionLevel(reducedMotion: Boolean): MotionLevel {
             runCatching { power.removeThermalStatusListener(listener) }
         }
     }
-    return when {
-        reducedMotion -> MotionLevel.STILL
-        saver || thermal >= MotionKit.WARM_THERMAL_STATUS -> MotionLevel.CALM
-        else -> MotionLevel.FULL
-    }
+    return motionLevelOf(reducedMotion, batterySaver = saver, thermalStatus = thermal)
 }
 
 /** Light haptics: a tick for a choice, a confirm for a finished job. Nothing when haptics are off. */

@@ -32,31 +32,26 @@ class EdgeLightTest {
     }
 
     @Test
-    fun phaseTimelineProgressesThroughSparkBloomSmokeThinAndClose() {
+    fun phaseTimelineRunsSparkThenBloomThenSmokeUntilTheLightEnds() {
         val bloomStart = Tokens.EdgeLight.SPARK_CIRCLE_MS
         val smokyStart = bloomStart + Tokens.EdgeLight.BLOOM_STRETCH_MS
-        val thinStart = smokyStart + Tokens.EdgeLight.SMOKY_DRIFT_MS
 
         assertEquals(EdgeLightPhase.SPARK_CIRCLE, computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = false))
         assertEquals(EdgeLightPhase.SPARK_CIRCLE, computeEdgeLightPhase(bloomStart - 1L, finishing = false, finishElapsedMs = 0L, stillMode = false))
         assertEquals(EdgeLightPhase.BLOOM_STRETCH, computeEdgeLightPhase(bloomStart, finishing = false, finishElapsedMs = 0L, stillMode = false))
-        assertEquals(EdgeLightPhase.SMOKY_DRIFT, computeEdgeLightPhase(smokyStart, finishing = false, finishElapsedMs = 0L, stillMode = false))
-        assertEquals(EdgeLightPhase.THIN_LINE, computeEdgeLightPhase(thinStart, finishing = false, finishElapsedMs = 0L, stillMode = false))
-        assertEquals(EdgeLightPhase.CLOSE_AND_FADE, computeEdgeLightPhase(thinStart, finishing = true, finishElapsedMs = 100L, stillMode = false))
-        assertEquals(EdgeLightPhase.IDLE, computeEdgeLightPhase(thinStart, finishing = true, finishElapsedMs = Tokens.EdgeLight.CLOSE_FADE_MS, stillMode = false))
+        // The smoke has no end of its own: not at the old 3.2 s, not at 10 s, not after an hour.
+        for (elapsedMs in listOf(smokyStart, 3_200L, 10_000L, 3_600_000L)) {
+            assertEquals(EdgeLightPhase.SMOKY_DRIFT, computeEdgeLightPhase(elapsedMs, finishing = false, finishElapsedMs = 0L, stillMode = false))
+        }
+        assertEquals(EdgeLightPhase.CLOSE_AND_FADE, computeEdgeLightPhase(10_000L, finishing = true, finishElapsedMs = 100L, stillMode = false))
+        assertEquals(EdgeLightPhase.IDLE, computeEdgeLightPhase(10_000L, finishing = true, finishElapsedMs = Tokens.EdgeLight.CLOSE_FADE_MS, stillMode = false))
     }
 
     @Test
-    fun stillModeShowsSoftGlowForOneSecondBeforeSettlingAndSkipsCloseAnimation() {
-        assertEquals(EdgeLightPhase.SMOKY_DRIFT, computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = true))
-        assertEquals(
-            EdgeLightPhase.SMOKY_DRIFT,
-            computeEdgeLightPhase(Tokens.EdgeLight.STILL_GLOW_MS - 1L, finishing = false, finishElapsedMs = 0L, stillMode = true),
-        )
-        assertEquals(
-            EdgeLightPhase.THIN_LINE,
-            computeEdgeLightPhase(Tokens.EdgeLight.STILL_GLOW_MS, finishing = false, finishElapsedMs = 0L, stillMode = true),
-        )
+    fun stillPictureShowsTheSmokeAtOnceKeepsItAndSkipsTheClosing() {
+        for (elapsedMs in listOf(0L, 1_000L, 10_000L, 3_600_000L)) {
+            assertEquals(EdgeLightPhase.SMOKY_DRIFT, computeEdgeLightPhase(elapsedMs, finishing = false, finishElapsedMs = 0L, stillMode = true))
+        }
         assertEquals(EdgeLightPhase.IDLE, computeEdgeLightPhase(500L, finishing = true, finishElapsedMs = 0L, stillMode = true))
     }
 
@@ -158,11 +153,24 @@ class EdgeLightTest {
             batteryDetailsFlow = kotlinx.coroutines.flow.MutableStateFlow(com.drivelift.app.feature.cockpit.hardware.BatteryDetails.Unknown),
             editorExportFlow = kotlinx.coroutines.flow.MutableStateFlow(null),
         )
-        val window = EdgeLightWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, controller)
-        val lp = window.createLayoutParams()
-        assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
-        assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
-        assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) != 0)
-        assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, lp.layoutInDisplayCutoutMode)
+        val windowTypes = listOf(
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        )
+        for (type in windowTypes) {
+            val lp = EdgeLightWindow(context, type, controller).createLayoutParams()
+            assertEquals(type, lp.type)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) != 0)
+            assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, lp.layoutInDisplayCutoutMode)
+            if (type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
+                // Since Android 12 an ordinary overlay above this opacity loses every touch under it.
+                assertTrue("opacity ${lp.alpha} would block touches", lp.alpha <= Tokens.EdgeLight.TOUCH_THROUGH_OPACITY)
+                assertTrue("opacity ${lp.alpha} is too faint to see", lp.alpha >= 0.5f)
+            } else {
+                assertEquals(1f, lp.alpha, 0f)
+            }
+        }
     }
 }

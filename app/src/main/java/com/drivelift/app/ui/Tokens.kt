@@ -684,28 +684,45 @@ object Tokens {
         const val INDETERMINATE_BAND = 0.28f
     }
 
-    /** Full-screen Edge Light overlay dimensions and animation phase timings. */
+    /**
+     * Full-screen Edge Light overlay dimensions and animation phase timings. Its rim is as fine as
+     * every other progress edge ([LightFill.EdgeCoreWidth]).
+     */
     object EdgeLight {
         val FallbackCornerRadius = 36.dp
-        val ThinLineWidth = 3.dp
-        val GlowStrokeWidth = 10.dp
-        val SmokyDriftWidth = 28.dp
         val CutoutClearance = 6.dp
         val NotchTouchThreshold = 2.dp
         val SparkRadius = 44.dp
+        /** Grid cell of the smoke below Android 13, where it is drawn coarse and stretched. */
+        val SmokeCell = 3.dp
         const val SPARK_CIRCLE_MS = 1000L
         const val BLOOM_STRETCH_MS = 600L
-        const val SMOKY_DRIFT_MS = 3200L
-        const val STILL_GLOW_MS = 1000L
+        /** The smoke starts this long before the ring lands on the screen edge, and takes this long to rise. */
+        const val SMOKE_LEAD_MS = 300L
+        const val SMOKE_RISE_MS = 700L
+        /** Smoke never gets further in than this share of the screen's width. */
         const val SMOKE_INWARD_FRACTION = 0.20f
+        /** Below Android 13 a new smoke grid is worked out at most this often. */
+        const val SMOKE_GRID_SECONDS = 0.066f
+        /** The rim is lit all the way round; the part that shows progress is brighter still. */
+        const val RIM_REST_ALPHA = 0.60f
         const val CLOSE_FADE_MS = 1200L
         const val CALL_PULSE_PERIOD_MS = 1400L
         const val MESSAGE_SWEEP_MS = 1800L
+        /** Preview edge light: long enough to see that the smoke stays and drifts. */
+        const val PREVIEW_MS = 10_000L
         const val SCREEN_WAKE_GRACE_MS = 1500L
         /** Wake screen for alerts: how long the screen stays on, and how long the sensor check may take. */
         const val WAKE_HOLD_MS = 5000L
         const val WAKE_SENSOR_TIMEOUT_MS = 300L
         const val FRAME_MS = 33L
+        /** While the smoke drifts, Battery Saver, the animation setting and heat are read this often. */
+        const val MOTION_RECHECK_MS = 1000L
+        /**
+         * Android 12 and later drop every touch under another app's window that is more opaque than
+         * this, even one that takes no touches. Used when the phone does not name its own limit.
+         */
+        const val TOUCH_THROUGH_OPACITY = 0.8f
     }
 }
 
