@@ -2690,6 +2690,7 @@ class ScreenshotTest {
                                             status = LightFillStatus.RUNNING,
                                             color = GlassPalette.EdgeWhatsAppGreen,
                                             phaseElapsedMs = 600L,
+                                            elapsedMs = 600L,
                                             stillMode = false,
                                         ),
                                         metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
@@ -2726,28 +2727,41 @@ class ScreenshotTest {
         }
     }
 
+    /**
+     * The edge light as it looks this long after it comes on, to set beside the owner's reference
+     * picture (24 December 2026): the moving smoke at 2 s and at 10 s, and Battery Saver's still
+     * picture. Each moment gets its phase from the app's own timeline, so none can show a state the
+     * phone never does. Coral on near black, as in the reference.
+     */
     @Test
     fun edgeLightPhasesPixel8Pro() {
-        val phases = listOf(
-            Triple("spark", com.drivelift.app.feature.edgelight.EdgeLightPhase.SPARK_CIRCLE, 700L),
-            Triple("stretch", com.drivelift.app.feature.edgelight.EdgeLightPhase.BLOOM_STRETCH, 300L),
-            Triple("smoke", com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT, 1400L),
-            Triple("thin", com.drivelift.app.feature.edgelight.EdgeLightPhase.THIN_LINE, 400L),
+        val moments = listOf(
+            Triple("start", 700L, false),
+            Triple("stretch", 1_300L, false),
+            Triple("2s", 2_000L, false),
+            Triple("10s", 10_000L, false),
+            Triple("battery-saver", 10_000L, true),
         )
         val variants = listOf(Variant.PIXEL8PRO_STANDARD, Variant.PIXEL8PRO_LARGE_FONT)
         for (variant in variants) {
             RuntimeEnvironment.setQualifiers(variant.qualifiers)
             RuntimeEnvironment.setFontScale(variant.fontScale)
-            for ((slug, phase, elapsedMs) in phases) {
+            for ((slug, elapsedMs, still) in moments) {
                 compose.mainClock.autoAdvance = false
                 androidx.test.core.app.ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
                     scenario.onActivity { activity ->
                         activity.setContent {
                             DriveLiftTheme {
-                                GlassBackdrop {
+                                androidx.compose.material3.Surface(color = GlassPalette.OledBlack) {
                                     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                                         val density = androidx.compose.ui.platform.LocalDensity.current.density
-                                        val edgeColor = GlassPalette.PrimaryCyan
+                                        val edgeColor = GlassPalette.EdgeCoral
+                                        val phase = com.drivelift.app.feature.edgelight.computeEdgeLightPhase(
+                                            elapsedMs = elapsedMs,
+                                            finishing = false,
+                                            finishElapsedMs = 0L,
+                                            stillMode = still,
+                                        )
                                         com.drivelift.app.feature.edgelight.EdgeLightPreviewCanvas(
                                             state = com.drivelift.app.feature.edgelight.EdgeLightState(
                                                 active = true,
@@ -2756,8 +2770,9 @@ class ScreenshotTest {
                                                 progress = 0.72f,
                                                 status = LightFillStatus.RUNNING,
                                                 color = edgeColor,
-                                                phaseElapsedMs = elapsedMs,
-                                                stillMode = phase == com.drivelift.app.feature.edgelight.EdgeLightPhase.SMOKY_DRIFT,
+                                                phaseElapsedMs = com.drivelift.app.feature.edgelight.edgeLightPhaseElapsedMs(phase, elapsedMs, still),
+                                                elapsedMs = elapsedMs,
+                                                stillMode = still,
                                             ),
                                             metrics = com.drivelift.app.feature.edgelight.EdgeLightMetrics(
                                                 widthPx = 448f * density,
@@ -4565,7 +4580,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.109 (build 101)",
+            "build-id", expect = "DriveLift 1.0.0-preview.110 (build 102)",
             capture = false,
             act = {
                 openSettingsFromMain()

@@ -9,7 +9,9 @@ import com.drivelift.app.feature.editor.ActiveEditorExport
 import com.drivelift.app.feature.savelink.SaveProgress
 import com.drivelift.app.transfer.LiveProgress
 import com.drivelift.app.ui.LightFillStatus
+import com.drivelift.app.ui.MotionLevel
 import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.motionLevelOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -53,7 +56,8 @@ class EdgeLightController(
     private var previewUntilMs = 0L
     private var finishJob: Job? = null
     private var sweepJob: Job? = null
-    private var stillGlowJob: Job? = null
+    private var motionLevel = MotionLevel.FULL
+    private var motionReadAtMs: Long? = null
     private var screenInteractive = true
     private var started = false
     private var lastBaseCandidate: Candidate? = null
@@ -90,20 +94,23 @@ class EdgeLightController(
                 applyCandidate(candidate)
             }
         }
+        // The noise behind the smoke takes a moment to work out. Do it once, off the main thread and
+        // only when the edge light is switched on, so the first light does not stutter.
+        scope.launch(Dispatchers.Default) {
+            prefs.state.first { it.masterEnabled }
+            EdgeSmokeTile.argb
+        }
     }
 
     fun triggerPreview() {
         val now = clockMs()
-        previewUntilMs = now + Tokens.EdgeLight.SPARK_CIRCLE_MS +
-            Tokens.EdgeLight.BLOOM_STRETCH_MS +
-            Tokens.EdgeLight.SMOKY_DRIFT_MS + 1500L
+        previewUntilMs = now + Tokens.EdgeLight.PREVIEW_MS
         lastSource = EdgeLightSource.PREVIEW
         sourceStartedAtMs = now
         finishing = false
         finishStartedAtMs = 0L
         finishJob?.cancel()
-        stillGlowJob?.cancel()
-        val still = isStillMode()
+        val still = holdsStill(EdgeLightSource.PREVIEW, now)
         _state.value = EdgeLightState(
             active = true,
             phase = computeEdgeLightPhase(0L, finishing = false, finishElapsedMs = 0L, stillMode = still),
@@ -112,10 +119,8 @@ class EdgeLightController(
             status = LightFillStatus.RUNNING,
             color = edgeLightColorFor(EdgeLightSource.PREVIEW, LightFillStatus.RUNNING, prefs.state.value),
             startedAtMs = now,
-            phaseElapsedMs = 0L,
             stillMode = still,
         )
-        if (still) scheduleStillGlowSettle()
         finishJob = scope.launch {
             delay((previewUntilMs - now).coerceAtLeast(100L))
             if (lastSource == EdgeLightSource.PREVIEW) {
@@ -228,7 +233,8 @@ class EdgeLightController(
 
     private fun publishCallPulse(nowMs: Long) {
         val call = activeCalls.values.lastOrNull() ?: return
-        val still = isStillMode()
+        val still = holdsStill(EdgeLightSource.CALL, nowMs)
+        val elapsed = (nowMs - call.startedAtMs).coerceAtLeast(0L)
         lastSource = EdgeLightSource.CALL
         sourceStartedAtMs = call.startedAtMs
         finishing = false
@@ -240,13 +246,14 @@ class EdgeLightController(
             status = LightFillStatus.RUNNING,
             color = call.color,
             startedAtMs = call.startedAtMs,
-            phaseElapsedMs = (nowMs - call.startedAtMs).coerceAtLeast(0L),
+            phaseElapsedMs = elapsed,
+            elapsedMs = elapsed,
             stillMode = still,
         )
     }
 
     private fun startMessageSweep(color: androidx.compose.ui.graphics.Color, nowMs: Long) {
-        val still = isStillMode()
+        val still = holdsStill(EdgeLightSource.MESSAGE, nowMs)
         activeSweepColor = color
         sweepStartedAtMs = nowMs
         sweepJob?.cancel()
@@ -258,7 +265,6 @@ class EdgeLightController(
             status = LightFillStatus.RUNNING,
             color = color,
             startedAtMs = nowMs,
-            phaseElapsedMs = 0L,
             stillMode = still,
         )
         sweepJob = scope.launch {
@@ -275,18 +281,17 @@ class EdgeLightController(
         }
     }
 
-    /** Advances [phaseElapsedMs] and [phase] during animation ticks. */
+    /**
+     * The light as it is at [nowMs]. Called for every frame, so [state] itself changes only when the
+     * phase or the still picture does; the elapsed times are in the returned snapshot alone.
+     */
     fun refreshPhase(nowMs: Long = clockMs()): EdgeLightState {
         val current = _state.value
         if (!current.active) return current
-        val still = isStillMode()
+        val still = holdsStill(current.source, nowMs)
         if (current.phase == EdgeLightPhase.CALL_PULSE) {
-            val next = current.copy(
-                phaseElapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L),
-                stillMode = still,
-            )
-            _state.value = next
-            return next
+            val elapsed = (nowMs - current.startedAtMs).coerceAtLeast(0L)
+            return publish(current, current.copy(phaseElapsedMs = elapsed, elapsedMs = elapsed, stillMode = still))
         }
         if (current.phase == EdgeLightPhase.MESSAGE_SWEEP) {
             val elapsed = (nowMs - sweepStartedAtMs).coerceAtLeast(0L)
@@ -300,9 +305,7 @@ class EdgeLightController(
                 }
                 return _state.value
             }
-            val next = current.copy(phaseElapsedMs = elapsed, stillMode = still)
-            _state.value = next
-            return next
+            return publish(current, current.copy(phaseElapsedMs = elapsed, elapsedMs = elapsed, stillMode = still))
         }
         val elapsed = (nowMs - sourceStartedAtMs).coerceAtLeast(0L)
         val finElapsed = if (finishing) (nowMs - finishStartedAtMs).coerceAtLeast(0L) else 0L
@@ -313,13 +316,26 @@ class EdgeLightController(
             _state.value = EdgeLightState()
             return _state.value
         }
-        val next = current.copy(
-            phase = nextPhase,
-            phaseElapsedMs = if (finishing) finElapsed else elapsed,
-            stillMode = still,
+        return publish(
+            current,
+            current.copy(
+                phase = nextPhase,
+                phaseElapsedMs = if (finishing) finElapsed else edgeLightPhaseElapsedMs(nextPhase, elapsed, still),
+                elapsedMs = elapsed,
+                stillMode = still,
+            ),
         )
-        _state.value = next
+    }
+
+    private fun publish(current: EdgeLightState, next: EdgeLightState): EdgeLightState {
+        if (next.phase != current.phase || next.stillMode != current.stillMode) _state.value = next
         return next
+    }
+
+    /** Battery Saver went on or off: the smoke on screen stops, or drifts again, at once. */
+    fun onMotionSettingsChanged(nowMs: Long = clockMs()) {
+        motionReadAtMs = null
+        refreshPhase(nowMs)
     }
 
     private fun resolveCandidate(
@@ -369,7 +385,7 @@ class EdgeLightController(
             _state.value = EdgeLightState()
             return
         }
-        val still = isStillMode()
+        val still = holdsStill(candidate?.source ?: lastSource, now)
         if (candidate != null) {
             val isNew = candidate.source != lastSource || finishing || !_state.value.active
             if (isNew) {
@@ -391,16 +407,11 @@ class EdgeLightController(
                 status = candidate.status,
                 color = edgeLightColorFor(candidate.source, candidate.status, prefs.state.value),
                 startedAtMs = sourceStartedAtMs,
-                phaseElapsedMs = elapsed,
+                phaseElapsedMs = edgeLightPhaseElapsedMs(phase, elapsed, still),
+                elapsedMs = elapsed,
                 stillMode = still,
             )
-            if (still && phase == EdgeLightPhase.SMOKY_DRIFT && isNew) {
-                scheduleStillGlowSettle()
-            } else if (!still) {
-                stillGlowJob?.cancel()
-            }
         } else if (lastSource != EdgeLightSource.NONE && _state.value.active && !finishing) {
-            stillGlowJob?.cancel()
             if (still) {
                 lastSource = EdgeLightSource.NONE
                 _state.value = EdgeLightState()
@@ -416,6 +427,7 @@ class EdgeLightController(
                 status = LightFillStatus.DONE,
                 color = color,
                 phaseElapsedMs = 0L,
+                elapsedMs = (now - sourceStartedAtMs).coerceAtLeast(0L),
             )
             finishJob?.cancel()
             finishJob = scope.launch {
@@ -429,23 +441,7 @@ class EdgeLightController(
         } else if (candidate == null && lastSource == EdgeLightSource.NONE && !finishing && _state.value.active) {
             // A call or message light that just ended with nothing else running: turn it off,
             // so a call pulse never keeps glowing after the call is answered or ends.
-            stillGlowJob?.cancel()
             _state.value = EdgeLightState()
-        }
-    }
-
-    /** One-shot timer so still mode shows one soft glow for 1 s then settles without a 30fps loop. */
-    private fun scheduleStillGlowSettle() {
-        stillGlowJob?.cancel()
-        stillGlowJob = scope.launch {
-            delay(Tokens.EdgeLight.STILL_GLOW_MS)
-            val cur = _state.value
-            if (cur.active && cur.stillMode && cur.phase == EdgeLightPhase.SMOKY_DRIFT) {
-                _state.value = cur.copy(
-                    phase = EdgeLightPhase.THIN_LINE,
-                    phaseElapsedMs = Tokens.EdgeLight.STILL_GLOW_MS,
-                )
-            }
         }
     }
 
@@ -453,13 +449,27 @@ class EdgeLightController(
         context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
     }.getOrDefault(true)
 
-    private fun isStillMode(): Boolean = runCatching {
+    /** [edgeLightHoldsStill] for [source]; the phone's settings are read at most once a second. */
+    private fun holdsStill(source: EdgeLightSource, nowMs: Long): Boolean {
+        val readAt = motionReadAtMs
+        if (readAt == null || nowMs < readAt || nowMs - readAt >= Tokens.EdgeLight.MOTION_RECHECK_MS) {
+            motionLevel = readMotionLevel()
+            motionReadAtMs = nowMs
+        }
+        return edgeLightHoldsStill(motionLevel, source)
+    }
+
+    private fun readMotionLevel(): MotionLevel = runCatching {
         val scale = Settings.Global.getFloat(
             context.contentResolver,
             Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         )
-        val powerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        scale == 0f || powerSave
-    }.getOrDefault(false)
+        val power = context.getSystemService(PowerManager::class.java)
+        motionLevelOf(
+            reducedMotion = scale == 0f,
+            batterySaver = power?.isPowerSaveMode == true,
+            thermalStatus = runCatching { power?.currentThermalStatus }.getOrNull() ?: 0,
+        )
+    }.getOrDefault(MotionLevel.FULL)
 }

@@ -2,7 +2,12 @@ package com.drivelift.app.feature.savelink
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
 import androidx.work.ListenableWorker
+import androidx.work.Worker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.drivelift.app.Graph
@@ -51,6 +56,14 @@ private class MemorySink : SaveSink {
     }
 }
 
+/** Work the app starts by itself does nothing in this test; `run()` builds the worker under test directly. */
+private object IdleWorkers : WorkerFactory() {
+    override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
+        object : Worker(appContext, workerParameters) {
+            override fun doWork(): Result = Result.success()
+        }
+}
+
 /** Real HTTP against a local server: quality, content types, errors, retries and shared files. */
 @RunWith(RobolectricTestRunner::class)
 class SaveLinkWorkerTest {
@@ -62,7 +75,14 @@ class SaveLinkWorkerTest {
 
     @Before
     fun setUp() {
-        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        // The app looks for unfinished saves as it starts, on a thread of its own. When that look came
+        // late it found this test's rows and started a second save beside the test's own: the two shared
+        // the server's replies, and a saved row went back to the queue (CI, 24 December 2026).
+        val direct = SynchronousExecutor()
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setExecutor(direct).setTaskExecutor(direct).setWorkerFactory(IdleWorkers).build(),
+        )
         server = MockWebServer().apply { start() }
         sink = MemorySink()
         graph.saveSink = { sink }

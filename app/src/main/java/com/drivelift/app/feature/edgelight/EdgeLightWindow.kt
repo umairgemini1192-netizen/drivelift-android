@@ -7,9 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -18,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.ContextCompat
 import com.drivelift.app.ui.Tokens
 
 /**
@@ -37,7 +41,10 @@ class EdgeLightWindow(
 
     val isShown: Boolean get() = view != null
 
-    /** Observes screen on/off broadcasts so Edge Light stops when off and catches lock-screen wakes. */
+    /**
+     * Observes screen on/off broadcasts so Edge Light stops when off and catches lock-screen wakes,
+     * and Battery Saver, so the smoke holds still or drifts again as soon as it changes.
+     */
     fun startScreenObserver() {
         if (screenReceiver != null) return
         val receiver = object : BroadcastReceiver() {
@@ -48,14 +55,16 @@ class EdgeLightWindow(
                         remove()
                     }
                     Intent.ACTION_SCREEN_ON -> controller.onScreenInteractiveChanged(true)
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> controller.onMotionSettingsChanged()
                 }
             }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
-        if (runCatching { context.registerReceiver(receiver, filter) }.isSuccess) {
+        if (runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }.isSuccess) {
             screenReceiver = receiver
         }
     }
@@ -79,6 +88,17 @@ class EdgeLightWindow(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        // FLAG_NOT_TOUCHABLE alone is enough for the accessibility overlay, which Android trusts. An
+        // ordinary overlay must also stay below Android's opacity limit, or since Android 12 every
+        // touch under it is dropped, over the whole screen, for as long as the light is on.
+        if (windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ) {
+            val limit = runCatching {
+                context.getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch
+            }.getOrNull()?.takeIf { it > 0f } ?: Tokens.EdgeLight.TOUCH_THROUGH_OPACITY
+            alpha = limit.coerceAtMost(1f)
         }
     }
 
@@ -124,37 +144,38 @@ class EdgeLightWindow(
         private val renderer = EdgeLightRenderer(context.resources.displayMetrics.density)
         private val fallbackCornerPx = Tokens.EdgeLight.FallbackCornerRadius.value * context.resources.displayMetrics.density
         private var state = EdgeLightState()
-        private var running = false
-        private val tick = object : Runnable {
-            override fun run() {
-                if (!running) return
-                val updated = controller.refreshPhase()
-                state = updated
-                invalidate()
-                if (updated.active && !updated.stillMode && updated.phase != EdgeLightPhase.IDLE) {
-                    postDelayed(this, Tokens.EdgeLight.FRAME_MS)
-                } else {
-                    running = false
-                }
-            }
+        private var metrics: EdgeLightMetrics? = null
+        private var metricsInsets: WindowInsets? = null
+        private var framePosted = false
+        private var lastFrameAtMs = 0L
+
+        /**
+         * The one place a redraw comes from, so however often progress changes there are never more
+         * than 30 a second. Asks for the next frame only while something on screen moves.
+         */
+        private val frame = Runnable {
+            framePosted = false
+            lastFrameAtMs = SystemClock.uptimeMillis()
+            state = controller.refreshPhase()
+            invalidate()
+            if (state.active && !state.stillMode) postFrame()
+        }
+
+        private fun postFrame() {
+            if (framePosted) return
+            framePosted = true
+            val sinceLast = SystemClock.uptimeMillis() - lastFrameAtMs
+            postDelayed(frame, (Tokens.EdgeLight.FRAME_MS - sinceLast).coerceIn(0L, Tokens.EdgeLight.FRAME_MS))
         }
 
         fun setState(next: EdgeLightState) {
             state = next
-            invalidate()
-            if (next.active && !next.stillMode && next.phase != EdgeLightPhase.IDLE) {
-                if (!running) {
-                    running = true
-                    postOnAnimation(tick)
-                }
-            } else {
-                stop()
-            }
+            if (next.active) postFrame() else stop()
         }
 
         fun stop() {
-            running = false
-            removeCallbacks(tick)
+            framePosted = false
+            removeCallbacks(frame)
         }
 
         override fun onDetachedFromWindow() {
@@ -162,15 +183,29 @@ class EdgeLightWindow(
             super.onDetachedFromWindow()
         }
 
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            metrics = null
+        }
+
         override fun onDraw(canvas: Canvas) {
             if (!state.active || state.phase == EdgeLightPhase.IDLE) return
-            val metrics = EdgeLightMetrics.fromWindowInsets(
+            renderer.draw(canvas, state, currentMetrics())
+        }
+
+        /** The screen's corners and camera cutout, read again only when Android reports new ones. */
+        private fun currentMetrics(): EdgeLightMetrics {
+            val insets = rootWindowInsets
+            metrics?.takeIf { insets == metricsInsets }?.let { return it }
+            return EdgeLightMetrics.fromWindowInsets(
                 widthPx = width.toFloat(),
                 heightPx = height.toFloat(),
-                insets = rootWindowInsets,
+                insets = insets,
                 fallbackCornerPx = fallbackCornerPx,
-            )
-            renderer.draw(canvas, state, metrics)
+            ).also {
+                metrics = it
+                metricsInsets = insets
+            }
         }
     }
 }
