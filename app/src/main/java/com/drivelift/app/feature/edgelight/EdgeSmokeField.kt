@@ -223,6 +223,7 @@ internal class EdgeSmokeField(
     private val depths: FloatArray
     private val glows: FloatArray
     private val drift = FloatArray(6)
+    private val noise = EdgeSmokeNoise()
 
     init {
         val found = IntArray(columns * rows)
@@ -253,12 +254,11 @@ internal class EdgeSmokeField(
     private fun middle(cell: Int): Float = (cell + 0.5f) * cellPx
 
     fun update(seconds: Float, strength: Float, sweep: EdgeSmokeSweep = EdgeSmokeSweep.ALL_ROUND) {
-        val noise = EdgeSmokeTile.argb
         edgeSmokeDrift(seconds, drift)
         val rollIn = 1f + EdgeSmokeRecipe.ROLL_IN * (1f - strength)
         for (i in cells.indices) {
             val d = depths[i] * rollIn
-            val smoke = if (d < 1f) cloud(noise, xs[i] * shape.texels, ys[i] * shape.texels, d) else 0f
+            val smoke = if (d < 1f) cloud(xs[i] * shape.texels, ys[i] * shape.texels, d) else 0f
             var a = (smoke + glows[i] * (1f - smoke)) * strength
             if (sweep.trail > 0f) a *= sweepLight(xs[i] - shape.width / 2f, ys[i] - shape.height / 2f, sweep)
             alpha[cells[i]] = a
@@ -266,24 +266,15 @@ internal class EdgeSmokeField(
     }
 
     /** The smoke alone, without the rim's glow. Same steps, in the same order, as [EDGE_SMOKE_AGSL]. */
-    private fun cloud(noise: IntArray, qx: Float, qy: Float, d: Float): Float {
-        val slowX = qx * EdgeSmokeRecipe.SLOW_SCALE + drift[4]
-        val slowY = qy * EdgeSmokeRecipe.SLOW_SCALE + drift[5]
-        val bendX = (sample(noise, slowX, slowY, RED) - 0.5f) * EdgeSmokeRecipe.BEND
-        val bendY = (sample(noise, slowX, slowY, GREEN) - 0.5f) * EdgeSmokeRecipe.BEND
-        val broad = sample(noise, slowX, slowY, BLUE)
-        val puff = sample(
-            noise,
-            qx * EdgeSmokeRecipe.MASS_SCALE + bendX + drift[0],
-            qy * EdgeSmokeRecipe.MASS_SCALE + bendY + drift[1],
-            RED,
-        )
-        val fold = sample(
-            noise,
-            qy * EdgeSmokeRecipe.FOLD_SCALE - bendX + drift[2],
-            qx * EdgeSmokeRecipe.FOLD_SCALE - bendY + drift[3],
-            GREEN,
-        )
+    private fun cloud(qx: Float, qy: Float, d: Float): Float {
+        noise.aim(qx * EdgeSmokeRecipe.SLOW_SCALE + drift[4], qy * EdgeSmokeRecipe.SLOW_SCALE + drift[5])
+        val bendX = (noise.red() - 0.5f) * EdgeSmokeRecipe.BEND
+        val bendY = (noise.green() - 0.5f) * EdgeSmokeRecipe.BEND
+        val broad = noise.blue()
+        noise.aim(qx * EdgeSmokeRecipe.MASS_SCALE + bendX + drift[0], qy * EdgeSmokeRecipe.MASS_SCALE + bendY + drift[1])
+        val puff = noise.red()
+        noise.aim(qy * EdgeSmokeRecipe.FOLD_SCALE - bendX + drift[2], qx * EdgeSmokeRecipe.FOLD_SCALE - bendY + drift[3])
+        val fold = noise.green()
         val mass = smoothstep(EdgeSmokeRecipe.MASS_THIN, EdgeSmokeRecipe.MASS_THICK, lerp(puff, broad, EdgeSmokeRecipe.MASS_SLOW_SHARE))
         val billow = (0.5f - lerp(fold, puff, EdgeSmokeRecipe.BILLOW_MASS_SHARE)) * EdgeSmokeRecipe.BILLOW *
             smoothstep(0f, EdgeSmokeRecipe.BILLOW_FROM, d)
@@ -300,29 +291,49 @@ internal class EdgeSmokeField(
         return smoothstep(0f, EdgeSmokeRecipe.SWEEP_FRONT, behind) *
             (1f - smoothstep(sweep.trail * EdgeSmokeRecipe.SWEEP_HOLD, sweep.trail, behind))
     }
+}
 
-    /** One channel of the noise picture between texels, the way the graphics chip reads it. */
-    private fun sample(noise: IntArray, u: Float, v: Float, shift: Int): Float {
-        val x = u - 0.5f
-        val y = v - 0.5f
-        val left = floor(x).toInt()
-        val up = floor(y).toInt()
-        val fx = x - left
-        val fy = y - up
-        val x0 = left and MASK
-        val x1 = (left + 1) and MASK
-        val y0 = (up and MASK) * EdgeSmokeTile.SIZE
-        val y1 = ((up + 1) and MASK) * EdgeSmokeTile.SIZE
-        val top = lerp((noise[y0 + x0] ushr shift and 0xFF).toFloat(), (noise[y0 + x1] ushr shift and 0xFF).toFloat(), fx)
-        val bottom = lerp((noise[y1 + x0] ushr shift and 0xFF).toFloat(), (noise[y1 + x1] ushr shift and 0xFF).toFloat(), fx)
-        return lerp(top, bottom, fy) / 255f
+/**
+ * Reads the noise picture between its texels, the way the graphics chip does. [aim] works out where
+ * once, then any of the three layers can be read there: this runs for every cell of every grid.
+ */
+private class EdgeSmokeNoise {
+    private val argb = EdgeSmokeTile.argb
+    private var topLeft = 0
+    private var topRight = 0
+    private var bottomLeft = 0
+    private var bottomRight = 0
+    private var across = 0f
+    private var down = 0f
+
+    fun aim(u: Float, v: Float) {
+        // Half a texel back to the texels' middles, and one whole picture on, so never below zero.
+        val x = u + (EdgeSmokeTile.SIZE - 0.5f)
+        val y = v + (EdgeSmokeTile.SIZE - 0.5f)
+        val left = x.toInt()
+        val top = y.toInt()
+        across = x - left
+        down = y - top
+        val rowAbove = (top and MASK) * EdgeSmokeTile.SIZE
+        val rowBelow = ((top + 1) and MASK) * EdgeSmokeTile.SIZE
+        topLeft = rowAbove + (left and MASK)
+        topRight = rowAbove + ((left + 1) and MASK)
+        bottomLeft = rowBelow + (left and MASK)
+        bottomRight = rowBelow + ((left + 1) and MASK)
+    }
+
+    fun red(): Float = channel(16)
+    fun green(): Float = channel(8)
+    fun blue(): Float = channel(0)
+
+    private fun channel(shift: Int): Float {
+        val above = lerp((argb[topLeft] ushr shift and 0xFF).toFloat(), (argb[topRight] ushr shift and 0xFF).toFloat(), across)
+        val below = lerp((argb[bottomLeft] ushr shift and 0xFF).toFloat(), (argb[bottomRight] ushr shift and 0xFF).toFloat(), across)
+        return lerp(above, below, down) / 255f
     }
 
     private companion object {
         const val MASK = EdgeSmokeTile.SIZE - 1
-        const val RED = 16
-        const val GREEN = 8
-        const val BLUE = 0
     }
 }
 

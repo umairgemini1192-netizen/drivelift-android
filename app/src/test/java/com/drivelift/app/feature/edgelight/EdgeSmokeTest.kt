@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.edgelight
 
+import com.drivelift.app.ui.Tokens
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -15,7 +16,7 @@ import org.junit.Test
  * figures below.
  */
 class EdgeSmokeTest {
-    /** A Pixel 8 Pro at full resolution. */
+    /** A Pixel 8 Pro at full resolution, 3 px to a dp. */
     private val screen = EdgeSmokeShape(
         width = 1344f,
         height = 2992f,
@@ -24,7 +25,7 @@ class EdgeSmokeTest {
         bottomRight = 120f,
         bottomLeft = 120f,
     )
-    private val cellPx = 9f
+    private val cellPx = Tokens.EdgeLight.SmokeCell.value * 3f
     private val field = EdgeSmokeField(screen, cellPx)
 
     private enum class Edge(val depthPx: Float) { LEFT(67f), RIGHT(67f), TOP(47f), BOTTOM(47f) }
@@ -49,10 +50,11 @@ class EdgeSmokeTest {
         return sqrt(map { (it - mean) * (it - mean) }.average()).toFloat() / mean
     }
 
-    /** The folds inside the clouds: how far each spot is from its neighbourhood, against the average. */
+    /** The folds inside the clouds: how far each spot is from the 100 px on either side of it. */
     private fun FloatArray.folds(): Float {
+        val reach = (100f / cellPx).toInt()
         val rest = indices.map { i ->
-            this[i] - slice(max(0, i - 11)..min(lastIndex, i + 11)).average().toFloat()
+            this[i] - slice(max(0, i - reach)..min(lastIndex, i + reach)).average().toFloat()
         }
         return sqrt(rest.map { it * it }.average()).toFloat() / average().toFloat()
     }

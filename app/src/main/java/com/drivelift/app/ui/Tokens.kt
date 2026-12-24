@@ -694,7 +694,7 @@ object Tokens {
         val NotchTouchThreshold = 2.dp
         val SparkRadius = 44.dp
         /** Grid cell of the smoke below Android 13, where it is drawn coarse and stretched. */
-        val SmokeCell = 3.dp
+        val SmokeCell = 4.dp
         const val SPARK_CIRCLE_MS = 1000L
         const val BLOOM_STRETCH_MS = 600L
         /** The smoke starts this long before the ring lands on the screen edge, and takes this long to rise. */
