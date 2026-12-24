@@ -8,7 +8,7 @@ the app by its **package name** and the **SHA-1 fingerprint** of the key that si
 | Value | Use exactly this |
 |---|---|
 | Package name | `com.drivelift.app` |
-| SHA-1 fingerprint | `48:CF:B2:CD:AC:DE:E3:1E:11:22:CE:43:19:CC:4D:35:4B:B6:58:6C` |
+| SHA-1 fingerprint | your private release key's, printed as in [RELEASE_SIGNING.md](RELEASE_SIGNING.md) |
 
 ## Steps
 

@@ -322,6 +322,8 @@ jobs:
               echo "this is the public debug key; refusing to publish"; rm -f /tmp/release/drivelift-release.apk; exit 1
             fi
             (cd /tmp/release && sha256sum drivelift-release.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+            # The hash of the file that was signed: it must equal launch-smoke's tested-apk.sha256.
+            sha256sum /tmp/apk/apk/app-release-unsigned.apk | awk '{print $1"  app-release-unsigned.apk"}' | tee /tmp/release/signed-from.sha256
       - store_artifacts:
           path: /tmp/release
           destination: drivelift-release

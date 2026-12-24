@@ -68,7 +68,7 @@ data class AdbHeatSnapshot(
  *
  * Manages:
  * - One-time pairing & bootstrap (`pm grant <appId> android.permission.WRITE_SECURE_SETTINGS`).
- *   Android's expiry of debugging approvals is left on, so an unused pairing can lapse.
+ *   Setup leaves Android's expiry of debugging approvals on; only the owner's switch turns it off.
  * - Fully automatic Clean/Sleep runs on Wi-Fi: enables `adb_wifi_enabled = 1` via
  *   `WRITE_SECURE_SETTINGS`, discovers the localhost TLS connect port, connects strictly to
  *   `127.0.0.1` with DriveLift's Keystore-protected key pair, executes validated commands with
@@ -100,6 +100,18 @@ class AdbSilentExecutor(
         set(value) {
             preferences.keepWirelessDebuggingOn = value
         }
+
+    /**
+     * True while Android's expiry of debugging approvals is off. It is one phone-wide setting, so
+     * it covers every computer the owner has approved, not only DriveLift's own pairing.
+     */
+    val pairingNeverExpires: Boolean
+        get() = runCatching { systemGateway.getAdbAllowedConnectionTime() }.getOrNull() == 0L
+
+    /** The owner's switch. False when Android did not let DriveLift write the setting. */
+    fun setPairingNeverExpires(on: Boolean): Boolean = runCatching {
+        systemGateway.setAdbAllowedConnectionTime(if (on) 0L else ANDROID_DEFAULT_APPROVAL_MS)
+    }.getOrDefault(false)
 
     /**
      * Startup crash-recovery check: if a previous Auto Mode run crashed before its finally block
@@ -171,6 +183,7 @@ class AdbSilentExecutor(
         hasWriteSecureSettings = runCatching { systemGateway.hasWriteSecureSettings() }.getOrDefault(false),
         isBootstrapComplete = preferences.isBootstrapComplete,
         isAutoModeEnabled = preferences.isEnabled,
+        pairingNeverExpires = pairingNeverExpires,
         notificationAccess = runCatching { systemGateway.notificationAccessState() }
             .getOrDefault(NotificationAccessState.ALLOWED),
         keepWirelessDebuggingOn = preferences.keepWirelessDebuggingOn,
@@ -586,6 +599,9 @@ class AdbSilentExecutor(
 
         /** Read-only: Android thermal service sensors. */
         const val CMD_THERMAL_SENSORS = "dumpsys thermalservice || true"
+        /** Android's own expiry for an unused debugging approval: 7 days. */
+        const val ANDROID_DEFAULT_APPROVAL_MS = 7L * 24 * 60 * 60 * 1000
+
         const val FALLBACK_REASON_NO_WIFI = "Auto Mode needs Wi-Fi - using guided steps this time"
         const val FALLBACK_REASON_CONNECT_FAILED = "Could not connect to Auto Mode - using guided steps this time"
         const val PAIRING_DISCOVERY_TIMEOUT_MESSAGE =

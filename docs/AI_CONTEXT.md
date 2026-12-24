@@ -329,7 +329,10 @@ A bank app flagged DriveLift. The repository is public, so `keystore/debug.keyst
 too: it signs test builds only. A build that goes on a phone is a release build (not
 debuggable), signed with the owner's private key by CircleCI's `android-sign-release` job; see
 `docs/RELEASE_SIGNING.md`. Never commit that key or ship a debug build. No feature was removed
-for this. DriveLift no longer turns off Android's expiry of debugging approvals.
+for this. Auto Mode setup no
+longer turns off Android's expiry of debugging approvals by itself; the ready screen has a switch,
+**Stop the pairing from expiring**, off by default. Preview.109 (build 101) is the first build made
+this way.
 
 ## What is not verified yet
 

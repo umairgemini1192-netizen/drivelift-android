@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,6 +82,7 @@ class AdbSilentExecutorTest {
         var writeSecureSettings: Boolean = true,
         var adbWifiEnabled: Boolean = false,
         var allowWriteAdbWifi: Boolean = true,
+        var adbTimeout: Long? = null,
         var appId: String = "com.drivelift.app",
         var notifAccess: NotificationAccessState = NotificationAccessState.ALLOWED,
     ) : AutoModeSystemGateway {
@@ -98,6 +100,14 @@ class AdbSilentExecutorTest {
             if (!writeSecureSettings || !allowWriteAdbWifi) return false
             adbWifiEnabled = enabled
             adbWifiWrites.add(enabled)
+            return true
+        }
+
+        override fun getAdbAllowedConnectionTime(): Long? = adbTimeout
+
+        override fun setAdbAllowedConnectionTime(value: Long): Boolean {
+            if (!writeSecureSettings) return false
+            adbTimeout = value
             return true
         }
 
@@ -853,7 +863,7 @@ class AdbSilentExecutorTest {
     @Test
     fun finishAfterTheGrantAlreadyWentThroughCompletesWithoutConnecting() = runBlocking {
         val transport = FakeAdbTransport()
-        val gateway = FakeSystemGateway(writeSecureSettings = true, onWifi = false, adbWifiEnabled = true)
+        val gateway = FakeSystemGateway(writeSecureSettings = true, onWifi = false, adbWifiEnabled = true, adbTimeout = null)
         val prefs = FakePreferences(isPaired = true, isEnabled = true, isBootstrapComplete = false)
         val executor = AdbSilentExecutor(
             transport = transport,
@@ -866,6 +876,8 @@ class AdbSilentExecutorTest {
         assertTrue(executor.runOneTimeBootstrap().isSuccess)
         assertEquals(0, transport.connectCount)
         assertTrue(transport.executedCommands.isEmpty())
+        // Setup leaves Android's expiry of debugging approvals as it was.
+        assertNull(gateway.adbTimeout)
         assertTrue(prefs.isBootstrapComplete)
         assertEquals(HibernationMode.AUTO_SILENT, prefs.storedHibernationMode)
         // Wireless debugging goes back off, as after a normal Finish.
@@ -891,12 +903,27 @@ class AdbSilentExecutorTest {
 
     @Test
     fun keepOnLeavesWirelessDebuggingAloneWhenCompletingFromTheGrant() {
-        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true)
+        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true, adbTimeout = 0L)
         val prefs = FakePreferences(isPaired = true, keepWirelessDebuggingOn = true)
         assertTrue(AdbSilentExecutor.completeBootstrapIfGranted(prefs, gateway))
         assertTrue(prefs.isBootstrapComplete)
         assertTrue(gateway.adbWifiEnabled)
         assertTrue(gateway.adbWifiWrites.isEmpty())
+    }
+
+    @Test
+    fun pairingExpiryChangesOnlyThroughTheOwnersSwitch() {
+        val gateway = FakeSystemGateway(writeSecureSettings = true)
+        val executor = configuredExecutor(transport = FakeAdbTransport(), gateway = gateway)
+        assertFalse(executor.pairingNeverExpires)
+
+        assertTrue(executor.setPairingNeverExpires(true))
+        assertEquals(0L, gateway.adbTimeout)
+        assertTrue(executor.pairingNeverExpires)
+
+        assertTrue(executor.setPairingNeverExpires(false))
+        assertEquals(AdbSilentExecutor.ANDROID_DEFAULT_APPROVAL_MS, gateway.adbTimeout)
+        assertFalse(executor.pairingNeverExpires)
     }
 
     private fun sleepLine(pkg: String) =

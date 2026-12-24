@@ -258,6 +258,7 @@ fun AutoModeSetupScreen(
         onToggleKeepWirelessDebuggingOn = { enabled ->
             module.setKeepWirelessDebuggingOn(enabled)
         },
+        onTogglePairingNeverExpires = { on -> module.setPairingNeverExpires(on) },
         onTurnOffAutoMode = { module.turnOffAutoMode() },
         modifier = modifier,
     )
@@ -287,6 +288,7 @@ fun AutoModeSetupContent(
     onRetryDiscovery: () -> Unit = {},
     onSubmitPairingCodeWithPort: ((code: String, port: String) -> Unit)? = null,
     onToggleKeepWirelessDebuggingOn: (Boolean) -> Unit = {},
+    onTogglePairingNeverExpires: (Boolean) -> Unit = {},
 ) {
     var inlineCode by remember { mutableStateOf("") }
     var inlinePort by remember { mutableStateOf("") }
@@ -345,6 +347,8 @@ fun AutoModeSetupContent(
                         isOnWifi = state.isOnWifi,
                         keepWirelessDebuggingOn = state.keepWirelessDebuggingOn,
                         onToggleKeepWirelessDebuggingOn = onToggleKeepWirelessDebuggingOn,
+                        pairingNeverExpires = state.pairingNeverExpires,
+                        onTogglePairingNeverExpires = onTogglePairingNeverExpires,
                         onTurnOff = onTurnOffAutoMode,
                     )
                 }
@@ -1000,7 +1004,7 @@ private fun Step3GrantPermissionsCard(
                 )
             }
             Text(
-                text = "DriveLift connects once over localhost to grant WRITE_SECURE_SETTINGS. If you leave Auto Mode unused for about a week, Android may ask you to pair again.",
+                text = "DriveLift connects once over localhost to grant WRITE_SECURE_SETTINGS.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1035,9 +1039,10 @@ private fun AutoModeReadyCard(
     isOnWifi: Boolean,
     keepWirelessDebuggingOn: Boolean,
     onToggleKeepWirelessDebuggingOn: (Boolean) -> Unit,
+    pairingNeverExpires: Boolean,
+    onTogglePairingNeverExpires: (Boolean) -> Unit,
     onTurnOff: () -> Unit,
 ) {
-    val wellShape = Tokens.concentricShape(Tokens.HeroRadius, Tokens.Medium)
     GlassSurface(
         level = GlassLevel.Hero,
         shape = Tokens.HeroShape,
@@ -1081,43 +1086,22 @@ private fun AutoModeReadyCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = Tokens.TouchTarget)
-                    .clip(wellShape)
-                    .background(GlassPalette.Well)
-                    .border(Tokens.Hairline, GlassPalette.WellEdge, wellShape)
-                    .toggleable(
-                        value = keepWirelessDebuggingOn,
-                        role = Role.Switch,
-                        onValueChange = onToggleKeepWirelessDebuggingOn,
-                    )
-                    .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)
-                    .testTag("automode-keep-wireless-debugging-switch"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                ) {
-                    Text(
-                        text = "Keep Wireless debugging on after Auto Mode",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Off by default so DriveLift closes the Wireless debugging port after every Clean and Sleep run.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = keepWirelessDebuggingOn,
-                    onCheckedChange = null,
-                )
-            }
+            AutoModeSwitchRow(
+                title = "Keep Wireless debugging on after Auto Mode",
+                body = "Off by default so DriveLift closes the Wireless debugging port after every Clean and Sleep run.",
+                checked = keepWirelessDebuggingOn,
+                onCheckedChange = onToggleKeepWirelessDebuggingOn,
+                tag = "automode-keep-wireless-debugging-switch",
+            )
+
+            AutoModeSwitchRow(
+                title = "Stop the pairing from expiring",
+                body = "Off: Android may forget the pairing after about a week, and you set Auto Mode up again. " +
+                    "On: it stays, and so does every computer you approved for debugging.",
+                checked = pairingNeverExpires,
+                onCheckedChange = onTogglePairingNeverExpires,
+                tag = "automode-pairing-never-expires-switch",
+            )
 
             if (!isOnWifi) {
                 Text(
@@ -1146,6 +1130,39 @@ private fun AutoModeReadyCard(
                 Text("Turn off Auto Mode")
             }
         }
+    }
+}
+
+@Composable
+private fun AutoModeSwitchRow(
+    title: String,
+    body: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    tag: String,
+) {
+    val wellShape = Tokens.concentricShape(Tokens.HeroRadius, Tokens.Medium)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = Tokens.TouchTarget)
+            .clip(wellShape)
+            .background(GlassPalette.Well)
+            .border(Tokens.Hairline, GlassPalette.WellEdge, wellShape)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        ) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(text = body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
