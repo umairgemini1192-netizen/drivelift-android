@@ -33,9 +33,9 @@ the app by its **package name** and the **SHA-1 fingerprint** of the key that si
 The SHA-1 above belongs to `keystore/debug.keystore`. Committing it means the APK built on your PC
 and the APK built by GitHub Actions are signed with the same key, so the one OAuth client works for
 both and updates install over each other. A debug keystore is not a secret (its password is the
-standard `android`), but it also gives no protection: keep this repository private, and if you ever
-publish the app, create a separate release key that is never committed and register its SHA-1 as a
-second Android client.
+standard `android`) and gives no protection, so it is for test builds only. The app you install
+is signed with a private release key: register that key's SHA-1 as described in
+[RELEASE_SIGNING.md](RELEASE_SIGNING.md).
 
 To print the fingerprint yourself:
 

@@ -123,7 +123,7 @@ Claude Stance for ChatGPT:
 - **Exact-Head Merge Gate:** Merge **only** the exact reviewed head SHA, and **only** after both `VERDICT: PASS <sha>` and green required CI checks are confirmed[cite: 1].
 - **Stacked PRs:** If a second PR is stacked on the merged branch, rebase it onto the newly merged `main` head, re-run full validation, regenerate `evidence` screenshots for the new SHA, and request a fresh review[cite: 1].
 - **In-PR Version Bump:** Increment both `versionCode` and `versionName` *inside* the reviewed PR before final review so the published release APK is the unmodified CI artifact built directly from the reviewed head[cite: 1].
-- **Signing & Release Notes:** Sign every preview build with `keystore/debug.keystore`[cite: 1]. In the GitHub Release notes, record (matching earlier preview releases)[cite: 1]:
+- **Signing & Release Notes:** A build that goes to a phone is the signed release APK from CircleCI's `android-sign-release` job (`docs/RELEASE_SIGNING.md`), never one signed with `keystore/debug.keystore`. In the GitHub Release notes, record (matching earlier preview releases)[cite: 1]:
   - Application `package` ID[cite: 1]
   - `versionName` and `versionCode`[cite: 1]
   - Signing certificate `SHA-1` and `SHA-256` fingerprints[cite: 1]

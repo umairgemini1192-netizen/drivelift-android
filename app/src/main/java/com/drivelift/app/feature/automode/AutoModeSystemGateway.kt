@@ -30,8 +30,6 @@ interface AutoModeSystemGateway {
     fun hasWriteSecureSettings(): Boolean
     fun isAdbWifiEnabled(): Boolean
     fun setAdbWifiEnabled(enabled: Boolean): Boolean
-    fun getAdbAllowedConnectionTime(): Long?
-    fun setAdbAllowedConnectionTime(value: Long): Boolean
     fun applicationId(): String
     fun notificationAccessState(): NotificationAccessState = NotificationAccessState.ALLOWED
 }
@@ -112,19 +110,6 @@ class AndroidAutoModeSystemGateway(
         )
     }.getOrDefault(false)
 
-    override fun getAdbAllowedConnectionTime(): Long? = runCatching {
-        Settings.Global.getLong(context.contentResolver, SETTING_ADB_ALLOWED_CONNECTION_TIME)
-    }.getOrNull()
-
-    override fun setAdbAllowedConnectionTime(value: Long): Boolean = runCatching {
-        if (!hasWriteSecureSettings()) return false
-        Settings.Global.putLong(
-            context.contentResolver,
-            SETTING_ADB_ALLOWED_CONNECTION_TIME,
-            value,
-        )
-    }.getOrDefault(false)
-
     override fun applicationId(): String = context.packageName
 
     override fun notificationAccessState(): NotificationAccessState =
@@ -132,7 +117,6 @@ class AndroidAutoModeSystemGateway(
 
     companion object {
         const val SETTING_ADB_WIFI_ENABLED = "adb_wifi_enabled"
-        const val SETTING_ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"
 
         fun createAboutPhoneIntent(): Intent =
             Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {

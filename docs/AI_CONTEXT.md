@@ -323,13 +323,13 @@ How to build and prove a UI change is in `docs/UI_WORKFLOW.md`.
 - Failed validation means status `BLOCKED` with the failing output, never "done".
 - Never commit credentials, tokens, personal data, or real photos. Test data is synthetic.
 
-## Open decision: debug signing key in the repository
+## Signing (owner decision, 24 December 2026)
 
-`keystore/debug.keystore` is committed so builds from a PC and from GitHub Actions share one
-SHA-1 fingerprint, which is what the Google Cloud OAuth client is bound to. This is a deliberate,
-documented exception to "never commit signing material". It holds while the repository is private
-and the app is not published. The alternative is to store the keystore as a GitHub Actions
-secret. Changing this is the owner's decision; do not change it in passing.
+A bank app flagged DriveLift. The repository is public, so `keystore/debug.keystore` is public
+too: it signs test builds only. A build that goes on a phone is a release build (not
+debuggable), signed with the owner's private key by CircleCI's `android-sign-release` job; see
+`docs/RELEASE_SIGNING.md`. Never commit that key or ship a debug build. No feature was removed
+for this. DriveLift no longer turns off Android's expiry of debugging approvals.
 
 ## What is not verified yet
 

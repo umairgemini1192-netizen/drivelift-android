@@ -10,7 +10,7 @@ enum class AutoModeWizardStep {
     /** Step 2: Require Wi-Fi and pair with Wireless debugging using a 6-digit pairing code. */
     PAIR_WIRELESS_DEBUGGING,
 
-    /** Step 3: Connect once to grant WRITE_SECURE_SETTINGS and disable ADB authorization timeout. */
+    /** Step 3: Connect once to grant WRITE_SECURE_SETTINGS. */
     GRANT_PERMISSIONS_AND_VERIFY,
 
     /** Setup complete: green "Auto Mode is on" state. */

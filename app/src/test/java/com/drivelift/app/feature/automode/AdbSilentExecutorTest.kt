@@ -81,7 +81,6 @@ class AdbSilentExecutorTest {
         var writeSecureSettings: Boolean = true,
         var adbWifiEnabled: Boolean = false,
         var allowWriteAdbWifi: Boolean = true,
-        var adbTimeout: Long? = null,
         var appId: String = "com.drivelift.app",
         var notifAccess: NotificationAccessState = NotificationAccessState.ALLOWED,
     ) : AutoModeSystemGateway {
@@ -99,14 +98,6 @@ class AdbSilentExecutorTest {
             if (!writeSecureSettings || !allowWriteAdbWifi) return false
             adbWifiEnabled = enabled
             adbWifiWrites.add(enabled)
-            return true
-        }
-
-        override fun getAdbAllowedConnectionTime(): Long? = adbTimeout
-
-        override fun setAdbAllowedConnectionTime(value: Long): Boolean {
-            if (!writeSecureSettings) return false
-            adbTimeout = value
             return true
         }
 
@@ -219,7 +210,7 @@ class AdbSilentExecutorTest {
     }
 
     @Test
-    fun oneTimePairingAndBootstrapRunsExactGrantAndTimeoutCommands() = runBlocking {
+    fun oneTimePairingAndBootstrapRunsOnlyTheGrantCommand() = runBlocking {
         val transport = FakeAdbTransport()
         val gateway = FakeSystemGateway(writeSecureSettings = false, onWifi = true)
         val keyStorage = FakeAdbKeyStorage()
@@ -243,7 +234,6 @@ class AdbSilentExecutorTest {
         assertEquals(
             listOf(
                 "pm grant com.drivelift.app android.permission.WRITE_SECURE_SETTINGS",
-                "settings put global adb_allowed_connection_time 0",
             ),
             transport.executedCommands,
         )
@@ -863,7 +853,7 @@ class AdbSilentExecutorTest {
     @Test
     fun finishAfterTheGrantAlreadyWentThroughCompletesWithoutConnecting() = runBlocking {
         val transport = FakeAdbTransport()
-        val gateway = FakeSystemGateway(writeSecureSettings = true, onWifi = false, adbWifiEnabled = true, adbTimeout = null)
+        val gateway = FakeSystemGateway(writeSecureSettings = true, onWifi = false, adbWifiEnabled = true)
         val prefs = FakePreferences(isPaired = true, isEnabled = true, isBootstrapComplete = false)
         val executor = AdbSilentExecutor(
             transport = transport,
@@ -876,7 +866,6 @@ class AdbSilentExecutorTest {
         assertTrue(executor.runOneTimeBootstrap().isSuccess)
         assertEquals(0, transport.connectCount)
         assertTrue(transport.executedCommands.isEmpty())
-        assertEquals(0L, gateway.adbTimeout)
         assertTrue(prefs.isBootstrapComplete)
         assertEquals(HibernationMode.AUTO_SILENT, prefs.storedHibernationMode)
         // Wireless debugging goes back off, as after a normal Finish.
@@ -902,7 +891,7 @@ class AdbSilentExecutorTest {
 
     @Test
     fun keepOnLeavesWirelessDebuggingAloneWhenCompletingFromTheGrant() {
-        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true, adbTimeout = 0L)
+        val gateway = FakeSystemGateway(writeSecureSettings = true, adbWifiEnabled = true)
         val prefs = FakePreferences(isPaired = true, keepWirelessDebuggingOn = true)
         assertTrue(AdbSilentExecutor.completeBootstrapIfGranted(prefs, gateway))
         assertTrue(prefs.isBootstrapComplete)

@@ -1000,7 +1000,7 @@ private fun Step3GrantPermissionsCard(
                 )
             }
             Text(
-                text = "DriveLift connects once over localhost to grant WRITE_SECURE_SETTINGS and disable the ADB authorization timeout so setup survives reboots.",
+                text = "DriveLift connects once over localhost to grant WRITE_SECURE_SETTINGS. If you leave Auto Mode unused for about a week, Android may ask you to pair again.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
