@@ -133,6 +133,19 @@ class EdgeSmokeDrawTest {
     }
 
     @Test
+    fun smokeComesUpAsTheRingLands() {
+        val risen = EdgeLightState(active = true, phase = EdgeLightPhase.SMOKY_DRIFT, phaseElapsedMs = 1_000L)
+        val atLanding = risen.copy(phaseElapsedMs = 0L)
+        assertTrue(edgeSmokeStrength(atLanding) in 0.05f..0.95f)
+        assertEquals(1f, edgeSmokeStrength(risen), 0f)
+
+        val color = EdgeLightColorChoice.CORAL.color.toArgb()
+        val full = picture(color, strength = edgeSmokeStrength(risen)).sumOf { Color.alpha(it) }
+        val landing = picture(color, strength = edgeSmokeStrength(atLanding)).sumOf { Color.alpha(it) }
+        assertTrue("the smoke starts at full size", landing < full * 0.6f)
+    }
+
+    @Test
     fun aMessageLightsOnlyTheSidesItIsPassing() {
         // The light is halfway down the right side with a short trail behind it.
         val sweep = EdgeSmokeSweep(head = 0.25f, trail = 0.15f)
