@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.edgelight
 
+import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -18,10 +19,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The smoke drawn by Android's own graphics code from the real loop, on the oldest Android and a new one. */
+/**
+ * The smoke drawn by Android's own graphics code from the real loop, on the oldest Android and a new one.
+ * It needs the app's files and nothing else, so the app itself does not start: on Android 11 its
+ * start-up asks for a permission that the test engine does not grant.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [30, 34])
+@Config(sdk = [30, 34], application = Application::class)
 class EdgeSmokeDrawTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
