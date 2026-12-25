@@ -66,9 +66,9 @@ All motion comes from `ui/MotionKit.kt` and `AppMotion`, so every guard holds ev
 - **Waves.** Liquid chrome waves only behind the Phone page header, below the title row. AGSL shader
   on Android 13+, about 30 fps, only while on screen; a still drawing everywhere else. Never in the
   island, never behind text without contrast.
-- **Edge light.** Smoke drifts round the screen edge while its light is on; the owner's reference
-  video decides how it looks. At most 30 redraws a second, clouds to about a fifth of the width and
-  only a faint haze past it, and a still picture of the same smoke at CALM and STILL and for the heat
+- **Edge light.** Smoke drifts round the screen edge while its light is on; it plays the
+  loop the owner approved (`assets/edge_smoke`), and nothing in code tunes that look. At most 30
+  redraws a second, and a still picture of the same smoke at CALM and STILL and for the heat
   light.
 - **Never** add motion to the island, playback or navigation through the kit without the owner's
   ask, and never run a loop for something off screen.

@@ -16,10 +16,12 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.ContextCompat
 import com.drivelift.app.ui.Tokens
@@ -40,6 +42,9 @@ class EdgeLightWindow(
     private var screenReceiver: BroadcastReceiver? = null
 
     val isShown: Boolean get() = view != null
+
+    /** Where each new light gets its smoke. A test puts one in that it can watch. */
+    internal var smokeLoop: (Context, onReady: () -> Unit) -> EdgeSmokeLoop = EdgeSmokeLoop::inBackground
 
     /**
      * Observes screen on/off broadcasts so Edge Light stops when off and catches lock-screen wakes,
@@ -121,7 +126,7 @@ class EdgeLightWindow(
 
     private fun attach(initialState: EdgeLightState) {
         val manager = wm ?: return
-        val overlayView = EdgeLightOverlayView(context, controller).apply {
+        val overlayView = EdgeLightOverlayView(context, controller, smokeLoop).apply {
             setState(initialState)
         }
         if (runCatching { manager.addView(overlayView, createLayoutParams()) }.isSuccess) {
@@ -140,8 +145,12 @@ class EdgeLightWindow(
     private class EdgeLightOverlayView(
         context: Context,
         private val controller: EdgeLightController,
+        smokeLoop: (Context, onReady: () -> Unit) -> EdgeSmokeLoop,
     ) : View(context) {
-        private val renderer = EdgeLightRenderer(context.resources.displayMetrics.density)
+        private val renderer = EdgeLightRenderer(
+            density = context.resources.displayMetrics.density,
+            smokeLoop = smokeLoop(context, ::onSmokeReady),
+        )
         private val fallbackCornerPx = Tokens.EdgeLight.FallbackCornerRadius.value * context.resources.displayMetrics.density
         private var state = EdgeLightState()
         private var metrics: EdgeLightMetrics? = null
@@ -168,6 +177,11 @@ class EdgeLightWindow(
             postDelayed(frame, (Tokens.EdgeLight.FRAME_MS - sinceLast).coerceIn(0L, Tokens.EdgeLight.FRAME_MS))
         }
 
+        /** A moving light draws the new picture on its next frame. A still one has none coming. */
+        private fun onSmokeReady() {
+            if (state.stillMode) invalidate()
+        }
+
         fun setState(next: EdgeLightState) {
             state = next
             if (next.active) postFrame() else stop()
@@ -176,6 +190,7 @@ class EdgeLightWindow(
         fun stop() {
             framePosted = false
             removeCallbacks(frame)
+            renderer.free()
         }
 
         override fun onDetachedFromWindow() {
@@ -218,7 +233,9 @@ fun EdgeLightPreviewCanvas(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
-    val renderer = remember(density) { EdgeLightRenderer(density) }
+    val context = LocalContext.current
+    val renderer = remember(density, context) { EdgeLightRenderer(density, EdgeSmokeLoop.atOnce(context)) }
+    DisposableEffect(renderer) { onDispose { renderer.free() } }
     val fallbackCornerPx = Tokens.EdgeLight.FallbackCornerRadius.value * density
     Canvas(modifier = modifier) {
         val resolved = metrics ?: EdgeLightMetrics(
