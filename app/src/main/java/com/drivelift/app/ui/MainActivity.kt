@@ -75,7 +75,8 @@ class MainActivity : FragmentActivity() {
         // The app is always dark, so system bar icons are always light.
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
-        routeIntent(intent)
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        routeIntent(intent, isNew = savedInstanceState == null && !fromRecents)
         val graph = Graph.get(this)
         (graph.authenticator as? BiometricAuthenticator)?.bind(this)
         // Registered before any Compose BackHandler, so it only runs when nothing inside the app
@@ -133,7 +134,13 @@ class MainActivity : FragmentActivity() {
         routeIntent(intent)
     }
 
-    private fun routeIntent(intent: Intent?) {
+    /** @param isNew false when Android hands over an earlier intent again: after a rotation, or from Recents. */
+    private fun routeIntent(intent: Intent?, isNew: Boolean = true) {
+        if (intent != null && intent.action == HomeRoute.ACTION) {
+            // Home can only open a screen of its list, so none of the extras below is looked at.
+            if (isNew) HomeRoute.of(intent)?.let { vm.homeRoute.value = it }
+            return
+        }
         when {
             intent?.getBooleanExtra(Notifications.EXTRA_OPEN_TRANSFERS, false) == true ->
                 vm.tab.value = AppViewModel.TAB_TRANSFERS
@@ -250,22 +257,45 @@ fun AppRoot(vm: AppViewModel) {
             Graph.get(context).cockpit.consumeOpenHubRequest()
         }
     }
+    // Every screen drawn ahead of the tabs closes, so the one that was asked for is what shows. The
+    // Drive destination picker and its sheet draw ahead of every tab too.
+    fun closeScreensOverTabs() {
+        showCockpit = false
+        showAppLock = false
+        showSettings = false
+        showFavorites = false
+        pickingDestination = false
+        showDestination = false
+    }
     val openAutoModePending by remember(context) { Graph.get(context).cockpit.openAutoModePending }.collectAsStateWithLifecycle()
     LaunchedEffect(openAutoModePending) {
         // The island's Private DNS tile asked for Auto Mode's one-time setup: show Auto Mode over the Phone tab.
         if (openAutoModePending) {
-            showCockpit = false
-            showAppLock = false
-            showSettings = false
-            // Every screen drawn ahead of Auto Mode closes, so the setup is what shows.
-            showFavorites = false
-            // The Drive destination picker and its sheet draw ahead of every tab, so they close too.
-            pickingDestination = false
-            showDestination = false
+            closeScreensOverTabs()
             vm.tab.value = AppViewModel.TAB_PHONE
             setPhoneStack(listOf(PhoneBackStack.AUTO_MODE))
             Graph.get(context).cockpit.consumeOpenAutoModeRequest()
         }
+    }
+    val homeRoute by vm.homeRoute.collectAsStateWithLifecycle()
+    LaunchedEffect(homeRoute) {
+        // This runs inside the lock gate, so a request from Home waits here until DriveLift is unlocked.
+        val route = homeRoute ?: return@LaunchedEffect
+        closeScreensOverTabs()
+        when (route) {
+            HomeRoute.TRANSFERS -> vm.tab.value = AppViewModel.TAB_TRANSFERS
+            HomeRoute.DESKTOP_DROP -> vm.tab.value = TAB_DESKTOP_DROP
+            HomeRoute.STORAGE -> {
+                vm.tab.value = AppViewModel.TAB_PHONE
+                // Without media access the Phone tab itself asks for it, with the other tabs in reach.
+                setPhoneStack(if (hasPermission) listOf(PhoneBackStack.STORAGE) else emptyList())
+            }
+            HomeRoute.BATTERY -> {
+                vm.tab.value = AppViewModel.TAB_PHONE
+                setPhoneStack(listOf(PhoneBackStack.BATTERY))
+            }
+        }
+        vm.homeRoute.value = null
     }
     val openAppLockPending by remember(context) { Graph.get(context).appLock.openManagerPending }.collectAsStateWithLifecycle()
     LaunchedEffect(openAppLockPending) {
