@@ -1,7 +1,6 @@
 package com.drivelift.app.feature.edgelight
 
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
@@ -69,6 +68,8 @@ internal class EdgeSmoke(private val loop: EdgeSmokeLoop) {
     private var shape: EdgeSmokeShape? = null
     private val bounds = RectF()
     private val outline = Path()
+    private val opacityHalf = Matrix()
+    private val lightHalf = Matrix()
 
     private val shade = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = SHADE }
     private val highlight = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.PLUS }
@@ -95,18 +96,16 @@ internal class EdgeSmoke(private val loop: EdgeSmokeLoop) {
         fit(shape)
         tint(color, strength.coerceAtMost(1f))
         val half = picture.height / 2f
-        opacity.shader = stretched(picture, 0f, half - 0.5f)
-        val light = stretched(picture, half + 0.5f, picture.height.toFloat())
-        shade.shader = light
-        highlight.shader = light
+        stretch(opacityHalf, picture, 0f, half - 0.5f)
+        stretch(lightHalf, picture, half + 0.5f, picture.height.toFloat())
 
         canvas.save()
         canvas.clipPath(outline)
         canvas.saveLayer(bounds, whole)
-        canvas.drawRect(bounds, shade) // min(L, 1)
+        canvas.drawBitmap(picture, lightHalf, shade) // min(L, 1)
         canvas.drawColor(color, BlendMode.MODULATE) // * c
-        canvas.drawRect(bounds, highlight) // + (1 - c) * clamp(L - 1, 0, 1) * 0.9
-        canvas.drawRect(bounds, opacity) // * A
+        canvas.drawBitmap(picture, lightHalf, highlight) // + (1 - c) * clamp(L - 1, 0, 1) * 0.9
+        canvas.drawBitmap(picture, opacityHalf, opacity) // * A
         if (sweep.trail > 0f) {
             sweepMask.shader = sweepShader(sweep)
             canvas.drawRect(bounds, sweepMask)
@@ -115,14 +114,8 @@ internal class EdgeSmoke(private val loop: EdgeSmokeLoop) {
         canvas.restore()
     }
 
-    /** Frees the loop's bitmaps, and the shaders that still point at them. */
-    fun free() {
-        shade.shader = null
-        highlight.shader = null
-        opacity.shader = null
-        sweepMask.shader = null
-        loop.free()
-    }
+    /** Frees the loop's bitmaps. */
+    fun free() = loop.free()
 
     private fun fit(next: EdgeSmokeShape) {
         if (next == shape) return
@@ -150,17 +143,13 @@ internal class EdgeSmoke(private val loop: EdgeSmokeLoop) {
     }
 
     /**
-     * The rows [top] to [bottom] of [picture] over the whole screen. The two halves touch, so each is
-     * read from half a row inside that line; closer, and smoothing would mix one into the other.
+     * Lays the rows [top] to [bottom] of [picture] over the whole screen; the rest falls outside it.
+     * The two halves touch, so each is read from half a row inside that line; closer, and smoothing
+     * would mix one into the other.
      */
-    private fun stretched(picture: Bitmap, top: Float, bottom: Float): Shader =
-        BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-            setLocalMatrix(
-                Matrix().apply {
-                    setRectToRect(RectF(0f, top, picture.width.toFloat(), bottom), bounds, Matrix.ScaleToFit.FILL)
-                },
-            )
-        }
+    private fun stretch(half: Matrix, picture: Bitmap, top: Float, bottom: Float) {
+        half.setRectToRect(RectF(0f, top, picture.width.toFloat(), bottom), bounds, Matrix.ScaleToFit.FILL)
+    }
 
     /** The sweep's light as opacity round the middle of the screen. */
     private fun sweepShader(sweep: EdgeSmokeSweep): Shader {
