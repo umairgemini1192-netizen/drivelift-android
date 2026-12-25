@@ -101,6 +101,8 @@ data class AppLockManagerUiState(
     ),
     val searchQuery: String = "",
     val installedApps: List<LockableAppEntry> = emptyList(),
+    /** Chosen earlier, but not locked now because the app is one of the phone's launchers. */
+    val lockedLaunchers: Set<String> = emptySet(),
 ) {
     val filteredApps: List<LockableAppEntry>
         get() {
@@ -113,7 +115,7 @@ data class AppLockManagerUiState(
         }
 
     val lockedCount: Int
-        get() = config.lockedPackages.size +
+        get() = (config.lockedPackages - lockedLaunchers).size +
             if (config.tamperProtectionEnabled && AppLockConfig.SETTINGS_PACKAGE_NAME !in config.lockedPackages) 1 else 0
 }
 
@@ -132,11 +134,16 @@ class AppLockModule(
     val hasher = PinCredentialHasher()
     val engine = AppLockPolicyEngine(clock = AppLockClock { graph.clock() })
 
+    /** Replaceable in tests to supply the packages Android can open for the Home button. */
+    internal var homeAppsLoader: () -> Set<String> = { loadHomeApps(app) }
+
     private val monitorFilter = ForegroundPackageChangeFilter(
         config = MonitorFilterConfig(
             selfPackageName = app.packageName,
             lockActivityClassName = AppLockGateActivity::class.java.name,
-            launcherPackages = resolveLauncherPackages(app),
+            launcherPackages = MonitorFilterConfig.launcherPackagesFrom(
+                runCatching { homeAppsLoader() }.getOrDefault(emptySet()),
+            ),
         ),
     )
 
@@ -231,6 +238,20 @@ class AppLockModule(
     }
 
     /**
+     * Reads again which apps are launchers. Cancelling the lock screen goes Home, so a launcher that
+     * is not known here could be locked, and then the lock screen would come back for ever.
+     *
+     * An app that was locked before it became a launcher stays in the saved choice. It is not locked
+     * and not listed while it is one, and it is locked again as soon as it no longer is.
+     */
+    fun refreshLaunchers() {
+        // When Android cannot answer, the launchers already known stay known.
+        val homeApps = runCatching { homeAppsLoader() }.getOrNull() ?: return
+        monitorFilter.launcherPackages = MonitorFilterConfig.launcherPackagesFrom(homeApps)
+        refreshUiState()
+    }
+
+    /**
      * Immediately revokes all per-app grace grants and pauses fallback polling when the screen turns off.
      */
     fun onScreenOff() {
@@ -303,7 +324,7 @@ class AppLockModule(
             val currentlyLocked = prefs.config.value.tamperProtectionEnabled ||
                 AppLockConfig.SETTINGS_PACKAGE_NAME in prefs.config.value.lockedPackages
             prefs.setTamperProtectionEnabled(!currentlyLocked)
-        } else {
+        } else if (packageName !in monitorFilter.launcherPackages) {
             prefs.toggleLockedPackage(packageName)
         }
         refreshUiState()
@@ -397,7 +418,8 @@ class AppLockModule(
             fallbackMonitor.hasUsageAccess() -> AppLockMonitorMode.USAGE_STATS_FALLBACK
             else -> AppLockMonitorMode.NEEDS_PERMISSION
         }
-        val entries = cachedRawApps.map { (pkg, label) ->
+        val launchers = monitorFilter.launcherPackages
+        val entries = cachedRawApps.filterNot { (pkg, _) -> pkg in launchers }.map { (pkg, label) ->
             val isSettings = pkg == AppLockConfig.SETTINGS_PACKAGE_NAME
             val isLocked = pkg in cfg.lockedPackages || (isSettings && cfg.tamperProtectionEnabled)
             LockableAppEntry(
@@ -423,6 +445,7 @@ class AppLockModule(
             tamperProtection = engine.evaluateTamperProtection(cfg),
             searchQuery = searchQuery,
             installedApps = entries,
+            lockedLaunchers = cfg.lockedPackages intersect launchers,
         )
     }
 
@@ -448,17 +471,11 @@ class AppLockModule(
     companion object {
         const val EXTRA_OPEN_APP_LOCK = "com.drivelift.app.extra.OPEN_APP_LOCK"
 
-        private fun resolveLauncherPackages(context: Context): Set<String> {
-            val defaults = MonitorFilterConfig.DEFAULT_LAUNCHER_PACKAGES.toMutableSet()
-            runCatching {
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                val resolved = context.packageManager.queryIntentActivities(intent, 0)
-                for (info in resolved) {
-                    val pkg = info.activityInfo?.packageName
-                    if (!pkg.isNullOrBlank()) defaults.add(pkg)
-                }
-            }
-            return defaults
+        private fun loadHomeApps(context: Context): Set<String> {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            return context.packageManager.queryIntentActivities(intent, 0)
+                .mapNotNull { it.activityInfo?.packageName?.takeIf(String::isNotBlank) }
+                .toSet()
         }
 
         private fun loadLaunchableApps(context: Context): List<Pair<String, String>> {
