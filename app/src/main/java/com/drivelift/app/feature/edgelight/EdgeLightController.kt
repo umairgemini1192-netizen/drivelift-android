@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -93,12 +92,6 @@ class EdgeLightController(
                 lastBaseCandidate = candidate
                 applyCandidate(candidate)
             }
-        }
-        // The noise behind the smoke takes a moment to work out. Do it once, off the main thread and
-        // only when the edge light is switched on, so the first light does not stutter.
-        scope.launch(Dispatchers.Default) {
-            prefs.state.first { it.masterEnabled }
-            EdgeSmokeTile.argb
         }
     }
 

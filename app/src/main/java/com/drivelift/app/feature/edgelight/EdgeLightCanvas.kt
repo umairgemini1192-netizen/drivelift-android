@@ -14,6 +14,7 @@ import com.drivelift.app.ui.Tokens
  */
 internal class EdgeLightRenderer(
     private val density: Float,
+    smokeLoop: EdgeSmokeLoop,
 ) {
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -24,7 +25,7 @@ internal class EdgeLightRenderer(
         style = Paint.Style.FILL
     }
     private val corePx = Tokens.LightFill.EdgeCoreWidth.value * density
-    private val smoke = EdgeSmoke(density)
+    private val smoke = EdgeSmoke(smokeLoop)
     private val segmentPath = Path()
     private val position = FloatArray(2)
     private var outline: Outline? = null
@@ -96,6 +97,9 @@ internal class EdgeLightRenderer(
         }
     }
 
+    /** Frees the smoke's bitmaps. The next [draw] starts reading them again. */
+    fun free() = smoke.free()
+
     private fun drawSmoke(canvas: Canvas, state: EdgeLightState, edge: Outline, color: Int) {
         val strength = edgeSmokeStrength(state)
         if (strength <= 0f) return
@@ -107,7 +111,7 @@ internal class EdgeLightRenderer(
         } else {
             EdgeSmokeSweep.ALL_ROUND
         }
-        smoke.draw(canvas, edge.shape, color, edgeSmokeSeconds(state), strength, sweep)
+        smoke.draw(canvas, edge.shape, color, edgeSmokeFrame(state), strength, sweep)
     }
 
     private fun sweepProgress(state: EdgeLightState): Float =
