@@ -192,11 +192,13 @@ class CockpitModule(
     }
 
     val telemetryAdapter: DriveLiftTelemetryAdapter by lazy {
+        val broadcaster = com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcaster(app)
         DriveLiftTelemetryAdapter(
             desktopDropController = graph.desktopDrop.controller,
             transferDao = graph.db.transfers(),
             coordinator = coordinator,
             clock = graph.clock,
+            onTransferProgress = broadcaster::publish,
         )
     }
 

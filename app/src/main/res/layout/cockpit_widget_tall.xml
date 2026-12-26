@@ -31,6 +31,7 @@
 
             <LinearLayout
                 android:id="@+id/cockpit_widget_clock_row"
+                android:tag="dl_cockpit_clock"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -246,6 +247,7 @@
 
                     <ImageView
                         android:id="@+id/cockpit_widget_battery_gauge"
+                        android:tag="dl_cockpit_battery"
                         android:layout_width="60dp"
                         android:layout_height="60dp"
                         android:contentDescription="Battery level"
@@ -290,6 +292,7 @@
 
                     <ImageView
                         android:id="@+id/cockpit_widget_ram_gauge"
+                        android:tag="dl_cockpit_ram"
                         android:layout_width="60dp"
                         android:layout_height="60dp"
                         android:contentDescription="RAM usage"
@@ -644,6 +647,7 @@
         <!-- Row 3: 3 Equal Action Buttons (48dp touch targets with 44dp visual tiles, 8dp gaps) -->
         <LinearLayout
             android:id="@+id/cockpit_widget_controls_row"
+            android:tag="dl_cockpit_controls"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:baselineAligned="false"
@@ -799,6 +803,7 @@
         <!-- Row 4: Recessed App Dock with 4 icons + labels, small chevrons, page dots -->
         <FrameLayout
             android:id="@+id/cockpit_widget_dock_container"
+            android:tag="dl_cockpit_dock"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 
