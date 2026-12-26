@@ -68,6 +68,15 @@ data class MonitorFilterConfig(
             "com.oppo.launcher",
             "com.oneplus.launcher",
         )
+
+        /**
+         * The packages App Lock treats as launchers when [homeApps] are the ones Android can open
+         * for the Home button. Android Settings is always among those, because it has an empty
+         * stand-in Home for the moments when no launcher can run. It is no launcher, and it must
+         * stay lockable, or tamper protection would never ask for the PIN.
+         */
+        fun launcherPackagesFrom(homeApps: Set<String>): Set<String> =
+            DEFAULT_LAUNCHER_PACKAGES + homeApps - AppLockConfig.SETTINGS_PACKAGE_NAME
     }
 }
 
@@ -89,6 +98,10 @@ class ForegroundPackageChangeFilter(
     private val config: MonitorFilterConfig = MonitorFilterConfig(),
 ) : ForegroundPackageMonitorContract {
 
+    /** Launchers come and go while DriveLift runs, so the set from [config] is only the first one. */
+    @Volatile
+    var launcherPackages: Set<String> = config.launcherPackages
+
     private var lastAcceptedPackage: String? = null
     private var lastAcceptedTimestampMs: Long = Long.MIN_VALUE
 
@@ -102,7 +115,7 @@ class ForegroundPackageChangeFilter(
             return ForegroundFilterResult.Ignored(pkg, IgnoreReason.SYSTEM_UI_OR_OVERLAY)
         }
 
-        if (pkg in config.launcherPackages) {
+        if (pkg in launcherPackages || isStandInHome(pkg, event.className)) {
             return ForegroundFilterResult.Ignored(pkg, IgnoreReason.LAUNCHER)
         }
 
@@ -130,6 +143,10 @@ class ForegroundPackageChangeFilter(
         lastAcceptedPackage = null
         lastAcceptedTimestampMs = Long.MIN_VALUE
     }
+
+    /** The empty Home of Android Settings, not a screen of Settings. Locking it could only loop. */
+    private fun isStandInHome(packageName: String, className: String?): Boolean =
+        packageName == AppLockConfig.SETTINGS_PACKAGE_NAME && className?.endsWith(".FallbackHome") == true
 
     private fun isLockActivity(className: String?): Boolean {
         if (className.isNullOrBlank()) {

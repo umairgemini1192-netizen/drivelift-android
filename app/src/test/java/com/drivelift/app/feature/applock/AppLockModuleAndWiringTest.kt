@@ -1,5 +1,10 @@
 package com.drivelift.app.feature.applock
 
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.Looper
 import android.view.WindowManager
 import android.service.quicksettings.Tile
 import androidx.biometric.BiometricPrompt
@@ -29,6 +34,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -365,5 +371,161 @@ class AppLockModuleAndWiringTest {
         fakeNowMs += 500L
         module.onForegroundWindowChanged("com.example.vault", "VaultActivity")
         assertEquals(2, launched.size)
+    }
+
+    // Launchers (issue 243, B3): Android tells the running app when one comes, changes or goes.
+
+    @Test
+    fun launcherInstalledWhileDriveLiftRuns_isNoLongerLocked_andIsLockedAgainWhenItIsNoLauncher() {
+        val module = Graph.get(app).appLock
+        val launched = recordGates(module)
+        module.installedAppsLoader = { listOf(NEW_LAUNCHER to "DriveLift Launcher", VAULT to "Vault") }
+        module.setEnabled(true)
+        module.toggleAppLocked(NEW_LAUNCHER)
+        module.toggleAppLocked(VAULT)
+        module.refreshInstalledApps()
+        waitFor { module.uiState.value.installedApps.size == 2 }
+        inFront(module, NEW_LAUNCHER)
+        assertEquals("before it can be Home it is an app like any other", listOf(NEW_LAUNCHER), launched.map { it.packageName })
+
+        addHomeScreen(NEW_LAUNCHER, "$NEW_LAUNCHER.HomeActivity")
+        send(Intent(Intent.ACTION_PACKAGE_REPLACED, Uri.parse("package:$NEW_LAUNCHER")))
+        inFront(module, VAULT)
+        inFront(module, NEW_LAUNCHER)
+        assertEquals("only the vault asks", listOf(NEW_LAUNCHER, VAULT), launched.map { it.packageName })
+        assertEquals("a launcher is not offered", listOf(VAULT), module.uiState.value.installedApps.map { it.packageName })
+        assertEquals("nor counted", 1, module.uiState.value.lockedCount)
+        module.toggleAppLocked(NEW_LAUNCHER)
+        assertEquals("the saved choice is kept", setOf(NEW_LAUNCHER, VAULT), module.prefs.config.value.lockedPackages)
+
+        shadowOf(app.packageManager).removeActivity(ComponentName(NEW_LAUNCHER, "$NEW_LAUNCHER.HomeActivity"))
+        send(Intent(Intent.ACTION_PACKAGE_CHANGED, Uri.parse("package:$NEW_LAUNCHER")))
+        inFront(module, NEW_LAUNCHER)
+        assertEquals("locked again", NEW_LAUNCHER, launched.last().packageName)
+        assertEquals(2, module.uiState.value.lockedCount)
+    }
+
+    @Test
+    fun everyChangeOfAppsOrOfTheDefaultHome_readsTheLaunchersAgain() {
+        val module = Graph.get(app).appLock
+        var reads = 0
+        module.homeAppsLoader = { reads++; emptySet() }
+        val changes = listOf(
+            Intent.ACTION_PACKAGE_ADDED,
+            Intent.ACTION_PACKAGE_REPLACED,
+            Intent.ACTION_PACKAGE_CHANGED,
+            Intent.ACTION_PACKAGE_REMOVED,
+        ).map { Intent(it, Uri.parse("package:$NEW_LAUNCHER")) } + Intent("android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED")
+        changes.forEachIndexed { i, change ->
+            send(change)
+            assertEquals("after ${change.action}", i + 1, reads)
+        }
+    }
+
+    @Test
+    fun whenAndroidCannotSayWhichAppsAreLaunchers_theKnownOnesStayKnown() {
+        val module = AppLockModule(app, Graph.get(app))
+        val launched = recordGates(module)
+        module.setEnabled(true)
+        module.toggleAppLocked(NEW_LAUNCHER)
+        module.homeAppsLoader = { setOf(NEW_LAUNCHER) }
+        module.refreshLaunchers()
+        module.homeAppsLoader = { error("The package manager has died") }
+        module.refreshLaunchers()
+        inFront(module, NEW_LAUNCHER)
+        assertTrue(launched.isEmpty())
+    }
+
+    @Test
+    fun cancellingTheLock_goesToEitherLauncherWithoutALoop_andLeavesNoWayIn() {
+        val module = Graph.get(app).appLock
+        val launched = recordGates(module)
+        module.setAllowBiometric(false)
+        module.setEnabled(true)
+        module.toggleAppLocked(VAULT)
+        module.homeAppsLoader = { setOf(PIXEL_LAUNCHER, NEW_LAUNCHER) }
+        module.refreshLaunchers()
+
+        for (launcher in listOf(PIXEL_LAUNCHER, NEW_LAUNCHER)) {
+            launched.clear()
+            inFront(module, VAULT)
+            AppLockGateActivity.homeRouter = { inFront(module, launcher) }
+            ActivityScenario.launch<AppLockGateActivity>(AppLockGateActivity.createIntent(app, launched.single())).use { gate ->
+                gate.onActivity { activity ->
+                    module.onForegroundWindowChanged(app.packageName, activity.javaClass.name)
+                    activity.handleCancelOrBack()
+                    assertTrue("the lock screen is gone: $launcher", activity.isFinishing)
+                }
+            }
+            inFront(module, launcher)
+            assertEquals("Home stays open: $launcher", listOf(VAULT), launched.map { it.packageName })
+            // Faster than the pause that hides windows which only flash by.
+            fakeNowMs += 50L
+            module.onForegroundWindowChanged(VAULT, "$VAULT.MainActivity")
+            assertEquals("the vault asks again: $launcher", listOf(VAULT, VAULT), launched.map { it.packageName })
+            inFront(module, launcher)
+        }
+    }
+
+    @Test
+    fun tamperProtection_locksSettings_althoughAndroidListsItsStandInHome() {
+        val settings = AppLockConfig.SETTINGS_PACKAGE_NAME
+        addHomeScreen(settings, "$settings.FallbackHome")
+        addHomeScreen(NEW_LAUNCHER, "$NEW_LAUNCHER.HomeActivity")
+        val module = AppLockModule(app, Graph.get(app))
+        val launched = recordGates(module)
+        module.setEnabled(true)
+        module.setTamperProtectionEnabled(true)
+
+        module.onForegroundWindowChanged(settings, "$settings.FallbackHome")
+        inFront(module, NEW_LAUNCHER)
+        assertTrue("the empty stand-in and a launcher ask for nothing", launched.isEmpty())
+        inFront(module, settings)
+        assertEquals(listOf(settings), launched.map { it.packageName })
+        assertEquals(1, module.uiState.value.lockedCount)
+    }
+
+    private fun recordGates(module: AppLockModule): MutableList<AppLockGateRequest> {
+        val launched = mutableListOf<AppLockGateRequest>()
+        module.gateLauncher = { _, request -> launched.add(request) }
+        module.accessibilityConnectedProvider = { true }
+        return launched
+    }
+
+    private fun inFront(module: AppLockModule, packageName: String) {
+        fakeNowMs += 1_000L
+        module.onForegroundWindowChanged(packageName, "$packageName.MainActivity")
+    }
+
+    private fun addHomeScreen(packageName: String, activity: String) {
+        val component = ComponentName(packageName, activity)
+        val packages = shadowOf(app.packageManager)
+        packages.addActivityIfNotPresent(component)
+        packages.addIntentFilterForActivity(
+            component,
+            IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addCategory(Intent.CATEGORY_DEFAULT)
+            },
+        )
+    }
+
+    private fun send(change: Intent) {
+        app.sendBroadcast(change)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun waitFor(isTrue: () -> Boolean) {
+        repeat(100) {
+            if (isTrue()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("This did not happen within two seconds")
+    }
+
+    private companion object {
+        const val PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher"
+        const val NEW_LAUNCHER = "com.drivelift.launcher"
+        const val VAULT = "com.example.vault"
     }
 }

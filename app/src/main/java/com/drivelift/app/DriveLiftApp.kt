@@ -187,6 +187,10 @@ class Graph(app: Application) {
         if (cockpitLazy.isInitialized()) cockpit.onScreenOn()
     }
 
+    internal fun onAppsOrHomeChanged() {
+        if (appLockLazy.isInitialized()) appLock.refreshLaunchers()
+    }
+
     companion object {
         fun get(context: Context): Graph = (context.applicationContext as DriveLiftApp).graph
     }
@@ -240,6 +244,23 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
             screenFilter,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        // App Lock never locks a launcher, so it has to hear at once when one is installed, updated,
+        // removed or chosen. Android sends these only to receivers registered while the app runs.
+        val onAppsOrHome = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = graph.onAppsOrHomeChanged()
+        }
+        val apps = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        // The default Home app changed. Android has no public constant for it.
+        val home = IntentFilter("android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED")
+        for (filter in listOf(apps, home)) {
+            ContextCompat.registerReceiver(this, onAppsOrHome, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
     }
 
     override fun newImageLoader(): ImageLoader =
