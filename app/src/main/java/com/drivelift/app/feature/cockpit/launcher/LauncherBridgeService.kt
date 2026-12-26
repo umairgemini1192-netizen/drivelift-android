@@ -32,7 +32,7 @@ class LauncherBridgeService : Service() {
             when (msg.what) {
                 LauncherBridgeContract.MSG_REQUEST_SNAPSHOT -> {
                     val signals = runCatching { CockpitSignalReader.read(service) }.getOrNull()
-                    val wifiDbm = signals?.wifi?.takeIf { it.state == WifiSignalState.CONNECTED }?.dbm
+                    val wifiDbm = signals?.wifi?.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
                     val mobileDbm = signals?.mobile?.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
                     LauncherBridgeState.update {
                         it.copy(

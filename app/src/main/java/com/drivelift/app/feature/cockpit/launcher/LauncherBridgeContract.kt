@@ -227,12 +227,12 @@ object LauncherCallerVerifier {
         }.getOrDefault(false)
         if (sameKey) return true
         if (trustedCertSha256.isEmpty()) return false
-        val certs = runCatching {
+        val certs: List<android.content.pm.Signature> = runCatching {
             val info = pm.getPackageInfo(
                 LauncherBridgeContract.LAUNCHER_PACKAGE,
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
             )
-            info.signingInfo?.apkContentsSigners.orEmpty()
+            info.signingInfo?.apkContentsSigners?.toList().orEmpty()
         }.getOrDefault(emptyList())
         return certs.any { sig ->
             val sha = java.security.MessageDigest.getInstance("SHA-256")
