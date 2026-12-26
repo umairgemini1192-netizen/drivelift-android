@@ -56,6 +56,42 @@ class ForegroundPackageMonitorContractTest {
     }
 
     @Test
+    fun ignoresPixelLauncherAndALauncherThatWasInstalledLater() {
+        val filter = ForegroundPackageChangeFilter()
+        val installed = "com.drivelift.launcher"
+        assertEquals(
+            ForegroundFilterResult.Accepted(installed, 1_000L),
+            filter.onForegroundEvent(ForegroundEvent(installed, timestampMs = 1_000L)),
+        )
+
+        filter.launcherPackages = MonitorFilterConfig.launcherPackagesFrom(setOf(installed))
+        for (launcher in listOf("com.google.android.apps.nexuslauncher", installed)) {
+            assertEquals(
+                ForegroundFilterResult.Ignored(launcher, IgnoreReason.LAUNCHER),
+                filter.onForegroundEvent(ForegroundEvent(launcher, timestampMs = 2_000L)),
+            )
+        }
+    }
+
+    @Test
+    fun settingsIsNoLauncherAlthoughAndroidListsItsStandInHome() {
+        val settings = AppLockConfig.SETTINGS_PACKAGE_NAME
+        val filter = ForegroundPackageChangeFilter()
+        filter.launcherPackages = MonitorFilterConfig.launcherPackagesFrom(setOf(settings, "com.drivelift.launcher"))
+        assertEquals(
+            ForegroundFilterResult.Ignored(settings, IgnoreReason.LAUNCHER),
+            filter.onForegroundEvent(ForegroundEvent(settings, "$settings.FallbackHome", timestampMs = 1_000L)),
+        )
+        for (screen in listOf("$settings.Settings", null)) {
+            filter.reset()
+            assertEquals(
+                ForegroundFilterResult.Accepted(settings, 2_000L),
+                filter.onForegroundEvent(ForegroundEvent(settings, screen, timestampMs = 2_000L)),
+            )
+        }
+    }
+
+    @Test
     fun debouncesRapidTransitionsAndSuppressesDuplicates() {
         val filter = ForegroundPackageChangeFilter(
             MonitorFilterConfig(debounceWindowMs = 250L),
