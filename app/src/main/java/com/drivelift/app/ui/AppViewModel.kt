@@ -69,6 +69,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val tab = MutableStateFlow(0)
 
+    /** The screen Home asked for, until the unlocked app shows it. */
+    val homeRoute = MutableStateFlow<HomeRoute?>(null)
+
     /** Persists lazy list and grid scroll offsets per route and folder path across tab switches and Back. */
     val scrollPositions = ScrollPositionStore()
 

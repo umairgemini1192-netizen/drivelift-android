@@ -126,6 +126,11 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
+            <!-- The companion Home app opens one of four screens, behind DriveLift's own lock (ui/HomeRoute.kt). -->
+            <intent-filter>
+                <action android:name="com.drivelift.app.action.OPEN_SCREEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- X sign-in page for Save to DriveLift: the user signs in on X's own page; only the session is kept. -->
