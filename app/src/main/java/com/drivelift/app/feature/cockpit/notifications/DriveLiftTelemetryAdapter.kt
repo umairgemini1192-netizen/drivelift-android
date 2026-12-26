@@ -5,6 +5,7 @@ import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.CockpitStateCoordinator
 import com.drivelift.app.feature.cockpit.hardware.CockpitUnits
+import com.drivelift.app.feature.cockpit.widget.CockpitLauncherContract
 import com.drivelift.app.feature.desktopdrop.controller.DesktopDropController
 import com.drivelift.app.feature.desktopdrop.model.DesktopDropSnapshot
 import com.drivelift.app.feature.desktopdrop.model.DropTransferStatus
@@ -53,8 +54,15 @@ class DriveLiftTelemetryAdapter(
     private val coordinator: CockpitStateCoordinator,
     private val clock: () -> Long = System::currentTimeMillis,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val onTransferProgress: (state: String, percent: Int) -> Unit = { _, _ -> },
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
+
+    @Volatile
+    private var uploadSignal: Pair<String, Int> = CockpitLauncherContract.STATE_IDLE to -1
+
+    @Volatile
+    private var downloadSignal: Pair<String, Int> = CockpitLauncherContract.STATE_IDLE to -1
 
     // Declared before init: the collector below may run at once on another thread.
     private data class UploadQueueBytes(
@@ -232,9 +240,12 @@ class DriveLiftTelemetryAdapter(
         val activity = uploadActivityFor(live, figures, clock())
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_TRANSFER)
+            uploadSignal = CockpitLauncherContract.STATE_IDLE to -1
         } else {
             coordinator.upsertActivity(activity)
+            uploadSignal = signalForActivity(activity)
         }
+        emitCombinedTransferProgress()
     }
 
     /**
@@ -245,9 +256,37 @@ class DriveLiftTelemetryAdapter(
         val activity = downloadActivityFor(state, clock())
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_DOWNLOAD)
+            downloadSignal = CockpitLauncherContract.STATE_IDLE to -1
         } else {
             coordinator.upsertActivity(activity)
+            downloadSignal = signalForActivity(activity)
         }
+        emitCombinedTransferProgress()
+    }
+
+    private fun signalForActivity(activity: CockpitLiveActivity.TransferActivity): Pair<String, Int> {
+        val pct = ((activity.progressFraction ?: 0f) * 100f).toInt().coerceIn(0, 100)
+        return when (activity.download?.status) {
+            CockpitLiveActivity.TransferState.FINISHED -> CockpitLauncherContract.STATE_DONE to 100
+            CockpitLiveActivity.TransferState.ACTIVE,
+            CockpitLiveActivity.TransferState.CHECKING -> CockpitLauncherContract.STATE_ACTIVE to pct
+            CockpitLiveActivity.TransferState.FAILED,
+            CockpitLiveActivity.TransferState.PAUSED,
+            null -> if (activity.progressFraction != null) CockpitLauncherContract.STATE_ACTIVE to pct else CockpitLauncherContract.STATE_IDLE to -1
+        }
+    }
+
+    private fun emitCombinedTransferProgress() {
+        val up = uploadSignal
+        val down = downloadSignal
+        val chosen = when {
+            up.first == CockpitLauncherContract.STATE_ACTIVE -> up
+            down.first == CockpitLauncherContract.STATE_ACTIVE -> down
+            up.first == CockpitLauncherContract.STATE_DONE -> up
+            down.first == CockpitLauncherContract.STATE_DONE -> down
+            else -> CockpitLauncherContract.STATE_IDLE to -1
+        }
+        onTransferProgress(chosen.first, chosen.second)
     }
 
     companion object {
