@@ -24,7 +24,36 @@ data class OpenMeteoSnapshot(
     val hourlyTempC: IntArray,
     val hourlyRain: FloatArray,
     val fetchedAtMs: Long,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is OpenMeteoSnapshot) return false
+        return tempC == other.tempC &&
+            feelsLikeC == other.feelsLikeC &&
+            windKmh == other.windKmh &&
+            rainPct == other.rainPct &&
+            aqi == other.aqi &&
+            uv == other.uv &&
+            condition == other.condition &&
+            hourlyTempC.contentEquals(other.hourlyTempC) &&
+            hourlyRain.contentEquals(other.hourlyRain) &&
+            fetchedAtMs == other.fetchedAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = tempC
+        result = 31 * result + feelsLikeC
+        result = 31 * result + windKmh
+        result = 31 * result + rainPct
+        result = 31 * result + (aqi ?: 0)
+        result = 31 * result + (uv ?: 0)
+        result = 31 * result + condition.hashCode()
+        result = 31 * result + hourlyTempC.contentHashCode()
+        result = 31 * result + hourlyRain.contentHashCode()
+        result = 31 * result + fetchedAtMs.hashCode()
+        return result
+    }
+}
 
 /**
  * Fetches weather and air quality from Open-Meteo (free non-commercial tier, no API key, CC BY 4.0).
@@ -35,14 +64,14 @@ class OpenMeteoClient(
     private val httpGet: (String) -> String = ::defaultHttpGet,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
-    @Volatile
-    private var lastFetchedAtMs: Long = 0L
+    private data class CacheEntry(
+        val coords: CityCoordinates,
+        val snapshot: OpenMeteoSnapshot,
+        val fetchedAtMs: Long,
+    )
 
     @Volatile
-    private var cached: OpenMeteoSnapshot? = null
-
-    @Volatile
-    private var cachedCoords: CityCoordinates? = null
+    private var cache: CacheEntry? = null
 
     fun geocodeCity(city: String): CityCoordinates? {
         val clean = city.trim()
@@ -53,17 +82,20 @@ class OpenMeteoClient(
 
     fun fetchIfStale(coords: CityCoordinates, force: Boolean = false): OpenMeteoSnapshot? {
         val now = clockMs()
-        val prev = cached
-        val sameCity = cachedCoords?.latitude == coords.latitude && cachedCoords?.longitude == coords.longitude
-        if (!force && sameCity && prev != null && now - lastFetchedAtMs < WEATHER_REFRESH_MS) {
-            return prev
+        val prev = cache
+        val sameCity = prev != null &&
+            prev.coords.latitude == coords.latitude &&
+            prev.coords.longitude == coords.longitude
+        if (!force && sameCity && now - prev!!.fetchedAtMs < WEATHER_REFRESH_MS) {
+            return prev.snapshot
         }
-        val forecastJson = runCatching { httpGet(buildForecastUrl(coords.latitude, coords.longitude)) }.getOrNull() ?: return prev
+        val fallback = if (sameCity) prev!!.snapshot else null
+        val forecastJson = runCatching { httpGet(buildForecastUrl(coords.latitude, coords.longitude)) }.getOrNull()
+            ?: return fallback
         val aqiJson = runCatching { httpGet(buildAirQualityUrl(coords.latitude, coords.longitude)) }.getOrNull()
-        val parsed = runCatching { parseWeatherAndAqi(forecastJson, aqiJson, now) }.getOrNull() ?: return prev
-        cached = parsed
-        cachedCoords = coords
-        lastFetchedAtMs = now
+        val parsed = runCatching { parseWeatherAndAqi(forecastJson, aqiJson, now) }.getOrNull()
+            ?: return fallback
+        cache = CacheEntry(coords = coords, snapshot = parsed, fetchedAtMs = now)
         return parsed
     }
 
@@ -104,16 +136,26 @@ class OpenMeteoClient(
             val hourly = root.optJSONObject("hourly")
             val tempsArr = hourly?.optJSONArray("temperature_2m")
             val rainArr = hourly?.optJSONArray("precipitation_probability")
-            val count = minOf(12, tempsArr?.length() ?: 0)
-            val hourlyTemp = IntArray(count) { i -> tempsArr!!.getDouble(i).toInt() }
-            val hourlyRain = FloatArray(count) { i -> ((rainArr?.optDouble(i, 0.0) ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) }
+            val limit = minOf(12, tempsArr?.length() ?: 0)
+            val hourlyTempList = ArrayList<Int>(limit)
+            val hourlyRainList = ArrayList<Float>(limit)
+            for (i in 0 until limit) {
+                val t = tempsArr?.opt(i) as? Number ?: continue
+                hourlyTempList += t.toInt()
+                val r = (rainArr?.opt(i) as? Number)?.toDouble() ?: 0.0
+                hourlyRainList += (r / 100.0).toFloat().coerceIn(0f, 1f)
+            }
+            val hourlyTemp = hourlyTempList.toIntArray()
+            val hourlyRain = hourlyRainList.toFloatArray()
 
             var aqi: Int? = null
             var uv: Int? = null
             if (!aqiRaw.isNullOrBlank()) {
                 val aqCurrent = runCatching { JSONObject(aqiRaw).optJSONObject("current") }.getOrNull()
-                if (aqCurrent != null && !aqCurrent.isNull("us_aqi")) aqi = aqCurrent.optInt("us_aqi")
-                if (aqCurrent != null && !aqCurrent.isNull("uv_index")) uv = aqCurrent.optDouble("uv_index").toInt()
+                if (aqCurrent != null) {
+                    aqi = (aqCurrent.opt("us_aqi") as? Number)?.toInt()
+                    uv = (aqCurrent.opt("uv_index") as? Number)?.toInt()
+                }
             }
 
             return OpenMeteoSnapshot(

@@ -138,6 +138,71 @@ data class LauncherBridgeSnapshot(
         putLong(LauncherBridgeContract.KEY_EVENT_END_TIME_MS, eventEndTimeMs)
     }
 
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LauncherBridgeSnapshot) return false
+        return tempC == other.tempC &&
+            feelsLikeC == other.feelsLikeC &&
+            windKmh == other.windKmh &&
+            rainPct == other.rainPct &&
+            aqi == other.aqi &&
+            uv == other.uv &&
+            condition == other.condition &&
+            hourlyTempC.contentEquals(other.hourlyTempC) &&
+            hourlyRain.contentEquals(other.hourlyRain) &&
+            wifiDbm == other.wifiDbm &&
+            mobileDbm == other.mobileDbm &&
+            speedLabel == other.speedLabel &&
+            transferPct == other.transferPct &&
+            driveUsedLabel == other.driveUsedLabel &&
+            driveUsedFraction == other.driveUsedFraction &&
+            lastBackupLabel == other.lastBackupLabel &&
+            islandLeft == other.islandLeft &&
+            islandTop == other.islandTop &&
+            islandRight == other.islandRight &&
+            islandBottom == other.islandBottom &&
+            islandRadiusPx == other.islandRadiusPx &&
+            rimVisible == other.rimVisible &&
+            startTimeUptimeNanos == other.startTimeUptimeNanos &&
+            driveLiftSmokeActive == other.driveLiftSmokeActive &&
+            eventKind == other.eventKind &&
+            eventAccentArgb == other.eventAccentArgb &&
+            eventPercent == other.eventPercent &&
+            eventEndTimeMs == other.eventEndTimeMs
+    }
+
+    override fun hashCode(): Int {
+        var result = tempC ?: 0
+        result = 31 * result + (feelsLikeC ?: 0)
+        result = 31 * result + (windKmh ?: 0)
+        result = 31 * result + (rainPct ?: 0)
+        result = 31 * result + (aqi ?: 0)
+        result = 31 * result + (uv ?: 0)
+        result = 31 * result + (condition?.hashCode() ?: 0)
+        result = 31 * result + hourlyTempC.contentHashCode()
+        result = 31 * result + hourlyRain.contentHashCode()
+        result = 31 * result + (wifiDbm ?: 0)
+        result = 31 * result + (mobileDbm ?: 0)
+        result = 31 * result + (speedLabel?.hashCode() ?: 0)
+        result = 31 * result + (transferPct ?: 0)
+        result = 31 * result + (driveUsedLabel?.hashCode() ?: 0)
+        result = 31 * result + (driveUsedFraction?.hashCode() ?: 0)
+        result = 31 * result + (lastBackupLabel?.hashCode() ?: 0)
+        result = 31 * result + islandLeft
+        result = 31 * result + islandTop
+        result = 31 * result + islandRight
+        result = 31 * result + islandBottom
+        result = 31 * result + islandRadiusPx.hashCode()
+        result = 31 * result + rimVisible.hashCode()
+        result = 31 * result + startTimeUptimeNanos.hashCode()
+        result = 31 * result + driveLiftSmokeActive.hashCode()
+        result = 31 * result + eventKind.hashCode()
+        result = 31 * result + eventAccentArgb
+        result = 31 * result + eventPercent
+        result = 31 * result + eventEndTimeMs.hashCode()
+        return result
+    }
+
     companion object {
         private val ALLOWED_EVENTS = setOf(
             LauncherBridgeContract.EVENT_NONE,
@@ -198,8 +263,10 @@ object LauncherBridgeState {
         if (!visible && restoreAfterMs > 0L) {
             rimWatchdog = scheduler.schedule(
                 {
-                    if (rimGeneration.get() == gen) {
-                        update { it.copy(rimVisible = true) }
+                    synchronized(this) {
+                        if (rimGeneration.get() == gen) {
+                            update { it.copy(rimVisible = true) }
+                        }
                     }
                 },
                 restoreAfterMs,
@@ -212,7 +279,9 @@ object LauncherBridgeState {
         update { it.copy(driveLiftSmokeActive = active) }
     }
 
+    @Synchronized
     fun resetForTest() {
+        rimGeneration.incrementAndGet()
         rimWatchdog?.cancel(false)
         rimWatchdog = null
         current.set(LauncherBridgeSnapshot())
@@ -243,13 +312,27 @@ object LauncherCallerVerifier {
             )
             info.signingInfo
         }.getOrNull() ?: return false
-        if (signingInfo.hasMultipleSigners()) return false
-        val certs: List<android.content.pm.Signature> = signingInfo.apkContentsSigners?.toList().orEmpty()
-        return certs.any { sig ->
+        val certs: List<ByteArray> = signingInfo.apkContentsSigners?.map { it.toByteArray() }.orEmpty()
+        return matchesTrustedSingleSigner(
+            hasMultipleSigners = signingInfo.hasMultipleSigners(),
+            signerCertBytes = certs,
+            trustedCertSha256 = normalizedTrusted,
+        )
+    }
+
+    internal fun matchesTrustedSingleSigner(
+        hasMultipleSigners: Boolean,
+        signerCertBytes: List<ByteArray>,
+        trustedCertSha256: Set<String>,
+    ): Boolean {
+        if (hasMultipleSigners) return false
+        val normalized = trustedCertSha256.map { it.lowercase() }.toSet()
+        if (normalized.isEmpty()) return false
+        return signerCertBytes.any { bytes ->
             val sha = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(sig.toByteArray())
+                .digest(bytes)
                 .joinToString("") { "%02x".format(it) }
-            sha in normalizedTrusted
+            sha in normalized
         }
     }
 }

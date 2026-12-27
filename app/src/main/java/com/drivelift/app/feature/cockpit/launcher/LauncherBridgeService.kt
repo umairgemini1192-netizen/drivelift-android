@@ -1,6 +1,7 @@
 package com.drivelift.app.feature.cockpit.launcher
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
@@ -18,7 +19,7 @@ import com.drivelift.app.feature.cockpit.widget.WifiSignalState
  */
 class LauncherBridgeService : Service() {
     private val messenger by lazy {
-        Messenger(IncomingHandler(this))
+        Messenger(createHandler(applicationContext))
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -26,17 +27,27 @@ class LauncherBridgeService : Service() {
         return messenger.binder
     }
 
-    private class IncomingHandler(private val service: Service) : Handler(Looper.getMainLooper()) {
+    internal class IncomingHandler(
+        private val context: Context,
+        private val callerVerifier: (Context, Int) -> Boolean = { ctx, uid ->
+            LauncherCallerVerifier.isTrustedLauncher(ctx, uid)
+        },
+        private val signalReader: (Context) -> Pair<Int?, Int?>? = { ctx ->
+            runCatching { CockpitSignalReader.read(ctx) }.getOrNull()?.let { signals ->
+                val wifiDbm = signals.wifi.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
+                val mobileDbm = signals.mobile.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
+                wifiDbm to mobileDbm
+            }
+        },
+    ) : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
-            if (!LauncherCallerVerifier.isTrustedLauncher(service, msg.sendingUid)) return
+            if (!callerVerifier(context, msg.sendingUid)) return
             when (msg.what) {
                 LauncherBridgeContract.MSG_REQUEST_SNAPSHOT -> {
-                    val signals = runCatching { CockpitSignalReader.read(service) }.getOrNull()
-                    if (signals != null) {
-                        val wifiDbm = signals.wifi.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
-                        val mobileDbm = signals.mobile.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
+                    val reading = signalReader(context)
+                    if (reading != null) {
                         LauncherBridgeState.update {
-                            it.copy(wifiDbm = wifiDbm, mobileDbm = mobileDbm)
+                            it.copy(wifiDbm = reading.first, mobileDbm = reading.second)
                         }
                     }
                     val reply = Message.obtain(null, LauncherBridgeContract.MSG_SNAPSHOT_RESPONSE).apply {
@@ -55,5 +66,21 @@ class LauncherBridgeService : Service() {
                 }
             }
         }
+    }
+
+    companion object {
+        internal fun createHandler(
+            context: Context,
+            callerVerifier: (Context, Int) -> Boolean = { ctx, uid ->
+                LauncherCallerVerifier.isTrustedLauncher(ctx, uid)
+            },
+            signalReader: (Context) -> Pair<Int?, Int?>? = { ctx ->
+                runCatching { CockpitSignalReader.read(ctx) }.getOrNull()?.let { signals ->
+                    val wifiDbm = signals.wifi.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
+                    val mobileDbm = signals.mobile.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
+                    wifiDbm to mobileDbm
+                }
+            },
+        ): Handler = IncomingHandler(context.applicationContext ?: context, callerVerifier, signalReader)
     }
 }

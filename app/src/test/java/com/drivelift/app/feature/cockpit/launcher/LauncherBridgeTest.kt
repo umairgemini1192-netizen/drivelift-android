@@ -124,4 +124,155 @@ class LauncherBridgeTest {
         client.fetchIfStale(b)
         assertEquals(4, calls)
     }
+
+    @Test
+    fun citySwitchFailureDoesNotLeakPreviousCityCacheAndMalformedAqReturnsNull() {
+        val forecastA = """{"current":{"temperature_2m":26.0,"weather_code":0,"wind_speed_10m":8.0,"precipitation_probability":0},"hourly":{"temperature_2m":[26,null,24],"precipitation_probability":[0,10,20]}}"""
+        val badAq = """{"current":{"us_aqi":"not-a-number","uv_index":"bad"}}"""
+        var failNext = false
+        val client = OpenMeteoClient(
+            httpGet = { url ->
+                if (failNext) error("offline")
+                if (url.contains("air-quality")) badAq else forecastA
+            },
+            clockMs = { 3_000_000L },
+        )
+        val a = CityCoordinates("Karachi", 24.8607, 67.0011)
+        val b = CityCoordinates("Lahore", 31.5204, 74.3587)
+        val snapA = client.fetchIfStale(a)
+        assertNotNull(snapA)
+        assertEquals(26, snapA!!.tempC)
+        assertEquals(null, snapA.aqi)
+        assertEquals(null, snapA.uv)
+        assertEquals(2, snapA.hourlyTempC.size)
+        assertEquals(24, snapA.hourlyTempC[1])
+
+        // Switching to City B while offline must NOT return City A's snapshot.
+        failNext = true
+        assertEquals(null, client.fetchIfStale(b))
+    }
+
+    @Test
+    fun callerVerifierChecksPackageSignatureAndMultipleSigners() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val pm = org.robolectric.Shadows.shadowOf(context.packageManager)
+
+        // Wrong package for calling UID
+        pm.setPackagesForUid(4242, "com.evil.other")
+        assertFalse(LauncherCallerVerifier.isTrustedLauncher(context, callingUid = 4242))
+
+        // Right package name, mismatched signature and no trusted cert hash
+        val sigA = android.content.pm.Signature("01020304")
+        val sigB = android.content.pm.Signature("aabbccdd")
+        val selfInfo = context.packageManager.getPackageInfo(context.packageName, 0).apply {
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigA)
+        }
+        pm.installPackage(selfInfo)
+        pm.setPackagesForUid(4243, LauncherBridgeContract.LAUNCHER_PACKAGE)
+        val wrongSigPkg = android.content.pm.PackageInfo().apply {
+            packageName = LauncherBridgeContract.LAUNCHER_PACKAGE
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigB)
+        }
+        pm.installPackage(wrongSigPkg)
+        assertFalse(LauncherCallerVerifier.isTrustedLauncher(context, callingUid = 4243))
+
+        // Right package name + matching signature via checkSignatures
+        val matchingSigPkg = android.content.pm.PackageInfo().apply {
+            packageName = LauncherBridgeContract.LAUNCHER_PACKAGE
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigA)
+        }
+        pm.installPackage(matchingSigPkg)
+        assertTrue(LauncherCallerVerifier.isTrustedLauncher(context, callingUid = 4243))
+
+        // Pinned SHA-256 fallback helper rejects multiple signers and accepts matching single signer
+        val certBytes = byteArrayOf(1, 2, 3, 4)
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(certBytes)
+            .joinToString("") { "%02x".format(it) }
+        assertTrue(LauncherCallerVerifier.matchesTrustedSingleSigner(false, listOf(certBytes), setOf(sha)))
+        assertFalse(LauncherCallerVerifier.matchesTrustedSingleSigner(true, listOf(certBytes), setOf(sha)))
+        assertFalse(LauncherCallerVerifier.matchesTrustedSingleSigner(false, listOf(byteArrayOf(9)), setOf(sha)))
+    }
+
+    @Test
+    fun bridgeServiceOnBindAndIpcMessagesEnforceAuthAndState() {
+        val service = org.robolectric.Robolectric.buildService(LauncherBridgeService::class.java).create().get()
+        assertEquals(null, service.onBind(android.content.Intent("com.evil.ACTION")))
+        assertNotNull(service.onBind(android.content.Intent(LauncherBridgeContract.ACTION_BIND_BRIDGE)))
+
+        val received = mutableListOf<android.os.Message>()
+        val replyMessenger = android.os.Messenger(object : android.os.Handler(android.os.Looper.getMainLooper()) {
+            override fun handleMessage(msg: android.os.Message) {
+                received += android.os.Message.obtain(msg)
+            }
+        })
+
+        // Untrusted caller is rejected on all messages.
+        val untrustedHandler = LauncherBridgeService.createHandler(
+            context = service,
+            callerVerifier = { _, _ -> false },
+            signalReader = { -50 to -80 },
+        )
+        LauncherBridgeState.setDriveLiftSmokeActive(true)
+        untrustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_SET_SMOKE_OWNER).apply {
+                sendingUid = 1234
+                data = android.os.Bundle().apply { putBoolean(LauncherBridgeContract.KEY_LAUNCHER_SMOKE_ACTIVE, true) }
+            },
+        )
+        assertTrue("untrusted caller must not clear smoke flag", LauncherBridgeState.snapshot().driveLiftSmokeActive)
+        untrustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_REQUEST_SNAPSHOT).apply {
+                sendingUid = 1234
+                replyTo = replyMessenger
+            },
+        )
+        assertTrue(received.isEmpty())
+
+        // Trusted caller: clears stale Wi-Fi/mobile dBm on disconnect, sets rim, and hands off smoke ownership.
+        LauncherBridgeState.update { it.copy(wifiDbm = -55, mobileDbm = -90) }
+        val trustedHandler = LauncherBridgeService.createHandler(
+            context = service,
+            callerVerifier = { _, _ -> true },
+            signalReader = { null to null },
+        )
+        trustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_REQUEST_SNAPSHOT).apply {
+                sendingUid = 5678
+                replyTo = replyMessenger
+            },
+        )
+        assertEquals(1, received.size)
+        val snapBundle = received[0].data
+        assertFalse(snapBundle.containsKey(LauncherBridgeContract.KEY_WIFI_DBM))
+        assertFalse(snapBundle.containsKey(LauncherBridgeContract.KEY_MOBILE_DBM))
+
+        trustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_SET_RIM_VISIBLE).apply {
+                sendingUid = 5678
+                data = android.os.Bundle().apply { putBoolean(LauncherBridgeContract.KEY_RIM_VISIBLE, false) }
+            },
+        )
+        assertFalse(LauncherBridgeState.snapshot().rimVisible)
+
+        // KEY_LAUNCHER_SMOKE_ACTIVE = false keeps DriveLift smoke active; true clears it.
+        trustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_SET_SMOKE_OWNER).apply {
+                sendingUid = 5678
+                data = android.os.Bundle().apply { putBoolean(LauncherBridgeContract.KEY_LAUNCHER_SMOKE_ACTIVE, false) }
+            },
+        )
+        assertTrue(LauncherBridgeState.snapshot().driveLiftSmokeActive)
+
+        trustedHandler.handleMessage(
+            android.os.Message.obtain(null, LauncherBridgeContract.MSG_SET_SMOKE_OWNER).apply {
+                sendingUid = 5678
+                data = android.os.Bundle().apply { putBoolean(LauncherBridgeContract.KEY_LAUNCHER_SMOKE_ACTIVE, true) }
+            },
+        )
+        assertFalse(LauncherBridgeState.snapshot().driveLiftSmokeActive)
+    }
 }
