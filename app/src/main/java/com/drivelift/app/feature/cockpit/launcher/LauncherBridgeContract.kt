@@ -56,6 +56,7 @@ object LauncherBridgeContract {
     const val KEY_RIM_VISIBLE = "rim_visible"
     const val KEY_START_TIME_UPTIME_NANOS = "start_time_uptime_nanos"
     const val KEY_DRIVELIFT_SMOKE_ACTIVE = "drivelift_smoke_active"
+    const val KEY_LAUNCHER_SMOKE_ACTIVE = "launcher_smoke_active"
 
     // Urgent event (zero names or numbers)
     const val KEY_EVENT_KIND = "event_kind"
@@ -164,6 +165,7 @@ object LauncherBridgeState {
     }
     @Volatile
     private var rimWatchdog: ScheduledFuture<*>? = null
+    private val rimGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     fun snapshot(): LauncherBridgeSnapshot = current.get()
 
@@ -187,13 +189,19 @@ object LauncherBridgeState {
         }
     }
 
+    @Synchronized
     fun setRimVisible(visible: Boolean, restoreAfterMs: Long = LauncherBridgeContract.RIM_AUTO_RESTORE_MS) {
+        val gen = rimGeneration.incrementAndGet()
         rimWatchdog?.cancel(false)
         rimWatchdog = null
         update { it.copy(rimVisible = visible, startTimeUptimeNanos = SystemClock.uptimeNanos()) }
         if (!visible && restoreAfterMs > 0L) {
             rimWatchdog = scheduler.schedule(
-                { update { it.copy(rimVisible = true) } },
+                {
+                    if (rimGeneration.get() == gen) {
+                        update { it.copy(rimVisible = true) }
+                    }
+                },
                 restoreAfterMs,
                 TimeUnit.MILLISECONDS,
             )
@@ -226,19 +234,22 @@ object LauncherCallerVerifier {
                 android.content.pm.PackageManager.SIGNATURE_MATCH
         }.getOrDefault(false)
         if (sameKey) return true
-        if (trustedCertSha256.isEmpty()) return false
-        val certs: List<android.content.pm.Signature> = runCatching {
+        val normalizedTrusted = trustedCertSha256.map { it.lowercase() }.toSet()
+        if (normalizedTrusted.isEmpty()) return false
+        val signingInfo = runCatching {
             val info = pm.getPackageInfo(
                 LauncherBridgeContract.LAUNCHER_PACKAGE,
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
             )
-            info.signingInfo?.apkContentsSigners?.toList().orEmpty()
-        }.getOrDefault(emptyList())
+            info.signingInfo
+        }.getOrNull() ?: return false
+        if (signingInfo.hasMultipleSigners()) return false
+        val certs: List<android.content.pm.Signature> = signingInfo.apkContentsSigners?.toList().orEmpty()
         return certs.any { sig ->
             val sha = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(sig.toByteArray())
                 .joinToString("") { "%02x".format(it) }
-            sha in trustedCertSha256
+            sha in normalizedTrusted
         }
     }
 }

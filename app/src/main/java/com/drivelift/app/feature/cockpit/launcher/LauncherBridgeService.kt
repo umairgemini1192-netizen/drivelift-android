@@ -32,13 +32,12 @@ class LauncherBridgeService : Service() {
             when (msg.what) {
                 LauncherBridgeContract.MSG_REQUEST_SNAPSHOT -> {
                     val signals = runCatching { CockpitSignalReader.read(service) }.getOrNull()
-                    val wifiDbm = signals?.wifi?.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
-                    val mobileDbm = signals?.mobile?.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
-                    LauncherBridgeState.update {
-                        it.copy(
-                            wifiDbm = wifiDbm ?: it.wifiDbm,
-                            mobileDbm = mobileDbm ?: it.mobileDbm,
-                        )
+                    if (signals != null) {
+                        val wifiDbm = signals.wifi.takeIf { it.state == WifiSignalState.CONNECTED }?.rssi
+                        val mobileDbm = signals.mobile.takeIf { it.state == MobileSignalState.CONNECTED }?.dbm
+                        LauncherBridgeState.update {
+                            it.copy(wifiDbm = wifiDbm, mobileDbm = mobileDbm)
+                        }
                     }
                     val reply = Message.obtain(null, LauncherBridgeContract.MSG_SNAPSHOT_RESPONSE).apply {
                         data = LauncherBridgeState.snapshot().toBundle()
@@ -50,8 +49,8 @@ class LauncherBridgeService : Service() {
                     LauncherBridgeState.setRimVisible(visible)
                 }
                 LauncherBridgeContract.MSG_SET_SMOKE_OWNER -> {
-                    val launcherDrawing = msg.data.getBoolean(LauncherBridgeContract.KEY_DRIVELIFT_SMOKE_ACTIVE, false)
-                    // Mutual exclusion: if the launcher requests smoke ownership, DriveLift stops drawing its own.
+                    val launcherDrawing = msg.data.getBoolean(LauncherBridgeContract.KEY_LAUNCHER_SMOKE_ACTIVE, false)
+                    // Mutual exclusion: if the launcher takes smoke ownership, DriveLift stops drawing its own.
                     if (launcherDrawing) LauncherBridgeState.setDriveLiftSmokeActive(false)
                 }
             }

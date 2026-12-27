@@ -41,6 +41,9 @@ class OpenMeteoClient(
     @Volatile
     private var cached: OpenMeteoSnapshot? = null
 
+    @Volatile
+    private var cachedCoords: CityCoordinates? = null
+
     fun geocodeCity(city: String): CityCoordinates? {
         val clean = city.trim()
         if (clean.isEmpty()) return null
@@ -51,13 +54,15 @@ class OpenMeteoClient(
     fun fetchIfStale(coords: CityCoordinates, force: Boolean = false): OpenMeteoSnapshot? {
         val now = clockMs()
         val prev = cached
-        if (!force && prev != null && now - lastFetchedAtMs < WEATHER_REFRESH_MS) {
+        val sameCity = cachedCoords?.latitude == coords.latitude && cachedCoords?.longitude == coords.longitude
+        if (!force && sameCity && prev != null && now - lastFetchedAtMs < WEATHER_REFRESH_MS) {
             return prev
         }
         val forecastJson = runCatching { httpGet(buildForecastUrl(coords.latitude, coords.longitude)) }.getOrNull() ?: return prev
         val aqiJson = runCatching { httpGet(buildAirQualityUrl(coords.latitude, coords.longitude)) }.getOrNull()
         val parsed = runCatching { parseWeatherAndAqi(forecastJson, aqiJson, now) }.getOrNull() ?: return prev
         cached = parsed
+        cachedCoords = coords
         lastFetchedAtMs = now
         return parsed
     }
@@ -106,7 +111,7 @@ class OpenMeteoClient(
             var aqi: Int? = null
             var uv: Int? = null
             if (!aqiRaw.isNullOrBlank()) {
-                val aqCurrent = JSONObject(aqiRaw).optJSONObject("current")
+                val aqCurrent = runCatching { JSONObject(aqiRaw).optJSONObject("current") }.getOrNull()
                 if (aqCurrent != null && !aqCurrent.isNull("us_aqi")) aqi = aqCurrent.optInt("us_aqi")
                 if (aqCurrent != null && !aqCurrent.isNull("uv_index")) uv = aqCurrent.optDouble("uv_index").toInt()
             }

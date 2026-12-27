@@ -79,4 +79,49 @@ class LauncherBridgeTest {
         LauncherBridgeState.setEvent(LauncherBridgeContract.EVENT_CALL, 0xFFA88FFF.toInt())
         assertEquals(LauncherBridgeContract.EVENT_CALL, LauncherBridgeState.snapshot().toBundle().getString(LauncherBridgeContract.KEY_EVENT_KIND))
     }
+
+    @Test
+    fun untrustedCallerIsRejectedByVerifier() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertFalse(LauncherCallerVerifier.isTrustedLauncher(context, callingUid = 99999))
+    }
+
+    @Test
+    fun smokeOwnershipAndStaleWatchdogGenerationAreSafe() {
+        LauncherBridgeState.setDriveLiftSmokeActive(true)
+        assertTrue(LauncherBridgeState.snapshot().driveLiftSmokeActive)
+        // New dedicated key prevents inverted semantics.
+        assertFalse(LauncherBridgeContract.KEY_LAUNCHER_SMOKE_ACTIVE == LauncherBridgeContract.KEY_DRIVELIFT_SMOKE_ACTIVE)
+        // Cancel first watchdog by setting rim visible before it fires.
+        LauncherBridgeState.setRimVisible(visible = false, restoreAfterMs = 150L)
+        LauncherBridgeState.setRimVisible(visible = false, restoreAfterMs = 300L)
+        Thread.sleep(200L)
+        assertFalse("superseded watchdog must not restore early", LauncherBridgeState.snapshot().rimVisible)
+        Thread.sleep(200L)
+        assertTrue("latest watchdog restores rim", LauncherBridgeState.snapshot().rimVisible)
+    }
+
+    @Test
+    fun badAirQualityJsonDoesNotDiscardValidForecastAndCityChangeRefreshes() {
+        val forecastRaw = """{"current":{"temperature_2m":26.0,"weather_code":0,"wind_speed_10m":8.0,"precipitation_probability":0},"hourly":{"temperature_2m":[26,25],"precipitation_probability":[0,0]}}"""
+        var calls = 0
+        val now = 2_000_000L
+        val client = OpenMeteoClient(
+            httpGet = { url ->
+                calls++
+                if (url.contains("air-quality")) "{broken-json" else forecastRaw
+            },
+            clockMs = { now },
+        )
+        val a = CityCoordinates("Karachi", 24.8607, 67.0011)
+        val b = CityCoordinates("Lahore", 31.5204, 74.3587)
+        val snapA = client.fetchIfStale(a)
+        assertNotNull(snapA)
+        assertEquals(26, snapA!!.tempC)
+        assertEquals(null, snapA.aqi)
+        assertEquals(2, calls)
+        // Switching cities within 30 minutes bypasses old city cache.
+        client.fetchIfStale(b)
+        assertEquals(4, calls)
+    }
 }
