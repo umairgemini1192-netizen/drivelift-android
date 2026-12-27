@@ -230,6 +230,7 @@ class LauncherBridgeTest {
                 replyTo = replyMessenger
             },
         )
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(received.isEmpty())
 
         // Trusted caller: clears stale Wi-Fi/mobile dBm on disconnect, sets rim, and hands off smoke ownership.
@@ -245,7 +246,9 @@ class LauncherBridgeTest {
                 replyTo = replyMessenger
             },
         )
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(1, received.size)
+        assertEquals(LauncherBridgeContract.MSG_SNAPSHOT_RESPONSE, received[0].what)
         val snapBundle = received[0].data
         assertFalse(snapBundle.containsKey(LauncherBridgeContract.KEY_WIFI_DBM))
         assertFalse(snapBundle.containsKey(LauncherBridgeContract.KEY_MOBILE_DBM))
