@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader
 import com.drivelift.app.feature.cockpit.widget.MobileSignalState
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
@@ -39,6 +40,10 @@ class LauncherBridgeService : Service() {
                 wifiDbm to mobileDbm
             }
         },
+        /** Asks for newer weather when it is time, and calls back only if there is some. */
+        private val renewWeather: (Context, onNews: () -> Unit) -> Unit = { ctx, onNews ->
+            Graph.get(ctx).cityWeather.renew(onNews)
+        },
     ) : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             if (!callerVerifier(context, msg.sendingUid)) return
@@ -50,10 +55,10 @@ class LauncherBridgeService : Service() {
                             it.copy(wifiDbm = reading.first, mobileDbm = reading.second)
                         }
                     }
-                    val reply = Message.obtain(null, LauncherBridgeContract.MSG_SNAPSHOT_RESPONSE).apply {
-                        data = LauncherBridgeState.snapshot().toBundle()
-                    }
-                    runCatching { msg.replyTo?.send(reply) }
+                    // The message is used again by Android as soon as this returns, so the way back is kept.
+                    val asker = msg.replyTo ?: return
+                    runCatching { renewWeather(context) { post { answer(asker) } } }
+                    answer(asker)
                 }
                 LauncherBridgeContract.MSG_SET_RIM_VISIBLE -> {
                     val visible = msg.data.getBoolean(LauncherBridgeContract.KEY_RIM_VISIBLE, true)
@@ -65,6 +70,13 @@ class LauncherBridgeService : Service() {
                     if (launcherDrawing) LauncherBridgeState.setDriveLiftSmokeActive(false)
                 }
             }
+        }
+
+        private fun answer(asker: Messenger) {
+            val reply = Message.obtain(null, LauncherBridgeContract.MSG_SNAPSHOT_RESPONSE).apply {
+                data = LauncherBridgeState.snapshot().toBundle()
+            }
+            runCatching { asker.send(reply) }
         }
     }
 
@@ -81,6 +93,7 @@ class LauncherBridgeService : Service() {
                     wifiDbm to mobileDbm
                 }
             },
-        ): Handler = IncomingHandler(context.applicationContext ?: context, callerVerifier, signalReader)
+            renewWeather: (Context, onNews: () -> Unit) -> Unit = { ctx, onNews -> Graph.get(ctx).cityWeather.renew(onNews) },
+        ): Handler = IncomingHandler(context.applicationContext ?: context, callerVerifier, signalReader, renewWeather)
     }
 }

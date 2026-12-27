@@ -35,6 +35,9 @@ object LauncherBridgeContract {
     const val KEY_CONDITION = "condition"
     const val KEY_HOURLY_TEMP_C = "hourly_temp_c"
     const val KEY_HOURLY_RAIN = "hourly_rain"
+    const val KEY_WEATHER_AT_MS = "weather_at_ms"
+    /** Only that a city was chosen, never which one. */
+    const val KEY_WEATHER_CITY_SET = "weather_city_set"
     const val KEY_WEATHER_ATTRIBUTION = "weather_attribution"
     const val WEATHER_ATTRIBUTION = "Weather and air quality by Open-Meteo (CC BY 4.0, CAMS). Non-commercial use."
 
@@ -83,6 +86,8 @@ data class LauncherBridgeSnapshot(
     val condition: String? = null,
     val hourlyTempC: IntArray = IntArray(0),
     val hourlyRain: FloatArray = FloatArray(0),
+    val weatherAtMs: Long = 0L,
+    val weatherCitySet: Boolean = false,
     val wifiDbm: Int? = null,
     val mobileDbm: Int? = null,
     val speedLabel: String? = null,
@@ -113,6 +118,8 @@ data class LauncherBridgeSnapshot(
         condition?.let { putString(LauncherBridgeContract.KEY_CONDITION, it) }
         if (hourlyTempC.isNotEmpty()) putIntArray(LauncherBridgeContract.KEY_HOURLY_TEMP_C, hourlyTempC)
         if (hourlyRain.isNotEmpty()) putFloatArray(LauncherBridgeContract.KEY_HOURLY_RAIN, hourlyRain)
+        if (weatherAtMs > 0L) putLong(LauncherBridgeContract.KEY_WEATHER_AT_MS, weatherAtMs)
+        putBoolean(LauncherBridgeContract.KEY_WEATHER_CITY_SET, weatherCitySet)
         putString(LauncherBridgeContract.KEY_WEATHER_ATTRIBUTION, LauncherBridgeContract.WEATHER_ATTRIBUTION)
 
         wifiDbm?.let { putInt(LauncherBridgeContract.KEY_WIFI_DBM, it) }
@@ -150,6 +157,8 @@ data class LauncherBridgeSnapshot(
             condition == other.condition &&
             hourlyTempC.contentEquals(other.hourlyTempC) &&
             hourlyRain.contentEquals(other.hourlyRain) &&
+            weatherAtMs == other.weatherAtMs &&
+            weatherCitySet == other.weatherCitySet &&
             wifiDbm == other.wifiDbm &&
             mobileDbm == other.mobileDbm &&
             speedLabel == other.speedLabel &&
@@ -181,6 +190,8 @@ data class LauncherBridgeSnapshot(
         result = 31 * result + (condition?.hashCode() ?: 0)
         result = 31 * result + hourlyTempC.contentHashCode()
         result = 31 * result + hourlyRain.contentHashCode()
+        result = 31 * result + weatherAtMs.hashCode()
+        result = 31 * result + weatherCitySet.hashCode()
         result = 31 * result + (wifiDbm ?: 0)
         result = 31 * result + (mobileDbm ?: 0)
         result = 31 * result + (speedLabel?.hashCode() ?: 0)
@@ -202,6 +213,21 @@ data class LauncherBridgeSnapshot(
         result = 31 * result + eventEndTimeMs.hashCode()
         return result
     }
+
+    /** The same snapshot with [weather] in it, or with none. Everything else stays as it is. */
+    fun withWeather(weather: OpenMeteoSnapshot?, citySet: Boolean): LauncherBridgeSnapshot = copy(
+        tempC = weather?.tempC,
+        feelsLikeC = weather?.feelsLikeC,
+        windKmh = weather?.windKmh,
+        rainPct = weather?.rainPct,
+        aqi = weather?.aqi,
+        uv = weather?.uv,
+        condition = weather?.condition,
+        hourlyTempC = weather?.hourlyTempC ?: IntArray(0),
+        hourlyRain = weather?.hourlyRain ?: FloatArray(0),
+        weatherAtMs = weather?.fetchedAtMs ?: 0L,
+        weatherCitySet = citySet,
+    )
 
     companion object {
         private val ALLOWED_EVENTS = setOf(
@@ -290,10 +316,17 @@ object LauncherBridgeState {
 
 /** Verifies the bound caller is genuinely DriveLift Launcher with a matching signing certificate. */
 object LauncherCallerVerifier {
+    /**
+     * SHA-256 of the owner's own launcher certificate, as lower-case hex without colons. It is public, the
+     * key is not. Empty until the owner has made that key, and until then only a launcher signed with the
+     * same key as this DriveLift is answered. Never put the certificate of a test key here.
+     */
+    val LAUNCHER_CERTS_SHA256: Set<String> = emptySet()
+
     fun isTrustedLauncher(
         context: Context,
         callingUid: Int,
-        trustedCertSha256: Set<String> = emptySet(),
+        trustedCertSha256: Set<String> = LAUNCHER_CERTS_SHA256,
     ): Boolean {
         val pm = context.packageManager
         val packages = pm.getPackagesForUid(callingUid) ?: return false

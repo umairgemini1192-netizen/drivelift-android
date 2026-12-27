@@ -1,10 +1,10 @@
 package com.drivelift.app.feature.cockpit.launcher
 
-import android.content.Context
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlin.math.roundToInt
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class CityCoordinates(
@@ -55,9 +55,36 @@ data class OpenMeteoSnapshot(
     }
 }
 
+internal fun OpenMeteoSnapshot.toJson(): String = JSONObject()
+    .put("temp", tempC).put("feels", feelsLikeC).put("wind", windKmh).put("rain", rainPct)
+    .putOpt("aqi", aqi).putOpt("uv", uv).put("sky", condition)
+    .put("temps", JSONArray(hourlyTempC.toList()))
+    .put("rains", JSONArray(hourlyRain.map { it.toDouble() }))
+    .put("at", fetchedAtMs)
+    .toString()
+
+internal fun weatherFromJson(raw: String): OpenMeteoSnapshot? = runCatching {
+    val kept = JSONObject(raw)
+    val temps = kept.getJSONArray("temps")
+    val rains = kept.getJSONArray("rains")
+    OpenMeteoSnapshot(
+        tempC = kept.getInt("temp"),
+        feelsLikeC = kept.getInt("feels"),
+        windKmh = kept.getInt("wind"),
+        rainPct = kept.getInt("rain"),
+        aqi = if (kept.has("aqi")) kept.getInt("aqi") else null,
+        uv = if (kept.has("uv")) kept.getInt("uv") else null,
+        condition = kept.getString("sky"),
+        hourlyTempC = IntArray(temps.length()) { temps.getInt(it) },
+        hourlyRain = FloatArray(rains.length()) { rains.getDouble(it).toFloat() },
+        fetchedAtMs = kept.getLong("at"),
+    )
+}.getOrNull()
+
 /**
  * Fetches weather and air quality from Open-Meteo (free non-commercial tier, no API key, CC BY 4.0).
- * Privacy rule: only the city's coordinates are sent to the forecast and air-quality endpoints.
+ * Privacy rule: only the city's coordinates are sent. The name stays on the phone: [CityList] knows where
+ * each city is, so no service is asked.
  * No location permission is used or requested. Refreshes at most every 30 minutes.
  */
 class OpenMeteoClient(
@@ -72,13 +99,6 @@ class OpenMeteoClient(
 
     @Volatile
     private var cache: CacheEntry? = null
-
-    fun geocodeCity(city: String): CityCoordinates? {
-        val clean = city.trim()
-        if (clean.isEmpty()) return null
-        val url = buildGeocodeUrl(clean)
-        return runCatching { parseGeocode(httpGet(url)) }.getOrNull()
-    }
 
     fun fetchIfStale(coords: CityCoordinates, force: Boolean = false): OpenMeteoSnapshot? {
         val now = clockMs()
@@ -101,11 +121,7 @@ class OpenMeteoClient(
 
     companion object {
         const val WEATHER_REFRESH_MS = 30L * 60_000L
-
-        fun buildGeocodeUrl(city: String): String {
-            val encoded = URLEncoder.encode(city.trim(), StandardCharsets.UTF_8.name())
-            return "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&format=json"
-        }
+        const val USER_AGENT = "DriveLift"
 
         /** Sends strictly latitude and longitude (no city name, no device identifiers). */
         fun buildForecastUrl(latitude: Double, longitude: Double): String =
@@ -117,19 +133,12 @@ class OpenMeteoClient(
         fun buildAirQualityUrl(latitude: Double, longitude: Double): String =
             "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$latitude&longitude=$longitude&current=us_aqi,uv_index"
 
-        fun parseGeocode(raw: String): CityCoordinates? {
-            val results = JSONObject(raw).optJSONArray("results") ?: return null
-            val first = results.optJSONObject(0) ?: return null
-            val name = first.optString("name").takeIf { it.isNotBlank() } ?: return null
-            return CityCoordinates(name, first.getDouble("latitude"), first.getDouble("longitude"))
-        }
-
         fun parseWeatherAndAqi(forecastRaw: String, aqiRaw: String?, nowMs: Long): OpenMeteoSnapshot {
             val root = JSONObject(forecastRaw)
             val current = root.getJSONObject("current")
-            val tempC = current.getDouble("temperature_2m").toInt()
-            val feelsLike = current.optDouble("apparent_temperature", tempC.toDouble()).toInt()
-            val wind = current.optDouble("wind_speed_10m", 0.0).toInt()
+            val tempC = current.getDouble("temperature_2m").roundToInt()
+            val feelsLike = current.optDouble("apparent_temperature", tempC.toDouble()).roundToInt()
+            val wind = current.optDouble("wind_speed_10m", 0.0).roundToInt()
             val rain = current.optInt("precipitation_probability", 0).coerceIn(0, 100)
             val code = current.optInt("weather_code", 0)
 
@@ -141,7 +150,7 @@ class OpenMeteoClient(
             val hourlyRainList = ArrayList<Float>(limit)
             for (i in 0 until limit) {
                 val t = tempsArr?.opt(i) as? Number ?: continue
-                hourlyTempList += t.toInt()
+                hourlyTempList += t.toDouble().roundToInt()
                 val r = (rainArr?.opt(i) as? Number)?.toDouble() ?: 0.0
                 hourlyRainList += (r / 100.0).toFloat().coerceIn(0f, 1f)
             }
@@ -154,7 +163,7 @@ class OpenMeteoClient(
                 val aqCurrent = runCatching { JSONObject(aqiRaw).optJSONObject("current") }.getOrNull()
                 if (aqCurrent != null) {
                     aqi = (aqCurrent.opt("us_aqi") as? Number)?.toInt()
-                    uv = (aqCurrent.opt("uv_index") as? Number)?.toInt()
+                    uv = (aqCurrent.opt("uv_index") as? Number)?.toDouble()?.roundToInt()
                 }
             }
 
@@ -173,8 +182,9 @@ class OpenMeteoClient(
         }
 
         private fun conditionFromWmo(code: Int): String = when (code) {
-            0 -> "Clear"
-            1, 2, 3 -> "Cloudy"
+            0, 1 -> "Clear"
+            2 -> "Partly cloudy"
+            3 -> "Cloudy"
             45, 48 -> "Haze"
             in 51..67, in 80..82 -> "Rain"
             in 71..77, in 85..86 -> "Snow"
@@ -182,18 +192,13 @@ class OpenMeteoClient(
             else -> "Clear"
         }
 
-        fun loadCity(context: Context): String? =
-            context.getSharedPreferences("launcher_weather_prefs", Context.MODE_PRIVATE).getString("city", null)
-
-        fun saveCity(context: Context, city: String) {
-            context.getSharedPreferences("launcher_weather_prefs", Context.MODE_PRIVATE).edit().putString("city", city.trim()).apply()
-        }
-
         private fun defaultHttpGet(urlString: String): String {
             val conn = URL(urlString).openConnection() as HttpURLConnection
             conn.connectTimeout = 8_000
             conn.readTimeout = 8_000
             conn.requestMethod = "GET"
+            // Without this Android sends the model of the phone. Only the coordinates may go out.
+            conn.setRequestProperty("User-Agent", USER_AGENT)
             return try {
                 conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
             } finally {
