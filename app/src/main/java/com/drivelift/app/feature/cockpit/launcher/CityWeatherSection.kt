@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -100,7 +101,7 @@ internal fun CityWeatherSectionContent(
                             modifier = Modifier.testTag("weather-story").semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
-                    IconButton(onClick = onRemove, modifier = Modifier.testTag("weather-remove")) {
+                    IconButton(onClick = onRemove, modifier = Modifier.size(Tokens.TouchTarget).testTag("weather-remove")) {
                         Icon(Icons.Outlined.Close, contentDescription = "Remove ${city.name}")
                     }
                 }
