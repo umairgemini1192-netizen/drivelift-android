@@ -362,6 +362,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Companion bridge service for DriveLift Launcher. Verifies caller package and signing cert on every message. -->
+        <service
+            android:name=".feature.cockpit.launcher.LauncherBridgeService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.drivelift.app.action.BIND_LAUNCHER_BRIDGE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

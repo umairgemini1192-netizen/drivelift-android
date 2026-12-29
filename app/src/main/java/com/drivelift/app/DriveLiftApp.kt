@@ -85,6 +85,8 @@ class Graph(app: Application) {
     /** Where saves from X, Instagram and Facebook are written: the encrypted vault. Replaced in tests. */
     var vaultSaveSink: (Context) -> com.drivelift.app.feature.savelink.SaveSink =
         { com.drivelift.app.feature.savelink.VaultSaveSink(it) }
+    /** Weather for the DriveLift Launcher, for a city the owner types. Asks nobody until there is one. */
+    val cityWeather by lazy { com.drivelift.app.feature.cockpit.launcher.CityWeather(app) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */
