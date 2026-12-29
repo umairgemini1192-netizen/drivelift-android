@@ -197,6 +197,17 @@ class LauncherBridgeTest {
         assertFalse(LauncherCallerVerifier.matchesTrustedSingleSigner(false, listOf(byteArrayOf(9)), setOf(sha)))
     }
 
+    /** One certificate, written so that it can match at all. A slip in it would lock the real launcher out without a word. */
+    @Test
+    fun theOwnersLauncherCertificateIsPinnedAndNoOtherIs() {
+        val pinned = LauncherCallerVerifier.LAUNCHER_CERTS_SHA256.single()
+        assertTrue(pinned, pinned.matches(Regex("[0-9a-f]{64}")))
+        assertTrue(pinned.startsWith("cb36350d") && pinned.endsWith("2083399c"))
+        assertFalse(
+            LauncherCallerVerifier.matchesTrustedSingleSigner(false, listOf(byteArrayOf(1, 2, 3, 4)), LauncherCallerVerifier.LAUNCHER_CERTS_SHA256),
+        )
+    }
+
     @Test
     fun bridgeServiceOnBindAndIpcMessagesEnforceAuthAndState() {
         val service = org.robolectric.Robolectric.buildService(LauncherBridgeService::class.java).create().get()

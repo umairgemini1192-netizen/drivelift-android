@@ -318,10 +318,10 @@ object LauncherBridgeState {
 object LauncherCallerVerifier {
     /**
      * SHA-256 of the owner's own launcher certificate, as lower-case hex without colons. It is public, the
-     * key is not. Empty until the owner has made that key, and until then only a launcher signed with the
-     * same key as this DriveLift is answered. Never put the certificate of a test key here.
+     * key is not. The owner made the key and sent this line on December 29, 2026. A launcher signed with the
+     * same key as this DriveLift is answered as well. Never put the certificate of a test key here.
      */
-    val LAUNCHER_CERTS_SHA256: Set<String> = emptySet()
+    val LAUNCHER_CERTS_SHA256: Set<String> = setOf("cb36350def1d71322566a99efd0d58d571461d32b2adf20183e32deb2083399c")
 
     fun isTrustedLauncher(
         context: Context,
