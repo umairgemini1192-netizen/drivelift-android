@@ -52,6 +52,8 @@ class CockpitWidgetActionReceiver : BroadcastReceiver() {
             CockpitWidgetActions.EXTRA_APP_WIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID,
         )
+        // Only a widget in sight can be tapped, so Home is in front whatever Android's window events said.
+        runCatching { Graph.get(context).cockpit.telemetryMonitor.setHomeCovered(false) }
         when (action) {
             CockpitWidgetActions.ACTION_OPEN_CLOCK,
             CockpitWidgetActions.ACTION_OPEN_ALARM,

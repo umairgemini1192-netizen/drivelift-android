@@ -429,23 +429,45 @@ class CockpitGlanceWidget {
             return false
         }
 
-        private fun wrapResponsiveRemoteViews(
-            compact: RemoteViews,
-            normal: RemoteViews,
-            tall: RemoteViews,
-            expanded: RemoteViews,
-        ): RemoteViews = if (Build.VERSION.SDK_INT >= 31) {
-            RemoteViews(
-                mapOf(
-                    SizeF(COMPACT_MIN_WIDTH_DP, COMPACT_MIN_HEIGHT_DP) to compact,
-                    SizeF(COMPACT_MIN_WIDTH_DP, NORMAL_MIN_HEIGHT_DP) to normal,
-                    SizeF(COMPACT_MIN_WIDTH_DP, TALL_MIN_HEIGHT_DP) to tall,
-                    SizeF(EXPANDED_MIN_WIDTH_DP, EXPANDED_MIN_HEIGHT_DP) to expanded,
-                ),
-            )
-        } else {
-            normal
+        private val ALL_VARIANTS = WidgetSizeVariant.entries.toSet()
+
+        /** Draws only [variants], and Android picks the one that fits; before Android 12 there is one size. */
+        internal fun forSizes(variants: Set<WidgetSizeVariant>, draw: (WidgetSizeVariant) -> RemoteViews): RemoteViews =
+            if (Build.VERSION.SDK_INT >= 31) {
+                RemoteViews(variants.associate { sizeOf(it) to draw(it) })
+            } else {
+                draw(WidgetSizeVariant.NORMAL)
+            }
+
+        /** The size from which Android picks [variant]'s layout. */
+        @androidx.annotation.RequiresApi(31)
+        private fun sizeOf(variant: WidgetSizeVariant): SizeF = when (variant) {
+            WidgetSizeVariant.COMPACT -> SizeF(COMPACT_MIN_WIDTH_DP, COMPACT_MIN_HEIGHT_DP)
+            WidgetSizeVariant.NORMAL -> SizeF(COMPACT_MIN_WIDTH_DP, NORMAL_MIN_HEIGHT_DP)
+            WidgetSizeVariant.TALL -> SizeF(COMPACT_MIN_WIDTH_DP, TALL_MIN_HEIGHT_DP)
+            WidgetSizeVariant.EXPANDED -> SizeF(EXPANDED_MIN_WIDTH_DP, EXPANDED_MIN_HEIGHT_DP)
         }
+
+        /**
+         * The layouts Android can pick for a widget that its launcher shows at [sizesDp] (portrait and
+         * landscape). Drawing the others heats the phone for nothing. A size may be off by
+         * [SIZE_MARGIN_DP], since a launcher reports its cells and Android measures the view, and a widget
+         * smaller than every layout gets the smallest one. With no size known, all of them.
+         */
+        internal fun variantsShownAt(sizesDp: List<Pair<Float, Float>>): Set<WidgetSizeVariant> {
+            if (sizesDp.isEmpty()) return ALL_VARIANTS
+            val near = floatArrayOf(-SIZE_MARGIN_DP, SIZE_MARGIN_DP)
+            return buildSet {
+                for ((width, height) in sizesDp) {
+                    for (w in near) for (h in near) add(selectWidgetSizeVariant(width + w, height + h))
+                    if (width - SIZE_MARGIN_DP < COMPACT_MIN_WIDTH_DP || height - SIZE_MARGIN_DP < COMPACT_MIN_HEIGHT_DP) {
+                        add(WidgetSizeVariant.COMPACT)
+                    }
+                }
+            }
+        }
+
+        private const val SIZE_MARGIN_DP = 24f
 
         private val APP_CONTAINER_IDS = intArrayOf(
             R.id.cockpit_widget_app_0,
@@ -649,17 +671,19 @@ class CockpitGlanceWidget {
                 return
             }
 
-            val partial = when {
+            fun partialFor(variants: Set<WidgetSizeVariant>) = when {
                 networkOnly && network != null -> buildNetworkPartialRemoteViews(
                     context = appContext,
                     network = network,
                     wifiSsid = resolvedSsid,
+                    variants = variants,
                 )
                 batteryCurrentOnly -> buildBatteryCurrentPartialRemoteViews(
                     context = appContext,
                     battery = snapshot.battery,
                     network = network,
                     wifiSsid = resolvedSsid,
+                    variants = variants,
                 )
                 else -> buildTelemetryPartialRemoteViews(
                     context = appContext,
@@ -673,14 +697,19 @@ class CockpitGlanceWidget {
                     alarmCountdownText = snapshot.alarmCountdownText,
                     alarmFormattedTime = snapshot.alarmFormattedTime,
                     applyAlarmUpdate = applyAlarmUpdate,
+                    variants = variants,
                 )
             }
             val partialDispatch = runCatching {
-                val customPartial = partialUpdater
-                if (customPartial != null) {
-                    customPartial(manager, ids, partial)
-                } else {
-                    manager.partiallyUpdateAppWidget(ids, partial)
+                // The same layouts as the last full update of that widget, so Android patches the one in sight.
+                for ((variants, shown) in ids.groupBy { variantsShownAt(reportedSizesDp(appContext, it)) }) {
+                    val partial = partialFor(variants)
+                    val customPartial = partialUpdater
+                    if (customPartial != null) {
+                        customPartial(manager, shown.toIntArray(), partial)
+                    } else {
+                        manager.partiallyUpdateAppWidget(shown.toIntArray(), partial)
+                    }
                 }
             }
             if (partialDispatch.isFailure) {
@@ -744,7 +773,7 @@ class CockpitGlanceWidget {
             networkOverride: IdleNetworkSnapshot? = null,
             wifiSsidOverride: String? = null,
         ): RemoteViews {
-            // One halo bitmap per app and size across all four sizes, so the responsive update
+            // One halo bitmap per app and size across the sizes, so the responsive update
             // carries each shared bitmap once and stays inside the update size budget.
             val haloMemo = HashMap<String, Bitmap>()
             val extras by lazy { readWidgetExtras(context, appWidgetId) }
@@ -760,16 +789,7 @@ class CockpitGlanceWidget {
                 extras = if (variant.hasExtraRows) extras.forVariant(variant) else null,
             )
 
-            return if (Build.VERSION.SDK_INT >= 31) {
-                wrapResponsiveRemoteViews(
-                    compact = render(WidgetSizeVariant.COMPACT),
-                    normal = render(WidgetSizeVariant.NORMAL),
-                    tall = render(WidgetSizeVariant.TALL),
-                    expanded = render(WidgetSizeVariant.EXPANDED),
-                )
-            } else {
-                render(WidgetSizeVariant.NORMAL)
-            }
+            return forSizes(variantsShownAt(reportedSizesDp(context, appWidgetId)), ::render)
         }
 
         internal fun buildFullRemoteViewsForVariant(
@@ -846,16 +866,8 @@ class CockpitGlanceWidget {
             )
         }
 
-        fun buildPreviewRemoteViews(context: Context): RemoteViews = if (Build.VERSION.SDK_INT >= 31) {
-            wrapResponsiveRemoteViews(
-                compact = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.COMPACT),
-                normal = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.NORMAL),
-                tall = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.TALL),
-                expanded = buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.EXPANDED),
-            )
-        } else {
-            buildPreviewRemoteViewsForVariant(context, WidgetSizeVariant.NORMAL)
-        }
+        fun buildPreviewRemoteViews(context: Context): RemoteViews =
+            forSizes(ALL_VARIANTS) { buildPreviewRemoteViewsForVariant(context, it) }
 
         internal fun buildPreviewRemoteViewsForVariant(
             context: Context,
@@ -947,6 +959,7 @@ class CockpitGlanceWidget {
             alarmCountdownText: String? = null,
             alarmFormattedTime: String? = null,
             applyAlarmUpdate: Boolean = false,
+            variants: Set<WidgetSizeVariant> = ALL_VARIANTS,
         ): RemoteViews {
             val prayer by lazy { readPrayerLine(context, System.currentTimeMillis()) }
             fun partialFor(variant: WidgetSizeVariant): RemoteViews =
@@ -966,16 +979,7 @@ class CockpitGlanceWidget {
                     applyAlarmUpdate = applyAlarmUpdate,
                     prayer = if (variant.hasExtraRows) prayer else null,
                 )
-            return if (Build.VERSION.SDK_INT >= 31) {
-                wrapResponsiveRemoteViews(
-                    compact = partialFor(WidgetSizeVariant.COMPACT),
-                    normal = partialFor(WidgetSizeVariant.NORMAL),
-                    tall = partialFor(WidgetSizeVariant.TALL),
-                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
-                )
-            } else {
-                partialFor(WidgetSizeVariant.NORMAL)
-            }
+            return forSizes(variants, ::partialFor)
         }
 
         internal fun buildTelemetryPartialRemoteViewsForVariant(
@@ -1054,6 +1058,7 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot? = null,
             todayDataLabel: String? = null,
             wifiSsid: String? = null,
+            variants: Set<WidgetSizeVariant> = ALL_VARIANTS,
         ): RemoteViews {
             fun partialFor(variant: WidgetSizeVariant): RemoteViews =
                 buildBatteryCurrentPartialRemoteViewsForVariant(
@@ -1064,16 +1069,7 @@ class CockpitGlanceWidget {
                     todayDataLabel = todayDataLabel,
                     wifiSsid = wifiSsid,
                 )
-            return if (Build.VERSION.SDK_INT >= 31) {
-                wrapResponsiveRemoteViews(
-                    compact = partialFor(WidgetSizeVariant.COMPACT),
-                    normal = partialFor(WidgetSizeVariant.NORMAL),
-                    tall = partialFor(WidgetSizeVariant.TALL),
-                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
-                )
-            } else {
-                partialFor(WidgetSizeVariant.NORMAL)
-            }
+            return forSizes(variants, ::partialFor)
         }
 
         internal fun buildBatteryCurrentPartialRemoteViewsForVariant(
@@ -1107,6 +1103,7 @@ class CockpitGlanceWidget {
             network: IdleNetworkSnapshot,
             todayDataLabel: String = readCachedTodayMobileDataLabel(context),
             wifiSsid: String? = null,
+            variants: Set<WidgetSizeVariant> = ALL_VARIANTS,
         ): RemoteViews {
             val resolvedSsid = wifiSsid ?: readCurrentWifiSsid(context)
             val fontScale = context.resources.configuration.fontScale
@@ -1115,16 +1112,7 @@ class CockpitGlanceWidget {
                 applyTallNetworkRowToRemoteViews(views, network, todayDataLabel, variant, resolvedSsid)
                 return views
             }
-            return if (Build.VERSION.SDK_INT >= 31) {
-                wrapResponsiveRemoteViews(
-                    compact = partialFor(WidgetSizeVariant.COMPACT),
-                    normal = partialFor(WidgetSizeVariant.NORMAL),
-                    tall = partialFor(WidgetSizeVariant.TALL),
-                    expanded = partialFor(WidgetSizeVariant.EXPANDED),
-                )
-            } else {
-                partialFor(WidgetSizeVariant.NORMAL)
-            }
+            return forSizes(variants, ::partialFor)
         }
 
         internal fun buildTallNetworkPartialRemoteViewsForTest(
@@ -1458,19 +1446,9 @@ class CockpitGlanceWidget {
                 CockpitWidgetExtras.batteryTrendText(history, BatteryDetailsReader.read(context), nowMs)
             }.getOrDefault(CockpitWidgetExtras.TREND_UNKNOWN)
             // In portrait the widget is its minimum width by its maximum height.
-            val options = runCatching { AppWidgetManager.getInstance(context)?.getAppWidgetOptions(appWidgetId) }.getOrNull()
-            fun option(key: String): Float? = options?.getInt(key)?.takeIf { it > 0 }?.toFloat()
-            val heightDp = option(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-            val widthDp = option(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            val sizesDp = widgetSizesDp(options).ifEmpty {
-                // Older launchers: portrait is min width by max height, landscape max width by min height.
-                listOfNotNull(
-                    if (widthDp != null && heightDp != null) widthDp to heightDp else null,
-                    option(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)?.let { w ->
-                        option(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)?.let { h -> w to h }
-                    },
-                )
-            }
+            val options = widgetOptions(context, appWidgetId)
+            val heightDp = options.dp(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            val widthDp = options.dp(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
             return WidgetExtrasData(
                 prayer = readPrayerLine(context, nowMs),
                 batteryTrend = trend,
@@ -1479,9 +1457,27 @@ class CockpitGlanceWidget {
                 media = CockpitWidgetExtras.readMedia(context),
                 heightDp = heightDp,
                 widthDp = widthDp,
-                sizesDp = sizesDp,
+                sizesDp = reportedSizesDp(options),
             )
         }
+
+        private fun widgetOptions(context: Context, appWidgetId: Int): android.os.Bundle? =
+            runCatching { AppWidgetManager.getInstance(context)?.getAppWidgetOptions(appWidgetId) }.getOrNull()
+
+        private fun android.os.Bundle?.dp(key: String): Float? = this?.getInt(key)?.takeIf { it > 0 }?.toFloat()
+
+        private fun reportedSizesDp(context: Context, appWidgetId: Int) = reportedSizesDp(widgetOptions(context, appWidgetId))
+
+        /** Every size the launcher says it may show the widget at. */
+        private fun reportedSizesDp(options: android.os.Bundle?): List<Pair<Float, Float>> =
+            widgetSizesDp(options).ifEmpty {
+                // Older launchers: portrait is min width by max height, landscape max width by min height.
+                fun size(width: String, height: String) = options.dp(width)?.let { w -> options.dp(height)?.let { h -> w to h } }
+                listOfNotNull(
+                    size(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+                    size(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+                )
+            }
 
         private fun widgetSizesDp(options: android.os.Bundle?): List<Pair<Float, Float>> {
             if (options == null || Build.VERSION.SDK_INT < 31) return emptyList()

@@ -18,6 +18,7 @@ import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
@@ -319,14 +320,17 @@ object CockpitWidgetExtras {
 
     /**
      * A media notification was posted or removed (play, pause, next track, stop): redraw the
-     * widget once the burst settles, so the media row follows what is playing without polling.
+     * widget once the burst settles, so the media row follows what is playing without polling. Behind
+     * another app, where nobody sees the row, it is drawn when Home is back.
      */
     fun onMediaNotificationChanged(context: Context) {
         if (mediaRefresh?.isActive == true) return
         val appContext = context.applicationContext ?: context
         mediaRefresh = mediaScope.launch {
             delay(MEDIA_REFRESH_DELAY_MS)
-            if (CockpitGlanceWidget.hasBoundWidgets(appContext)) CockpitGlanceWidget.updateAllWidgets(appContext)
+            if (!CockpitGlanceWidget.hasBoundWidgets(appContext)) return@launch
+            if (Graph.get(appContext).cockpit.telemetryMonitor.waitsForHome()) return@launch
+            CockpitGlanceWidget.updateAllWidgets(appContext)
         }
     }
 
