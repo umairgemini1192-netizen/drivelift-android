@@ -23,6 +23,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.drivelift.app.Graph
+import com.drivelift.app.feature.cockpit.hardware.HomeCover
 import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidget
 import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
 import com.drivelift.app.feature.volumebubble.VolumeBubbleService
@@ -149,9 +150,22 @@ class CockpitAccessibilityService :
             if (!pkg.isNullOrBlank() && pkg != applicationContext.packageName && pkg != "com.android.systemui") {
                 lastForegroundPackage = pkg
             }
-            Graph.get(applicationContext).appLock.onForegroundWindowChanged(
+            val graph = Graph.get(applicationContext)
+            graph.appLock.onForegroundWindowChanged(
                 packageName = pkg,
                 className = event.className?.toString(),
+            )
+            val monitor = graph.cockpit.telemetryMonitor
+            monitor.setHomeCovered(
+                HomeCover.after(
+                    before = monitor.isHomeCovered,
+                    packageName = pkg,
+                    ownPackage = applicationContext.packageName,
+                    keyboardPackage = HomeCover.keyboardPackage(
+                        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD),
+                    ),
+                    isLauncher = graph.appLock::isLauncher,
+                ),
             )
         }
     }
@@ -298,6 +312,8 @@ class CockpitAccessibilityService :
         Graph.get(applicationContext).cockpit.let { cockpit ->
             if (telemetryAcquired) {
                 telemetryAcquired = false
+                // Without this service nobody tells when Home is back, so the widget goes on as before.
+                cockpit.telemetryMonitor.setHomeCovered(false)
                 cockpit.telemetryMonitor.release()
                 cockpit.releaseSystemAlerts(this)
                 cockpit.quickControlsController.stop()

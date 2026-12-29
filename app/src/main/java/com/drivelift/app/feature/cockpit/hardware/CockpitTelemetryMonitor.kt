@@ -60,6 +60,9 @@ data class TelemetryHudSnapshot(
  * - Feeds the idle Dynamic Island pill: the active connection (event driven, no polling) and a 1 Hz
  *   `TrafficStats` upload and download rate. The rate ticker runs only while at least one idle pill
  *   is on screen AND the screen is on; `ACTION_SCREEN_OFF` stops it at once, so standby costs nothing.
+ * - Leaves the widget alone while another app covers Home ([setHomeCovered]): nobody can see it there, and
+ *   every new RAM percent draws it again in full, in four sizes. The readings themselves go on, because
+ *   the island and the Cockpit screen show them too, and the widget is up to date the moment Home is back.
  */
 class CockpitTelemetryMonitor(
     private val context: Context,
@@ -120,6 +123,8 @@ class CockpitTelemetryMonitor(
     private var widgetBound = false
     private var idleConsumers = 0
     private var screenPaused = false
+    private var homeCovered = false
+    private var missedFullRefresh = false
     private var receiver: BroadcastReceiver? = null
     private var tickerJob: Job? = null
     private var speedJob: Job? = null
@@ -212,6 +217,23 @@ class CockpitTelemetryMonitor(
         if (activeClients > 0) return
         stopScreenOnTicker()
         unregisterReceiversIfUnused()
+    }
+
+    /** True while another app is known to be in front of the Home screen, and with it of the widget. */
+    val isHomeCovered: Boolean
+        @Synchronized get() = homeCovered
+
+    /**
+     * Another app came in front of Home ([covered]), or Home is back. While it is covered the widget is
+     * refreshed only every [COVERED_WIDGET_INTERVAL_MS], in case Android did not report the way back. When
+     * Home returns, the widget gets the newest figures at once.
+     */
+    @Synchronized
+    fun setHomeCovered(covered: Boolean) {
+        if (covered == homeCovered) return
+        homeCovered = covered
+        if (covered || activeClients <= 0 || screenPaused || !isScreenInteractive()) return
+        evaluateNow(batteryIntent = null, pushWidget = true, bypassDebounce = true, fullRefresh = missedFullRefresh)
     }
 
     /** The idle pill calls this when it appears on screen and [releaseIdleNetwork] when it leaves. */
@@ -402,6 +424,7 @@ class CockpitTelemetryMonitor(
         )
     }
 
+    /** With [readAgain] false it takes the last readings, for when only the network speed is new. */
     @Synchronized
     fun evaluateNow(
         batteryIntent: Intent? = null,
@@ -409,8 +432,10 @@ class CockpitTelemetryMonitor(
         bypassDebounce: Boolean = false,
         forcePush: Boolean = false,
         fullRefresh: Boolean = false,
+        readAgain: Boolean = true,
     ): Boolean {
-        val current = readSnapshot(batteryIntent)
+        val known = _snapshot.value
+        val current = if (readAgain || known.isLoadingInitial) readSnapshot(batteryIntent) else known
         _snapshot.value = current
         val currentNet = _network.value
         val wifiSsid = wifiSsidReader()
@@ -441,6 +466,12 @@ class CockpitTelemetryMonitor(
                 return false
             }
             val nowMs = elapsedClock()
+            if (homeCovered && lastWidgetPushElapsedMs != Long.MIN_VALUE &&
+                (nowMs - lastWidgetPushElapsedMs) in 0L until COVERED_WIDGET_INTERVAL_MS
+            ) {
+                missedFullRefresh = missedFullRefresh || fullRefresh
+                return false
+            }
             val urgent = telemetryChanged && isUrgentWidgetChange(baselineSnapshot, current)
             val withinDebounce = lastWidgetPushElapsedMs != Long.MIN_VALUE &&
                 (nowMs - lastWidgetPushElapsedMs) in 0L until Tokens.Cockpit.WIDGET_PUSH_DEBOUNCE_MS
@@ -453,8 +484,9 @@ class CockpitTelemetryMonitor(
                 network = currentNet,
                 wifiSsid = wifiSsid,
                 forcePush = (prior?.forcePush == true) || forcePush,
-                fullRefresh = (prior?.fullRefresh == true) || fullRefresh,
+                fullRefresh = (prior?.fullRefresh == true) || fullRefresh || missedFullRefresh,
             )
+            missedFullRefresh = false
             launchWidgetPushWorkerLocked()
         }
         return changed
@@ -696,8 +728,9 @@ class CockpitTelemetryMonitor(
                 current.copy(uploadBytesPerSec = up, downloadBytesPerSec = down)
             }
         }
-        if (speedChanged && widgetBound && !screenPaused && isScreenInteractive()) {
-            evaluateNow(batteryIntent = null, pushWidget = true)
+        if (speedChanged && widgetBound && !isHomeCovered && !screenPaused && isScreenInteractive()) {
+            // Only the speed is new. The battery, the RAM and the signal are read by the 3 s ticker.
+            evaluateNow(batteryIntent = null, pushWidget = true, readAgain = false)
         }
     }
 
@@ -815,6 +848,9 @@ class CockpitTelemetryMonitor(
         private const val SPEED_TICK_INTERVAL_MS = 1_000L
         const val DEFAULT_VOLATILE_TICK_INTERVAL_MS = 3_000L
         const val DEFAULT_DISCRETE_DEBOUNCE_MS = 250L
+
+        /** How old the widget may get while another app covers Home. */
+        const val COVERED_WIDGET_INTERVAL_MS = 60_000L
         const val TEMPERATURE_DELTA_THRESHOLD_TENTHS_C = 5
         const val SIGNAL_DBM_DELTA_THRESHOLD = 2
 

@@ -237,6 +237,9 @@ class AppLockModule(
         }
     }
 
+    /** Whether [packageName] is a Home app of this phone. */
+    fun isLauncher(packageName: String): Boolean = packageName in monitorFilter.launcherPackages
+
     /**
      * Reads again which apps are launchers. Cancelling the lock screen goes Home, so a launcher that
      * is not known here could be locked, and then the lock screen would come back for ever.
