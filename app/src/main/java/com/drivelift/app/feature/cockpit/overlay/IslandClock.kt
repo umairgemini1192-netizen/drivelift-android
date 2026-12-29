@@ -8,8 +8,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -27,7 +29,10 @@ internal class IslandClock(
     private val frames: MonotonicFrameClock,
 ) : MonotonicFrameClock {
     override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R {
-        if (!screenOn.value) withTimeoutOrNull(DARK_FRAME_MS) { screenOn.first { it } }
+        if (!screenOn.value) {
+            // On the main thread's own timer. Compose's dispatcher has none, and another thread would wake up for each wait.
+            withContext(Dispatchers.Main.immediate) { withTimeoutOrNull(DARK_FRAME_MS) { screenOn.first { it } } }
+        }
         return frames.withFrameNanos(onFrame)
     }
 
