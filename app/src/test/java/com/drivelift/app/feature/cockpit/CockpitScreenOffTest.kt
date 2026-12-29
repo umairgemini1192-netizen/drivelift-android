@@ -46,12 +46,14 @@ import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 
 /**
  * DriveLift with the screen off (the owner's battery screen, 29 December 2026: 24 minutes of screen in 109, and
@@ -62,6 +64,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class CockpitScreenOffTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    /** Frames come with the clock. Otherwise Robolectric moves the clock for each frame, and a loop never ends. */
+    @Before
+    fun framesComeWithTheClock() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    }
 
     private fun battery(
         percent: Int = 64,
@@ -183,7 +192,7 @@ class CockpitScreenOffTest {
             }
             fun framesInASecond(): Int {
                 val before = frames
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                repeat(60) { shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay()) }
                 return frames - before
             }
             assertTrue("a loop runs while the screen is on", framesInASecond() > 10)
