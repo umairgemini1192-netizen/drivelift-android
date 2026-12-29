@@ -13,10 +13,11 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import com.drivelift.app.Graph
 import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.Tokens
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 
 /**
@@ -39,26 +40,22 @@ internal object IslandMotion {
 internal fun rememberIslandScreenOn(): State<Boolean> = rememberIslandScreenFlow().collectAsState()
 
 @Composable
-private fun rememberIslandScreenFlow(): StateFlow<Boolean> {
+internal fun rememberIslandScreenFlow(): StateFlow<Boolean> {
     val context = LocalContext.current
     return remember(context) {
         runCatching { Graph.get(context).cockpit.telemetryMonitor.isScreenOn }.getOrNull() ?: MutableStateFlow(true)
     }
 }
 
-/**
- * Waits until the screen is on; at once when it is. For the island's once-a-second loops, which run on
- * a timer and not on display frames, so hiding the island does not stop them.
- */
-@Composable
-internal fun rememberIslandAwake(): suspend () -> Unit {
-    val screenOn = rememberIslandScreenFlow()
-    return remember(screenOn) {
-        suspend {
-            screenOn.first { it }
-            Unit
+/** Runs [step] now and then every [everyMs] while the screen is on, and again at once when it comes on. Never returns. */
+internal suspend fun StateFlow<Boolean>.whileOn(everyMs: Long, step: () -> Unit): Nothing {
+    collectLatest { isOn ->
+        while (isOn) {
+            step()
+            delay(everyMs)
         }
     }
+    awaitCancellation()
 }
 
 /**

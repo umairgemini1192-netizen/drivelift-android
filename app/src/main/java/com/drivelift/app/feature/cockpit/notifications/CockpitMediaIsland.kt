@@ -51,9 +51,6 @@ object CockpitMediaIsland {
     @Synchronized
     fun refresh(context: Context) {
         val coordinator = runCatching { Graph.get(context).cockpit.coordinator }.getOrNull() ?: return
-        // Dark screen: nobody sees the song or its cover, and [onScreenOn] reads both again. Only music that
-        // stopped is taken out now, so the island never wakes with a song that no longer plays.
-        if (!screenOn && context.getSystemService(AudioManager::class.java)?.isMusicActive == true) return
         val reading = runCatching { read(context) }.getOrNull()
         val activity = reading?.activity
         recheck?.cancel()

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,11 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.IntOffset
-import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryOwner
@@ -367,6 +366,7 @@ internal class CockpitWindowBoundsCoordinator(
  */
 internal class CockpitOverlayWindowController(
     private val serviceContext: Context,
+    private val lifecycleOwner: LifecycleOwner,
     private val savedStateRegistryOwner: SavedStateRegistryOwner,
     private val viewModelStoreOwner: ViewModelStoreOwner,
     private val windowType: Int,
@@ -388,15 +388,10 @@ internal class CockpitOverlayWindowController(
 
     private var lastKnownCutoutAnchor: CutoutAnchor? = null
     private var isScreenInteractive: Boolean = true
-    private var rest: IslandRest? = null
     private var isMasterEnabled: Boolean = true
 
     val isAttached: Boolean
         get() = overlayView != null
-
-    /** Where the island's window stands: resumed while the screen is on, created while it rests, null when detached. */
-    val islandState: Lifecycle.State?
-        get() = rest?.lifecycle?.currentState
 
     private fun syncOverlayVisibility() {
         overlayView?.visibility = if (isScreenInteractive && !isLandscapeFullscreen.value && isMasterEnabled) {
@@ -409,7 +404,6 @@ internal class CockpitOverlayWindowController(
     private fun handleScreenStateChanged(screenOn: Boolean, cockpit: CockpitModule) {
         isScreenInteractive = screenOn
         isMasterEnabled = cockpit.prefsRepo.isMasterEnabledMirrored()
-        rest?.follow(screenOn)
         syncOverlayVisibility()
         val params = layoutParams ?: return
         if (!screenOn) {
@@ -505,12 +499,9 @@ internal class CockpitOverlayWindowController(
             cutoutCenterOffsetXPx = cutoutCenterOffsetXPx.intValue,
         )
         layoutParams = params
-        val islandRest = IslandRest().also { it.follow(isScreenInteractive) }
-        rest = islandRest
 
-        val view = ComposeView(serviceContext).apply {
+        val view = islandView(serviceContext, lifecycleOwner, cockpit.telemetryMonitor.isScreenOn).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setViewTreeLifecycleOwner(islandRest)
             setViewTreeSavedStateRegistryOwner(savedStateRegistryOwner)
             setViewTreeViewModelStoreOwner(viewModelStoreOwner)
             setOnApplyWindowInsetsListener { v, insets ->
@@ -592,10 +583,9 @@ internal class CockpitOverlayWindowController(
                     cockpit.pinnedAppsRepo.resolvePinnedApps(prefs.pinnedPackages)
                 }
                 val hasActiveNavigation = slotState.visibleQueue.any { it is CockpitLiveActivity.MapsNavActivity }
-                // Started and stopped with the screen: the speed is read only while it can be seen.
-                LifecycleStartEffect(hasActiveNavigation) {
+                DisposableEffect(hasActiveNavigation) {
                     if (!hasActiveNavigation) {
-                        onStopOrDispose {}
+                        onDispose {}
                     } else {
                         val hasFine = ContextCompat.checkSelfPermission(
                             serviceContext,
@@ -629,7 +619,7 @@ internal class CockpitOverlayWindowController(
                                 )
                             }
                         }
-                        onStopOrDispose {
+                        onDispose {
                             if (locationManager != null) {
                                 runCatching { locationManager.removeUpdates(listener) }
                             }
@@ -829,7 +819,6 @@ internal class CockpitOverlayWindowController(
                                 initialized = true
                                 isScreenInteractive = screenOn
                                 isMasterEnabled = cockpit.prefsRepo.isMasterEnabledMirrored()
-                                rest?.follow(screenOn)
                                 syncOverlayVisibility()
                             } else {
                                 handleScreenStateChanged(screenOn = screenOn, cockpit = cockpit)
@@ -848,8 +837,6 @@ internal class CockpitOverlayWindowController(
         layoutParams = null
         boundsCoordinator.reset()
         runCatching { windowManager?.removeViewImmediate(view) }
-        rest?.end()
-        rest = null
     }
 
     private fun launchActivityTarget(activity: CockpitLiveActivity) {

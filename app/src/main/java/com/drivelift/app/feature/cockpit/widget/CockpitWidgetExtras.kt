@@ -320,8 +320,9 @@ object CockpitWidgetExtras {
 
     /**
      * A media notification was posted or removed (play, pause, next track, stop): redraw the
-     * widget once the burst settles, so the media row follows what is playing without polling. Behind
-     * another app, where nobody sees the row, it is drawn when Home is back.
+     * widget once the burst settles, so the media row follows what is playing without polling, also behind
+     * another app and in the dark, so Home never comes into view with the last song. Players post the same
+     * notification again and again; a row that already says all of it is not drawn again.
      */
     fun onMediaNotificationChanged(context: Context) {
         if (mediaRefresh?.isActive == true) return
@@ -329,10 +330,25 @@ object CockpitWidgetExtras {
         mediaRefresh = mediaScope.launch {
             delay(MEDIA_REFRESH_DELAY_MS)
             if (!CockpitGlanceWidget.hasBoundWidgets(appContext)) return@launch
-            if (Graph.get(appContext).cockpit.telemetryMonitor.waitsForHome()) return@launch
+            if (!mediaRow.differsFrom(readMedia(appContext))) return@launch
             CockpitGlanceWidget.updateAllWidgets(appContext)
         }
     }
+
+    /** What the media row of the last drawn widget says. */
+    internal class MediaRow {
+        private var drawn: Pair<WidgetMedia?, Boolean> = null to false
+
+        @Synchronized
+        fun draws(media: WidgetMedia?) {
+            drawn = media to true
+        }
+
+        @Synchronized
+        fun differsFrom(media: WidgetMedia?): Boolean = drawn != (media to true)
+    }
+
+    internal val mediaRow = MediaRow()
 
     private const val MEDIA_REFRESH_DELAY_MS = 800L
 

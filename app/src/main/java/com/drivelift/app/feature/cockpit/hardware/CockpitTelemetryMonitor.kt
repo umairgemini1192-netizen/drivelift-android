@@ -238,19 +238,6 @@ class CockpitTelemetryMonitor(
         evaluateNow(batteryIntent = null, pushWidget = true, bypassDebounce = true, fullRefresh = missedFullRefresh)
     }
 
-    /**
-     * True when nobody sees the widget, because another app covers Home or the screen is off: whatever
-     * changed is drawn with the next widget, at the latest the moment Home is seen again, so the caller draws
-     * nothing now.
-     */
-    @Synchronized
-    fun waitsForHome(): Boolean {
-        val dark = screenPaused || !isScreenInteractive()
-        if (homeCovered) missedFullRefresh = true
-        if (dark) pendingWakeFullRefresh = true
-        return homeCovered || dark
-    }
-
     /** The idle pill calls this when it appears on screen and [releaseIdleNetwork] when it leaves. */
     @Synchronized
     fun acquireIdleNetwork() {

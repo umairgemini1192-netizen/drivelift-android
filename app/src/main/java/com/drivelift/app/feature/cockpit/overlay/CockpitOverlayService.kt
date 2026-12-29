@@ -69,6 +69,7 @@ class CockpitOverlayService :
         ensureChannel()
         controller = CockpitOverlayWindowController(
             serviceContext = this,
+            lifecycleOwner = this,
             savedStateRegistryOwner = this,
             viewModelStoreOwner = this,
             windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

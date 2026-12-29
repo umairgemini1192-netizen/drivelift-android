@@ -3,18 +3,17 @@ package com.drivelift.app.feature.cockpit
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Looper
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.platform.ComposeView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleStartEffect
-import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.Graph
@@ -27,21 +26,17 @@ import com.drivelift.app.feature.cockpit.hardware.IdleNetworkKind
 import com.drivelift.app.feature.cockpit.hardware.ScreenOffNetwork
 import com.drivelift.app.feature.cockpit.hardware.ScreenOffRest
 import com.drivelift.app.feature.cockpit.hardware.TelemetryHudSnapshot
-import com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland
-import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayService
-import com.drivelift.app.feature.cockpit.overlay.CockpitOverlayWindowController
-import com.drivelift.app.feature.cockpit.overlay.IslandRest
+import com.drivelift.app.feature.cockpit.overlay.islandView
+import com.drivelift.app.feature.cockpit.ui.whileOn
 import com.drivelift.app.feature.edgelight.EdgeLightController
 import com.drivelift.app.feature.edgelight.EdgeLightPrefs
 import java.time.Duration
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +44,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -127,18 +121,18 @@ class CockpitScreenOffTest {
     }
 
     @Test
-    fun batteryNewsAndNewSongsWaitForTheScreenAndAreDrawnOnce() {
+    fun batteryNewsWaitsForTheScreenAndIsReadAfreshThen() {
         val scope = TestScope(StandardTestDispatcher())
         var screenOn = true
         var readings = 0
-        var full = 0
+        var drawn = 0
         val monitor = CockpitTelemetryMonitor(
             context = app,
             scope = scope,
             isScreenInteractive = { screenOn },
             snapshotReader = { readings++; TelemetryHudSnapshot(isLoadingInitial = false) },
-            widgetPusher = {},
-            fullWidgetPusher = { full++ },
+            widgetPusher = { drawn++ },
+            fullWidgetPusher = { drawn++ },
             trafficReader = { 1L to 1L },
             networkReader = { IdleNetworkKind.WIFI to null },
             elapsedClock = { scope.testScheduler.currentTime + 1_000L },
@@ -146,94 +140,109 @@ class CockpitScreenOffTest {
         monitor.setWidgetBound(true)
         try {
             scope.runCurrent()
-            assertFalse("on a lit Home a song is drawn at once", monitor.waitsForHome())
             screenOn = false
             monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_OFF))
             monitor.onBatteryOrScreenEvent(battery())
-            val before = readings
-            val drawn = full
-            repeat(100) {
-                monitor.onBatteryOrScreenEvent(battery(millivolts = 3_900 - it))
-                assertTrue("a song nobody sees", monitor.waitsForHome())
-            }
+            val readBefore = readings
+            val drawnBefore = drawn
+            repeat(100) { monitor.onBatteryOrScreenEvent(battery(millivolts = 3_900 - it)) }
             scope.runCurrent()
-            assertEquals("no reading", before, readings)
-            assertEquals("no drawing", drawn, full)
+            assertEquals("no reading", readBefore, readings)
+            assertEquals("no drawing", drawnBefore, drawn)
             screenOn = true
             monitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
             scope.runCurrent()
-            assertTrue("everything is read again", readings > before)
-            assertEquals("a hundred songs, one drawing", drawn + 1, full)
+            assertTrue("everything is read again", readings > readBefore)
+            assertTrue("and drawn", drawn > drawnBefore)
         } finally {
             monitor.setWidgetBound(false)
         }
     }
 
-    @Test
-    fun theHiddenIslandGetsNoFramesAndGoesOnWhenItIsSeen() {
-        val rest = IslandRest().apply { follow(screenOn = true) }
-        var frames = 0
-        var started = 0
+    // The hidden island: fewer frames, and nothing late
+
+    private fun frame() = shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay())
+
+    /** Shows [content] the way the island's window does, on a screen that [screenOn] switches. */
+    private fun onIsland(screenOn: MutableStateFlow<Boolean>, content: @Composable () -> Unit, block: () -> Unit) {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
-                activity.setContentView(
-                    ComposeView(activity).apply {
-                        setViewTreeLifecycleOwner(rest)
-                        setContent {
-                            LaunchedEffect(Unit) { while (true) withFrameNanos { frames++ } }
-                            LifecycleStartEffect(Unit) {
-                                started++
-                                onStopOrDispose { started-- }
-                            }
-                            Box {}
-                        }
-                    },
-                )
+                activity.setContentView(islandView(activity, activity, screenOn).apply { setContent(content) })
             }
-            fun framesInASecond(): Int {
-                val before = frames
-                repeat(60) { shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay()) }
-                return frames - before
-            }
-            assertTrue("a loop runs while the screen is on", framesInASecond() > 10)
-            assertEquals(1, started)
-            rest.follow(screenOn = false)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals("and rests in the dark", 0, framesInASecond())
-            assertEquals("so does the speed from the map", 0, started)
-            rest.follow(screenOn = true)
-            assertTrue("and goes on", framesInASecond() > 10)
-            assertEquals(1, started)
+            repeat(10) { frame() }
+            block()
         }
     }
 
     @Test
-    fun theIslandsWindowFollowsTheScreen() {
-        val cockpit = Graph.get(app).cockpit
-        val master = cockpit.prefsRepo.isMasterEnabledMirrored()
-        cockpit.prefsRepo.setMasterEnabledAsync(true)
-        val service = Robolectric.buildService(CockpitOverlayService::class.java).create().get()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val window = CockpitOverlayWindowController(service, service, service, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-        fun screen(action: String): Lifecycle.State? {
-            cockpit.telemetryMonitor.onBatteryOrScreenEvent(Intent(action))
-            shadowOf(Looper.getMainLooper()).idle()
-            return window.islandState
+    fun aHiddenIslandTakesFourFramesASecondAndEveryOneWhenItIsSeen() {
+        val screenOn = MutableStateFlow(true)
+        var frames = 0
+        fun framesInASecond(): Int {
+            val before = frames
+            repeat(60) { frame() }
+            return frames - before
         }
-        try {
-            screen(Intent.ACTION_SCREEN_ON)
-            window.attachIfNeeded(scope)
-            assertEquals(Lifecycle.State.RESUMED, screen(Intent.ACTION_SCREEN_ON))
-            assertEquals(Lifecycle.State.CREATED, screen(Intent.ACTION_SCREEN_OFF))
-            assertTrue("it is only resting", window.isAttached)
-            assertEquals(Lifecycle.State.RESUMED, screen(Intent.ACTION_USER_PRESENT))
-        } finally {
-            window.detach()
-            scope.cancel()
-            cockpit.telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-            cockpit.prefsRepo.setMasterEnabledAsync(master)
+        onIsland(screenOn, { LaunchedEffect(Unit) { while (true) withFrameNanos { frames++ } } }) {
+            val lit = framesInASecond()
+            assertTrue("$lit frames on a lit screen", lit >= 55)
+            screenOn.value = false
+            val dark = framesInASecond()
+            assertTrue("$dark frames in the dark", dark in 2..6)
+            screenOn.value = true
+            val again = framesInASecond()
+            assertTrue("$again frames once it is lit again", again >= 55)
         }
-        assertEquals("nothing is left of it", null, window.islandState)
+    }
+
+    /** What the owner sees first is what is true then: no frame of what was there before the screen went off. */
+    @Test
+    fun theFirstFrameAfterWakingShowsWhatIsTrueNow() {
+        val screenOn = MutableStateFlow(true)
+        val news = MutableStateFlow("song")
+        var shown = ""
+        var place = 0f
+        onIsland(
+            screenOn,
+            {
+                val now by news.collectAsStateWithLifecycle()
+                val x by animateFloatAsState(if (now == "song") 0f else 100f, tween(400), label = "island")
+                SideEffect {
+                    shown = now
+                    place = x
+                }
+            },
+        ) {
+            screenOn.value = false
+            frame()
+            news.value = "charger"
+            repeat(90) { frame() }
+            assertEquals("it follows in the dark", "charger", shown)
+            assertEquals("and its movement is over before it can be seen", 100f, place, 0.01f)
+            news.value = "call"
+            screenOn.value = true
+            repeat(3) { frame() }
+            assertEquals("the newest is there within 50 ms", "call", shown)
+        }
+    }
+
+    @Test
+    fun aClockIsRightTheMomentTheScreenComesOn() {
+        val screenOn = MutableStateFlow(true)
+        val scope = TestScope(StandardTestDispatcher())
+        var steps = 0
+        val clock = scope.launch { screenOn.whileOn(1_000L) { steps++ } }
+        scope.runCurrent()
+        assertEquals("the first one at once", 1, steps)
+        scope.advanceTimeBy(3_001L)
+        assertEquals(4, steps)
+        screenOn.value = false
+        scope.advanceTimeBy(60_000L)
+        assertEquals("nothing in the dark", 4, steps)
+        screenOn.value = true
+        scope.runCurrent()
+        assertEquals("and no second of waiting", 5, steps)
+        clock.cancel()
     }
 
     // What still reaches the owner
@@ -303,38 +312,6 @@ class CockpitScreenOffTest {
         } finally {
             cockpit.coordinator.removeActivity("ring")
             cockpit.telemetryMonitor.onBatteryOrScreenEvent(Intent(Intent.ACTION_SCREEN_ON))
-        }
-    }
-
-    @Test
-    fun aSongThatStopsInTheDarkIsGoneWhenTheScreenComesOn() {
-        val coordinator = Graph.get(app).cockpit.coordinator
-        val audio = shadowOf(app.getSystemService(AudioManager::class.java))
-        fun song() = coordinator.slotState.value.visibleQueue.any { it.id == CockpitLiveActivity.ID_MEDIA }
-        fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        try {
-            CockpitMediaIsland.onScreenOff()
-            coordinator.upsertActivity(
-                CockpitLiveActivity.MediaActivity(
-                    id = CockpitLiveActivity.ID_MEDIA,
-                    title = "Song",
-                    artist = "",
-                    packageName = "com.example.music",
-                    art = null,
-                    isPlaying = true,
-                    updatedAtMs = 1L,
-                ),
-            )
-            audio.setIsMusicActive(true)
-            CockpitMediaIsland.refresh(app)
-            settle()
-            assertTrue("it plays on, and nothing is read", song())
-            audio.setIsMusicActive(false)
-            CockpitMediaIsland.refresh(app)
-            settle()
-            assertFalse("it stopped", song())
-        } finally {
-            CockpitMediaIsland.onScreenOn(app)
         }
     }
 }
