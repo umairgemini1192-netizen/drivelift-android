@@ -179,7 +179,7 @@ class CockpitWidgetRestsTest {
         val monitor = graph.cockpit.telemetryMonitor
         graph.appLock.homeAppsLoader = { setOf(LAUNCHER) }
         graph.appLock.refreshLaunchers()
-        shadowOf(app.packageManager).addActivityIfNotExists(ComponentName(CHAT, "$CHAT.Main"))
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(CHAT, "$CHAT.Main"))
         Settings.Secure.putString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, "com.example.keyboard/.Latin")
         val service = Robolectric.buildService(CockpitAccessibilityService::class.java).get()
         fun after(packageName: String?, className: String?): Boolean {
