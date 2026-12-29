@@ -41,7 +41,6 @@ import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -58,13 +57,6 @@ import org.robolectric.shadows.ShadowChoreographer
 @Config(sdk = [34])
 class CockpitScreenOffTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
-
-    /** Frames come with the clock. Otherwise Robolectric moves the clock for each frame, and a loop never ends. */
-    @Before
-    fun framesComeWithTheClock() {
-        ShadowChoreographer.setPaused(true)
-        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
-    }
 
     private fun battery(
         percent: Int = 64,
@@ -163,9 +155,15 @@ class CockpitScreenOffTest {
 
     private fun frame() = shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay())
 
-    /** Shows [content] the way the island's window does, on a screen that [screenOn] switches. */
+    /**
+     * Shows [content] the way the island's window does, on a screen that [screenOn] switches. From the moment the
+     * window is there, frames come with the clock. Otherwise Robolectric moves the clock for each frame, and a
+     * loop never ends. The window itself only opens while frames come by themselves.
+     */
     private fun onIsland(screenOn: MutableStateFlow<Boolean>, content: @Composable () -> Unit, block: () -> Unit) {
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            ShadowChoreographer.setPaused(true)
+            ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
             scenario.onActivity { activity ->
                 activity.setContentView(islandView(activity, activity, screenOn).apply { setContent(content) })
             }
