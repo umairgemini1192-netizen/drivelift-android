@@ -163,6 +163,7 @@ class CockpitQuickControlsController(
 
     private var started = false
     private var screenPaused = false
+    private val networkRest = ScreenOffNetwork<Network>()
     private var wifiCallback: ConnectivityManager.NetworkCallback? = null
     private var receiver: BroadcastReceiver? = null
     private var refreshJob: Job? = null
@@ -470,6 +471,7 @@ class CockpitQuickControlsController(
         // is looked up once per network in refreshWifiState instead.
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (!networkRest.worthReading(network, screenOn = !screenPaused)) return
                 handleDefaultNetworkCapabilities(networkCapabilities, network = network)
             }
 
@@ -479,6 +481,7 @@ class CockpitQuickControlsController(
             }
 
             override fun onLost(network: Network) {
+                networkRest.lost()
                 latestWifiInfoSsid = null
                 latestWifiNetwork = null
                 val active = runCatching { cm.activeNetwork }.getOrNull()

@@ -138,6 +138,8 @@ class CockpitTelemetryMonitor(
     private var queuedWidgetPush: PendingWidgetRequest? = null
     private var inFlightWidgetPush: PendingWidgetRequest? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val batteryRest = ScreenOffRest()
+    private val networkRest = ScreenOffNetwork<Network>()
     private var lastDeliveredSnapshot: TelemetryHudSnapshot? = null
     private var lastDeliveredNetworkLabel: String? = null
     private var deliveryUncertain = false
@@ -237,13 +239,16 @@ class CockpitTelemetryMonitor(
     }
 
     /**
-     * True when another app covers Home: whatever changed is drawn with the next widget, at the latest the
-     * moment Home is back, so the caller draws nothing now.
+     * True when nobody sees the widget, because another app covers Home or the screen is off: whatever
+     * changed is drawn with the next widget, at the latest the moment Home is seen again, so the caller draws
+     * nothing now.
      */
     @Synchronized
     fun waitsForHome(): Boolean {
+        val dark = screenPaused || !isScreenInteractive()
         if (homeCovered) missedFullRefresh = true
-        return homeCovered
+        if (dark) pendingWakeFullRefresh = true
+        return homeCovered || dark
     }
 
     /** The idle pill calls this when it appears on screen and [releaseIdleNetwork] when it leaves. */
@@ -356,7 +361,8 @@ class CockpitTelemetryMonitor(
     /**
      * Coalesces rapid discrete state changes (Wi-Fi, Data, Torch, Island, Alarm, charging state,
      * battery %) over [discreteDebounceMs] (~250 ms) so only a single trailing push executes with
-     * the final state. While the screen is off, updates in-memory state only with zero widget IPC.
+     * the final state. While the screen is off nothing is drawn, and a battery broadcast is read only when
+     * [ScreenOffRest] says so; the screen coming on reads everything afresh.
      */
     @Synchronized
     fun notifyDiscreteEvent(
@@ -364,10 +370,11 @@ class CockpitTelemetryMonitor(
         batteryIntent: Intent? = null,
         fullRefresh: Boolean = false,
     ) {
-        if (batteryIntent != null) {
+        val resting = screenPaused || !isScreenInteractive()
+        if (batteryIntent != null && batteryRest.worthReading(batteryIntent, screenOn = !resting)) {
             _snapshot.value = readSnapshot(batteryIntent)
         }
-        if (screenPaused || !isScreenInteractive()) {
+        if (resting) {
             if (fullRefresh) {
                 pendingWakeFullRefresh = true
             }
@@ -787,6 +794,7 @@ class CockpitTelemetryMonitor(
             }
 
             override fun onLost(network: Network) {
+                networkRest.lost()
                 val active = runCatching { cm.activeNetwork }.getOrNull()
                 val caps = if (active != null && active != network) {
                     runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
@@ -797,6 +805,7 @@ class CockpitTelemetryMonitor(
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (!networkRest.worthReading(network, screenOn = !screenPaused)) return
                 onDefaultNetworkCapabilitiesChanged(networkCapabilities)
             }
         }

@@ -163,13 +163,15 @@ internal fun navManeuverIcon(direction: MapsTurnDirection): ImageVector = when (
     MapsTurnDirection.STRAIGHT -> Icons.Outlined.ArrowUpward
 }
 
-/** Wall-clock time that advances once a second, from [LocalCockpitNowMs]. */
+/** Wall-clock time that advances once a second while the screen is on, from [LocalCockpitNowMs]. */
 @Composable
 internal fun rememberTickingNowMs(): State<Long> {
     val provider = LocalCockpitNowMs.current
+    val awake = rememberIslandAwake()
     return produceState(initialValue = provider(), provider) {
         while (true) {
             delay(Tokens.Cockpit.TICK_INTERVAL_MS)
+            awake()
             value = provider()
         }
     }
@@ -757,10 +759,12 @@ private fun OngoingCallCard(
 ) {
     val now by rememberTickingNowMs()
     val refresh by rememberUpdatedState(actions.onRefreshCallAudio)
+    val awake = rememberIslandAwake()
     LaunchedEffect(call.id) {
         while (true) {
             refresh(call)
             delay(Tokens.Cockpit.AUDIO_REFRESH_MS)
+            awake()
         }
     }
     Column(

@@ -45,7 +45,7 @@ class CockpitSystemAlertsMonitor(
      * Called on every battery broadcast so the charge history (owner request, 12 December 2026)
      * is recorded while the Cockpit runs. Runs off the main thread; failures are ignored.
      */
-    private val onBatteryBroadcast: (() -> Unit)? = null,
+    private val onBatteryBroadcast: ((Intent) -> Unit)? = null,
 ) : CockpitAlertSink {
     private val _activeAlert = MutableStateFlow<CockpitSystemAlert?>(null)
     val activeAlert: StateFlow<CockpitSystemAlert?> = _activeAlert.asStateFlow()
@@ -137,7 +137,7 @@ class CockpitSystemAlertsMonitor(
     private fun handleIntent(intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED ->
-                onBatteryBroadcast?.let { record -> scope.launch(Dispatchers.Default) { runCatching { record() } } }
+                onBatteryBroadcast?.let { record -> scope.launch(Dispatchers.Default) { runCatching { record(intent) } } }
         }
         when (intent.action) {
             Intent.ACTION_BATTERY_CHANGED -> {

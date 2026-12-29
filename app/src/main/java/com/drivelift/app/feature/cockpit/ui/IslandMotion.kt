@@ -15,6 +15,8 @@ import com.drivelift.app.ui.LocalReducedMotion
 import com.drivelift.app.ui.Tokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 /**
@@ -34,12 +36,29 @@ internal object IslandMotion {
 
 /** True while the phone's screen is on. In previews and tests it is always on. */
 @Composable
-internal fun rememberIslandScreenOn(): State<Boolean> {
+internal fun rememberIslandScreenOn(): State<Boolean> = rememberIslandScreenFlow().collectAsState()
+
+@Composable
+private fun rememberIslandScreenFlow(): StateFlow<Boolean> {
     val context = LocalContext.current
-    val flow = remember(context) {
-        runCatching { Graph.get(context).cockpit.telemetryMonitor.isScreenOn }.getOrNull()
+    return remember(context) {
+        runCatching { Graph.get(context).cockpit.telemetryMonitor.isScreenOn }.getOrNull() ?: MutableStateFlow(true)
     }
-    return (flow ?: remember { MutableStateFlow(true) }).collectAsState()
+}
+
+/**
+ * Waits until the screen is on; at once when it is. For the island's once-a-second loops, which run on
+ * a timer and not on display frames, so hiding the island does not stop them.
+ */
+@Composable
+internal fun rememberIslandAwake(): suspend () -> Unit {
+    val screenOn = rememberIslandScreenFlow()
+    return remember(screenOn) {
+        suspend {
+            screenOn.first { it }
+            Unit
+        }
+    }
 }
 
 /**
