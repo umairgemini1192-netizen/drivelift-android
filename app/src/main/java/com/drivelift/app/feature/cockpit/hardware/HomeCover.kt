@@ -11,19 +11,22 @@ internal object HomeCover {
     )
 
     /**
-     * Whether Home is covered after a window of [packageName] came up. The keyboard, the notification shade,
-     * a question from Android and DriveLift's own panels ([ownPackage]) leave it as it was [before].
+     * Whether Home is covered after the window [className] of [packageName] came up. Only an app's own screen
+     * ([isScreen]) covers Home, DriveLift's included. A floating bubble or panel of any app, the keyboard, the
+     * notification shade and a question from Android leave it as it was [before].
      */
     fun after(
         before: Boolean,
         packageName: String?,
-        ownPackage: String,
+        className: String?,
         keyboardPackage: String?,
         isLauncher: (String) -> Boolean,
+        isScreen: (String, String) -> Boolean,
     ): Boolean = when {
-        packageName.isNullOrBlank() || packageName in OVERLAYS -> before
-        packageName == ownPackage || packageName == keyboardPackage -> before
-        else -> !isLauncher(packageName)
+        packageName.isNullOrBlank() || packageName in OVERLAYS || packageName == keyboardPackage -> before
+        isLauncher(packageName) -> false
+        before || className.isNullOrBlank() -> before
+        else -> isScreen(packageName, className)
     }
 
     /** The package out of Android's `default_input_method` setting, for example `com.example/.Keyboard`. */

@@ -160,11 +160,15 @@ class CockpitAccessibilityService :
                 HomeCover.after(
                     before = monitor.isHomeCovered,
                     packageName = pkg,
-                    ownPackage = applicationContext.packageName,
+                    className = event.className?.toString(),
                     keyboardPackage = HomeCover.keyboardPackage(
                         Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD),
                     ),
                     isLauncher = graph.appLock::isLauncher,
+                    // The window of a screen carries the name of its activity, and that of a floating bubble a view's.
+                    isScreen = { app, name ->
+                        runCatching { packageManager.getActivityInfo(ComponentName(app, name), 0) }.isSuccess
+                    },
                 ),
             )
         }

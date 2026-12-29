@@ -236,6 +236,16 @@ class CockpitTelemetryMonitor(
         evaluateNow(batteryIntent = null, pushWidget = true, bypassDebounce = true, fullRefresh = missedFullRefresh)
     }
 
+    /**
+     * True when another app covers Home: whatever changed is drawn with the next widget, at the latest the
+     * moment Home is back, so the caller draws nothing now.
+     */
+    @Synchronized
+    fun waitsForHome(): Boolean {
+        if (homeCovered) missedFullRefresh = true
+        return homeCovered
+    }
+
     /** The idle pill calls this when it appears on screen and [releaseIdleNetwork] when it leaves. */
     @Synchronized
     fun acquireIdleNetwork() {
@@ -457,7 +467,8 @@ class CockpitTelemetryMonitor(
         val networkChanged = baselineSnapshot != null &&
             baselineNetLabel != null &&
             currentNetLabel != baselineNetLabel
-        val changed = telemetryChanged || networkChanged || forcePush || deliveryUncertain
+        val changed = telemetryChanged || networkChanged || forcePush || deliveryUncertain ||
+            missedFullRefresh
         if (changed && pushWidget) {
             if (screenPaused || !isScreenInteractive()) {
                 if (fullRefresh) {
