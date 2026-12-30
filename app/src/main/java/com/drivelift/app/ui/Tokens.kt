@@ -687,9 +687,10 @@ object Tokens {
         val Radius = 104.dp
         val Sign = 30.dp
 
-        /** The widest a figure and the word under it may be inside the diamond, the narrowest outline. */
+        /** The widest a figure and the word under it may be; the diamond is narrower under its middle. */
         val FigureWidth = 132.dp
         val WordWidth = 104.dp
+        val DiamondWordWidth = 86.dp
 
         /** The glow and the light may reach this many radii from the middle. */
         const val REACH = 1.5f

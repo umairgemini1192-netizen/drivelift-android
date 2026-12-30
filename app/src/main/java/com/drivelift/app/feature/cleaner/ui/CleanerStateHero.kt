@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import com.drivelift.app.feature.cleaner.engine.StorageCapacityBreakdown
 import com.drivelift.app.ui.AppMotion
 import com.drivelift.app.ui.CockpitLivePalette
@@ -254,17 +255,17 @@ private fun ShapeWords(phase: CleanerPhase, state: CleanerDashboardUiState) {
                 val clearing = state.autoClear
                 if (clearing != null) {
                     ShapeBytes(clearing.freedBytes)
-                    ShapeWord("cleared so far")
+                    ShapeWord("cleared so far", Tokens.StateShape.DiamondWordWidth)
                 } else {
                     ShapeFigure("Cleaning")
-                    ShapeWord("in progress")
+                    ShapeWord("in progress", Tokens.StateShape.DiamondWordWidth)
                 }
             }
             CleanerPhase.SCANNING -> {
                 ShapeSign(Icons.Outlined.Search, tint)
                 if (state.scannedFileCount > 0) {
                     ShapeFigure("%,d".format(state.scannedFileCount))
-                    ShapeWord("files checked")
+                    ShapeWord("files checked", Tokens.StateShape.DiamondWordWidth)
                 } else {
                     ShapeFigure("Scanning")
                 }
@@ -323,14 +324,14 @@ private fun ShapeBytes(bytes: Long) {
 }
 
 @Composable
-private fun ShapeWord(text: String) {
+private fun ShapeWord(text: String, maxWidth: Dp = Tokens.StateShape.WordWidth) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.shrinkToWidth(Tokens.StateShape.WordWidth),
+        modifier = Modifier.shrinkToWidth(maxWidth),
     )
 }
 
