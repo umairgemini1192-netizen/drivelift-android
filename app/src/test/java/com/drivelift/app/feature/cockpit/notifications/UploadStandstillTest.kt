@@ -99,4 +99,16 @@ class UploadStandstillTest {
         assertEquals(1, stopped.filesFailed)
         assertEquals(62, stopped.percent)
     }
+
+    @Test
+    fun aFrozenConnectionReadsAsWaitingUntilTheNextByte() {
+        upload()
+        val seen = LiveProgress.state.value
+        LiveProgress.tellStill(seen)
+        val stands = waitFor("it stands still") { it.stop == CockpitLauncherContract.STOP_WAITING }
+        assertEquals(0L, stands.bytesPerSecond)
+        assertEquals("nobody knows that Wi-Fi would help", false, stands.isForWifi)
+        LiveProgress.state.value = seen.copy(sent = 640L)
+        assertEquals(100L, waitFor("it goes on") { it.stop == null && it.percent == 64 }.bytesPerSecond)
+    }
 }

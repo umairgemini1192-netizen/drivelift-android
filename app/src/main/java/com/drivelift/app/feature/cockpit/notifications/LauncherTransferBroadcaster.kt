@@ -50,6 +50,7 @@ class LauncherTransferBroadcaster(
     private var lastState: String? = null
     private var lastPercent: Int? = null
     private var lastStop: String? = null
+    private var hadSpeed = false
     private var lastReads = ""
     private var lastSentAtMs = 0L
 
@@ -57,8 +58,9 @@ class LauncherTransferBroadcaster(
         publish(TransferSignal(state, percent, bytesPerSecond, isUpload))
 
     /**
-     * A new state, percentage or stop goes out at once and takes all figures along. A figure that reads differently goes
-     * out by itself at most every [SPEED_EVERY_MS], and not with the screen off, because nobody can see it then.
+     * A new state, percentage or stop goes out at once and takes all figures along, and so does a speed that ends, or an
+     * old one would stay. Any other figure that reads differently goes out by itself at most every [SPEED_EVERY_MS], and
+     * not with the screen off, because nobody can see it then.
      */
     @Synchronized
     fun publish(signal: TransferSignal) {
@@ -88,12 +90,15 @@ class LauncherTransferBroadcaster(
             signal.isUpload.toString().takeIf { figures.isNotEmpty() }.orEmpty(),
         ).joinToString(" ").trim()
         val now = clock()
-        if (state == lastState && normalizedPercent == lastPercent && stop == lastStop) {
+        val hasEnded = hadSpeed && rate <= 0L
+        val stands = stop?.let { "$it ${signal.isForWifi} ${signal.filesFailed}" }
+        if (state == lastState && normalizedPercent == lastPercent && stands == lastStop && !hasEnded) {
             if (reads == lastReads || now - lastSentAtMs < SPEED_EVERY_MS || !isScreenOn()) return
         }
         lastState = state
         lastPercent = normalizedPercent
-        lastStop = stop
+        lastStop = stands
+        hadSpeed = rate > 0L
         lastReads = reads
         lastSentAtMs = now
         val intent = Intent(CockpitLauncherContract.ACTION_TRANSFER_PROGRESS)

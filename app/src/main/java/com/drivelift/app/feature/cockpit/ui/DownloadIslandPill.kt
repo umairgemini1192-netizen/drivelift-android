@@ -250,11 +250,14 @@ internal fun rememberTransferLines(
 ): TransferLines {
     // A plain holder, not state: it only carries the last figures into the next composition.
     val last = remember { arrayOf("", "") }
-    if (figures.reading) {
+    val stood = remember { arrayOf(DownloadIslandModel.SpeedSpot.NONE) }
+    if (figures.reading || figures.isStill) {
         last[0] = ""
         last[1] = ""
     }
-    if (pill.leftText.isNotEmpty()) last[0] = pill.leftText
+    if (figures.reading) stood[0] = DownloadIslandModel.SpeedSpot.NONE
+    // "Waiting" is not a time left, so it goes as soon as something moves again.
+    if (pill.leftText.isNotEmpty() && !figures.isStill) last[0] = pill.leftText
     if (pill.leftBottomText.isNotEmpty()) last[1] = pill.leftBottomText
     val eta = pill.leftText.ifEmpty { last[0] }
     val isRunning = figures.status == CockpitLiveActivity.TransferState.ACTIVE
@@ -280,7 +283,8 @@ internal fun rememberTransferLines(
             val speedScale = scaleFor(speed)
             val speedWide = wide(speed)
             val speedWideRight = wide(speed, speedScale)
-            val spot = DownloadIslandModel.speedSpot(wide(eta), speedWide, beside, left, right, speedWideRight)
+            val spot = DownloadIslandModel.speedSpot(wide(eta), speedWide, beside, left, right, speedWideRight, stood[0])
+            if (spot != DownloadIslandModel.SpeedSpot.NONE) stood[0] = spot
             val hasArrow = when (spot) {
                 DownloadIslandModel.SpeedSpot.LEFT -> beside + speedWide + arrow <= left
                 DownloadIslandModel.SpeedSpot.RIGHT -> speedWideRight + arrow <= right

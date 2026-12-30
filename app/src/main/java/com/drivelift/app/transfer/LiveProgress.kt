@@ -24,7 +24,14 @@ object LiveProgress {
         val batchBytesPerSec: Long = 0,
         val message: String? = null,
         val retryAtMs: Long = 0,
+        /** No byte has moved for a while, though nothing has failed yet. The next one that does ends it. */
+        val isStill: Boolean = false,
     )
+
+    /** Takes the speed away from [seen], unless something has moved since. All of it being sent is not a standstill. */
+    internal fun tellStill(seen: State) {
+        state.compareAndSet(seen, seen.copy(bytesPerSec = 0, batchBytesPerSec = 0, isStill = seen.total <= 0L || seen.sent < seen.total))
+    }
 
     val state = MutableStateFlow(State())
 

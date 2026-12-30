@@ -37,9 +37,16 @@ object SaveProgress {
         val secondsLeft: Long = -1,
         val folder: String = "",
         val reading: Boolean = false,
+        /** No byte has moved for a while, though nothing has failed yet. The next one that does ends it. */
+        val isStill: Boolean = false,
     )
 
     val state = MutableStateFlow(State())
+
+    /** Takes the speed away from [seen], unless something has moved since. All of it being here is not a standstill. */
+    internal fun tellStill(seen: State) {
+        state.compareAndSet(seen, seen.copy(bytesPerSecond = 0, secondsLeft = -1, isStill = seen.total <= 0L || seen.bytes < seen.total))
+    }
 
     /** The last file that arrived whole. It is written before [state] is cleared, so whoever sees the end knows how it ended. */
     data class Saved(val id: Long, val bytes: Long)

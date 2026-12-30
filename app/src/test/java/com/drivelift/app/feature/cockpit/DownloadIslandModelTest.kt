@@ -76,12 +76,9 @@ class DownloadIslandModelTest {
         assertEquals("3h 39m", pill.leftText)
         assertEquals("850 KB/s", pill.leftBottomText)
         // Each side of the camera can grow to about 92 dp in the 224 dp pill. At normal text the
-        // time, the speed and the heat sign all fit; at large text the speed gives way first and the
-        // time left still fits. The heat sign always keeps its place.
+        // time, the speed and the heat sign all fit. What gives way at large text is measured as drawn
+        // (theSpeedMovesAcrossTheCameraBeforeItGivesWay).
         assertTrue(DownloadIslandModel.leftNeedDp(pill, 1f, hot = true) <= 92f)
-        assertEquals(DownloadIslandModel.LeftFit.ALL, DownloadIslandModel.leftFit(pill, 92f, 1f, hot = true))
-        assertEquals(DownloadIslandModel.LeftFit.TOP_ONLY, DownloadIslandModel.leftFit(pill, 92f, 1.5f))
-        assertEquals(DownloadIslandModel.LeftFit.RING_ONLY, DownloadIslandModel.leftFit(pill, 30f, 1f))
         assertTrue(DownloadIslandModel.rightNeedDp(pill, 1f) <= 92f)
         assertTrue(DownloadIslandModel.rightNeedDp(DownloadIslandModel.pill("clip.mp4", figures), 1.5f) <= 92f)
     }
@@ -163,5 +160,25 @@ class DownloadIslandModelTest {
         assertEquals("in place of the total size", DownloadIslandModel.SpeedSpot.RIGHT, spot(left = 60f, right = 60f))
         assertEquals("no room on either side", DownloadIslandModel.SpeedSpot.NONE, spot(left = 60f, right = 38f))
         assertEquals("no speed to show", DownloadIslandModel.SpeedSpot.NONE, spot(left = 76f, right = 76f, speed = 0f))
+    }
+
+    /** Review of PR 311: the speed crossed the camera and came back each time its number got longer or shorter. */
+    @Test
+    fun onceItHasMovedTheSpeedStaysThere() {
+        val right = DownloadIslandModel.SpeedSpot.RIGHT
+        fun spot(speed: Float, was: DownloadIslandModel.SpeedSpot, rightRoom: Float = 60f) =
+            DownloadIslandModel.speedSpot(eta = 16f, speed = speed, beside = 28f, leftRoom = 70f, rightRoom = rightRoom, was = was)
+        assertEquals("short, so it stands under the time left", DownloadIslandModel.SpeedSpot.LEFT, spot(40f, DownloadIslandModel.SpeedSpot.NONE))
+        assertEquals("longer, so it moves", right, spot(46f, DownloadIslandModel.SpeedSpot.LEFT))
+        assertEquals("short again, and it stays", right, spot(40f, right))
+        assertEquals("no room there any more", DownloadIslandModel.SpeedSpot.LEFT, spot(40f, right, rightRoom = 30f))
+    }
+
+    @Test
+    fun aTransferThatStandsStillSaysSoInPlaceOfTheTimeLeft() {
+        val pill = DownloadIslandModel.pill("clip.mp4", figures.copy(bytesPerSecond = 0L, secondsLeft = -1L, isStill = true))
+        assertEquals("Waiting", pill.leftText)
+        assertEquals("", pill.leftBottomText)
+        assertTrue(pill.spoken, pill.spoken.contains("waiting for the connection"))
     }
 }

@@ -364,7 +364,11 @@ class DriveLiftTelemetryAdapter(
                 percent = 100,
                 secondsTaken = beganAtMs?.let { ((clock() - it) / 1_000L).coerceAtLeast(1L) } ?: -1L,
             )
-            CockpitLiveActivity.TransferState.ACTIVE -> active.copy(bytesPerSecond = figures.bytesPerSecond, secondsLeft = figures.secondsLeft)
+            CockpitLiveActivity.TransferState.ACTIVE -> if (figures.isStill) {
+                active.copy(stop = CockpitLauncherContract.STOP_WAITING)
+            } else {
+                active.copy(bytesPerSecond = figures.bytesPerSecond, secondsLeft = figures.secondsLeft)
+            }
             CockpitLiveActivity.TransferState.CHECKING -> active
             // Of a batch that goes on, one file that failed is not the end. When it is over, the ball stays where the batch
             // came to. One of which nothing was seen before has no place on the ball.
@@ -410,6 +414,7 @@ class DriveLiftTelemetryAdapter(
                 bytesPerSecond = state.bytesPerSecond.coerceAtLeast(0L),
                 secondsLeft = state.secondsLeft,
                 reading = state.reading,
+                isStill = state.isStill,
             )
             val percent = figures.fraction?.let { "${(it * 100).toInt()}%" }
             return CockpitLiveActivity.TransferActivity(

@@ -46,8 +46,6 @@ object LauncherBridgeContract {
     const val KEY_MOBILE_DBM = "mobile_dbm"
     const val KEY_SPEED_LABEL = "speed_label"
     const val KEY_TRANSFER_PCT = "transfer_pct"
-    const val KEY_DRIVE_USED_LABEL = "drive_used_label"
-    const val KEY_DRIVE_USED_FRACTION = "drive_used_fraction"
     const val KEY_LAST_BACKUP_LABEL = "last_backup_label"
 
     // Island geometry & mutual exclusion
@@ -92,8 +90,6 @@ data class LauncherBridgeSnapshot(
     val mobileDbm: Int? = null,
     val speedLabel: String? = null,
     val transferPct: Int? = null,
-    val driveUsedLabel: String? = null,
-    val driveUsedFraction: Float? = null,
     val lastBackupLabel: String? = null,
     val islandLeft: Int = 0,
     val islandTop: Int = 0,
@@ -126,8 +122,6 @@ data class LauncherBridgeSnapshot(
         mobileDbm?.let { putInt(LauncherBridgeContract.KEY_MOBILE_DBM, it) }
         speedLabel?.let { putString(LauncherBridgeContract.KEY_SPEED_LABEL, it) }
         transferPct?.let { putInt(LauncherBridgeContract.KEY_TRANSFER_PCT, it) }
-        driveUsedLabel?.let { putString(LauncherBridgeContract.KEY_DRIVE_USED_LABEL, it) }
-        driveUsedFraction?.let { putFloat(LauncherBridgeContract.KEY_DRIVE_USED_FRACTION, it) }
         lastBackupLabel?.let { putString(LauncherBridgeContract.KEY_LAST_BACKUP_LABEL, it) }
 
         putInt(LauncherBridgeContract.KEY_ISLAND_LEFT, islandLeft)
@@ -163,8 +157,6 @@ data class LauncherBridgeSnapshot(
             mobileDbm == other.mobileDbm &&
             speedLabel == other.speedLabel &&
             transferPct == other.transferPct &&
-            driveUsedLabel == other.driveUsedLabel &&
-            driveUsedFraction == other.driveUsedFraction &&
             lastBackupLabel == other.lastBackupLabel &&
             islandLeft == other.islandLeft &&
             islandTop == other.islandTop &&
@@ -196,8 +188,6 @@ data class LauncherBridgeSnapshot(
         result = 31 * result + (mobileDbm ?: 0)
         result = 31 * result + (speedLabel?.hashCode() ?: 0)
         result = 31 * result + (transferPct ?: 0)
-        result = 31 * result + (driveUsedLabel?.hashCode() ?: 0)
-        result = 31 * result + (driveUsedFraction?.hashCode() ?: 0)
         result = 31 * result + (lastBackupLabel?.hashCode() ?: 0)
         result = 31 * result + islandLeft
         result = 31 * result + islandTop

@@ -174,6 +174,7 @@ class UploadBatchTracker {
             },
             direction = direction,
             status = status,
+            isStill = live.isStill,
         )
     }
 

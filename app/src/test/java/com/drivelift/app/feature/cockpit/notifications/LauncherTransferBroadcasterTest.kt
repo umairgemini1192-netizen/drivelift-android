@@ -95,6 +95,11 @@ class LauncherTransferBroadcasterTest {
         isScreenOn = true
         broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 7, 0L, isUpload = true))
         assertEquals("a speed that is not known any more is taken away", -1L, speeds().last())
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 8, 2_910_000L, isUpload = true))
+        isScreenOn = false
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 8, 0L, isUpload = true))
+        assertEquals("also a moment after the last figure, and with the screen off", -1L, speeds().last())
+        isScreenOn = true
         broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_DONE, 100, 5_000_000L))
         assertEquals("a finished one has none", -1L, speeds().last())
     }

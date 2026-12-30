@@ -97,6 +97,8 @@ sealed interface CockpitLiveActivity {
         val direction: TransferDirection = TransferDirection.DOWN,
         /** What the transfer is doing, for the pill's colour and state icon. */
         val status: TransferState = TransferState.ACTIVE,
+        /** It runs, but nothing has moved for a while: no speed and no time left can be told. */
+        val isStill: Boolean = false,
     ) {
         val hasTotal: Boolean get() = bytesTotal > 0L
         val bytesLeft: Long get() = if (hasTotal) (bytesTotal - bytesDone).coerceAtLeast(0L) else -1L
