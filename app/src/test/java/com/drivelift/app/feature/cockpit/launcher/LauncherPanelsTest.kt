@@ -124,13 +124,18 @@ class LauncherPanelsTest {
 
     @Test
     fun theCausesAreTheOnesOfWhyIsItHot() {
-        val inputs = HeatEstimateInputs(onBattery, "one.video", "Video", brightnessPercent = 62, weakSignalDetail = "Weak LTE signal", activeDriveLiftJobs = emptyList())
+        val draining = onBattery.copy(currentMilliAmps = -900, voltageMilliVolts = 3_900)
+        val inputs = HeatEstimateInputs(draining, "one.video", "Video", brightnessPercent = 62, weakSignalDetail = "Weak LTE signal", activeDriveLiftJobs = emptyList())
         val told = Bundle().apply { putCauses(inputs) }
-        assertEquals(listOf("app", "brightness", "signal"), told.getStringArray(LauncherPanelContract.KEY_CAUSES)!!.toList())
+        assertEquals("3.5 watts with it open", listOf("app", "brightness", "signal"), told.getStringArray(LauncherPanelContract.KEY_CAUSES)!!.toList())
         assertEquals(listOf(1, 1, 1), told.getIntArray(LauncherPanelContract.KEY_CAUSE_LEVELS)!!.toList())
         assertEquals(listOf("one.video", "62", ""), told.getStringArray(LauncherPanelContract.KEY_CAUSE_WITH)!!.toList())
         val bright = Bundle().apply { putCauses(inputs.copy(brightnessPercent = 90)) }
         assertEquals("high", 2, bright.getIntArray(LauncherPanelContract.KEY_CAUSE_LEVELS)!![1])
+        for (calm in listOf(draining.copy(currentMilliAmps = -400), draining.copy(currentMilliAmps = null), draining.copy(currentMilliAmps = 900, plug = BatteryPlug.AC, status = BatteryChargeStatus.CHARGING))) {
+            val quiet = Bundle().apply { putCauses(inputs.copy(battery = calm)) }
+            assertFalse("an app that is only open is not a cause", "app" in quiet.getStringArray(LauncherPanelContract.KEY_CAUSES)!!)
+        }
         val none = HeatEstimateInputs(onBattery, null, null, null, null, emptyList())
         assertTrue("nothing found is nothing sent", Bundle().apply { putCauses(none) }.isEmpty)
     }
@@ -146,8 +151,10 @@ class LauncherPanelsTest {
         assertEquals(413, told.getInt(LauncherPanelContract.KEY_RISE_PEAK_TENTHS))
         assertEquals("one.video", told.getString(LauncherPanelContract.KEY_RISE_APP))
         assertEquals(listOf("charging", "jobs"), told.getStringArray(LauncherPanelContract.KEY_RISE_CAUSES)!!.toList())
-        assertEquals("one.video", told.getString(LauncherPanelContract.KEY_OFTEN_APP))
-        assertEquals(2, told.getInt(LauncherPanelContract.KEY_OFTEN_COUNT))
+        assertFalse("twice is no pattern", told.containsKey(LauncherPanelContract.KEY_OFTEN_APP))
+        val pattern = Bundle().apply { putRises(HeatRiseLogState(episodes = List(3) { rise(9 - it, 402, "one.video") } + rise(1, 402, null))) }
+        assertEquals("one.video", pattern.getString(LauncherPanelContract.KEY_OFTEN_APP))
+        assertEquals(3, pattern.getInt(LauncherPanelContract.KEY_OFTEN_COUNT))
         assertTrue(Bundle().apply { putRises(HeatRiseLogState()) }.isEmpty)
     }
 

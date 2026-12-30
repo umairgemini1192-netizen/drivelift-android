@@ -305,9 +305,25 @@ object BatteryHeatModel {
         )
     }
 
-    /** The same factors as in the estimate, without its words. */
-    fun causes(inputs: HeatEstimateInputs): List<HeatFactor> =
-        buildEstimateDiagnosis(inputs, nowMs = 0L).estimateFactors.filter { it.kind != null }
+    /**
+     * The factors of the estimate that something was measured for, without its words. An app is not a cause only because
+     * it is open: it counts while the phone on battery draws clearly more than a lit screen needs, and by how much.
+     */
+    fun causes(inputs: HeatEstimateInputs): List<HeatFactor> {
+        val draws = BatteryDetailsModel.powerWatts(inputs.battery)?.takeIf { !inputs.battery.isPluggedIn && !inputs.battery.isCharging }
+        return buildEstimateDiagnosis(inputs, nowMs = 0L).estimateFactors.mapNotNull { factor ->
+            when {
+                factor.kind == null -> null
+                factor.kind != HeatCauseKind.APP -> factor
+                draws == null || draws < APP_COUNTS_WATTS -> null
+                else -> factor.copy(severity = if (draws >= APP_HEATS_WATTS) HeatFactorSeverity.HIGH else HeatFactorSeverity.MEDIUM)
+            }
+        }
+    }
+
+    /** A Pixel with its screen on and little to do draws 1 to 2 watts. */
+    const val APP_COUNTS_WATTS = 3.0
+    const val APP_HEATS_WATTS = 5.0
 
     fun deriveCulprits(inputs: HeatEstimateInputs): List<String> = buildList {
         val openLabel = inputs.openAppLabel?.takeIf { it.isNotBlank() }

@@ -82,6 +82,7 @@ object LauncherPanelContract {
     const val KEY_RISES = "rises"
     const val KEY_RISE_AT_MS = "rise_at_ms"
     const val KEY_RISE_PEAK_TENTHS = "rise_peak_tenths"
+    /** What was open at the time. That does not make it the cause. */
     const val KEY_RISE_APP = "rise_app"
     /** Any of the `CAUSE_` words besides the app. */
     const val KEY_RISE_CAUSES = "rise_causes"
@@ -138,6 +139,7 @@ internal class LauncherPanels(private val context: Context) {
         private const val HOURS = 24
         private const val APPS = 3
         private const val CHARGES = 3
+        private const val OFTEN = 3
         private const val PLUGGED_POINTS = 13
         private const val HALF_HOURS = 48
         private const val HALF_HOUR_MS = BatteryTimelineModel.HOUR_MS / 2
@@ -231,7 +233,8 @@ internal class LauncherPanels(private val context: Context) {
             )
             if (causes.isNotEmpty()) putStringArray(LauncherPanelContract.KEY_RISE_CAUSES, causes.toTypedArray())
             val often = all.mapNotNull { it.openAppPackage }.groupingBy { it }.eachCount().maxByOrNull { it.value }
-            if (often != null && often.value > 1) {
+            // Open during two of many rises is chance. Only a clear pattern is told.
+            if (often != null && often.value >= OFTEN && often.value * 2 > all.size) {
                 putString(LauncherPanelContract.KEY_OFTEN_APP, often.key)
                 putInt(LauncherPanelContract.KEY_OFTEN_COUNT, often.value)
             }
