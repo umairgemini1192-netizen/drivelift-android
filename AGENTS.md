@@ -35,6 +35,7 @@ Umair: "if we already created a better option why its not across the board, why 
 | Saving a video made from a video (clip or edit) | `ClipExporter` in `ui/VideoClip.kt` (`start` for one range, `startPieces` for a timeline), published by `saveClipToMovies` |
 | Editing a video on a timeline | The editor in `ui/VideoEditor.kt` and `feature/editor/`, opened from the player's Pro > Editing and playing through the player's own media player |
 | Progress cards, bars, and island strips | `LightFillCard`, `LightFillBar` (`ui/LightFill.kt`), and `LightFillIslandStrip` (`feature/cockpit/ui/DownloadIslandPill.kt`) |
+| Showing a state (working, your turn, on hold, waiting, failed, done) as the main thing on a screen | `StateShape` in `ui/StateShape.kt`, with a word and a sign inside |
 
 - **Look first:** Before writing a new screen, player, viewer, uploader or picker, search for the shared part above and use it, passing a data source, callback or slot where the new place differs (the vault plays through `VaultDataSource`, uploads through `VaultMoves`).
 - **New only when none exists:** If no shared part fits, build it once as a shared part, add it to this table, and say so in the pull request.

@@ -42,6 +42,7 @@ Use the shared part when one exists, and say so in the handoff form (Reuses):
 | Placeholder while loading | `Modifier.shimmer(active)` |
 | Progress bars and cards | `LightFillCard`, `LightFillBar`, `LightFillIslandStrip` (`ui/LightFill.kt`) |
 | Dashboard pieces | `DashboardParts.kt` (cards, charts, vertical pill bars, treemap, stat tiles) |
+| A state as the main thing on a screen | `StateShape` (`ui/StateShape.kt`) |
 | Finished job | `LocalSuccessTick.current?.show("...")` |
 
 CI (pr-guard) fails a pull request that adds a new player, move sheet or transfer worker without a
@@ -70,6 +71,11 @@ All motion comes from `ui/MotionKit.kt` and `AppMotion`, so every guard holds ev
   loop the owner approved (`assets/edge_smoke`), and nothing in code tunes that look. At most 30
   redraws a second, and a still picture of the same smoke at CALM and STILL and for the heat
   light.
+- **State shape.** The outline says whose turn it is: a diamond works, a square needs the person, a
+  circle is calm, waits by itself or is done. The colour says how it is going, and a word and a sign
+  inside say both again. A change takes 0.42 s; only the working light runs on, and only while it is
+  seen. Ticks light up only for a real, known total. CALM fades between still shapes in 0.15 s and
+  STILL changes at once.
 - **Never** add motion to the island, playback or navigation through the kit without the owner's
   ask, and never run a loop for something off screen.
 - Haptics are light: a tick for a choice, a confirm for a finished job. Nothing on scroll.

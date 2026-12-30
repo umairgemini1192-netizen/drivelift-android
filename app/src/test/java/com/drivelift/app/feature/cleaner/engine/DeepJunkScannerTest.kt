@@ -24,6 +24,15 @@ class DeepJunkScannerTest {
     }
 
     @Test
+    fun tellsHowManyFilesItCheckedWhileItScans() = runBlocking {
+        repeat(130) { File(tempRoot, "note_$it.txt").writeBytes(ByteArray(1)) }
+        val heard = mutableListOf<Int>()
+        val report = DeepJunkScanner().scan(listOf(tempRoot)) { heard += it }
+        assertEquals(listOf(64, 128), heard)
+        assertEquals(130, report.scannedFileCount)
+    }
+
+    @Test
     fun classifiesAllJunkAndReviewCategoriesWithoutDoubleCounting() = runBlocking {
         val nowMs = 1_700_000_000_000L
         val dayMs = 86_400_000L

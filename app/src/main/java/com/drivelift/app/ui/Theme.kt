@@ -81,6 +81,9 @@ object GlassPalette {
     val SecondaryViolet = Color(0xFFA78BFA)
     val SuccessGreen = Color(0xFF34F5A0)
     val PausedGrey = Color(0xFF94A3B8)
+
+    /** A state shape with nothing to do, and its unlit ticks. */
+    val CalmCyan = Color(0xFF66BDD6)
     val DestructiveRed = Color(0xFFFF4D6D)
     val DestructiveGlow = Color(0x4DFF4D6D)
 

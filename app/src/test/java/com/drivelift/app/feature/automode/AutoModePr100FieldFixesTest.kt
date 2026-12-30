@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -467,6 +468,8 @@ class AutoModePr100FieldFixesTest {
                     }
                 }
             }
+            compose.waitForIdle()
+            compose.onNodeWithTag("cleaner-dashboard-list").performScrollToKey("celebration-card")
             compose.waitForIdle()
             compose.onNodeWithTag("cleaner-celebration-wireless-off").assertExists()
             compose.onNodeWithText("Wireless debugging turned off").assertExists()

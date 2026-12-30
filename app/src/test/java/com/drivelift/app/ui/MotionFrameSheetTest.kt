@@ -24,6 +24,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import android.graphics.BitmapFactory
@@ -96,6 +97,17 @@ class MotionFrameSheetTest {
     fun successTick() = frames("success-tick", listOf(0, 100, 250, 450, 900), width = 220.dp) {
         val state = androidx.compose.runtime.remember { SuccessTickState().apply { show("Moved to Drive") } }
         Box(Modifier.size(220.dp, 200.dp)) { SuccessTickHost(state) { } }
+    }
+
+    /** Junk found (a square) flows into cleaning (a diamond) and its light starts to go round. */
+    @Test
+    fun stateShape() {
+        val state = androidx.compose.runtime.mutableStateOf(ShapeState.YOUR_TURN)
+        frames("state-shape", listOf(0, 100, 200, 420, 1000), width = 320.dp, before = { state.value = ShapeState.WORKING }) {
+            Box(Modifier.size(320.dp), contentAlignment = Alignment.Center) {
+                StateShape(state.value, description = state.value.name, contentKey = state.value) { Text(it.name, color = Color.White) }
+            }
+        }
     }
 
     @Test
