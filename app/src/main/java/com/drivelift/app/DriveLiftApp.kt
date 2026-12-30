@@ -87,6 +87,16 @@ class Graph(app: Application) {
         { com.drivelift.app.feature.savelink.VaultSaveSink(it) }
     /** Weather for the DriveLift Launcher, for a city the owner types. Asks nobody until there is one. */
     val cityWeather by lazy { com.drivelift.app.feature.cockpit.launcher.CityWeather(app) }
+    /** How full Google Drive is, for the launcher's Storage ball. Asks only while the launcher shows Home. */
+    val driveSpace by lazy {
+        com.drivelift.app.feature.cockpit.launcher.DriveSpace(
+            prefs = app.getSharedPreferences(com.drivelift.app.feature.cockpit.launcher.DriveSpace.PREFS, Context.MODE_PRIVATE),
+            accountEmail = { prefs.accountEmail },
+            about = { drive.about() },
+        )
+    }
+    /** The drive to the office and home, for the launcher's ball. Asks nobody until the owner has set it up. */
+    val driveTime by lazy { com.drivelift.app.feature.cockpit.launcher.DriveTime.create(app) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */

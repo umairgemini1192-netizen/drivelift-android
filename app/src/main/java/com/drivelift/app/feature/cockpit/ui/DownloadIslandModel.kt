@@ -90,15 +90,35 @@ internal object DownloadIslandModel {
         return heat + Tokens.Cockpit.DownloadRingSize.value + Tokens.Snug.value + text
     }
 
-    /** How much of the left side fits: everything, the time left alone, or the ring alone. */
-    enum class LeftFit { ALL, TOP_ONLY, RING_ONLY }
+    /** Where the speed of a running transfer stands. */
+    enum class SpeedSpot { LEFT, RIGHT, NONE }
 
-    /** What fits in [roomDp] on the left of the camera, dropping the speed first, then the time left. */
-    fun leftFit(pill: Pill, roomDp: Float, fontScale: Float = 1f, hot: Boolean = false): LeftFit = when {
-        roomDp + FIT_SLACK_DP >= leftNeedDp(pill, fontScale, hot) -> LeftFit.ALL
-        pill.leftText.isNotEmpty() &&
-            roomDp + FIT_SLACK_DP >= leftNeedDp(pill.copy(leftBottomText = ""), fontScale, hot) -> LeftFit.TOP_ONLY
-        else -> LeftFit.RING_ONLY
+    /**
+     * Owner report, 30 December 2026: "No where speed of downloading & uploading mentioned". The speed
+     * stood only under the time left and gave way when that side was short of room, which is always so on
+     * a phone whose camera takes a wide place in the pill. It now moves to the other side of the camera,
+     * in place of the total size: the ring already says how far the transfer is, and the card has the total.
+     *
+     * All widths are as drawn, in one unit. [beside] is the ring, its gap and the heat sign. [speedRight] is the
+     * speed as it would stand on the right, where lines get smaller to fit.
+     *
+     * [was] is where it stood last. Once it has moved to the right it stays there as long as it fits, so that it does not
+     * jump across the camera and back whenever "9.9 MB/s" becomes "10 MB/s".
+     */
+    fun speedSpot(
+        eta: Float,
+        speed: Float,
+        beside: Float,
+        leftRoom: Float,
+        rightRoom: Float,
+        speedRight: Float = speed,
+        was: SpeedSpot = SpeedSpot.NONE,
+    ): SpeedSpot = when {
+        speed <= 0f -> SpeedSpot.NONE
+        was == SpeedSpot.RIGHT && speedRight <= rightRoom + FIT_SLACK_DP -> SpeedSpot.RIGHT
+        beside + maxOf(eta, speed) <= leftRoom + FIT_SLACK_DP -> SpeedSpot.LEFT
+        speedRight <= rightRoom + FIT_SLACK_DP -> SpeedSpot.RIGHT
+        else -> SpeedSpot.NONE
     }
 
     private const val FIT_SLACK_DP = 0.01f
@@ -137,7 +157,7 @@ internal object DownloadIslandModel {
             CockpitLiveActivity.TransferState.PAUSED -> mutableListOf("$verb paused, waiting to retry")
             CockpitLiveActivity.TransferState.CHECKING -> mutableListOf("Checking $what against its Drive copy")
             // The ring says fast or slow; the speed itself follows below.
-            CockpitLiveActivity.TransferState.ACTIVE -> mutableListOf("$verb $what")
+            CockpitLiveActivity.TransferState.ACTIVE -> mutableListOf(if (figures.isStill) "$verb $what, waiting for the connection" else "$verb $what")
         }
         figures.fraction?.let { parts += "${(it * 100).toInt()} percent" }
         if (figures.hasTotal) {
@@ -176,7 +196,7 @@ internal object DownloadIslandModel {
         CockpitLiveActivity.TransferState.FAILED -> "Failed"
         CockpitLiveActivity.TransferState.PAUSED -> "Paused"
         CockpitLiveActivity.TransferState.CHECKING -> "Checking"
-        CockpitLiveActivity.TransferState.ACTIVE -> null
+        CockpitLiveActivity.TransferState.ACTIVE -> if (figures.isStill) "Waiting" else null
     }
 
     /** "42s", "1m 12s", "12m", "1h 05m". */

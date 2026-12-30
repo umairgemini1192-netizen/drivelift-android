@@ -828,18 +828,24 @@ private fun RowScope.CollapsedPillBody(
         }
 
         SideEffect { onTorchSideChanged(layout.torchAtStart) }
+        val transferLines = if (download != null && downloadPill != null) {
+            rememberTransferLines(
+                figures = download,
+                pill = downloadPill,
+                leftRoomDp = layout.leftContentWidthDp,
+                rightRoomDp = layout.rightZoneWidthDp - if (layout.torchAtStart) 0f else layout.torchSlotDp,
+                isHot = downloadHeat != null,
+            )
+        } else {
+            null
+        }
         CollapsedLeftZone(layout = layout) {
-            if (download != null && downloadPill != null) {
+            if (download != null && downloadPill != null && transferLines != null) {
                 CollapsedDownloadLeft(
                     figures = download,
                     pill = downloadPill,
                     tint = accent,
-                    fit = DownloadIslandModel.leftFit(
-                        pill = downloadPill,
-                        roomDp = layout.leftContentWidthDp,
-                        fontScale = fontScale,
-                        hot = downloadHeat != null,
-                    ),
+                    lines = transferLines,
                     heat = downloadHeat,
                 )
             } else if (useCluster) {
@@ -878,8 +884,8 @@ private fun RowScope.CollapsedPillBody(
         )
 
         CollapsedRightZone(layout = layout) {
-            if (downloadPill != null) {
-                CollapsedDownloadRight(pill = downloadPill, tint = accent)
+            if (download != null && downloadPill != null && transferLines != null) {
+                CollapsedDownloadRight(figures = download, pill = downloadPill, tint = accent, lines = transferLines)
             } else if (showLiveSpeeds) {
                 CollapsedLiveSpeedCluster(net = net, layout = layout)
             } else {
