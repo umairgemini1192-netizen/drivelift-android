@@ -171,6 +171,33 @@ class DriveTimeTest {
         assertTrue(DriveTime.MOST_A_MONTH + DriveTime.MOST_A_DAY < 5_000)
     }
 
+    /** Found in the review of December 30: each new day used to forget the one before. */
+    @Test
+    fun aClockThatGoesForthAndBackMakesNoCheckFree() {
+        val drive = ready()
+        repeat(100) { drive.lookOnce() }
+        assertEquals(DriveTime.MOST_A_DAY, asked.size)
+        now = at(9, 0, day.plusDays(1))
+        drive.lookOnce()
+        assertEquals("the next day has its own", DriveTime.MOST_A_DAY + 1, asked.size)
+        now = at(9, 0)
+        repeat(100) { drive.lookOnce() }
+        assertEquals("and this one is still used up", DriveTime.MOST_A_DAY + 1, asked.size)
+        repeat(40) { later ->
+            now = at(9, 0, LocalDate.of(2027, 1, 1).plusDays(later.toLong()))
+            repeat(100) { drive.lookOnce() }
+        }
+        val januaryIsFull = asked.size
+        now = at(9, 0, LocalDate.of(2027, 1, 31))
+        repeat(100) { drive.lookOnce() }
+        assertEquals("back from February, January is still full", januaryIsFull, asked.size)
+        now = at(9, 0, LocalDate.of(2036, 5, 1))
+        drive.lookOnce()
+        now = at(9, 0, LocalDate.of(2027, 3, 1))
+        drive.lookOnce()
+        assertEquals("a year that was wrong for a moment blocks nothing", januaryIsFull + 2, asked.size)
+    }
+
     @Test
     fun anOldFigureIsNeverShownAsNew() {
         val drive = ready()

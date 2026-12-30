@@ -14,9 +14,9 @@ import com.drivelift.app.feature.savelink.SecretBox
 import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.YearMonth
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -207,19 +207,22 @@ class DriveTime(
         }
     }
 
-    /** Counts a check before it is made, so that not even a crash makes one free. False when the day or the month is used up. */
+    /**
+     * Counts a check before it is made, so that not even a crash makes one free. False when the day or the month is used up.
+     * Each day keeps a count of its own: a clock that goes past midnight or the end of a month and back finds what was
+     * counted before, and one that was wrong for a while blocks nothing once it is right again.
+     */
     private fun countOne(nowMs: Long): Boolean {
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone()).toLocalDate()
-        val month = YearMonth.from(today).toString()
-        val ofToday = if (prefs.getString(DAY, null) == today.toString()) prefs.getInt(DAY_COUNT, 0) else 0
-        val ofMonth = if (prefs.getString(MONTH, null) == month) prefs.getInt(MONTH_COUNT, 0) else 0
-        if (ofToday >= MOST_A_DAY || ofMonth >= MOST_A_MONTH) return false
-        prefs.edit(commit = true) {
-            putString(DAY, today.toString())
-            putInt(DAY_COUNT, ofToday + 1)
-            putString(MONTH, month)
-            putInt(MONTH_COUNT, ofMonth + 1)
-        }
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone()).toLocalDate().toString()
+        val counts = prefs.getString(COUNTS, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val days = counts.keys().asSequence().toList()
+        val ofMonth = days.filter { it.take(MONTH_LETTERS) == today.take(MONTH_LETTERS) }.sumOf { counts.optInt(it) }
+        if (counts.optInt(today) >= MOST_A_DAY || ofMonth >= MOST_A_MONTH) return false
+        counts.put(today, counts.optInt(today) + 1)
+        // Three months of days are plenty. What is furthest from today goes first, and never a day of this month.
+        val now = LocalDate.parse(today).toEpochDay()
+        days.filter { it != today }.sortedByDescending { kotlin.math.abs(LocalDate.parse(it).toEpochDay() - now) }.take((days.size - DAYS_KEPT).coerceAtLeast(0)).forEach(counts::remove)
+        prefs.edit(commit = true) { putString(COUNTS, counts.toString()) }
         return true
     }
 
@@ -241,10 +244,9 @@ class DriveTime(
         private const val HOME = "home"
         private const val OFFICE = "office"
         private const val KEY = "key"
-        private const val DAY = "day"
-        private const val DAY_COUNT = "day_count"
-        private const val MONTH = "month"
-        private const val MONTH_COUNT = "month_count"
+        private const val COUNTS = "counts"
+        private const val DAYS_KEPT = 92
+        private const val MONTH_LETTERS = 7
 
         const val EVERY_MS = 5L * 60_000L
 
