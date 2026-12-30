@@ -1,7 +1,6 @@
 package com.drivelift.app.feature.cleaner.ui
 
 import androidx.activity.compose.BackHandler
-import com.drivelift.app.ui.DriveLiftLoader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -96,6 +96,8 @@ import com.drivelift.app.ui.DashboardAccent
 import com.drivelift.app.ui.DashboardCard
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.GlassPanel
+import com.drivelift.app.ui.LocalMotionLevel
+import com.drivelift.app.ui.MotionLevel
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.formatBytes
 import com.drivelift.app.ui.glassBar
@@ -121,6 +123,9 @@ data class DeepCleanCardSummary(
     val bytes: Long,
     val itemCount: Int,
 )
+
+/** The part of a scan that runs now. */
+enum class CleanerScanStep { FILES, APPS, DUPLICATES }
 
 /**
  * Complete UI state rendered by [CleanerDashboardContent].
@@ -155,7 +160,11 @@ data class CleanerDashboardUiState(
     val celebrationReclaimedBytes: Long? = null,
     val celebrationDeletedCount: Int = 0,
     val celebrationWirelessDebuggingTurnedOff: Boolean = false,
+    /** Files checked so far while a scan runs, then the scan's total. */
     val scannedFileCount: Int = 0,
+    val scanStep: CleanerScanStep = CleanerScanStep.FILES,
+    /** How many items a clean that is running now was asked to clear, or null when none runs. */
+    val cleaningCount: Int? = null,
 ) {
     val selectedBytes: Long
         get() = groups.asSequence()
@@ -190,12 +199,6 @@ fun CleanerDashboardScreen(
     val context = LocalContext.current
     val module = remember(context) { Graph.get(context).cleanerAndSleep }
     val state by module.cleanerState.collectAsStateWithLifecycle()
-    // The success tick once a clean finishes (shared motion kit).
-    val successTick = com.drivelift.app.ui.LocalSuccessTick.current
-    LaunchedEffect(state.isCelebration) {
-        if (state.isCelebration) successTick?.show("Space freed")
-    }
-
     LaunchedEffect(module) {
         module.ensureInitialScan()
     }
@@ -291,6 +294,21 @@ fun CleanerDashboardContent(
         }
     }
 
+    // The hero carries the news, so a new state brings the list back to it. Not when a deep clean
+    // tool was picked after a clean: the person is reading further down then.
+    val phase = state.phase
+    val listState = rememberLazyListState()
+    val still = LocalMotionLevel.current == MotionLevel.STILL
+    var shownPhase by remember { mutableStateOf(phase) }
+    LaunchedEffect(phase) {
+        val before = shownPhase
+        shownPhase = phase
+        val toolPicked = phase == CleanerPhase.FOUND && (before == CleanerPhase.FREED || before == CleanerPhase.ENDED)
+        if (phase != before && !toolPicked) {
+            if (still) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize().testTag("cleaner-dashboard-screen")) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
@@ -369,6 +387,7 @@ fun CleanerDashboardContent(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -381,64 +400,38 @@ fun CleanerDashboardContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
             ) {
-                if (state.isLoading) {
-                    item(key = "loading") {
-                        CleanerLoadingPanel(scannedFileCount = state.scannedFileCount)
-                    }
-                } else {
-                    if (state.errorMessage != null || state.needsUsageAccess) {
-                        item(key = "error-banner") {
-                            CleanerErrorAndPermissionBanner(
-                                errorMessage = state.errorMessage,
-                                needsUsageAccess = state.needsUsageAccess,
-                                onGrantUsageAccess = onGrantUsageAccess,
-                                onRetry = onRescan,
-                            )
-                        }
-                    }
-
-                    if (!state.isCelebration) {
-                        item(key = "automode-status-banner") {
-                            AutoModeStatusBanner(
-                                status = state.autoModeStatus,
-                                onAction = onAutoModeAction,
-                            )
-                        }
-                    }
-
-                    item(key = "hero") {
-                        val heroBytes = if (state.isCelebration) {
-                            state.celebrationReclaimedBytes ?: 0L
-                        } else {
-                            state.breakdown.totalReclaimableBytes
-                        }
-                        val heroHeadline = when {
-                            state.isCelebration -> "Space freed"
-                            state.breakdown.totalReclaimableBytes == 0L -> "Storage is clean"
-                            // Found, not promised: apps refill caches, so only the measured result counts.
-                            else -> "Junk found"
-                        }
-                        val heroSubtitle = when {
-                            state.isCelebration ->
-                                state.autoClearSummary
-                                    ?: "Cleaned ${state.celebrationDeletedCount} items. Safe unneeded categories are clear."
-                            state.breakdown.totalReclaimableBytes == 0L ->
-                                "No junk files or app caches need attention right now."
-                            else ->
-                                "${state.selectedCount} items selected (${formatBytes(context, state.selectedBytes)}) across ${state.groups.size} categories."
-                        }
-                        CleanerMoodHeroCard(
-                            reclaimableBytes = heroBytes,
-                            breakdown = state.breakdown,
-                            headlineLabel = heroHeadline,
-                            subtitle = heroSubtitle,
-                            isCelebration = state.isCelebration || state.breakdown.totalReclaimableBytes == 0L,
-                            badgeContent = {
-                                ExecutionModeBadge(status = state.autoModeStatus)
-                            },
+                if (!state.isLoading && (state.errorMessage != null || state.needsUsageAccess)) {
+                    item(key = "error-banner") {
+                        CleanerErrorAndPermissionBanner(
+                            errorMessage = state.errorMessage,
+                            needsUsageAccess = state.needsUsageAccess,
+                            onGrantUsageAccess = onGrantUsageAccess,
+                            onRetry = onRescan,
                         )
                     }
+                }
 
+                // Also while a scan runs, so the hero below it stays where it is from state to state.
+                if (!state.isCelebration) {
+                    item(key = "automode-status-banner") {
+                        AutoModeStatusBanner(
+                            status = state.autoModeStatus,
+                            onAction = onAutoModeAction,
+                        )
+                    }
+                }
+
+                item(key = "hero") {
+                    CleanerStateHero(
+                        state = state,
+                        badgeContent = {
+                            ExecutionModeBadge(status = state.autoModeStatus)
+                        },
+                        modifier = if (still) Modifier else Modifier.animateItem(),
+                    )
+                }
+
+                if (!state.isLoading) {
                     if (state.isCelebration) {
                         item(key = "celebration-card") {
                             PostCleanCelebrationPanel(
@@ -450,7 +443,7 @@ fun CleanerDashboardContent(
                         }
                     }
 
-                    if (!state.isCelebration && state.groups.isEmpty() && state.errorMessage == null) {
+                    if (phase == CleanerPhase.CLEAN && state.groups.isEmpty()) {
                         item(key = "empty-state") {
                             CleanerEmptyStatePanel(onRescan = onRescan)
                         }
@@ -518,7 +511,7 @@ fun CleanerDashboardContent(
                 }
             }
 
-            if (!state.isLoading && !state.isCelebration && state.groups.isNotEmpty()) {
+            if (!state.isLoading && !state.isCelebration && phase != CleanerPhase.CLEANING && state.groups.isNotEmpty()) {
                 CleanerBottomActionBar(
                     selectedCount = state.selectedCount,
                     selectedBytes = state.selectedBytes,
@@ -738,44 +731,6 @@ private fun ExecutionModeBadge(status: AutoModeStatusSnapshot) {
             style = MaterialTheme.typography.labelMedium,
             color = accent,
         )
-    }
-}
-
-@Composable
-private fun CleanerLoadingPanel(scannedFileCount: Int) {
-    GlassPanel(
-        shape = Tokens.Cleaner.CardShape,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("cleaner-loading-panel"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(Tokens.Edge),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Gutter),
-        ) {
-            DriveLiftLoader(
-                color = GlassPalette.HudElectricCyan,
-                modifier = Modifier.size(Tokens.Icon),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-                Text(
-                    text = "Scanning storage and app caches",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = if (scannedFileCount > 0) {
-                        "$scannedFileCount files inspected so far."
-                    } else {
-                        "Checking folders, caches, and duplicate candidates."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
 

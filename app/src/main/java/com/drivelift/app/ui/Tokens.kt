@@ -583,14 +583,12 @@ object Tokens {
         val LegendDotSize = 10.dp
         val StatusDotSize = 8.dp
         val PillProgressHeight = 6.dp
-        val HeroMinHeight = 196.dp
         val DeepCleanCardMinWidth = 148.dp
         val ScoreBadgeMinWidth = 44.dp
         const val CompactStackWidthDp = COMPACT_WIDTH_DP
 
         const val ODOMETER_SPRING_DAMPING = 0.86f
         const val ODOMETER_SPRING_STIFFNESS = 180f
-        const val MOOD_TRANSITION_MS = 450
         const val ACCORDION_EXPAND_MS = 220
     }
 
@@ -682,6 +680,50 @@ object Tokens {
         const val EDGE_MID_ALPHA = 0.50f
         const val EDGE_CORE_ALPHA = 0.90f
         const val INDETERMINATE_BAND = 0.28f
+    }
+
+    /** The state shape (`ui/StateShape.kt`): sizes, and the times of the look the owner approved on 30 December 2026. */
+    object StateShape {
+        val Radius = 104.dp
+        val Sign = 30.dp
+
+        /** The widest a figure and the word under it may be; the diamond is narrower under its middle. */
+        val FigureWidth = 132.dp
+        val WordWidth = 104.dp
+        val DiamondWordWidth = 86.dp
+
+        /** The glow and the light may reach this many radii from the middle. */
+        const val REACH = 1.5f
+        const val TICKS = 96
+
+        /** Words inside the shape stop growing here, because the outline does not grow. */
+        const val MAX_FONT_SCALE = 1.2f
+
+        /** A change of shape, its colour, and the two lights that race down with it (seconds). */
+        const val CHANGE_S = 0.42f
+        const val COLOR_S = 0.26f
+        const val RACE_S = 0.75f
+
+        /** The fade between two finished shapes in Battery Saver or on a warm phone. */
+        const val CALM_CHANGE_S = 0.15f
+
+        /** A square asks with two soft beats that start here, then rests. */
+        val BEATS_S = floatArrayOf(0.75f, 1.75f)
+
+        /** After this nothing but steady work moves, so no frame is asked for. */
+        const val SETTLED_S = 2.6f
+
+        /** One round of the light while the app works. */
+        const val LAP_S = 1.9f
+
+        /** Steady work is drawn at most this often; the mist, half as often. */
+        const val STEADY_STEP_S = 0.012f
+        const val MIST_STEP_S = 0.030f
+
+        const val TICK_DELAY_S = 0.10f
+        const val TICK_DRAW_S = 0.38f
+        const val WORDS_OUT_MS = 70
+        const val WORDS_IN_MS = 280
     }
 
     /**

@@ -1321,7 +1321,7 @@ internal fun SpeedFigure(
 
 /** A small filled triangle. Drawn rather than typed so it renders the same on every font. */
 @Composable
-private fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.IdleSpeedArrow) {
+internal fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.IdleSpeedArrow) {
     Canvas(Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height

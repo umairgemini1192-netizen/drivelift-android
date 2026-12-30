@@ -8,6 +8,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.drivelift.app.Graph
 import com.drivelift.app.transfer.Backoff
+import com.drivelift.app.transfer.StandstillWatch
 import com.drivelift.app.transfer.Notifications
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val dao = graph.db.downloads()
     private val mediaSink = graph.saveSink(applicationContext)
     private val vaultSink = graph.vaultSaveSink(applicationContext)
+    private val still = StandstillWatch()
 
     /** X, Instagram and Facebook saves go to the vault ([SaveVaultRule]); everything else to the media store. */
     private fun sinkFor(item: DownloadEntity): SaveSink = if (SaveVaultRule.toVault(item.source)) vaultSink else mediaSink
@@ -292,7 +294,11 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val meter = DownloadSpeedMeter().apply { start(reportedAt) }
         var speed = 0L
         // The figures show as soon as the file opens, not only after the first report interval.
-        SaveProgress.state.value = SaveProgress.State(item.id, name, 0L, total, 0L, -1L, folder)
+        fun tell(state: SaveProgress.State) {
+            SaveProgress.state.value = state
+            still.moved { SaveProgress.tellStill(state) }
+        }
+        tell(SaveProgress.State(item.id, name, 0L, total, 0L, -1L, folder))
         try {
             val out = target.open() ?: throw IOException("Android would not open the new file.")
             out.use { stream ->
@@ -311,7 +317,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                         dao.setBytes(item.id, written)
                         val left = DownloadSpeedMeter.secondsLeft(total, written, speed)
-                        SaveProgress.state.value = SaveProgress.State(item.id, name, written, total, speed, left, folder)
+                        tell(SaveProgress.State(item.id, name, written, total, speed, left, folder))
                         val percent = if (total > 0) (written * 100 / total).toInt() else -1
                         Notifications.updateSaving(
                             applicationContext,
@@ -329,9 +335,12 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // For the vault this encrypts the file and checks the encrypted copy, which can take a moment.
             withContext(Dispatchers.IO) { target.finish() }
             dao.markSaved(item.id, target.uri, written)
+            SaveProgress.lastSaved = SaveProgress.Saved(item.id, written)
         } catch (e: Throwable) {
             target.discard()
             throw e
+        } finally {
+            still.stop()
         }
     }
 

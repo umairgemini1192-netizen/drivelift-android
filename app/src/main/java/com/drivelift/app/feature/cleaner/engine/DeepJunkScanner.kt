@@ -28,8 +28,9 @@ class DeepJunkScanner(
 
     /**
      * Scans all [roots] for junk, residual files, empty folders, and reviewable bloat.
+     * [onProgress] hears the number of files checked so far, once for every [PROGRESS_EVERY] files.
      */
-    suspend fun scan(roots: List<File>): DeepJunkScanResult {
+    suspend fun scan(roots: List<File>, onProgress: (Int) -> Unit = {}): DeepJunkScanResult {
         val startMs = nowMs()
         val seenFilePaths = HashSet<String>()
         val seenDirPaths = HashSet<String>()
@@ -55,7 +56,10 @@ class DeepJunkScanner(
                 seenDirPaths = seenDirPaths,
                 itemsByCategory = itemsByCategory,
                 skippedPaths = skippedPaths,
-                onFileVisited = { scannedFileCount++ },
+                onFileVisited = {
+                    scannedFileCount++
+                    if (scannedFileCount % PROGRESS_EVERY == 0) onProgress(scannedFileCount)
+                },
             )
         }
 
@@ -238,6 +242,7 @@ class DeepJunkScanner(
     }
 
     private companion object {
+        const val PROGRESS_EVERY = 64
         val TEMP_EXTENSIONS = setOf("tmp", "temp", "bak", "part", "crdownload", "log")
         val RESIDUAL_EXACT_NAMES = setOf("thumbs.db", ".ds_store")
         val RECYCLE_BIN_DIR_NAMES = setOf(".trash-storage", ".Trash", ".recycle")

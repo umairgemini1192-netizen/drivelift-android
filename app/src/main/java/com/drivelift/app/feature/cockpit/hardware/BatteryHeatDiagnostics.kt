@@ -31,11 +31,24 @@ data class MeasuredThermalSensor(
     val status: String? = null,
 )
 
+/** What a [HeatFactor] is about. The [word] is what the launcher is told. */
+enum class HeatCauseKind(val word: String) {
+    APP("app"),
+    CHARGING("charging"),
+    BRIGHTNESS("brightness"),
+    SIGNAL("signal"),
+    JOBS("jobs"),
+}
+
 /** One factor shown in the clearly labelled estimate view when Wireless debugging is not linked. */
 data class HeatFactor(
     val title: String,
     val detail: String,
     val severity: HeatFactorSeverity,
+    /** Null for the line that says nothing was found. */
+    val kind: HeatCauseKind? = null,
+    /** The app's package, or the brightness in percent. */
+    val with: String = "",
 )
 
 /** Current device and DriveLift signals used to estimate heat causes and log >40 C rises. */
@@ -219,6 +232,8 @@ object BatteryHeatModel {
                 title = "Open app: $openLabel",
                 detail = "Recent foreground app (screen and processor use may add heat).",
                 severity = HeatFactorSeverity.MEDIUM,
+                kind = HeatCauseKind.APP,
+                with = inputs.openAppPackage.orEmpty(),
             )
         }
         val watts = BatteryDetailsModel.powerWatts(inputs.battery)
@@ -234,6 +249,7 @@ object BatteryHeatModel {
                 title = "Charging ($plugName)",
                 detail = "Battery is plugged in$wattDetail, which warms the phone.",
                 severity = severity,
+                kind = HeatCauseKind.CHARGING,
             )
         }
         val brightness = inputs.brightnessPercent
@@ -246,6 +262,8 @@ object BatteryHeatModel {
                     "Moderately bright screen adds steady heat."
                 },
                 severity = if (brightness >= HIGH_BRIGHTNESS_PERCENT) HeatFactorSeverity.HIGH else HeatFactorSeverity.MEDIUM,
+                kind = HeatCauseKind.BRIGHTNESS,
+                with = brightness.toString(),
             )
         }
         val weakSignal = inputs.weakSignalDetail?.takeIf { it.isNotBlank() }
@@ -254,6 +272,7 @@ object BatteryHeatModel {
                 title = weakSignal,
                 detail = "A weak signal makes the radio boost power, which warms the phone.",
                 severity = HeatFactorSeverity.MEDIUM,
+                kind = HeatCauseKind.SIGNAL,
             )
         }
         if (inputs.activeDriveLiftJobs.isNotEmpty()) {
@@ -261,6 +280,7 @@ object BatteryHeatModel {
                 title = "DriveLift jobs: ${inputs.activeDriveLiftJobs.joinToString(", ")}",
                 detail = "DriveLift is actively working right now.",
                 severity = HeatFactorSeverity.MEDIUM,
+                kind = HeatCauseKind.JOBS,
             )
         }
         if (factors.isEmpty()) {
@@ -284,6 +304,26 @@ object BatteryHeatModel {
             capturedAtMs = nowMs,
         )
     }
+
+    /**
+     * The factors of the estimate that something was measured for, without its words. An app is not a cause only because
+     * it is open: it counts while the phone on battery draws clearly more than a lit screen needs, and by how much.
+     */
+    fun causes(inputs: HeatEstimateInputs): List<HeatFactor> {
+        val draws = BatteryDetailsModel.powerWatts(inputs.battery)?.takeIf { !inputs.battery.isPluggedIn && !inputs.battery.isCharging }
+        return buildEstimateDiagnosis(inputs, nowMs = 0L).estimateFactors.mapNotNull { factor ->
+            when {
+                factor.kind == null -> null
+                factor.kind != HeatCauseKind.APP -> factor
+                draws == null || draws < APP_COUNTS_WATTS -> null
+                else -> factor.copy(severity = if (draws >= APP_HEATS_WATTS) HeatFactorSeverity.HIGH else HeatFactorSeverity.MEDIUM)
+            }
+        }
+    }
+
+    /** A Pixel with its screen on and little to do draws 1 to 2 watts. */
+    const val APP_COUNTS_WATTS = 3.0
+    const val APP_HEATS_WATTS = 5.0
 
     fun deriveCulprits(inputs: HeatEstimateInputs): List<String> = buildList {
         val openLabel = inputs.openAppLabel?.takeIf { it.isNotBlank() }
