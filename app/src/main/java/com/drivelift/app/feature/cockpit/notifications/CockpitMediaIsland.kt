@@ -33,6 +33,9 @@ object CockpitMediaIsland {
     @Volatile
     private var screenOn = true
 
+    /** One up with every reading, so whoever shows what is playing somewhere else can read it again too. */
+    val reads = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
     /** Size in pixels the album art is scaled down to before it is kept. */
     const val ART_PX = 96
 
@@ -54,6 +57,7 @@ object CockpitMediaIsland {
         val reading = runCatching { read(context) }.getOrNull()
         val activity = reading?.activity
         recheck?.cancel()
+        reads.value += 1L
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_MEDIA)
         } else {

@@ -18,6 +18,13 @@ data class TransferSignal(
     /** 0 while it is unknown, and while nothing moves. */
     val bytesPerSecond: Long = 0L,
     val isUpload: Boolean = false,
+    /** [CockpitLauncherContract.STOP_PAUSED], [CockpitLauncherContract.STOP_FAILED], or null while it runs. */
+    val stop: String? = null,
+    /** -1 while they are unknown. */
+    val secondsLeft: Long = -1L,
+    val bytesLeft: Long = -1L,
+    val bytesTotal: Long = -1L,
+    val secondsTaken: Long = -1L,
 ) {
     companion object {
         val IDLE = TransferSignal(CockpitLauncherContract.STATE_IDLE, -1)
@@ -25,7 +32,7 @@ data class TransferSignal(
 }
 
 /**
- * Sends transfer percentage and speed updates (and nothing else) to the companion DriveLift Launcher.
+ * Sends the figures of a transfer (and nothing else, never a name) to the companion DriveLift Launcher.
  * On Android 14+ (API 34+) it enables BroadcastOptions identity sharing so the launcher can verify
  * getSentFromPackage() plus DriveLift's signing certificate. Below Android 14 it sends nothing.
  */
@@ -40,42 +47,60 @@ class LauncherTransferBroadcaster(
 ) {
     private var lastState: String? = null
     private var lastPercent: Int? = null
-    private var lastSpeed = ""
+    private var lastStop: String? = null
+    private var lastReads = ""
     private var lastSentAtMs = 0L
 
-    fun publish(signal: TransferSignal) = publish(signal.state, signal.percent, signal.bytesPerSecond, signal.isUpload)
+    fun publish(state: String, percent: Int, bytesPerSecond: Long = 0L, isUpload: Boolean = false) =
+        publish(TransferSignal(state, percent, bytesPerSecond, isUpload))
 
     /**
-     * A new state or percentage goes out at once. A speed that reads differently goes out by itself at most every
-     * [SPEED_EVERY_MS], and not with the screen off, because nobody can see it then.
+     * A new state, percentage or stop goes out at once and takes all figures along. A figure that reads differently goes
+     * out by itself at most every [SPEED_EVERY_MS], and not with the screen off, because nobody can see it then.
      */
     @Synchronized
-    fun publish(state: String, percent: Int, bytesPerSecond: Long = 0L, isUpload: Boolean = false) {
+    fun publish(signal: TransferSignal) {
         if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val state = signal.state
+        val isActive = state == CockpitLauncherContract.STATE_ACTIVE
+        val isDone = state == CockpitLauncherContract.STATE_DONE
         val normalizedPercent = when (state) {
-            CockpitLauncherContract.STATE_ACTIVE -> percent.coerceIn(0, 100)
+            CockpitLauncherContract.STATE_ACTIVE -> signal.percent.coerceIn(0, 100)
             CockpitLauncherContract.STATE_DONE -> 100
             CockpitLauncherContract.STATE_IDLE -> -1
             else -> return
         }
-        val rate = if (state == CockpitLauncherContract.STATE_ACTIVE) bytesPerSecond.coerceAtLeast(0L) else 0L
-        val speed = if (rate > 0L) "$isUpload ${DownloadIslandModel.rateText(rate)}" else ""
+        val stop = signal.stop.takeIf { isActive }
+        val runs = isActive && stop == null
+        val rate = if (runs) signal.bytesPerSecond.coerceAtLeast(0L) else 0L
+        val figures = buildMap {
+            if (rate > 0L) put(CockpitLauncherContract.EXTRA_BYTES_PER_SECOND, rate)
+            if (runs && signal.secondsLeft >= 0L) put(CockpitLauncherContract.EXTRA_SECONDS_LEFT, signal.secondsLeft)
+            if (isActive && signal.bytesLeft >= 0L) put(CockpitLauncherContract.EXTRA_BYTES_LEFT, signal.bytesLeft)
+            if ((isActive || isDone) && signal.bytesTotal > 0L) put(CockpitLauncherContract.EXTRA_BYTES_TOTAL, signal.bytesTotal)
+            if (isDone && signal.secondsTaken > 0L) put(CockpitLauncherContract.EXTRA_SECONDS_TAKEN, signal.secondsTaken)
+        }
+        val reads = listOf(
+            if (rate > 0L) DownloadIslandModel.rateText(rate) else "",
+            figures[CockpitLauncherContract.EXTRA_SECONDS_LEFT]?.toString().orEmpty(),
+            signal.isUpload.toString().takeIf { figures.isNotEmpty() }.orEmpty(),
+        ).joinToString(" ").trim()
         val now = clock()
-        if (state == lastState && normalizedPercent == lastPercent) {
-            if (speed == lastSpeed || now - lastSentAtMs < SPEED_EVERY_MS || !isScreenOn()) return
+        if (state == lastState && normalizedPercent == lastPercent && stop == lastStop) {
+            if (reads == lastReads || now - lastSentAtMs < SPEED_EVERY_MS || !isScreenOn()) return
         }
         lastState = state
         lastPercent = normalizedPercent
-        lastSpeed = speed
+        lastStop = stop
+        lastReads = reads
         lastSentAtMs = now
         val intent = Intent(CockpitLauncherContract.ACTION_TRANSFER_PROGRESS)
             .setPackage(CockpitLauncherContract.LAUNCHER_PACKAGE)
             .putExtra(CockpitLauncherContract.EXTRA_STATE, state)
             .putExtra(CockpitLauncherContract.EXTRA_PERCENT, normalizedPercent)
-        if (rate > 0L) {
-            intent.putExtra(CockpitLauncherContract.EXTRA_BYTES_PER_SECOND, rate)
-                .putExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, isUpload)
-        }
+        figures.forEach { (name, figure) -> intent.putExtra(name, figure) }
+        stop?.let { intent.putExtra(CockpitLauncherContract.EXTRA_STOP, it) }
+        if (figures.isNotEmpty() || stop != null) intent.putExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, signal.isUpload)
         runCatching { sender(intent, createShareIdentityOptions().toBundle()) }
     }
 

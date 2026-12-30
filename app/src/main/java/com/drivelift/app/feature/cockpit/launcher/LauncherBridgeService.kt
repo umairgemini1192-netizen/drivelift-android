@@ -12,6 +12,13 @@ import com.drivelift.app.Graph
 import com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader
 import com.drivelift.app.feature.cockpit.widget.MobileSignalState
 import com.drivelift.app.feature.cockpit.widget.WifiSignalState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Bound service exposing sanitized weather, air quality, signal, Drive quota, island box, and
@@ -19,8 +26,18 @@ import com.drivelift.app.feature.cockpit.widget.WifiSignalState
  * Every incoming message is rejected unless the caller's package name AND signing certificate match.
  */
 class LauncherBridgeService : Service() {
-    private val messenger by lazy {
-        Messenger(createHandler(applicationContext))
+    private val handler by lazy { createHandler(applicationContext) }
+    private val messenger by lazy { Messenger(handler) }
+
+    /** Nobody shows Home any more, so nobody is told anything. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        handler.stopTelling()
+        return false
+    }
+
+    override fun onDestroy() {
+        handler.stopTelling()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -44,7 +61,32 @@ class LauncherBridgeService : Service() {
         private val renewWeather: (Context, onNews: () -> Unit) -> Unit = { ctx, onNews ->
             Graph.get(ctx).cityWeather.renew(onNews)
         },
+        private val ball: LauncherBall = LauncherBall(context),
     ) : Handler(Looper.getMainLooper()) {
+        private val scope = MainScope()
+        private var telling: Job? = null
+
+        fun stopTelling() {
+            telling?.cancel()
+            telling = null
+        }
+
+        /** The figures now, and again each time one of them changes. A burst of changes is one answer. */
+        private fun keepTelling(asker: Messenger) {
+            telling?.cancel()
+            runCatching { Graph.get(context).driveSpace.renew() }
+            telling = scope.launch {
+                ball.changes().conflate().collect {
+                    val figures = withContext(Dispatchers.Default) { ball.read() }
+                    val isThere = runCatching {
+                        asker.send(Message.obtain(null, LauncherBallContract.MSG_FIGURES).apply { data = figures })
+                    }.isSuccess
+                    if (!isThere) return@collect stopTelling()
+                    delay(BURST_MS)
+                }
+            }
+        }
+
         override fun handleMessage(msg: Message) {
             if (!callerVerifier(context, msg.sendingUid)) return
             when (msg.what) {
@@ -60,6 +102,8 @@ class LauncherBridgeService : Service() {
                     runCatching { renewWeather(context) { post { answer(asker) } } }
                     answer(asker)
                 }
+                LauncherBallContract.MSG_WATCH -> msg.replyTo?.let(::keepTelling)
+                LauncherBallContract.MSG_PRESS -> ball.press(msg.data.getString(LauncherBallContract.KEY_BUTTON))
                 LauncherBridgeContract.MSG_SET_RIM_VISIBLE -> {
                     val visible = msg.data.getBoolean(LauncherBridgeContract.KEY_RIM_VISIBLE, true)
                     LauncherBridgeState.setRimVisible(visible)
@@ -81,6 +125,8 @@ class LauncherBridgeService : Service() {
     }
 
     companion object {
+        private const val BURST_MS = 250L
+
         internal fun createHandler(
             context: Context,
             callerVerifier: (Context, Int) -> Boolean = { ctx, uid ->
@@ -94,6 +140,6 @@ class LauncherBridgeService : Service() {
                 }
             },
             renewWeather: (Context, onNews: () -> Unit) -> Unit = { ctx, onNews -> Graph.get(ctx).cityWeather.renew(onNews) },
-        ): Handler = IncomingHandler(context.applicationContext ?: context, callerVerifier, signalReader, renewWeather)
+        ): IncomingHandler = IncomingHandler(context.applicationContext ?: context, callerVerifier, signalReader, renewWeather)
     }
 }

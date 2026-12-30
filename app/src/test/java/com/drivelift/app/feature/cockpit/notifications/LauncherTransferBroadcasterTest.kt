@@ -99,6 +99,48 @@ class LauncherTransferBroadcasterTest {
         assertEquals("a finished one has none", -1L, speeds().last())
     }
 
+    /** The launcher's ball says how much is left, stands still when the transfer does, and says how long it took. */
+    @Test
+    fun theFiguresOfTheTransferGoAlongAndAPausedOneHasNoSpeed() {
+        val sent = mutableListOf<Intent>()
+        var now = 10_000L
+        val broadcaster = LauncherTransferBroadcaster(
+            ApplicationProvider.getApplicationContext(),
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            clock = { now },
+            isScreenOn = { true },
+        ) { i, _ -> sent += i }
+        fun keys() = sent.last().extras?.keySet().orEmpty()
+        fun long(key: String) = sent.last().getLongExtra(key, -1L)
+        val running = TransferSignal(
+            CockpitLauncherContract.STATE_ACTIVE, 62, 2_600_000L, isUpload = true,
+            secondsLeft = 262L, bytesLeft = 684_000_000L, bytesTotal = 1_800_000_000L,
+        )
+
+        broadcaster.publish(running)
+        assertEquals(262L, long(CockpitLauncherContract.EXTRA_SECONDS_LEFT))
+        assertEquals(684_000_000L, long(CockpitLauncherContract.EXTRA_BYTES_LEFT))
+        assertEquals(1_800_000_000L, long(CockpitLauncherContract.EXTRA_BYTES_TOTAL))
+        assertTrue(CockpitLauncherContract.EXTRA_STOP !in keys())
+
+        broadcaster.publish(running.copy(stop = CockpitLauncherContract.STOP_PAUSED))
+        assertEquals("a stop does not wait", 2, sent.size)
+        assertEquals(CockpitLauncherContract.STOP_PAUSED, sent.last().getStringExtra(CockpitLauncherContract.EXTRA_STOP))
+        assertTrue(sent.last().getBooleanExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, false))
+        assertTrue(keys().none { it == CockpitLauncherContract.EXTRA_BYTES_PER_SECOND || it == CockpitLauncherContract.EXTRA_SECONDS_LEFT })
+        now += LauncherTransferBroadcaster.SPEED_EVERY_MS
+        broadcaster.publish(running.copy(stop = CockpitLauncherContract.STOP_PAUSED, secondsLeft = 100L))
+        assertEquals("nothing new to read", 2, sent.size)
+
+        broadcaster.publish(running.copy(state = CockpitLauncherContract.STATE_DONE, secondsTaken = 480L))
+        assertEquals(480L, long(CockpitLauncherContract.EXTRA_SECONDS_TAKEN))
+        assertEquals(1_800_000_000L, long(CockpitLauncherContract.EXTRA_BYTES_TOTAL))
+        assertTrue(keys().none { it == CockpitLauncherContract.EXTRA_BYTES_LEFT || it == CockpitLauncherContract.EXTRA_STOP })
+
+        broadcaster.publish(TransferSignal.IDLE)
+        assertEquals(setOf(CockpitLauncherContract.EXTRA_STATE, CockpitLauncherContract.EXTRA_PERCENT), keys())
+    }
+
     @Test
     fun allEightCockpitWidgetLayoutsCarryAllFivePartTags() {
         val layouts = listOf(

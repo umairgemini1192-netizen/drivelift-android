@@ -329,6 +329,7 @@ class SaveLinkWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // For the vault this encrypts the file and checks the encrypted copy, which can take a moment.
             withContext(Dispatchers.IO) { target.finish() }
             dao.markSaved(item.id, target.uri, written)
+            SaveProgress.lastSaved = SaveProgress.Saved(item.id, written)
         } catch (e: Throwable) {
             target.discard()
             throw e

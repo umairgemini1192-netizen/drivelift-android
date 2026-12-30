@@ -40,6 +40,12 @@ object SaveProgress {
     )
 
     val state = MutableStateFlow(State())
+
+    /** The last file that arrived whole. It is written before [state] is cleared, so whoever sees the end knows how it ended. */
+    data class Saved(val id: Long, val bytes: Long)
+
+    @Volatile
+    var lastSaved: Saved? = null
 }
 
 /** The queue behind "Save to DriveLift": add, cancel, retry, clear, and start the worker. */
