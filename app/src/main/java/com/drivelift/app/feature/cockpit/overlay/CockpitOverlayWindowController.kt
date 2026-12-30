@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryOwner
@@ -501,9 +500,8 @@ internal class CockpitOverlayWindowController(
         )
         layoutParams = params
 
-        val view = ComposeView(serviceContext).apply {
+        val view = islandView(serviceContext, lifecycleOwner, cockpit.telemetryMonitor.isScreenOn).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(savedStateRegistryOwner)
             setViewTreeViewModelStoreOwner(viewModelStoreOwner)
             setOnApplyWindowInsetsListener { v, insets ->

@@ -1454,7 +1454,7 @@ class CockpitGlanceWidget {
                 batteryTrend = trend,
                 batteryLevels = history?.levels.orEmpty(),
                 nowMs = nowMs,
-                media = CockpitWidgetExtras.readMedia(context),
+                media = CockpitWidgetExtras.readMedia(context).also(CockpitWidgetExtras.mediaRow::draws),
                 heightDp = heightDp,
                 widthDp = widthDp,
                 sizesDp = reportedSizesDp(options),

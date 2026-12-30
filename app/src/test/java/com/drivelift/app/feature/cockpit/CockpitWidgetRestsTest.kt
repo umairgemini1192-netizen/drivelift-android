@@ -23,6 +23,7 @@ import com.drivelift.app.feature.cockpit.widget.CockpitGlanceWidgetReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitHudBitmapRenderer
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActionReceiver
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActions
+import com.drivelift.app.feature.cockpit.widget.CockpitWidgetExtras
 import com.drivelift.app.feature.cockpit.widget.WidgetSizeVariant
 import com.drivelift.app.ui.MainActivity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -142,15 +143,19 @@ class CockpitWidgetRestsTest {
         assertTrue(monitor.lastPushWasFullRefresh)
     }
 
+    /** Home may come into view at any moment, so a new song is drawn before that. The same song is drawn once. */
     @Test
-    fun aNewTrackBehindAnotherAppWaitsForHome() = onPhone(still = true) {
-        assertFalse("on Home it is drawn at once", monitor.waitsForHome())
-        monitor.setHomeCovered(true)
-        repeat(20) { assertTrue(monitor.waitsForHome()) }
-        assertEquals(0, widgetsIn(30_000L))
-        monitor.setHomeCovered(false)
-        assertEquals("twenty tracks, one drawing", 1, widgetsIn(0L))
-        assertTrue(monitor.lastPushWasFullRefresh)
+    fun aSongIsDrawnOnceAndAgainOnlyWhenTheRowSaysSomethingElse() {
+        val row = CockpitWidgetExtras.MediaRow()
+        val song = CockpitWidgetExtras.WidgetMedia("Song", "Singer", playing = true)
+        assertTrue("nothing is drawn yet", row.differsFrom(null))
+        row.draws(song)
+        repeat(20) { assertFalse("the player said it again", row.differsFrom(song.copy())) }
+        assertTrue("paused", row.differsFrom(song.copy(playing = false)))
+        assertTrue("the next one", row.differsFrom(song.copy(title = "Another")))
+        assertTrue("the music is over", row.differsFrom(null))
+        row.draws(null)
+        assertFalse(row.differsFrom(null))
     }
 
     @Test
