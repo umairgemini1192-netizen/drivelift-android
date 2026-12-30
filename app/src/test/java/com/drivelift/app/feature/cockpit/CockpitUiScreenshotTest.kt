@@ -1269,10 +1269,16 @@ class CockpitUiScreenshotTest {
                 etas.assertCountEquals(3)
                 for (at in 0..2) etas[at].assert(hasText("10m"))
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("1.4 GB left"))
+                // At every text size the amount left and the speed can be read whole, beside any camera.
+                val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
+                speeds.assertCountEquals(3)
+                for (at in 0..2) {
+                    assertAlertTitleInFull(speeds[at], "2.3 MB/s")
+                    assertAlertTitleInFull(
+                        compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[at], "1.4 GB left",
+                    )
+                }
                 if (variant.fontScale < 1.5f) {
-                    val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
-                    speeds.assertCountEquals(3)
-                    for (at in 0..2) assertAlertTitleInFull(speeds[at], "2.3 MB/s")
                     assertTrue("under the time left", speeds[0].getBoundsInRoot().top >= etas[0].getBoundsInRoot().bottom)
                     for (at in 1..2) {
                         assertTrue("across the camera", speeds[at].getBoundsInRoot().left > etas[at].getBoundsInRoot().right + 76.dp)

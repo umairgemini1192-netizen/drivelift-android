@@ -110,12 +110,20 @@ internal object DownloadIslandModel {
      * a phone whose camera takes a wide place in the pill. It now moves to the other side of the camera,
      * in place of the total size: the ring already says how far the transfer is, and the card has the total.
      *
-     * All widths are as drawn, in one unit. [beside] is the ring, its gap and the heat sign.
+     * All widths are as drawn, in one unit. [beside] is the ring, its gap and the heat sign. [speedRight] is the
+     * speed as it would stand on the right, where lines get smaller to fit.
      */
-    fun speedSpot(eta: Float, speed: Float, beside: Float, leftRoom: Float, rightRoom: Float): SpeedSpot = when {
+    fun speedSpot(
+        eta: Float,
+        speed: Float,
+        beside: Float,
+        leftRoom: Float,
+        rightRoom: Float,
+        speedRight: Float = speed,
+    ): SpeedSpot = when {
         speed <= 0f -> SpeedSpot.NONE
         beside + maxOf(eta, speed) <= leftRoom + FIT_SLACK_DP -> SpeedSpot.LEFT
-        speed <= rightRoom + FIT_SLACK_DP -> SpeedSpot.RIGHT
+        speedRight <= rightRoom + FIT_SLACK_DP -> SpeedSpot.RIGHT
         else -> SpeedSpot.NONE
     }
 

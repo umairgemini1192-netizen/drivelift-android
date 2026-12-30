@@ -201,15 +201,39 @@ internal class TransferLines(
     val spot: DownloadIslandModel.SpeedSpot,
     /** The arrow beside the speed gives way first; the ring has one as well. */
     val hasArrow: Boolean,
+    /** How much smaller the two lines on the right are drawn, so that they fit beside the camera whole. */
+    val rightScale: Float,
 )
 
-@Composable
-private fun transferLineStyle(): TextStyle = MaterialTheme.typography.labelSmall.copy(
-    fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
-    lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
-    fontWeight = FontWeight.SemiBold,
-    fontFeatureSettings = TABULAR_DIGITS,
+/** The sizes a line may take, from as set down to the smallest. */
+private val lineScales = generateSequence(1f) { it - SHRINK_STEP }.takeWhile { it >= MIN_SHRINK }.toList()
+
+private fun TextStyle.smaller(scale: Float): TextStyle = copy(
+    fontSize = fontSize * scale,
+    lineHeight = lineHeight * scale,
+    letterSpacing = if (letterSpacing.isSp) letterSpacing * scale else letterSpacing,
 )
+
+/**
+ * The style of one of two lines in the pill. At large text two lines are taller than the pill, and the lower one was
+ * cut at the bottom. Both then get just small enough to stand in it whole.
+ */
+@Composable
+private fun transferLineStyle(): TextStyle {
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = Tokens.Cockpit.IdleStackedRateTextSize,
+        lineHeight = Tokens.Cockpit.IdleStackedRateLineHeight,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = TABULAR_DIGITS,
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(style, density, measurer) {
+        val room = with(density) { Tokens.Cockpit.PillHeight.roundToPx() - Tokens.GridGap.roundToPx() }
+        val sizes = lineScales.map(style::smaller)
+        sizes.firstOrNull { measurer.measure("0", it, maxLines = 1).size.height * 2 <= room } ?: sizes.last()
+    }
+}
 
 /**
  * The time left and the speed of [figures], measured as drawn, and the side of the camera that has room for the
@@ -238,9 +262,10 @@ internal fun rememberTransferLines(
     val style = transferLineStyle()
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    return remember(eta, speed, style, density, leftRoomDp, rightRoomDp, isHot) {
+    return remember(eta, speed, pill.rightTopText, pill.rightBottomText, style, density, leftRoomDp, rightRoomDp, isHot) {
         with(density) {
-            fun wide(line: String) = if (line.isEmpty()) 0f else measurer.measure(line, style, maxLines = 1, softWrap = false).size.width.toFloat()
+            fun wide(line: String, scale: Float = 1f) =
+                if (line.isEmpty()) 0f else measurer.measure(line, style.smaller(scale), maxLines = 1, softWrap = false).size.width.toFloat()
             val beside = (
                 Tokens.Cockpit.DownloadRingSize + Tokens.Snug +
                     (if (isHot) Tokens.Cockpit.IslandBatteryGlyphWidth + Tokens.Snug else Tokens.NoInset)
@@ -248,31 +273,38 @@ internal fun rememberTransferLines(
             val arrow = (Tokens.Cockpit.IdleStackedSpeedArrow + Tokens.GridGap).toPx()
             val left = leftRoomDp.dp.toPx()
             val right = rightRoomDp.dp.toPx()
+            // At large text beside a wide camera "1.4 GB left" lost its last word. Both lines on the right get smaller
+            // together until the longer one fits.
+            fun scaleFor(below: String) =
+                lineScales.firstOrNull { wide(pill.rightTopText, it) <= right && wide(below, it) <= right } ?: lineScales.last()
+            val speedScale = scaleFor(speed)
             val speedWide = wide(speed)
-            val spot = DownloadIslandModel.speedSpot(wide(eta), speedWide, beside, left, right)
+            val speedWideRight = wide(speed, speedScale)
+            val spot = DownloadIslandModel.speedSpot(wide(eta), speedWide, beside, left, right, speedWideRight)
             val hasArrow = when (spot) {
                 DownloadIslandModel.SpeedSpot.LEFT -> beside + speedWide + arrow <= left
-                DownloadIslandModel.SpeedSpot.RIGHT -> speedWide + arrow <= right
+                DownloadIslandModel.SpeedSpot.RIGHT -> speedWideRight + arrow <= right
                 DownloadIslandModel.SpeedSpot.NONE -> false
             }
-            TransferLines(eta, speed, spot, hasArrow)
+            val rightScale = if (spot == DownloadIslandModel.SpeedSpot.RIGHT) speedScale else scaleFor(pill.rightBottomText)
+            TransferLines(eta, speed, spot, hasArrow, rightScale)
         }
     }
 }
 
 /** A speed with the arrow of its way: up for an upload, down for a download. The same arrow as beside the idle speeds. */
 @Composable
-private fun TransferSpeed(text: String, up: Boolean, hasArrow: Boolean, tint: Color, tag: String) {
+private fun TransferSpeed(text: String, style: TextStyle, up: Boolean, hasArrow: Boolean, tint: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.GridGap)) {
         if (hasArrow) SpeedTriangle(up = up, tint = tint, size = Tokens.Cockpit.IdleStackedSpeedArrow)
         Text(
             text = text,
-            style = transferLineStyle().copy(fontWeight = FontWeight.Medium),
+            style = style.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            modifier = Modifier.testTag(tag),
+            modifier = Modifier.testTag("cockpit-download-speed"),
         )
     }
 }
@@ -321,7 +353,7 @@ internal fun CollapsedDownloadLeft(
                 // enough to show it whole, rather than cut it off.
                 val natural = measurer.measure(eta, stacked).size.width.toFloat()
                 val ratio = ((roomPx - fixedPx - 1f) / natural).coerceIn(MIN_SHRINK, 1f)
-                stacked.copy(fontSize = stacked.fontSize * ratio, lineHeight = stacked.lineHeight * ratio)
+                stacked.smaller(ratio)
             }
         }
         Row(
@@ -353,10 +385,10 @@ internal fun CollapsedDownloadLeft(
                     if (isSpeedHere) {
                         TransferSpeed(
                             text = lines.speed,
+                            style = stacked,
                             up = figures.direction == CockpitLiveActivity.TransferDirection.UP,
                             hasArrow = lines.hasArrow,
                             tint = tint,
-                            tag = "cockpit-download-speed",
                         )
                     }
                 }
@@ -366,6 +398,7 @@ internal fun CollapsedDownloadLeft(
 }
 
 private const val MIN_SHRINK = 0.7f
+private const val SHRINK_STEP = 0.02f
 
 /** Right of the camera: the size left over the total size, or over the speed when the left has no room for it. */
 @Composable
@@ -375,7 +408,7 @@ internal fun CollapsedDownloadRight(
     tint: Color,
     lines: TransferLines,
 ) {
-    val style = transferLineStyle()
+    val style = transferLineStyle().smaller(lines.rightScale)
     Column(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(Tokens.GridGap, Alignment.CenterVertically),
@@ -392,10 +425,10 @@ internal fun CollapsedDownloadRight(
         if (lines.spot == DownloadIslandModel.SpeedSpot.RIGHT) {
             TransferSpeed(
                 text = lines.speed,
+                style = style,
                 up = figures.direction == CockpitLiveActivity.TransferDirection.UP,
                 hasArrow = lines.hasArrow,
                 tint = tint,
-                tag = "cockpit-download-speed",
             )
         } else {
             Text(
