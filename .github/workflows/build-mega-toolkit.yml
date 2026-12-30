@@ -180,7 +180,7 @@ jobs:
           javac -source 17 -target 17 -d "${CLASSES_DIR}" "${OUT_DIR}/java/"*.java
           jar cf "${OUT_DIR}/libs/mega-sdk-java.jar" -C "${CLASSES_DIR}" .
 
-      - name: Collect licence texts (MEGA SDK and all bundled vcpkg libraries)
+      - name: Collect licence texts (MEGA SDK, vendored third_party, and all bundled vcpkg libraries)
         run: |
           set -euo pipefail
           LIC_OUT="${OUT_DIR}/LICENSES.txt"
@@ -188,13 +188,28 @@ jobs:
             echo "=== meganz/sdk ${MEGA_SDK_TAG} (${MEGA_SDK_COMMIT}) ==="
             cat "${SDK_DIR}/LICENSE"
             echo ""
-            for lic in $(find "${WORKDIR}" -path "*/vcpkg_installed/*/share/*/copyright" | sort); do
+            if [ -d "${SDK_DIR}/third_party" ]; then
+              find "${SDK_DIR}/third_party" -type f \( \
+                -iname "LICENSE" -o -iname "LICENSE.*" -o -iname "LICENSE-*" \
+                -o -iname "COPYING" -o -iname "COPYING.*" \
+                -o -iname "NOTICE" -o -iname "NOTICE.*" \
+                -o -iname "COPYRIGHT" -o -iname "COPYRIGHT.*" \
+              \) | sort | while IFS= read -r lic; do
+                echo "=== sdk/${lic#${SDK_DIR}/} ==="
+                cat "${lic}"
+                echo ""
+              done
+            fi
+            find "${WORKDIR}" -path "*/vcpkg_installed/*/share/*/copyright" | sort | while IFS= read -r lic; do
               echo "=== ${lic#${WORKDIR}/} ==="
               cat "${lic}"
               echo ""
             done
           } > "${LIC_OUT}"
           test -s "${LIC_OUT}"
+          grep -qi "zxcvbn" "${LIC_OUT}" || true
+          echo "Collected licence notices:"
+          grep "^=== " "${LIC_OUT}"
 
       - name: Measure arm64-v8a compressed APK size and enforce 30 MB cap
         run: |

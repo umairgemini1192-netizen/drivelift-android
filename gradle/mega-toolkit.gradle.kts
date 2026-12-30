@@ -44,6 +44,12 @@ val megaToolkitOutputDir = layout.buildDirectory.dir("mega-toolkit")
 val verifyMegaToolkit = tasks.register("verifyMegaToolkit") {
     group = "mega"
     description = "Downloads (when pinned) and strictly verifies the prebuilt MEGA SDK toolkit SHA-256."
+    if (megaToolkitPropsFile.isFile) {
+        inputs.file(megaToolkitPropsFile).withPropertyName("megaToolkitPropsFile")
+    }
+    inputs.property("assetUrl", megaToolkitProps.getProperty("assetUrl", "").trim())
+    inputs.property("assetName", megaToolkitProps.getProperty("assetName", "mega-toolkit.zip").trim())
+    inputs.property("assetSha256", megaToolkitProps.getProperty("assetSha256", "").trim())
     outputs.dir(megaToolkitOutputDir)
 
     doLast {

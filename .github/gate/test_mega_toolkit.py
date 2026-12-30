@@ -33,6 +33,7 @@ class MegaToolkitConfigTest(unittest.TestCase):
         self.assertIn("llvm-strip", text)
         self.assertIn("MAX_ARM64_COMPRESSED_BYTES: 31457280", text)
         self.assertIn("LICENSES.txt", text)
+        self.assertIn('third_party"', text)
         self.assertIn("gh release view", text)
         self.assertIn("--prerelease", text)
         self.assertNotIn("meganz/android", text)
@@ -49,6 +50,10 @@ class MegaToolkitConfigTest(unittest.TestCase):
 
     def test_gradle_script_refuses_mismatched_sha256(self):
         text = GRADLE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("inputs.property(\"assetSha256\"", text)
+        self.assertIn("inputs.property(\"assetUrl\"", text)
+        self.assertIn("inputs.property(\"assetName\"", text)
+        self.assertIn("megaToolkitPropsFile", text)
         self.assertIn("verifyFileSha256", text)
         self.assertIn("SHA-256 mismatch", text)
         self.assertIn("file.delete()", text)

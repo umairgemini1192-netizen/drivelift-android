@@ -36,7 +36,7 @@ The workflow `.github/workflows/build-mega-toolkit.yml` runs only on `workflow_d
 - Strips symbols with `llvm-strip --strip-unneeded`.
 - Checks every `LOAD` segment alignment is at least `0x4000` (16 KB) via `llvm-readelf -l`.
 - Measures raw and APK-compressed (deflate level 6) size of `arm64-v8a/libmega.so`, failing if compressed size exceeds 30 MB (31,457,280 bytes).
-- Packages `jniLibs/`, `libs/mega-sdk-java.jar`, and `LICENSES.txt` (MEGA 2-clause BSD plus all vcpkg `copyright` files) into `mega-toolkit-f9ca0dc74d92.zip` with `SHA256SUMS.txt`.
+- Packages `jniLibs/`, `libs/mega-sdk-java.jar`, and `LICENSES.txt` (MEGA 2-clause BSD, vendored SDK `third_party/` notices including `zxcvbn-c`, and all vcpkg `copyright` files) into `mega-toolkit-f9ca0dc74d92.zip` with `SHA256SUMS.txt`.
 - Publishes a GitHub pre-release named `mega-toolkit-f9ca0dc74d92`.
 
 Note: GitHub Actions only allows triggering a `workflow_dispatch` workflow once `.github/workflows/build-mega-toolkit.yml` exists on the default branch (`main`). After PR M1 is reviewed and merged to `main`, trigger the workflow manually from the Actions tab (or `gh workflow run build-mega-toolkit.yml`), inspect the size report, and paste the published `mega-toolkit-f9ca0dc74d92.zip` SHA-256 into `gradle/mega-toolkit.properties`.
