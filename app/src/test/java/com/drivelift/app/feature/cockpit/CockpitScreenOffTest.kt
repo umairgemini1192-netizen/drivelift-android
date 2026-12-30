@@ -205,9 +205,11 @@ class CockpitScreenOffTest {
             {
                 val now by news.collectAsStateWithLifecycle()
                 val x by animateFloatAsState(if (now == "song") 0f else 100f, tween(400), label = "island")
+                // Read here and not only below: what a side effect alone reads never draws anything again.
+                val here = x
                 SideEffect {
                     shown = now
-                    place = x
+                    place = here
                 }
             },
         ) {
