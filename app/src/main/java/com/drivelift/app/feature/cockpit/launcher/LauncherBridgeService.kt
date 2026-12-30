@@ -62,6 +62,7 @@ class LauncherBridgeService : Service() {
             Graph.get(ctx).cityWeather.renew(onNews)
         },
         private val ball: LauncherBall = LauncherBall(context),
+        private val panels: LauncherPanels = LauncherPanels(context),
     ) : Handler(Looper.getMainLooper()) {
         private val scope = MainScope()
         private var telling: Job? = null
@@ -87,6 +88,14 @@ class LauncherBridgeService : Service() {
             }
         }
 
+        /** One answer for one question. */
+        private fun answerPanel(panel: String?, asker: Messenger) {
+            scope.launch {
+                val details = withContext(Dispatchers.IO) { runCatching { panels.read(panel) }.getOrNull() } ?: return@launch
+                runCatching { asker.send(Message.obtain(null, LauncherPanelContract.MSG_DETAILS).apply { data = details }) }
+            }
+        }
+
         override fun handleMessage(msg: Message) {
             if (!callerVerifier(context, msg.sendingUid)) return
             when (msg.what) {
@@ -103,6 +112,7 @@ class LauncherBridgeService : Service() {
                     answer(asker)
                 }
                 LauncherBallContract.MSG_WATCH -> msg.replyTo?.let(::keepTelling)
+                LauncherPanelContract.MSG_ASK -> msg.replyTo?.let { answerPanel(msg.data.getString(LauncherPanelContract.KEY_PANEL), it) }
                 LauncherBallContract.MSG_PRESS -> ball.press(msg.data.getString(LauncherBallContract.KEY_BUTTON))
                 LauncherBridgeContract.MSG_SET_RIM_VISIBLE -> {
                     val visible = msg.data.getBoolean(LauncherBridgeContract.KEY_RIM_VISIBLE, true)

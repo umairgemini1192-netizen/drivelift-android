@@ -3,7 +3,7 @@ package com.drivelift.app.ui
 import android.content.Intent
 
 /**
- * The screens the companion Home app may open: these four and nothing else. A request shows a screen
+ * The screens the companion Home app may open: these six and nothing else. A request shows a screen
  * and does nothing more, and like everything in DriveLift the screen waits behind [LockGate].
  *
  * Home starts [MainActivity] with [ACTION] and puts the screen's [id] in [EXTRA_SCREEN]. Any other app
@@ -14,7 +14,13 @@ enum class HomeRoute(val id: String) {
     TRANSFERS("transfers"),
     STORAGE("storage"),
     DESKTOP_DROP("desktop_drop"),
-    BATTERY("battery");
+    BATTERY("battery"),
+
+    /** The Battery screen with "Why is it hot?" open. */
+    HEAT("heat"),
+
+    /** What the last storage scan found. Opening it starts no scan. */
+    STORAGE_SCAN("storage_scan");
 
     companion object {
         const val ACTION = "com.drivelift.app.action.OPEN_SCREEN"

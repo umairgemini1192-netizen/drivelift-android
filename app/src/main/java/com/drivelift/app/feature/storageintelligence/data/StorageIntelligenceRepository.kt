@@ -84,6 +84,9 @@ data class OffloadResult(
     val skippedCount: Int,
 )
 
+/** See [StorageIntelligenceRepository.lastScan]. */
+data class LastScanFigures(val duplicateBytes: Long, val largeBytes: Long, val leftoverBytes: Long, val atMs: Long)
+
 /**
  * Coordinates unified Storage Intelligence scans, Room persistence, safety checks,
  * orphan cleanup, and large-file cloud offloads while treating shared DriveLift engines
@@ -136,6 +139,29 @@ class StorageIntelligenceRepository(
     val orphans: Flow<List<OrphanArtifactCandidate>> = latestSession.flatMapLatest { session ->
         if (session == null) flowOf(emptyList())
         else dao.observeOrphans(session.sessionId).map { list -> list.map { it.toCandidate() } }
+    }
+
+    /**
+     * What the last scan found, in bytes, or null before the first one. A large file that is also a duplicate counts
+     * once, as a duplicate, so that the three never add up to more than there is.
+     */
+    suspend fun lastScan(): LastScanFigures? {
+        val session = dao.latestSessionOnce() ?: return null
+        val twice = dao.duplicateItemsForSession(session.sessionId).mapTo(HashSet()) { it.nodeId }
+        return LastScanFigures(
+            duplicateBytes = session.duplicateReclaimableBytes,
+            largeBytes = dao.largeFilesForSession(session.sessionId).filter { it.nodeId !in twice }.sumOf { it.sizeBytes },
+            leftoverBytes = session.orphanReclaimableBytes,
+            atMs = session.completedAtMs,
+        )
+    }
+
+    /** The last scan once more, of the same places. The first one is of this phone alone. */
+    suspend fun scanAgain() {
+        if (scanProgress.value.isRunning) return
+        val last = dao.latestSessionOnce()
+        val scope = ScanScope.entries.find { it.name == last?.scope }.takeIf { it != ScanScope.SINGLE_CLOUD } ?: ScanScope.LOCAL_ONLY
+        enqueueScan(scope, thresholdBytes = last?.thresholdBytes ?: DEFAULT_LARGE_THRESHOLD_BYTES)
     }
 
     suspend fun availableSources(): List<Pair<String, String>> = buildList {

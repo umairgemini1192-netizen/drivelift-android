@@ -62,6 +62,8 @@ object LauncherBallContract {
     /** The same as Resume and Retry on DriveLift's own Transfers screen. */
     const val BUTTON_RESUME = "resume"
     const val BUTTON_TRY_AGAIN = "try_again"
+    /** The same as Scan on DriveLift's own Storage intelligence screen. */
+    const val BUTTON_SCAN_AGAIN = "scan_again"
 
     const val KEY_TORCH_ON = "torch_on"
     const val KEY_TORCH_AVAILABLE = "torch_available"
@@ -166,6 +168,10 @@ internal class LauncherBall(private val context: Context) {
             LauncherBallContract.BUTTON_RESUME -> return graph.transfers.resume()
             LauncherBallContract.BUTTON_TRY_AGAIN -> {
                 presses.launch { graph.transfers.retryFailed() }
+                return
+            }
+            LauncherBallContract.BUTTON_SCAN_AGAIN -> {
+                presses.launch { graph.storageIntelligence.repository.scanAgain() }
                 return
             }
         }

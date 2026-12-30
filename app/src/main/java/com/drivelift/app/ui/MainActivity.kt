@@ -46,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -294,6 +295,14 @@ fun AppRoot(vm: AppViewModel) {
                 vm.tab.value = AppViewModel.TAB_PHONE
                 setPhoneStack(listOf(PhoneBackStack.BATTERY))
             }
+            HomeRoute.HEAT -> {
+                vm.tab.value = AppViewModel.TAB_PHONE
+                setPhoneStack(listOf(PhoneBackStack.BATTERY_HEAT))
+            }
+            HomeRoute.STORAGE_SCAN -> {
+                vm.tab.value = AppViewModel.TAB_PHONE
+                setPhoneStack(if (hasPermission) listOf(PhoneBackStack.STORAGE, PhoneBackStack.STORAGE_INTELLIGENCE) else emptyList())
+            }
         }
         vm.homeRoute.value = null
     }
@@ -312,7 +321,7 @@ fun AppRoot(vm: AppViewModel) {
     // Settings opens from the gear on the main (Phone) page, over whichever tab is showing.
     val inSettings = showSettings && !inCockpit && !inAppLock
     val inFavorites = showFavorites && (tab == AppViewModel.TAB_PHONE || tab == AppViewModel.TAB_DRIVE)
-    val inBattery = currentPhoneRoute == PhoneBackStack.BATTERY
+    val inBattery = currentPhoneRoute == PhoneBackStack.BATTERY || currentPhoneRoute == PhoneBackStack.BATTERY_HEAT
     val inAutoMode = currentPhoneRoute == PhoneBackStack.AUTO_MODE
     val dropRunning by remember(context) { Graph.get(context).desktopDrop.controller.isServerRunning }.collectAsStateWithLifecycle()
     val autoModeWizard by remember(context) { Graph.get(context).cleanerAndSleep.autoModeWizardState }.collectAsStateWithLifecycle()
@@ -486,10 +495,13 @@ fun AppRoot(vm: AppViewModel) {
                             },
                         )
                         tab == AppViewModel.TAB_PHONE -> when {
-                            inBattery -> com.drivelift.app.feature.cockpit.ui.BatteryDetailsScreen(
-                                onBack = { popPhoneRoute() },
-                                handleBack = false,
-                            )
+                            inBattery -> key(currentPhoneRoute) {
+                                com.drivelift.app.feature.cockpit.ui.BatteryDetailsScreen(
+                                    onBack = { popPhoneRoute() },
+                                    handleBack = false,
+                                    beginsWithHeat = currentPhoneRoute == PhoneBackStack.BATTERY_HEAT,
+                                )
+                            }
                             // Without media access only Auto Mode shows; it needs none.
                             inAutoMode && !hasPermission -> com.drivelift.app.feature.automode.ui.AutoModeSetupScreen(
                                 onBack = { popPhoneRoute() },
@@ -723,6 +735,7 @@ private const val TAB_DESKTOP_DROP = 3
 /** Pure LIFO back stack for Phone-tab pages so edge back always returns strictly one step. */
 internal object PhoneBackStack {
     const val BATTERY = "battery"
+    const val BATTERY_HEAT = "battery-heat"
     const val STORAGE = "storage"
     const val STORAGE_INTELLIGENCE = "storage-intelligence"
     const val CLEANER = "cleaner"
