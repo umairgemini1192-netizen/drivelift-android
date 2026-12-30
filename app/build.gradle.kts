@@ -220,3 +220,5 @@ configurations.matching { it.name.contains("UnitTest", ignoreCase = true) }.conf
     // Robolectric unit tests must keep Robolectric's conscrypt-openjdk-uber native binaries.
     exclude(group = "org.conscrypt", module = "conscrypt-android")
 }
+
+apply(from = rootProject.file("gradle/mega-toolkit.gradle.kts"))

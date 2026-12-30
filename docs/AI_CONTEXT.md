@@ -143,6 +143,9 @@ Enforce these in code and tests, not only in this document.
   Home or a city is chosen, at most every 30 minutes, and never without a city. Only the coordinates
   of the city are sent: not its name, not the model of the phone, no key, no account. No location
   permission. Never as a background job.
+  **Owner decision, 29 December 2026 (MEGA storage):** the third exception. DriveLift may contact
+  MEGA, only after the user signs in to MEGA. While signed out or when MEGA is closed, nothing of
+  MEGA runs or contacts the network.
 - Storing tokens, passwords, or account identifiers anywhere except the account email kept in
   app-private preferences to pin background token requests. **Scope (issue #42):** a Drive
   favorite records a one-way SHA-256 of that email in the app-private database, so it opens and
