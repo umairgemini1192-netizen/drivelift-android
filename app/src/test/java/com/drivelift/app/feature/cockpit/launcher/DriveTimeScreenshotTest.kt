@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -20,8 +21,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.ui.DriveLiftTheme
@@ -91,10 +91,12 @@ class DriveTimeScreenshotTest {
         }
     }
 
+    /**
+     * Presses it where it is, also below the edge. `performScrollTo` waits until its scroll has ended, and here the clock
+     * stands still, so it never came back (the first build of this test, stopped after 20 minutes).
+     */
     private fun press(tag: String) {
-        compose.onNodeWithTag(tag).assertHeightIsAtLeast(Tokens.TouchTarget).assertIsEnabled().performScrollTo()
-        repeat(4) { settle() }
-        compose.onNodeWithTag(tag).performClick()
+        compose.onNodeWithTag(tag).assertHeightIsAtLeast(Tokens.TouchTarget).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
