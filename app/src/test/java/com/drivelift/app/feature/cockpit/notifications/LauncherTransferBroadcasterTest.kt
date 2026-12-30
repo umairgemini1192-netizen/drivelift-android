@@ -65,6 +65,40 @@ class LauncherTransferBroadcasterTest {
         assertEquals(-1, sent[3].first.getIntExtra(CockpitLauncherContract.EXTRA_PERCENT, -99))
     }
 
+    /** Owner report, 30 December 2026: no speed of an upload or a download anywhere on Home. */
+    @Test
+    fun theSpeedGoesAlongAndNoMoreOftenThanItCanBeRead() {
+        val sent = mutableListOf<Intent>()
+        var now = 10_000L
+        var isScreenOn = true
+        val broadcaster = LauncherTransferBroadcaster(
+            ApplicationProvider.getApplicationContext(),
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            clock = { now },
+            isScreenOn = { isScreenOn },
+        ) { i, _ -> sent += i }
+        fun speeds() = sent.map { it.getLongExtra(CockpitLauncherContract.EXTRA_BYTES_PER_SECOND, -1L) }
+
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 6, 2_300_000L, isUpload = true))
+        assertTrue(sent.single().getBooleanExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, false))
+        now += 500L
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 6, 2_900_000L, isUpload = true))
+        assertEquals("too soon for a speed alone", listOf(2_300_000L), speeds())
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 7, 2_900_000L, isUpload = true))
+        assertEquals("a new percentage takes it along at once", listOf(2_300_000L, 2_900_000L), speeds())
+        now += LauncherTransferBroadcaster.SPEED_EVERY_MS
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 7, 2_910_000L, isUpload = true))
+        assertEquals("the same to read", 2, sent.size)
+        isScreenOn = false
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 7, 1_000_000L, isUpload = true))
+        assertEquals("nobody looks", 2, sent.size)
+        isScreenOn = true
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_ACTIVE, 7, 0L, isUpload = true))
+        assertEquals("a speed that is not known any more is taken away", -1L, speeds().last())
+        broadcaster.publish(TransferSignal(CockpitLauncherContract.STATE_DONE, 100, 5_000_000L))
+        assertEquals("a finished one has none", -1L, speeds().last())
+    }
+
     @Test
     fun allEightCockpitWidgetLayoutsCarryAllFivePartTags() {
         val layouts = listOf(

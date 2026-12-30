@@ -152,4 +152,16 @@ class DownloadIslandModelTest {
         assertEquals("48 MB left", pill.rightTopText)
         assertEquals("of 48 MB", pill.rightBottomText)
     }
+
+    /** Owner report, 30 December 2026: "No where speed of downloading & uploading mentioned". */
+    @Test
+    fun theSpeedMovesAcrossTheCameraBeforeItGivesWay() {
+        fun spot(left: Float, right: Float, speed: Float = 40f) =
+            DownloadIslandModel.speedSpot(eta = 16f, speed = speed, beside = 28f, leftRoom = left, rightRoom = right)
+        assertEquals("under the time left", DownloadIslandModel.SpeedSpot.LEFT, spot(left = 76f, right = 76f))
+        // The pill of his screenshot: as wide as it may get, and the camera's place takes the rest.
+        assertEquals("in place of the total size", DownloadIslandModel.SpeedSpot.RIGHT, spot(left = 60f, right = 60f))
+        assertEquals("no room on either side", DownloadIslandModel.SpeedSpot.NONE, spot(left = 60f, right = 38f))
+        assertEquals("no speed to show", DownloadIslandModel.SpeedSpot.NONE, spot(left = 76f, right = 76f, speed = 0f))
+    }
 }

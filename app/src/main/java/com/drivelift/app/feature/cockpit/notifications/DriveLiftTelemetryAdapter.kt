@@ -54,15 +54,15 @@ class DriveLiftTelemetryAdapter(
     private val coordinator: CockpitStateCoordinator,
     private val clock: () -> Long = System::currentTimeMillis,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    private val onTransferProgress: (state: String, percent: Int) -> Unit = { _, _ -> },
+    private val onTransferProgress: (TransferSignal) -> Unit = {},
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
     @Volatile
-    private var uploadSignal: Pair<String, Int> = CockpitLauncherContract.STATE_IDLE to -1
+    private var uploadSignal = TransferSignal.IDLE
 
     @Volatile
-    private var downloadSignal: Pair<String, Int> = CockpitLauncherContract.STATE_IDLE to -1
+    private var downloadSignal = TransferSignal.IDLE
 
     // Declared before init: the collector below may run at once on another thread.
     private data class UploadQueueBytes(
@@ -240,7 +240,7 @@ class DriveLiftTelemetryAdapter(
         val activity = uploadActivityFor(live, figures, clock())
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_TRANSFER)
-            uploadSignal = CockpitLauncherContract.STATE_IDLE to -1
+            uploadSignal = TransferSignal.IDLE
         } else {
             coordinator.upsertActivity(activity)
             uploadSignal = signalForActivity(activity)
@@ -256,7 +256,7 @@ class DriveLiftTelemetryAdapter(
         val activity = downloadActivityFor(state, clock())
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_DOWNLOAD)
-            downloadSignal = CockpitLauncherContract.STATE_IDLE to -1
+            downloadSignal = TransferSignal.IDLE
         } else {
             coordinator.upsertActivity(activity)
             downloadSignal = signalForActivity(activity)
@@ -264,29 +264,35 @@ class DriveLiftTelemetryAdapter(
         emitCombinedTransferProgress()
     }
 
-    private fun signalForActivity(activity: CockpitLiveActivity.TransferActivity): Pair<String, Int> {
+    private fun signalForActivity(activity: CockpitLiveActivity.TransferActivity): TransferSignal {
         val pct = ((activity.progressFraction ?: 0f) * 100f).toInt().coerceIn(0, 100)
-        return when (activity.download?.status) {
-            CockpitLiveActivity.TransferState.FINISHED -> CockpitLauncherContract.STATE_DONE to 100
-            CockpitLiveActivity.TransferState.ACTIVE,
-            CockpitLiveActivity.TransferState.CHECKING -> CockpitLauncherContract.STATE_ACTIVE to pct
+        val figures = activity.download
+        val active = TransferSignal(CockpitLauncherContract.STATE_ACTIVE, pct)
+        return when (figures?.status) {
+            CockpitLiveActivity.TransferState.FINISHED -> TransferSignal(CockpitLauncherContract.STATE_DONE, 100)
+            CockpitLiveActivity.TransferState.ACTIVE -> active.copy(
+                bytesPerSecond = figures.bytesPerSecond,
+                isUpload = figures.direction == CockpitLiveActivity.TransferDirection.UP,
+            )
+            CockpitLiveActivity.TransferState.CHECKING -> active
             CockpitLiveActivity.TransferState.FAILED,
             CockpitLiveActivity.TransferState.PAUSED,
-            null -> if (activity.progressFraction != null) CockpitLauncherContract.STATE_ACTIVE to pct else CockpitLauncherContract.STATE_IDLE to -1
+            null -> if (activity.progressFraction != null) active else TransferSignal.IDLE
         }
     }
 
     private fun emitCombinedTransferProgress() {
         val up = uploadSignal
         val down = downloadSignal
-        val chosen = when {
-            up.first == CockpitLauncherContract.STATE_ACTIVE -> up
-            down.first == CockpitLauncherContract.STATE_ACTIVE -> down
-            up.first == CockpitLauncherContract.STATE_DONE -> up
-            down.first == CockpitLauncherContract.STATE_DONE -> down
-            else -> CockpitLauncherContract.STATE_IDLE to -1
-        }
-        onTransferProgress(chosen.first, chosen.second)
+        onTransferProgress(
+            when {
+                up.state == CockpitLauncherContract.STATE_ACTIVE -> up
+                down.state == CockpitLauncherContract.STATE_ACTIVE -> down
+                up.state == CockpitLauncherContract.STATE_DONE -> up
+                down.state == CockpitLauncherContract.STATE_DONE -> down
+                else -> TransferSignal.IDLE
+            },
+        )
     }
 
     companion object {

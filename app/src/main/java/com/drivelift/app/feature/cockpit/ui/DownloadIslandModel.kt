@@ -101,6 +101,24 @@ internal object DownloadIslandModel {
         else -> LeftFit.RING_ONLY
     }
 
+    /** Where the speed of a running transfer stands. */
+    enum class SpeedSpot { LEFT, RIGHT, NONE }
+
+    /**
+     * Owner report, 30 December 2026: "No where speed of downloading & uploading mentioned". The speed
+     * stood only under the time left and gave way when that side was short of room, which is always so on
+     * a phone whose camera takes a wide place in the pill. It now moves to the other side of the camera,
+     * in place of the total size: the ring already says how far the transfer is, and the card has the total.
+     *
+     * All widths are as drawn, in one unit. [beside] is the ring, its gap and the heat sign.
+     */
+    fun speedSpot(eta: Float, speed: Float, beside: Float, leftRoom: Float, rightRoom: Float): SpeedSpot = when {
+        speed <= 0f -> SpeedSpot.NONE
+        beside + maxOf(eta, speed) <= leftRoom + FIT_SLACK_DP -> SpeedSpot.LEFT
+        speed <= rightRoom + FIT_SLACK_DP -> SpeedSpot.RIGHT
+        else -> SpeedSpot.NONE
+    }
+
     private const val FIT_SLACK_DP = 0.01f
 
     const val READING_TOP = "Reading"

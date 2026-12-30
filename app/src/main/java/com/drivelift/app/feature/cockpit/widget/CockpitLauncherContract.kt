@@ -10,6 +10,10 @@ object CockpitLauncherContract {
     const val ACTION_TRANSFER_PROGRESS = "com.drivelift.app.action.TRANSFER_PROGRESS"
     const val EXTRA_STATE = "state"
     const val EXTRA_PERCENT = "percent"
+    /** A Long, and only there while the speed is known. */
+    const val EXTRA_BYTES_PER_SECOND = "bytes_per_second"
+    /** Goes with [EXTRA_BYTES_PER_SECOND]: true for an upload, false for a download. */
+    const val EXTRA_IS_UPLOAD = "is_upload"
 
     const val STATE_ACTIVE = "active"
     const val STATE_DONE = "done"

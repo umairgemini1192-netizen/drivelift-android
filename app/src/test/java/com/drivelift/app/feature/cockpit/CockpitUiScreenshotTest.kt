@@ -1036,10 +1036,11 @@ class CockpitUiScreenshotTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun V3Pill(slot: CockpitSlotState) {
+    private fun V3Pill(slot: CockpitSlotState, cutoutWidthDp: Int = 0) {
         CollapsedSplitIslandRow(
             slotState = slot,
             widthDeltaDp = 0,
+            cutoutWidthDp = cutoutWidthDp,
             onTapPrimary = {},
             onTapSecondary = {},
             onLongPressExpand = {},
@@ -1163,8 +1164,8 @@ class CockpitUiScreenshotTest {
             },
             verify = { variant ->
                 compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertIsDisplayed()
-                // At 1.5x text the left side has no room for a second line: the speed gives way first,
-                // and on the hot pill the heat sign keeps its place before the time left does.
+                // At 1.5x text the left side has no room for a second line: the speed then takes the place of the
+                // total size, and on the hot pill the heat sign keeps its place before the time left does.
                 val large = variant.fontScale >= 1.5f
                 compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[0].assertIsDisplayed()
                 if (!large) {
@@ -1189,7 +1190,18 @@ class CockpitUiScreenshotTest {
                 assertAlertTitleInFull(
                     compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0], "36 MB left",
                 )
-                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
+                // Owner report, 30 December 2026: the speed is on both pills that know it, at every text size.
+                val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
+                speeds.assertCountEquals(2)
+                for (at in 0..1) {
+                    speeds[at].assert(hasText("2.1 MB/s"))
+                    assertAlertTitleInFull(speeds[at], "2.1 MB/s")
+                }
+                val totals = compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)
+                val etaEnds = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot().right
+                // Where the first pill has the speed on the right, its total size is on the card alone.
+                val firstTotal = if (speeds[0].getBoundsInRoot().left >= etaEnds) -1 else 0
+                if (firstTotal == 0) totals[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
                 if (large) {
                     // At 1.5x the text is measured as drawn: the time left shows on the plain pill,
@@ -1198,10 +1210,9 @@ class CockpitUiScreenshotTest {
                     assertTrue("time left shows at large text", etas in 1..2)
                 } else {
                     compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(2)
-                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(2)
                 }
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
-                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                totals[firstTotal + 1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
                     .assert(hasText("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s"))
                 // Codex review: the open button on a download goes to the Downloader, and says so.
@@ -1214,6 +1225,60 @@ class CockpitUiScreenshotTest {
                     val speed = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].getBoundsInRoot()
                     assertTrue("the speed must end before the size left", speed.right <= left.left)
                     assertTrue("the speed sits under the time left", speed.top >= eta.bottom)
+                }
+            },
+        )
+    }
+
+    /**
+     * Owner report, 30 December 2026: "No where speed of downloading & uploading mentioned". His pill was as wide as it
+     * may get and the camera's place took the rest, so the speed gave way. It now stands across the camera instead.
+     */
+    @Test
+    fun v3TransferPillKeepsItsSpeedBesideAWideCamera() {
+        fun moving(direction: CockpitLiveActivity.TransferDirection) = v3Slot(
+            listOf(
+                v3Download().copy(
+                    title = "clip_2026.mp4",
+                    download = CockpitLiveActivity.DownloadFigures(
+                        bytesDone = 100_000_000L,
+                        bytesTotal = 1_500_000_000L,
+                        bytesPerSecond = 2_300_000L,
+                        secondsLeft = 610L,
+                        direction = direction,
+                    ),
+                ),
+            ),
+        )
+        val up = moving(CockpitLiveActivity.TransferDirection.UP)
+        val down = moving(CockpitLiveActivity.TransferDirection.DOWN)
+        launchAndAssert(
+            name = "cockpit-v3-transfer-speed",
+            directory = v3Directory,
+            content = {
+                CompositionLocalProvider(LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null)) {
+                    V3Frame {
+                        V3Section("Upload, narrow camera") { V3Pill(up, cutoutWidthDp = 32) }
+                        V3Section("Upload, wide camera") { V3Pill(up, cutoutWidthDp = 76) }
+                        V3Section("Download, wide camera") { V3Pill(down, cutoutWidthDp = 76) }
+                    }
+                }
+            },
+            verify = { variant ->
+                val etas = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)
+                etas.assertCountEquals(3)
+                for (at in 0..2) etas[at].assert(hasText("10m"))
+                compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("1.4 GB left"))
+                if (variant.fontScale < 1.5f) {
+                    val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
+                    speeds.assertCountEquals(3)
+                    for (at in 0..2) assertAlertTitleInFull(speeds[at], "2.3 MB/s")
+                    assertTrue("under the time left", speeds[0].getBoundsInRoot().top >= etas[0].getBoundsInRoot().bottom)
+                    for (at in 1..2) {
+                        assertTrue("across the camera", speeds[at].getBoundsInRoot().left > etas[at].getBoundsInRoot().right + 76.dp)
+                    }
+                    // Where the speed is, the total is not.
+                    compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true).assertCountEquals(1)
                 }
             },
         )
