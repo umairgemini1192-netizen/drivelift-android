@@ -17,8 +17,15 @@ object CockpitLauncherContract {
 
     /** Why an active transfer stands still. Not there while it runs. */
     const val EXTRA_STOP = "stop"
+    /** The owner paused it, and it goes on when the owner says so. */
     const val STOP_PAUSED = "paused"
+    /** It waits for a network or for its next try, and goes on by itself. */
+    const val STOP_WAITING = "waiting"
+    /** It is over, and [EXTRA_FILES_FAILED] files did not make it. */
     const val STOP_FAILED = "failed"
+    const val EXTRA_FILES_FAILED = "files_failed"
+    /** With [STOP_WAITING]: true when only Wi-Fi will do. */
+    const val EXTRA_FOR_WIFI = "for_wifi"
     /** Longs, and each only there while it is known. */
     const val EXTRA_SECONDS_LEFT = "seconds_left"
     const val EXTRA_BYTES_LEFT = "bytes_left"

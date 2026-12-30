@@ -55,6 +55,9 @@ class DriveLiftTelemetryAdapter(
     private val clock: () -> Long = System::currentTimeMillis,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val onTransferProgress: (TransferSignal) -> Unit = {},
+    /** Whether the owner has paused the uploads. */
+    private val paused: StateFlow<Boolean> = MutableStateFlow(false),
+    private val isWifiOnly: () -> Boolean = { false },
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
@@ -77,6 +80,7 @@ class DriveLiftTelemetryAdapter(
     /** When the upload and the download that are on their way began, for "1.5 GB in 8 min" at the end. */
     private var uploadBeganAtMs: Long? = null
     private var downloadBeganAtMs: Long? = null
+    private var failureLeaves: kotlinx.coroutines.Job? = null
     private var downloadId = -1L
     private var savedInRun = 0L
     private var downloadLeaves: kotlinx.coroutines.Job? = null
@@ -93,7 +97,8 @@ class DriveLiftTelemetryAdapter(
                 LiveProgress.state,
                 transferDao.observeLedger(),
                 SaveProgress.state,
-            ) { dropSnap, liveState, counts, saveState ->
+                paused,
+            ) { dropSnap, liveState, counts, saveState, _ ->
                 val countsByStatus = counts.associateBy { it.status }
                 val queued = (countsByStatus[TransferStatus.QUEUED.name]?.count ?: 0) +
                     (countsByStatus[TransferStatus.UPLOADING.name]?.count ?: 0)
@@ -247,15 +252,42 @@ class DriveLiftTelemetryAdapter(
         val activity = uploadActivityFor(live, figures, clock())
         if (activity == null) {
             coordinator.removeActivity(CockpitLiveActivity.ID_TRANSFER)
-            uploadSignal = TransferSignal.IDLE
-            // Files that wait for a network keep their time: the batch is not over.
-            if (queue.pending <= 0L) uploadBeganAtMs = null
+            tellStandstill()
         } else {
             coordinator.upsertActivity(activity)
             if (uploadBeganAtMs == null && figures?.status == CockpitLiveActivity.TransferState.ACTIVE) uploadBeganAtMs = clock()
-            uploadSignal = signalForActivity(activity, uploadBeganAtMs)
+            failureLeaves?.cancel()
+            val isOver = !uploadTracker.isOpen
+            uploadSignal = signalForActivity(activity, uploadBeganAtMs, isOver)
+            if (isOver) uploadBeganAtMs = null
         }
         emitCombinedTransferProgress()
+    }
+
+    /**
+     * The island has nothing to show. The launcher's ball keeps an upload that stands still, because it has room to say why:
+     * the owner paused it, or it waits for a network. One that failed stays there long enough to press "Try again".
+     */
+    private fun tellStandstill() {
+        val last = uploadSignal
+        val runs = last.state == CockpitLauncherContract.STATE_ACTIVE
+        when {
+            runs && last.stop == CockpitLauncherContract.STOP_FAILED -> if (failureLeaves?.isActive != true) {
+                failureLeaves = scope.launch {
+                    kotlinx.coroutines.delay(FAILURE_STAYS_MS)
+                    uploadSignal = TransferSignal.IDLE
+                    emitCombinedTransferProgress()
+                }
+            }
+            runs && uploadTracker.isOpen -> uploadSignal = last.copy(
+                stop = if (paused.value) CockpitLauncherContract.STOP_PAUSED else CockpitLauncherContract.STOP_WAITING,
+                isForWifi = isWifiOnly(),
+            )
+            else -> {
+                uploadSignal = TransferSignal.IDLE
+                uploadBeganAtMs = null
+            }
+        }
     }
 
     /**
@@ -316,7 +348,7 @@ class DriveLiftTelemetryAdapter(
         emitCombinedTransferProgress()
     }
 
-    private fun signalForActivity(activity: CockpitLiveActivity.TransferActivity, beganAtMs: Long?): TransferSignal {
+    private fun signalForActivity(activity: CockpitLiveActivity.TransferActivity, beganAtMs: Long?, isOver: Boolean = false): TransferSignal {
         val pct = ((activity.progressFraction ?: 0f) * 100f).toInt().coerceIn(0, 100)
         val figures = activity.download
         val active = TransferSignal(
@@ -334,9 +366,16 @@ class DriveLiftTelemetryAdapter(
             )
             CockpitLiveActivity.TransferState.ACTIVE -> active.copy(bytesPerSecond = figures.bytesPerSecond, secondsLeft = figures.secondsLeft)
             CockpitLiveActivity.TransferState.CHECKING -> active
-            // One of nothing known, such as a missing file, has no place on the launcher's ball.
-            CockpitLiveActivity.TransferState.FAILED -> if (activity.progressFraction != null) active.copy(stop = CockpitLauncherContract.STOP_FAILED) else TransferSignal.IDLE
-            CockpitLiveActivity.TransferState.PAUSED -> if (activity.progressFraction != null) active.copy(stop = CockpitLauncherContract.STOP_PAUSED) else TransferSignal.IDLE
+            // Of a batch that goes on, one file that failed is not the end. When it is over, the ball stays where the batch
+            // came to. One of which nothing was seen before has no place on the ball.
+            CockpitLiveActivity.TransferState.FAILED -> when {
+                isOver -> uploadSignal.takeIf { it.state == CockpitLauncherContract.STATE_ACTIVE }
+                    ?.copy(stop = CockpitLauncherContract.STOP_FAILED, filesFailed = uploadTracker.failed) ?: TransferSignal.IDLE
+                activity.progressFraction == null -> uploadSignal.takeIf { it.state == CockpitLauncherContract.STATE_ACTIVE } ?: TransferSignal.IDLE
+                else -> active
+            }
+            CockpitLiveActivity.TransferState.PAUSED ->
+                if (activity.progressFraction != null) active.copy(stop = CockpitLauncherContract.STOP_WAITING) else TransferSignal.IDLE
             null -> if (activity.progressFraction != null) active else TransferSignal.IDLE
         }
     }
@@ -358,6 +397,9 @@ class DriveLiftTelemetryAdapter(
     companion object {
         /** So long the next file of a run may take to begin. */
         private const val NEXT_FILE_WAIT_MS = 600L
+
+        /** So long the launcher's ball offers to try again. */
+        private const val FAILURE_STAYS_MS = 30_000L
 
         /** The island activity for [state], or null when nothing is being saved. */
         fun downloadActivityFor(state: SaveProgress.State, nowMs: Long): CockpitLiveActivity.TransferActivity? {

@@ -197,6 +197,8 @@ class CockpitModule(
             coordinator = coordinator,
             clock = graph.clock,
             onTransferProgress = broadcaster::publish,
+            paused = graph.prefs.paused,
+            isWifiOnly = { graph.prefs.wifiOnly.value },
         )
     }
 

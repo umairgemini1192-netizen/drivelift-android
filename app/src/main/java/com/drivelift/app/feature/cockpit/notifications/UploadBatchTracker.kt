@@ -177,6 +177,12 @@ class UploadBatchTracker {
         )
     }
 
+    /** How many files of the batch on show, or of the one that has just ended, did not make it. */
+    val failed: Int get() = failuresInBatch
+
+    /** Whether the batch goes on, also while nothing runs. */
+    val isOpen: Boolean get() = batchOpen
+
     private fun noBatchFailure() = CockpitLiveActivity.DownloadFigures(
         bytesDone = 0L,
         direction = CockpitLiveActivity.TransferDirection.UP,

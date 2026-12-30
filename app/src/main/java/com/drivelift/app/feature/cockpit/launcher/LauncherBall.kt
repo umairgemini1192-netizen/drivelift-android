@@ -59,6 +59,9 @@ object LauncherBallContract {
     const val BUTTON_PREVIOUS = "previous"
     const val BUTTON_PLAY_PAUSE = "play_pause"
     const val BUTTON_NEXT = "next"
+    /** The same as Resume and Retry on DriveLift's own Transfers screen. */
+    const val BUTTON_RESUME = "resume"
+    const val BUTTON_TRY_AGAIN = "try_again"
 
     const val KEY_TORCH_ON = "torch_on"
     const val KEY_TORCH_AVAILABLE = "torch_available"
@@ -79,6 +82,8 @@ object LauncherBallContract {
     const val KEY_SONG_POSITION_MS = "song_position_ms"
     const val KEY_SONG_AT_MS = "song_at_ms"
     const val KEY_SONG_LENGTH_MS = "song_length_ms"
+    /** The package of the app that plays, so that the launcher can show its icon. */
+    const val KEY_SONG_APP = "song_app"
 
     /** 48 levels of the battery, half an hour apart, the newest last. -1 where nothing is known. */
     const val KEY_BATTERY_DAY = "battery_day"
@@ -144,6 +149,7 @@ internal class LauncherBall(private val context: Context) {
         val controller = CockpitWidgetExtras.activeController(context) ?: return
         val media = CockpitWidgetExtras.mediaOf(context, controller) ?: return
         putString(LauncherBallContract.KEY_SONG, media.title.take(MAX_TEXT))
+        putString(LauncherBallContract.KEY_SONG_APP, controller.packageName)
         media.subtitle?.let { putString(LauncherBallContract.KEY_ARTIST, it.take(MAX_TEXT)) }
         putBoolean(LauncherBallContract.KEY_IS_PLAYING, media.playing)
         controller.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L }
@@ -156,11 +162,19 @@ internal class LauncherBall(private val context: Context) {
     }
 
     fun press(button: String?) {
+        when (button) {
+            LauncherBallContract.BUTTON_RESUME -> return graph.transfers.resume()
+            LauncherBallContract.BUTTON_TRY_AGAIN -> {
+                presses.launch { graph.transfers.retryFailed() }
+                return
+            }
+        }
         val action = LauncherBallContract.ACTIONS[button] ?: return
         context.sendBroadcast(Intent(context, CockpitWidgetActionReceiver::class.java).setAction(action))
     }
 
     companion object {
+        private val presses = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private const val MAX_TEXT = 80
         private const val HALF_HOURS = 48
         private const val HALF_HOUR_MS = 30L * 60_000L

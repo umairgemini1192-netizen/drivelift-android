@@ -18,8 +18,10 @@ data class TransferSignal(
     /** 0 while it is unknown, and while nothing moves. */
     val bytesPerSecond: Long = 0L,
     val isUpload: Boolean = false,
-    /** [CockpitLauncherContract.STOP_PAUSED], [CockpitLauncherContract.STOP_FAILED], or null while it runs. */
+    /** One of the `STOP_` words of [CockpitLauncherContract], or null while it runs. */
     val stop: String? = null,
+    val filesFailed: Int = 0,
+    val isForWifi: Boolean = false,
     /** -1 while they are unknown. */
     val secondsLeft: Long = -1L,
     val bytesLeft: Long = -1L,
@@ -100,6 +102,8 @@ class LauncherTransferBroadcaster(
             .putExtra(CockpitLauncherContract.EXTRA_PERCENT, normalizedPercent)
         figures.forEach { (name, figure) -> intent.putExtra(name, figure) }
         stop?.let { intent.putExtra(CockpitLauncherContract.EXTRA_STOP, it) }
+        if (stop == CockpitLauncherContract.STOP_FAILED && signal.filesFailed > 0) intent.putExtra(CockpitLauncherContract.EXTRA_FILES_FAILED, signal.filesFailed)
+        if (stop == CockpitLauncherContract.STOP_WAITING && signal.isForWifi) intent.putExtra(CockpitLauncherContract.EXTRA_FOR_WIFI, true)
         if (figures.isNotEmpty() || stop != null) intent.putExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, signal.isUpload)
         runCatching { sender(intent, createShareIdentityOptions().toBundle()) }
     }

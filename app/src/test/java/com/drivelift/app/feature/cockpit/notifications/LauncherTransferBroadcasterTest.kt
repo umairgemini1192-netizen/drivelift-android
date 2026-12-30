@@ -132,6 +132,11 @@ class LauncherTransferBroadcasterTest {
         broadcaster.publish(running.copy(stop = CockpitLauncherContract.STOP_PAUSED, secondsLeft = 100L))
         assertEquals("nothing new to read", 2, sent.size)
 
+        broadcaster.publish(running.copy(stop = CockpitLauncherContract.STOP_WAITING, isForWifi = true))
+        assertTrue(sent.last().getBooleanExtra(CockpitLauncherContract.EXTRA_FOR_WIFI, false))
+        broadcaster.publish(running.copy(stop = CockpitLauncherContract.STOP_FAILED, filesFailed = 3))
+        assertEquals(3, sent.last().getIntExtra(CockpitLauncherContract.EXTRA_FILES_FAILED, 0))
+
         broadcaster.publish(running.copy(state = CockpitLauncherContract.STATE_DONE, secondsTaken = 480L))
         assertEquals(480L, long(CockpitLauncherContract.EXTRA_SECONDS_TAKEN))
         assertEquals(1_800_000_000L, long(CockpitLauncherContract.EXTRA_BYTES_TOTAL))
