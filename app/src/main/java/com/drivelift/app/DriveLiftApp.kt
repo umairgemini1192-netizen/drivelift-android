@@ -95,6 +95,8 @@ class Graph(app: Application) {
             about = { drive.about() },
         )
     }
+    /** The drive to the office and home, for the launcher's ball. Asks nobody until the owner has set it up. */
+    val driveTime by lazy { com.drivelift.app.feature.cockpit.launcher.DriveTime.create(app) }
     /** In memory only, so a new process starts locked. */
     val lock = AppLock()
     /** Replaced by a fake in tests; the app uses Android's BiometricPrompt. */

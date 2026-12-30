@@ -126,6 +126,8 @@ fun SettingsScreen(
             com.drivelift.app.feature.edgelight.EdgeLightSection()
             SectionHeading("Weather for Home")
             com.drivelift.app.feature.cockpit.launcher.CityWeatherSection()
+            SectionHeading("Drive time for Home")
+            com.drivelift.app.feature.cockpit.launcher.DriveTimeSection()
             SectionHeading("Save to DriveLift")
             XAccountSection()
             Spacer(Modifier.size(Tokens.Small))

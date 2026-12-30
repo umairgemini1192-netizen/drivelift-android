@@ -15,6 +15,7 @@ import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryModel
 import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
 import com.drivelift.app.feature.cockpit.hardware.CockpitSignalReader
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
+import com.drivelift.app.feature.cockpit.launcher.DriveTimeContract.putRoad
 import com.drivelift.app.feature.cockpit.notifications.CockpitMediaIsland
 import com.drivelift.app.feature.cockpit.widget.CockpitSignalModel
 import com.drivelift.app.feature.cockpit.widget.CockpitWidgetActionReceiver
@@ -112,13 +113,14 @@ internal class LauncherBall(private val context: Context) {
     private val graph get() = Graph.get(context)
 
     /** Something that can change by itself while Home is in view. The rest is read along with it. */
-    fun changes(): Flow<Any> = combine(
+    fun changes(): Flow<Any> = combine<Any?, List<Any?>>(
         graph.cockpit.torchController.state.map { it.isOn to it.available }.distinctUntilChanged(),
         graph.desktopDrop.controller.snapshot.map { it.status }.distinctUntilChanged(),
         graph.cockpit.prefsRepo.state.map { it.masterEnabled }.distinctUntilChanged(),
         CockpitMediaIsland.reads,
         graph.driveSpace.state,
-    ) { torch, drop, island, media, space -> listOf(torch, drop, island, media, space) }
+        graph.driveTime.state.map { it.figures }.distinctUntilChanged(),
+    ) { it.toList() }
 
     fun read(nowMs: Long = System.currentTimeMillis()): Bundle = Bundle().apply {
         val cockpit = graph.cockpit
@@ -145,6 +147,7 @@ internal class LauncherBall(private val context: Context) {
             putLong(LauncherBallContract.KEY_DRIVE_USED_BYTES, space.usedBytes)
             if (space.totalBytes > 0L) putLong(LauncherBallContract.KEY_DRIVE_TOTAL_BYTES, space.totalBytes)
         }
+        runCatching { putRoad(context, graph.driveTime, nowMs) }
     }
 
     private fun Bundle.putMusic() {

@@ -63,6 +63,7 @@ class LauncherBridgeService : Service() {
         },
         private val ball: LauncherBall = LauncherBall(context),
         private val panels: LauncherPanels = LauncherPanels(context),
+        private val keepDriveTime: suspend (Context) -> Unit = { ctx -> runCatching { Graph.get(ctx).driveTime }.getOrNull()?.keepFresh() },
     ) : Handler(Looper.getMainLooper()) {
         private val scope = MainScope()
         private var telling: Job? = null
@@ -77,6 +78,8 @@ class LauncherBridgeService : Service() {
             telling?.cancel()
             runCatching { Graph.get(context).driveSpace.renew() }
             telling = scope.launch {
+                // Ends with the telling, so nobody looks at the traffic once Home is gone.
+                launch { keepDriveTime(context) }
                 ball.changes().conflate().collect {
                     val figures = withContext(Dispatchers.Default) { ball.read() }
                     val isThere = runCatching {
