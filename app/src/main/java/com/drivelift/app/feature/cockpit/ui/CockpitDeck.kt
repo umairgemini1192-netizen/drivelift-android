@@ -710,7 +710,7 @@ internal fun SwitchDeck(
     val torchIsOn = torchState.isOn && torchReady
     val torch by on(torchIsOn, "torch")
     val lamp by animateFloatAsState(
-        if (torchState.maxLevel <= 1) 1f else torchState.brightnessLevel.toFloat() / torchState.maxLevel,
+        if (torchState.maxLevel <= 1) 1f else (torchState.brightnessLevel.toFloat() / torchState.maxLevel).coerceIn(0f, 1f),
         AppMotion.spec(Tokens.Living.BAR_MS), label = "lamp",
     )
 

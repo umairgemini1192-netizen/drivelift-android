@@ -656,7 +656,7 @@ internal data class IdleWifiIndicator(
     /** Figure beside the arcs in the collapsed pill, for example `-65` (no unit, to save room). */
     val figureText: String get() = rssiDbm.toString()
 
-    /** Figure in the expanded info strip, for example `-65 dBm`. */
+    /** Figure in the open panel's network ball, for example `-65 dBm`. */
     val dbmText: String get() = "$rssiDbm dBm"
 
     /** Spoken form, for example `Wi-Fi signal fair, -65 dBm`, using the same quality as the arcs. */
@@ -683,10 +683,6 @@ internal object IdleWifiIndicatorModel {
             rssiDbm = rssi,
         )
     }
-
-    /** Expanded info strip label: `Wi-Fi \u00B7 -65 dBm`, or the connection name alone. */
-    fun expandedLabel(label: String, indicator: IdleWifiIndicator?): String =
-        if (indicator == null) label else "$label \u00B7 ${indicator.dbmText}"
 
     /** The widget's Wi-Fi arcs drawable with [arcs] of three lit; unlit arcs stay dim in the drawable. */
     @DrawableRes

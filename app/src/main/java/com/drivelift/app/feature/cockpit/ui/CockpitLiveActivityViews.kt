@@ -955,10 +955,12 @@ private fun RecordingBanner(
             face = { LampFace(1f, 0.10f + 0.45f * breath(), red) },
         )
         Column(modifier = Modifier.weight(1f)) {
-            LivingFitText(
-                CockpitDurationFormat.clock(now - recording.startedAtMs),
-                MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_DIGITS),
-                red, Modifier.fillMaxWidth().testTag("cockpit-recording-clock"),
+            Text(
+                text = CockpitDurationFormat.clock(now - recording.startedAtMs),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_DIGITS),
+                color = red,
+                maxLines = 1,
+                modifier = Modifier.testTag("cockpit-recording-clock"),
             )
             LivingFitText("Screen Recording", MaterialTheme.typography.bodyMedium, LivingPalette.Quiet, Modifier.fillMaxWidth())
         }

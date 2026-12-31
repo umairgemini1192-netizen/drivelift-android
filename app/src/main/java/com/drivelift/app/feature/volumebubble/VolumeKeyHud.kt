@@ -145,6 +145,6 @@ internal fun openVolumePanelFromKeys(context: Context) {
     context.startActivity(
         Intent(context, VolumePanelActivity::class.java)
             .putExtra(VolumePanelActivity.EXTRA_FROM_KEYS, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
     )
 }

@@ -172,7 +172,9 @@ internal class SoundFace(
 }
 
 /** A lamp behind the glass, as bright as [level] from 0 to 1. */
-internal class LampFace(val on: Float, val level: Float, val color: Color) : LiveFace {
+internal class LampFace(val on: Float, level: Float, val color: Color) : LiveFace {
+    val level = level.coerceIn(0f, 1f)
+
     override fun LiveShader.figures() {
         set("on", on)
         set("lvl", level)

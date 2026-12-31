@@ -321,6 +321,17 @@ object Tokens {
         const val COVER_NO_BLUR = 0.82f
         const val VOLUME_COVER = 0.45f
 
+        const val VOLUME_COVER_NO_BLUR = 0.94f
+
+        /** The ring of steps round the big level, and the two springs that spread a panel from a small shape. */
+        val LevelRing = 24.dp
+        const val SPREAD_WIDE_HZ = 1.60f
+        const val SPREAD_WIDE_DAMPING = 0.80f
+        const val SPREAD_TALL_HZ = 1.45f
+        const val SPREAD_TALL_DAMPING = 0.76f
+        const val GATHER_MS = 640
+        const val NOTICE_MS = 1_500L
+
         /** Behind a panel, with Android's blur and without: how much of the screen's light is taken away. */
         const val DIM_BLUR = 0.30f
         const val DIM_NO_BLUR = 0.60f
@@ -342,6 +353,7 @@ object Tokens {
         const val SWITCH_MS = 420
         const val SWAP_MS = 700
         const val BAR_MS = 220
+        const val STEP_MS = 90
         const val WORD_MS = 260
         const val BLOOM_MS = 480
         const val RING_MS = 420

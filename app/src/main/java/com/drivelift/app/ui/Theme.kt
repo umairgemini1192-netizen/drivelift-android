@@ -254,6 +254,9 @@ object LivingPalette {
     /** Notifications, beside the ringer's violet. */
     val Sky = Color(0xFF6BA8FF)
 
+    /** The alarm's own gold. */
+    val Alarm = Color(0xFFFFBD33)
+
     /** Torch amber, screen gold, the hot middle of a lamp, and a sign drawn on it. */
     val Torch = Color(0xFFFF9E29)
     val Screen = Color(0xFFFFE69E)

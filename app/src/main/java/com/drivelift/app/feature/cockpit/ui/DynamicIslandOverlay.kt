@@ -547,7 +547,7 @@ fun DynamicIslandOverlay(
 
     // Opening follows the clock and everything else follows the panel: 1 is clear glass, 0 liquid.
     fun opening() = opened.value < Tokens.Living.OPEN_SECONDS
-    fun glassAt(p: Float): Float = when {
+    fun clearAt(p: Float): Float = when {
         !flows || !liquidRuns() -> 1f
         opening() -> smooth((opened.value - 0.34f) / 0.36f)
         else -> smooth((p - 0.78f) / 0.20f)
@@ -588,7 +588,7 @@ fun DynamicIslandOverlay(
                 clock,
             ) {
                 val p = morphProgress.value
-                val glass = glassAt(p)
+                val glass = clearAt(p)
                 val m = with(density) { margin.toPx() }
                 val size = with(density) { bodySize(p).toSize() }
                 val middle = with(density) { expandedCardWidth.toPx() } / 2f + m
@@ -605,7 +605,7 @@ fun DynamicIslandOverlay(
         Box(
             Modifier
                 .matchParentSize()
-                .graphicsLayer { alpha = glassAt(morphProgress.value) }
+                .graphicsLayer { alpha = clearAt(morphProgress.value) }
                 .livingBody(Tokens.Living.PanelShape, if (blursBehind) Tokens.Living.COVER else Tokens.Living.COVER_NO_BLUR, lamp),
         )
         Box(

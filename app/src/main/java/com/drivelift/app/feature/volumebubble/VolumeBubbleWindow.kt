@@ -222,7 +222,10 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         bubble?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         when (gesture) {
             BubbleGesture.OPEN_PANEL -> runCatching {
-                context.startActivity(Intent(context, VolumePanelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val panel = Intent(context, VolumePanelActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                bubble?.let { PanelStart.of(it).writeTo(panel) }
+                context.startActivity(panel)
             }
             BubbleGesture.TOGGLE_MEDIA_MUTE -> {
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)

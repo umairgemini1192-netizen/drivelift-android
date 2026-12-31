@@ -64,6 +64,10 @@ All motion comes from `ui/MotionKit.kt` and `AppMotion`, so every guard holds ev
 - **Viewer.** A viewer grows out of the tile that opened it and shrinks back on close.
 - **Bottom bar.** Glass, with a cyan light that glides to the selected tab, and a light haptic tick.
 - **Success.** A tick that draws itself, with a confirm haptic, after a move, a clean or an export.
+- **Living glass.** The open Cockpit, its live activity cards and the volume panel (`ui/LivingParts.kt`):
+  dark balls with light inside, one thing large and the rest waiting round it, a panel that grows out
+  of what was touched. One clock per panel, 30 frames a second and 12 at rest; still in CALM and STILL.
+  Colour and movement say what is on; every ball also has its name and state in words.
 - **Waves.** Liquid chrome waves only behind the Phone page header, below the title row. AGSL shader
   on Android 13+, about 30 fps, only while on screen; a still drawing everywhere else. Never in the
   island, never behind text without contrast.

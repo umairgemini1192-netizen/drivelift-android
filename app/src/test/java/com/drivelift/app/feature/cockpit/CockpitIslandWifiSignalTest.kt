@@ -78,9 +78,6 @@ class CockpitIslandWifiSignalTest {
         assertEquals("-65", fair.figureText)
         assertEquals("-65 dBm", fair.dbmText)
         assertEquals("Wi-Fi signal fair, -65 dBm", fair.contentDescription)
-        assertEquals("Wi-Fi · -65 dBm", IdleWifiIndicatorModel.expandedLabel("Wi-Fi", fair))
-        assertEquals("Wi-Fi", IdleWifiIndicatorModel.expandedLabel("Wi-Fi", null))
-        assertEquals("LTE", IdleWifiIndicatorModel.expandedLabel("LTE", null))
     }
 
     @Test
