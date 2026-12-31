@@ -3,6 +3,7 @@ package com.drivelift.app.feature.sidepanel
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,9 +36,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -98,13 +106,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
 import com.drivelift.app.feature.cockpit.hardware.TorchUiState
@@ -148,8 +159,18 @@ enum class SidePanelSettingsPageMode { NONE, MAIN, MORE }
 /** Which cell was long-pressed so holding an app in Recent lights only that cell, not its grid twin. */
 enum class HeldSource { RECENT, GRID, FOLDER, SEARCH }
 
+private enum class PanelBodyMode(val depth: Int) {
+    MAIN(0),
+    SEARCH(1),
+    ADD(1),
+    EDIT(1),
+    SETTINGS(1),
+    MORE_SETTINGS(2),
+}
+
 internal data class HeldTarget(
-    val packageName: String,
+    val packageName: String? = null,
+    val isFolder: Boolean = false,
     val source: HeldSource,
     val folderId: String? = null,
     val rootIndex: Int? = null,
@@ -165,10 +186,9 @@ internal fun formatPanelSubtitle(appCount: Int, folderCount: Int): String {
 }
 
 /**
- * Full side panel (PR B): Apps with folders, in-place folder sheet, beside-cell hold menu with
- * Split screen / Move or remove / App info, Edit mode with wave drag + tray + letter strip,
- * Tools page reusing Cockpit's 4 LivingSwitches + 12 tools, and Settings / More settings with a
- * live preview of the real pill.
+ * Full side panel (PR B): Apps with folders, 0.5 s ball-to-sheet folder morph, beside-cell hold
+ * menu (including folder hold menu), Edit mode with real wave drag + tray + full slideable letter
+ * strip, Tools page reusing Cockpit's 4 LivingSwitches + 12 tools, and live Settings / More settings.
  */
 @Composable
 fun SidePanel(
@@ -190,6 +210,8 @@ fun SidePanel(
     onReorder: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onMoveEntryBy: (index: Int, delta: Int) -> Unit = { _, _ -> },
     onCreateOrAddFolder: (sourceIndex: Int, targetIndex: Int) -> Unit = { _, _ -> },
+    onInsertTrayAppAt: (packageName: String, index: Int) -> Unit = { _, _ -> },
+    onCreateOrAddFolderFromTray: (packageName: String, targetIndex: Int) -> Unit = { _, _ -> },
     onAddAppToFolder: (folderId: String, packageName: String) -> Unit = { _, _ -> },
     onTakeOutOfFolder: (folderId: String, packageName: String) -> Unit = { _, _ -> },
     onMoveAppInFolderBy: (folderId: String, packageName: String, delta: Int) -> Unit = { _, _, _ -> },
@@ -262,6 +284,8 @@ fun SidePanel(
     val clock = rememberLivingClock(0)
     var room by remember { mutableStateOf(Rect.Zero) }
     var rest by remember { mutableStateOf(Rect.Zero) }
+    var bodyOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var bodySizePx by remember { mutableStateOf(Size.Zero) }
 
     val from = remember(start, room, onRightEdge) {
         val at = IntArray(2).also(view::getLocationOnScreen)
@@ -274,6 +298,7 @@ fun SidePanel(
             }
     }
     val radiusPx = with(density) { Tokens.SidePill.PanelRadius.toPx() }
+    val folderRadiusPx = with(density) { Tokens.SidePill.FolderRadius.toPx() }
 
     fun body(): Rect {
         if (settled) return rest
@@ -327,6 +352,7 @@ fun SidePanel(
                 } else null
                 HeldTarget(
                     packageName = pkg,
+                    isFolder = false,
                     source = initialHeldSource,
                     folderId = initialHeldFolderId,
                     rootIndex = idx,
@@ -339,6 +365,7 @@ fun SidePanel(
     var adding by remember { mutableStateOf(initialAdding) }
     var addFilter by remember { mutableStateOf("") }
     var openFolderId by remember { mutableStateOf(initialOpenFolderId) }
+    var renderedFolderId by remember { mutableStateOf(initialOpenFolderId) }
     var renamingFolder by remember { mutableStateOf(initialRenamingFolder) }
     var renameDraft by remember { mutableStateOf("") }
     var addingToFolder by remember { mutableStateOf(false) }
@@ -351,12 +378,13 @@ fun SidePanel(
     var settingsPage by remember { mutableStateOf(initialSettingsPage) }
     var toolNotice by remember { mutableStateOf<String?>(null) }
 
-    val openFolder = remember(entries, openFolderId) {
-        openFolderId?.let { id -> entries.filterIsInstance<SidePanelEntry.Folder>().firstOrNull { it.id == id } }
+    val renderedFolder = remember(entries, renderedFolderId) {
+        renderedFolderId?.let { id -> entries.filterIsInstance<SidePanelEntry.Folder>().firstOrNull { it.id == id } }
     }
-    LaunchedEffect(openFolder) {
-        if (openFolderId != null && openFolder == null) {
+    LaunchedEffect(entries, openFolderId) {
+        if (openFolderId != null && entries.none { it is SidePanelEntry.Folder && it.id == openFolderId }) {
             openFolderId = null
+            renderedFolderId = null
             renamingFolder = false
             addingToFolder = false
         }
@@ -427,19 +455,55 @@ fun SidePanel(
     val dim = if (blursBehind) Tokens.Living.DIM_BLUR else Tokens.Living.DIM_NO_BLUR
     val cover = if (blursBehind) Tokens.Living.VOLUME_COVER else Tokens.Living.VOLUME_COVER_NO_BLUR
 
-    val folderSlotBounds = remember { mutableStateMapOf<String, Rect>() }
-    val folderProgress = remember { Animatable(if (openFolderId != null) 1f else 0f) }
-    LaunchedEffect(openFolderId) {
+    // Folder ball-to-sheet morph (plays forward in 0.5 s and reverses on close).
+    val folderBallBounds = remember { mutableStateMapOf<String, Rect>() }
+    val folderProgress = remember { Animatable(if (initialOpenFolderId != null) 1f else 0f) }
+    LaunchedEffect(openFolderId, flows) {
         if (openFolderId != null) {
+            renderedFolderId = openFolderId
             if (flows) {
-                folderProgress.snapTo(0f)
-                folderProgress.animateTo(1f, tween(Tokens.SidePill.FOLDER_OPEN_MS))
+                folderProgress.animateTo(1f, tween(Tokens.SidePill.FOLDER_OPEN_MS, easing = FastOutSlowInEasing))
             } else {
                 folderProgress.snapTo(1f)
             }
-        } else {
-            folderProgress.snapTo(0f)
+        } else if (renderedFolderId != null) {
+            if (flows) {
+                folderProgress.animateTo(0f, tween(Tokens.SidePill.FOLDER_OPEN_MS, easing = FastOutSlowInEasing))
+            } else {
+                folderProgress.snapTo(0f)
+            }
+            renderedFolderId = null
         }
+    }
+
+    val pFolder = folderProgress.value
+    val activeHold = heldTarget
+    val heldApp = activeHold?.takeIf { !it.isFolder }?.packageName?.let { byPkg[it] }
+    val heldFolder = activeHold?.takeIf { it.isFolder }?.folderId?.let { id ->
+        entries.filterIsInstance<SidePanelEntry.Folder>().firstOrNull { it.id == id }
+    }
+    val holdOverlayOpen = activeHold != null && (heldApp != null || heldFolder != null)
+
+    // Seamless content fade with NO hard black rectangle inside the panel.
+    val baseFade = when {
+        confirmRemoveFolder != null -> 0.28f
+        holdOverlayOpen -> 0.30f
+        renderedFolder != null -> 1f - 0.72f * pFolder
+        else -> 1f
+    }
+    fun cellFade(isHeldCell: Boolean, hiddenForMorph: Boolean = false): Float {
+        if (hiddenForMorph) return 0f
+        if (isHeldCell && holdOverlayOpen) return 1f
+        return baseFade
+    }
+
+    val bodyMode = when {
+        settingsPage == SidePanelSettingsPageMode.MORE -> PanelBodyMode.MORE_SETTINGS
+        settingsPage == SidePanelSettingsPageMode.MAIN -> PanelBodyMode.SETTINGS
+        editing -> PanelBodyMode.EDIT
+        adding -> PanelBodyMode.ADD
+        searching -> PanelBodyMode.SEARCH
+        else -> PanelBodyMode.MAIN
     }
 
     val outside = remember { MutableInteractionSource() }
@@ -455,7 +519,7 @@ fun SidePanel(
             .clickable(interactionSource = outside, indication = null) {
                 when {
                     pickingFolderForPkg != null -> pickingFolderForPkg = null
-                    heldTarget != null -> {
+                    holdOverlayOpen -> {
                         holdSubmenu = false
                         heldTarget = null
                     }
@@ -526,6 +590,7 @@ fun SidePanel(
             val opened = { if (closing) Tokens.Living.OPEN_SECONDS else time.value }
             val gridSlotPositions = remember { mutableMapOf<Int, Offset>() }
 
+            // Outer side-panel Box: THE single coordinate space for slotBoundsInPanel & HoldMenu.
             Box(
                 Modifier
                     .width(panelWidth)
@@ -555,7 +620,7 @@ fun SidePanel(
                     .graphicsLayer { alpha = if (closing) 1f - livingRamp(time.value, 0f, 0.16f) else 1f }
                     .clip(Tokens.SidePill.PanelShape)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        if (heldTarget != null) {
+                        if (holdOverlayOpen) {
                             holdSubmenu = false
                             heldTarget = null
                         }
@@ -568,10 +633,11 @@ fun SidePanel(
                         .height(panelMaxHeight)
                         .padding(horizontal = Tokens.Medium, vertical = Tokens.Medium),
                 ) {
-                    // Header adapts to main panel, Edit, Settings, More settings, and Add.
+                    // Header fades seamlessly when a folder or hold menu is open.
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = baseFade }
                             .arrives(0f, opened),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
@@ -656,10 +722,9 @@ fun SidePanel(
                             )
                             Text(
                                 text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
                                 color = LivingPalette.Quiet,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                             )
                         }
 
@@ -668,7 +733,6 @@ fun SidePanel(
                                 Box(
                                     Modifier
                                         .heightIn(min = Tokens.TouchTarget)
-                                        .clip(Tokens.PillShape)
                                         .clickable(role = Role.Button) {
                                             when {
                                                 adding -> {
@@ -684,15 +748,26 @@ fun SidePanel(
                                                 else -> settingsPage = SidePanelSettingsPageMode.NONE
                                             }
                                         }
-                                        .padding(horizontal = Tokens.Medium)
                                         .testTag("side-panel-done-btn"),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        text = "Done",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = GlassPalette.PrimaryCyan,
-                                    )
+                                    Box(
+                                        Modifier
+                                            .height(Tokens.SidePill.ChoiceHeight)
+                                            .clip(Tokens.PillShape)
+                                            .background(PillPalette.ChoiceTrack, Tokens.PillShape)
+                                            .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape)
+                                            .padding(horizontal = Tokens.Row),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "Done",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GlassPalette.PrimaryCyan,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                             else -> {
@@ -726,345 +801,426 @@ fun SidePanel(
 
                     Spacer(Modifier.height(Tokens.Small))
 
-                    // Body switcher.
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        when {
-                            settingsPage == SidePanelSettingsPageMode.MORE -> {
-                                SidePanelMoreSettingsPage(
-                                    state = settingsState,
-                                    allApps = allApps,
-                                    actions = settingsActions,
-                                )
-                            }
-                            settingsPage == SidePanelSettingsPageMode.MAIN -> {
-                                SidePanelSettingsPage(
-                                    state = settingsState,
-                                    actions = settingsActions.copy(
-                                        onOpenMore = { settingsPage = SidePanelSettingsPageMode.MORE },
-                                    ),
-                                )
-                            }
-                            editing -> {
-                                SidePanelEditPage(
-                                    entries = entries,
-                                    byPkg = byPkg,
-                                    allApps = allApps,
-                                    cols = cols,
-                                    showAppNames = settingsState.showAppNames,
-                                    traySearching = traySearching,
-                                    trayQuery = trayQuery,
-                                    activeDrag = activeDrag,
-                                    onActiveDragChange = { activeDrag = it },
-                                    onTraySearchingChange = { traySearching = it },
-                                    onTrayQueryChange = { trayQuery = it },
-                                    onReorder = onReorder,
-                                    onCreateOrAddFolder = onCreateOrAddFolder,
-                                    onRemoveApp = onRemoveApp,
-                                    onRequestRemoveFolder = { confirmRemoveFolder = it },
-                                    onAddApp = onAddApp,
-                                    confirmRemoveFolder = confirmRemoveFolder,
-                                    onConfirmRemoveFolder = { id ->
-                                        onRemoveFolder(id)
-                                        confirmRemoveFolder = null
-                                    },
-                                    onCancelRemoveFolder = { confirmRemoveFolder = null },
-                                )
-                            }
-                            adding -> {
-                                val existingPkgs = remember(entries) {
-                                    entries.flatMap {
-                                        when (it) {
-                                            is SidePanelEntry.App -> listOf(it.packageName)
-                                            is SidePanelEntry.Folder -> it.packages
-                                        }
-                                    }.toHashSet()
+                    // Body container: animated mode switcher with living motion + folder ball-to-sheet morph.
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .onGloballyPositioned { coords ->
+                                bodyOriginInRoot = coords.positionInRoot()
+                                bodySizePx = Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+                            },
+                    ) {
+                        AnimatedContent(
+                            targetState = bodyMode,
+                            transitionSpec = {
+                                if (!flows) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    val forward = targetState.depth >= initialState.depth
+                                    val dir = if (forward) 1 else -1
+                                    (slideInHorizontally(tween(Tokens.Living.SWITCH_MS)) { dir * it / 5 } + fadeIn(tween(Tokens.Living.SWITCH_MS))) togetherWith
+                                        (slideOutHorizontally(tween(Tokens.Living.SWITCH_MS)) { -dir * it / 5 } + fadeOut(tween(Tokens.Living.WORD_MS)))
                                 }
-                                val candidates = remember(allApps, existingPkgs, addFilter) {
-                                    SidePanelStore.searchApps(addFilter, allApps.filterNot { it.packageName in existingPkgs })
-                                }
-                                Column(Modifier.fillMaxSize()) {
-                                    SearchField(
-                                        query = addFilter,
-                                        placeholder = "Filter apps",
-                                        onQueryChange = { addFilter = it },
-                                        onClear = { addFilter = "" },
-                                        tag = "side-panel-add-search",
-                                        autoFocus = false,
+                            },
+                            label = "side-panel-body-mode",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { mode ->
+                            when (mode) {
+                                PanelBodyMode.MORE_SETTINGS -> {
+                                    SidePanelMoreSettingsPage(
+                                        state = settingsState,
+                                        allApps = allApps,
+                                        actions = settingsActions,
                                     )
-                                    Spacer(Modifier.height(Tokens.Small))
-                                    AppGrid(
-                                        items = candidates,
+                                }
+                                PanelBodyMode.SETTINGS -> {
+                                    SidePanelSettingsPage(
+                                        state = settingsState,
+                                        actions = settingsActions.copy(
+                                            onOpenMore = { settingsPage = SidePanelSettingsPageMode.MORE },
+                                        ),
+                                    )
+                                }
+                                PanelBodyMode.EDIT -> {
+                                    SidePanelEditPage(
+                                        entries = entries,
+                                        byPkg = byPkg,
+                                        allApps = allApps,
                                         cols = cols,
-                                        showAdd = false,
-                                        showLabels = settingsState.showAppNames,
-                                        heldPackage = null,
-                                        onTap = { onAddApp(it) },
-                                        onLongPress = { _, _ -> },
-                                        onAdd = {},
-                                        iconAlpha = { 1f },
-                                        onSlotPosition = { _, _ -> },
-                                        modifier = Modifier.weight(1f),
+                                        showAppNames = settingsState.showAppNames,
+                                        traySearching = traySearching,
+                                        trayQuery = trayQuery,
+                                        activeDrag = activeDrag,
+                                        onActiveDragChange = { activeDrag = it },
+                                        onTraySearchingChange = { traySearching = it },
+                                        onTrayQueryChange = { trayQuery = it },
+                                        onReorder = onReorder,
+                                        onCreateOrAddFolder = onCreateOrAddFolder,
+                                        onInsertTrayAppAt = onInsertTrayAppAt,
+                                        onCreateOrAddFolderFromTray = onCreateOrAddFolderFromTray,
+                                        onRemoveApp = onRemoveApp,
+                                        onRequestRemoveFolder = { confirmRemoveFolder = it },
+                                        onAddApp = onAddApp,
                                     )
                                 }
-                            }
-                            searching -> {
-                                val appResults = remember(searchQuery, allApps) {
-                                    SidePanelStore.searchApps(searchQuery, allApps)
-                                }
-                                val toolResults = remember(searchQuery) {
-                                    SidePanelTools.searchTools(searchQuery)
-                                }
-                                Column(Modifier.fillMaxSize()) {
-                                    SearchField(
-                                        query = searchQuery,
-                                        placeholder = "Search all apps",
-                                        onQueryChange = { searchQuery = it },
-                                        onClear = {
-                                            searchQuery = ""
-                                            searching = false
-                                        },
-                                        tag = "side-panel-search-input",
-                                        autoFocus = true,
-                                    )
-                                    Spacer(Modifier.height(Tokens.Small))
-                                    if (appResults.isEmpty() && toolResults.isEmpty()) {
-                                        Box(Modifier.fillMaxWidth().padding(Tokens.Section), contentAlignment = Alignment.Center) {
-                                            Text("No matching apps or tools", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet)
-                                        }
-                                    } else {
-                                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                            if (appResults.isNotEmpty()) {
-                                                Text(
-                                                    text = "Apps",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = LivingPalette.Quiet,
-                                                    modifier = Modifier.padding(bottom = Tokens.Tiny).testTag("side-panel-search-apps-heading"),
-                                                )
-                                                AppGrid(
-                                                    items = appResults,
-                                                    cols = cols,
-                                                    showAdd = false,
-                                                    showLabels = settingsState.showAppNames,
-                                                    heldPackage = heldTarget?.takeIf { it.source == HeldSource.SEARCH }?.packageName,
-                                                    highlightFirst = searchQuery.isNotBlank(),
-                                                    onTap = onLaunchApp,
-                                                    onLongPress = { pkg, bounds ->
-                                                        holdSubmenu = false
-                                                        heldTarget = HeldTarget(
-                                                            packageName = pkg,
-                                                            source = HeldSource.SEARCH,
-                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
-                                                        )
-                                                    },
-                                                    onAdd = {},
-                                                    iconAlpha = { 1f },
-                                                    onSlotPosition = { _, _ -> },
-                                                    scrollable = false,
-                                                )
+                                PanelBodyMode.ADD -> {
+                                    val existingPkgs = remember(entries) {
+                                        entries.flatMap {
+                                            when (it) {
+                                                is SidePanelEntry.App -> listOf(it.packageName)
+                                                is SidePanelEntry.Folder -> it.packages
                                             }
-                                            if (toolResults.isNotEmpty()) {
-                                                Spacer(Modifier.height(Tokens.Small))
-                                                Text(
-                                                    text = "Tools",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = LivingPalette.Quiet,
-                                                    modifier = Modifier.padding(bottom = Tokens.Tiny).testTag("side-panel-search-tools-heading"),
-                                                )
-                                                ToolGrid(
-                                                    tools = toolResults,
-                                                    cols = cols.coerceIn(3, 4),
-                                                    accessibilityRunning = accessibilityRunning,
-                                                    onTapTool = { tool ->
-                                                        if (tool.requiresAccessibility && !accessibilityRunning) {
-                                                            toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
-                                                            searching = false
-                                                            page = SidePanelPage.TOOLS
-                                                        } else {
-                                                            onTapTool(tool)
-                                                        }
-                                                    },
-                                                )
+                                        }.toHashSet()
+                                    }
+                                    val candidates = remember(allApps, existingPkgs, addFilter) {
+                                        SidePanelStore.searchApps(addFilter, allApps.filterNot { it.packageName in existingPkgs })
+                                    }
+                                    Column(Modifier.fillMaxSize()) {
+                                        SearchField(
+                                            query = addFilter,
+                                            placeholder = "Filter apps",
+                                            onQueryChange = { addFilter = it },
+                                            onClear = { addFilter = "" },
+                                            tag = "side-panel-add-search",
+                                            autoFocus = false,
+                                        )
+                                        Spacer(Modifier.height(Tokens.Small))
+                                        AppGrid(
+                                            items = candidates,
+                                            cols = cols,
+                                            showAdd = false,
+                                            showLabels = settingsState.showAppNames,
+                                            heldPackage = null,
+                                            onTap = { onAddApp(it) },
+                                            onLongPress = { _, _ -> },
+                                            onAdd = {},
+                                            iconAlpha = { 1f },
+                                            onSlotPosition = { _, _ -> },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                PanelBodyMode.SEARCH -> {
+                                    val appResults = remember(searchQuery, allApps) {
+                                        SidePanelStore.searchApps(searchQuery, allApps)
+                                    }
+                                    val toolResults = remember(searchQuery) {
+                                        SidePanelTools.searchTools(searchQuery)
+                                    }
+                                    Column(Modifier.fillMaxSize()) {
+                                        Box(Modifier.graphicsLayer { alpha = baseFade }) {
+                                            SearchField(
+                                                query = searchQuery,
+                                                placeholder = "Search all apps",
+                                                onQueryChange = { searchQuery = it },
+                                                onClear = {
+                                                    searchQuery = ""
+                                                    searching = false
+                                                },
+                                                tag = "side-panel-search-input",
+                                                autoFocus = true,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(Tokens.Small))
+                                        if (appResults.isEmpty() && toolResults.isEmpty()) {
+                                            Box(Modifier.fillMaxWidth().padding(Tokens.Section), contentAlignment = Alignment.Center) {
+                                                Text("No matching apps or tools", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet)
+                                            }
+                                        } else {
+                                            LazyVerticalGrid(
+                                                columns = GridCells.Fixed(cols),
+                                                modifier = Modifier.weight(1f).fillMaxWidth().testTag("side-panel-search-grid"),
+                                                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                                            ) {
+                                                if (appResults.isNotEmpty()) {
+                                                    item(key = "apps-heading", span = { GridItemSpan(maxLineSpan) }) {
+                                                        Text(
+                                                            text = "Apps",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = LivingPalette.Quiet,
+                                                            modifier = Modifier
+                                                                .padding(bottom = Tokens.Tiny)
+                                                                .graphicsLayer { alpha = baseFade }
+                                                                .testTag("side-panel-search-apps-heading"),
+                                                        )
+                                                    }
+                                                    itemsIndexed(
+                                                        items = appResults,
+                                                        key = { _, app -> "search:${app.packageName}" },
+                                                    ) { idx, app ->
+                                                        var cellBounds by remember { mutableStateOf(Rect.Zero) }
+                                                        val isHeldSearch = heldTarget?.source == HeldSource.SEARCH &&
+                                                            heldTarget?.isFolder == false &&
+                                                            heldTarget?.packageName == app.packageName
+                                                        AppCell(
+                                                            app = app,
+                                                            held = isHeldSearch,
+                                                            highlighted = searchQuery.isNotBlank() && idx == 0,
+                                                            showLabel = settingsState.showAppNames,
+                                                            onTap = { onLaunchApp(app.packageName) },
+                                                            onLongPress = {
+                                                                holdSubmenu = false
+                                                                heldTarget = HeldTarget(
+                                                                    packageName = app.packageName,
+                                                                    source = HeldSource.SEARCH,
+                                                                    slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
+                                                                )
+                                                            },
+                                                            iconAlpha = { cellFade(isHeldSearch) },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .onGloballyPositioned { coords ->
+                                                                    cellBounds = Rect(
+                                                                        coords.positionInRoot(),
+                                                                        Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                                    )
+                                                                    if (isHeldSearch && rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                                        heldTarget = heldTarget?.copy(slotBoundsInPanel = cellBounds.translate(-rest.topLeft))
+                                                                    }
+                                                                },
+                                                        )
+                                                    }
+                                                }
+                                                if (toolResults.isNotEmpty()) {
+                                                    item(key = "tools-heading", span = { GridItemSpan(maxLineSpan) }) {
+                                                        Text(
+                                                            text = "Tools",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = LivingPalette.Quiet,
+                                                            modifier = Modifier
+                                                                .padding(top = Tokens.Small, bottom = Tokens.Tiny)
+                                                                .graphicsLayer { alpha = baseFade }
+                                                                .testTag("side-panel-search-tools-heading"),
+                                                        )
+                                                    }
+                                                    item(key = "tools-grid", span = { GridItemSpan(maxLineSpan) }) {
+                                                        ToolGrid(
+                                                            tools = toolResults,
+                                                            cols = cols.coerceIn(3, 4),
+                                                            accessibilityRunning = accessibilityRunning,
+                                                            onTapTool = { tool ->
+                                                                if (tool.requiresAccessibility && !accessibilityRunning) {
+                                                                    toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
+                                                                    searching = false
+                                                                    page = SidePanelPage.TOOLS
+                                                                } else {
+                                                                    onTapTool(tool)
+                                                                }
+                                                            },
+                                                            modifier = Modifier.graphicsLayer { alpha = baseFade },
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            else -> {
-                                Column(Modifier.fillMaxSize()) {
-                                    LivingChoice(
-                                        options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
-                                        selected = page,
-                                        onSelect = { page = it },
-                                        optionTag = { "side-panel-tab-${it.name.lowercase()}" },
-                                        modifier = Modifier.arrives(0.5f, opened),
-                                    )
-                                    Spacer(Modifier.height(Tokens.Tiny))
-                                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                                        AnimatedContent(
-                                            targetState = page,
-                                            transitionSpec = {
-                                                if (!flows) {
-                                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                                                } else {
-                                                    val forward = targetState == SidePanelPage.TOOLS
-                                                    val dir = if (forward) 1 else -1
-                                                    (slideInHorizontally(tween(Tokens.Living.SWITCH_MS)) { dir * it / 5 } + fadeIn(tween(Tokens.Living.SWITCH_MS))) togetherWith
-                                                        (slideOutHorizontally(tween(Tokens.Living.SWITCH_MS)) { -dir * it / 5 } + fadeOut(tween(Tokens.Living.WORD_MS)))
-                                                }
-                                            },
-                                            label = "side-panel-page",
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) { currentPage ->
-                                            when (currentPage) {
-                                                SidePanelPage.APPS -> {
-                                                    Column(Modifier.fillMaxSize()) {
-                                                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                                            if (settingsState.showRecentApps && recentApps.isNotEmpty()) {
-                                                                Text(
-                                                                    text = "Recent",
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = LivingPalette.Quiet,
-                                                                    modifier = Modifier
-                                                                        .padding(bottom = Tokens.Tiny)
-                                                                        .arrives(1f, opened),
+                                PanelBodyMode.MAIN -> {
+                                    Column(Modifier.fillMaxSize()) {
+                                        LivingChoice(
+                                            options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
+                                            selected = page,
+                                            onSelect = { page = it },
+                                            optionTag = { "side-panel-tab-${it.name.lowercase()}" },
+                                            modifier = Modifier
+                                                .graphicsLayer { alpha = baseFade }
+                                                .arrives(0.5f, opened),
+                                        )
+                                        Spacer(Modifier.height(Tokens.Tiny))
+                                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                                            AnimatedContent(
+                                                targetState = page,
+                                                transitionSpec = {
+                                                    if (!flows) {
+                                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                                    } else {
+                                                        val forward = targetState == SidePanelPage.TOOLS
+                                                        val dir = if (forward) 1 else -1
+                                                        (slideInHorizontally(tween(Tokens.Living.SWITCH_MS)) { dir * it / 5 } + fadeIn(tween(Tokens.Living.SWITCH_MS))) togetherWith
+                                                            (slideOutHorizontally(tween(Tokens.Living.SWITCH_MS)) { -dir * it / 5 } + fadeOut(tween(Tokens.Living.WORD_MS)))
+                                                    }
+                                                },
+                                                label = "side-panel-page",
+                                                modifier = Modifier.fillMaxSize(),
+                                            ) { currentPage ->
+                                                when (currentPage) {
+                                                    SidePanelPage.APPS -> {
+                                                        Column(Modifier.fillMaxSize()) {
+                                                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                                                if (settingsState.showRecentApps && recentApps.isNotEmpty()) {
+                                                                    Text(
+                                                                        text = "Recent",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = LivingPalette.Quiet,
+                                                                        modifier = Modifier
+                                                                            .padding(bottom = Tokens.Tiny)
+                                                                            .graphicsLayer { alpha = baseFade }
+                                                                            .arrives(1f, opened),
+                                                                    )
+                                                                    Row(
+                                                                        Modifier
+                                                                            .fillMaxWidth()
+                                                                            .arrives(1.5f, opened),
+                                                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                                                    ) {
+                                                                        for (recent in recentApps.take(cols)) {
+                                                                            val isHeldRecent = heldTarget?.source == HeldSource.RECENT &&
+                                                                                heldTarget?.isFolder == false &&
+                                                                                heldTarget?.packageName == recent.packageName
+                                                                            var cellBounds by remember { mutableStateOf(Rect.Zero) }
+                                                                            AppCell(
+                                                                                app = recent,
+                                                                                held = isHeldRecent,
+                                                                                highlighted = false,
+                                                                                showLabel = settingsState.showAppNames,
+                                                                                onTap = { onLaunchApp(recent.packageName) },
+                                                                                onLongPress = {
+                                                                                    holdSubmenu = false
+                                                                                    heldTarget = HeldTarget(
+                                                                                        packageName = recent.packageName,
+                                                                                        source = HeldSource.RECENT,
+                                                                                        slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
+                                                                                    )
+                                                                                },
+                                                                                iconAlpha = { cellFade(isHeldRecent) },
+                                                                                tagPrefix = "side-panel-recent",
+                                                                                modifier = Modifier
+                                                                                    .weight(1f)
+                                                                                    .onGloballyPositioned { coords ->
+                                                                                        cellBounds = Rect(
+                                                                                            coords.positionInRoot(),
+                                                                                            Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                                                        )
+                                                                                        if (isHeldRecent && rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                                                            heldTarget = heldTarget?.copy(slotBoundsInPanel = cellBounds.translate(-rest.topLeft))
+                                                                                        }
+                                                                                    },
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    LivingRuler(
+                                                                        Modifier
+                                                                            .padding(vertical = Tokens.Small)
+                                                                            .graphicsLayer { alpha = baseFade },
+                                                                        shown = { livingRamp(opened(), 0.25f, 0.50f) },
+                                                                    )
+                                                                }
+                                                                EntryGrid(
+                                                                    entries = entries,
+                                                                    byPkg = byPkg,
+                                                                    cols = cols,
+                                                                    showAdd = true,
+                                                                    showLabels = settingsState.showAppNames,
+                                                                    heldTarget = heldTarget,
+                                                                    hiddenFolderId = renderedFolderId.takeIf { pFolder > 0.001f },
+                                                                    onTapApp = onLaunchApp,
+                                                                    onTapFolder = { folder ->
+                                                                        openFolderId = folder.id
+                                                                        renamingFolder = false
+                                                                        addingToFolder = false
+                                                                    },
+                                                                    onLongPressApp = { pkg, rootIdx, bounds ->
+                                                                        holdSubmenu = false
+                                                                        heldTarget = HeldTarget(
+                                                                            packageName = pkg,
+                                                                            isFolder = false,
+                                                                            source = HeldSource.GRID,
+                                                                            rootIndex = rootIdx,
+                                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
+                                                                        )
+                                                                    },
+                                                                    onLongPressFolder = { folder, rootIdx, bounds ->
+                                                                        holdSubmenu = false
+                                                                        heldTarget = HeldTarget(
+                                                                            isFolder = true,
+                                                                            source = HeldSource.GRID,
+                                                                            folderId = folder.id,
+                                                                            rootIndex = rootIdx,
+                                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
+                                                                        )
+                                                                    },
+                                                                    onFillHeldBounds = { bounds ->
+                                                                        if (rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                                            heldTarget = heldTarget?.copy(slotBoundsInPanel = bounds.translate(-rest.topLeft))
+                                                                        }
+                                                                    },
+                                                                    onAdd = { adding = true },
+                                                                    iconAlpha = { index, isHeldCell, hiddenForMorph ->
+                                                                        val arrival = if (!flows || settled || index >= Tokens.SidePill.BURST_COUNT) {
+                                                                            1f
+                                                                        } else {
+                                                                            val startS = index * (Tokens.SidePill.BURST_STEP_MS / 1_000f)
+                                                                            val durS = Tokens.SidePill.BURST_MS / 1_000f
+                                                                            if (closing) {
+                                                                                val closeDur = durS / Tokens.SidePill.BURST_CLOSE_FACTOR
+                                                                                1f - livingRamp(time.value, 0f, closeDur * 0.45f)
+                                                                            } else {
+                                                                                livingRamp(time.value, startS + durS * 0.75f, durS * 0.25f)
+                                                                            }
+                                                                        }
+                                                                        arrival * cellFade(isHeldCell, hiddenForMorph)
+                                                                    },
+                                                                    onSlotPosition = { idx, pos ->
+                                                                        if (idx < Tokens.SidePill.BURST_COUNT) gridSlotPositions[idx] = pos
+                                                                    },
+                                                                    onFolderBallBounds = { id, bounds -> folderBallBounds[id] = bounds },
                                                                 )
+                                                            }
+                                                            Spacer(Modifier.height(Tokens.Tiny))
+                                                            // "Search all apps" bar: 34 dp drawn inside a 48 dp touch target.
+                                                            Box(
+                                                                Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(Tokens.SidePill.SearchTouchHeight)
+                                                                    .graphicsLayer { alpha = baseFade }
+                                                                    .clickable(role = Role.Button) { searching = true }
+                                                                    .testTag("side-panel-search-bar")
+                                                                    .arrives(3f, opened),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
                                                                 Row(
                                                                     Modifier
                                                                         .fillMaxWidth()
-                                                                        .arrives(1.5f, opened),
-                                                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                                                        .height(Tokens.SidePill.SearchDrawnHeight)
+                                                                        .clip(Tokens.PillShape)
+                                                                        .background(PillPalette.SearchFill, Tokens.PillShape)
+                                                                        .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape)
+                                                                        .padding(horizontal = Tokens.Medium),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
                                                                 ) {
-                                                                    for (recent in recentApps.take(cols)) {
-                                                                        val isHeldRecent = heldTarget?.source == HeldSource.RECENT &&
-                                                                            heldTarget?.packageName == recent.packageName
-                                                                        var cellBounds by remember { mutableStateOf(Rect.Zero) }
-                                                                        AppCell(
-                                                                            app = recent,
-                                                                            held = isHeldRecent,
-                                                                            highlighted = false,
-                                                                            showLabel = settingsState.showAppNames,
-                                                                            onTap = { onLaunchApp(recent.packageName) },
-                                                                            onLongPress = {
-                                                                                holdSubmenu = false
-                                                                                heldTarget = HeldTarget(
-                                                                                    packageName = recent.packageName,
-                                                                                    source = HeldSource.RECENT,
-                                                                                    slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
-                                                                                )
-                                                                            },
-                                                                            iconAlpha = { 1f },
-                                                                            tagPrefix = "side-panel-recent",
-                                                                            modifier = Modifier
-                                                                                .weight(1f)
-                                                                                .onGloballyPositioned { coords ->
-                                                                                    cellBounds = Rect(
-                                                                                        coords.positionInRoot(),
-                                                                                        Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                                                    )
-                                                                                },
-                                                                        )
-                                                                    }
+                                                                    Icon(Icons.Outlined.Search, null, tint = LivingPalette.Quiet, modifier = Modifier.size(Tokens.IconSmall))
+                                                                    Text("Search all apps", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet, maxLines = 1)
                                                                 }
-                                                                LivingRuler(
-                                                                    Modifier.padding(vertical = Tokens.Small),
-                                                                    shown = { livingRamp(opened(), 0.25f, 0.50f) },
-                                                                )
-                                                            }
-                                                            EntryGrid(
-                                                                entries = entries,
-                                                                byPkg = byPkg,
-                                                                cols = cols,
-                                                                showAdd = true,
-                                                                showLabels = settingsState.showAppNames,
-                                                                heldPackage = heldTarget?.takeIf { it.source == HeldSource.GRID }?.packageName,
-                                                                onTapApp = onLaunchApp,
-                                                                onTapFolder = { folder ->
-                                                                    openFolderId = folder.id
-                                                                    renamingFolder = false
-                                                                    addingToFolder = false
-                                                                },
-                                                                onLongPressApp = { pkg, rootIdx, bounds ->
-                                                                    holdSubmenu = false
-                                                                    heldTarget = HeldTarget(
-                                                                        packageName = pkg,
-                                                                        source = HeldSource.GRID,
-                                                                        rootIndex = rootIdx,
-                                                                        slotBoundsInPanel = bounds.translate(-rest.topLeft),
-                                                                    )
-                                                                },
-                                                                onAdd = { adding = true },
-                                                                iconAlpha = { index ->
-                                                                    if (!flows || settled || index >= Tokens.SidePill.BURST_COUNT) {
-                                                                        1f
-                                                                    } else {
-                                                                        val startS = index * (Tokens.SidePill.BURST_STEP_MS / 1_000f)
-                                                                        val durS = Tokens.SidePill.BURST_MS / 1_000f
-                                                                        if (closing) {
-                                                                            val closeDur = durS / Tokens.SidePill.BURST_CLOSE_FACTOR
-                                                                            1f - livingRamp(time.value, 0f, closeDur * 0.45f)
-                                                                        } else {
-                                                                            livingRamp(time.value, startS + durS * 0.75f, durS * 0.25f)
-                                                                        }
-                                                                    }
-                                                                },
-                                                                onSlotPosition = { idx, pos ->
-                                                                    if (idx < Tokens.SidePill.BURST_COUNT) gridSlotPositions[idx] = pos
-                                                                },
-                                                                onFolderBounds = { id, bounds -> folderSlotBounds[id] = bounds },
-                                                            )
-                                                        }
-                                                        Spacer(Modifier.height(Tokens.Tiny))
-                                                        // "Search all apps" bar: 34 dp drawn inside a 48 dp touch target.
-                                                        Box(
-                                                            Modifier
-                                                                .fillMaxWidth()
-                                                                .height(Tokens.SidePill.SearchTouchHeight)
-                                                                .clickable(role = Role.Button) { searching = true }
-                                                                .testTag("side-panel-search-bar")
-                                                                .arrives(3f, opened),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Row(
-                                                                Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(Tokens.SidePill.SearchDrawnHeight)
-                                                                    .clip(Tokens.PillShape)
-                                                                    .background(PillPalette.SearchFill, Tokens.PillShape)
-                                                                    .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape)
-                                                                    .padding(horizontal = Tokens.Medium),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                                                            ) {
-                                                                Icon(Icons.Outlined.Search, null, tint = LivingPalette.Quiet, modifier = Modifier.size(Tokens.IconSmall))
-                                                                Text("Search all apps", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet, maxLines = 1)
                                                             }
                                                         }
                                                     }
-                                                }
-                                                SidePanelPage.TOOLS -> {
-                                                    SidePanelToolsPage(
-                                                        quickControls = quickControls,
-                                                        torchState = torchState,
-                                                        clock = clock,
-                                                        opened = opened,
-                                                        cols = if (isLargeText) 3 else 4,
-                                                        accessibilityRunning = accessibilityRunning,
-                                                        switchActions = switchActions,
-                                                        onTapTool = { tool ->
-                                                            if (tool.requiresAccessibility && !accessibilityRunning) {
-                                                                toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
-                                                            } else {
+                                                    SidePanelPage.TOOLS -> {
+                                                        SidePanelToolsPage(
+                                                            quickControls = quickControls,
+                                                            torchState = torchState,
+                                                            clock = clock,
+                                                            opened = opened,
+                                                            cols = if (isLargeText) 3 else 4,
+                                                            accessibilityRunning = accessibilityRunning,
+                                                            switchActions = switchActions,
+                                                            onTapTool = { tool ->
+                                                                if (tool.requiresAccessibility && !accessibilityRunning) {
+                                                                    toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
+                                                                } else {
+                                                                    toolNotice = null
+                                                                    onTapTool(tool)
+                                                                }
+                                                            },
+                                                            noticeText = toolNotice,
+                                                            onOpenAccessibilitySettings = {
                                                                 toolNotice = null
-                                                                onTapTool(tool)
-                                                            }
-                                                        },
-                                                        noticeText = toolNotice,
-                                                        onOpenAccessibilitySettings = {
-                                                            toolNotice = null
-                                                            onOpenAccessibilitySettings()
-                                                        },
-                                                        onDismissNotice = { toolNotice = null },
-                                                    )
+                                                                onOpenAccessibilitySettings()
+                                                            },
+                                                            onDismissNotice = { toolNotice = null },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1073,40 +1229,89 @@ fun SidePanel(
                             }
                         }
 
-                        // In-place open folder sheet animating from its folder ball over 0.5 s.
-                        if (openFolder != null && settingsPage == SidePanelSettingsPageMode.NONE && !editing) {
-                            val folder = openFolder
-                            val p = folderProgress.value
+                        // Transparent dismiss catcher + 0.5 s ball-to-sheet morphing folder sheet (no hard black rectangle).
+                        if (renderedFolder != null && bodyMode == PanelBodyMode.MAIN && pFolder > 0.001f) {
+                            val folder = renderedFolder
+                            val folderApps = folder.packages.mapNotNull { byPkg[it] }
+                            val padPx = with(density) { Tokens.Medium.toPx() }
+                            val iconPx = with(density) { Tokens.SidePill.GridIcon.toPx() }
+                            val miniPx = with(density) { Tokens.SidePill.FolderMiniIcon.toPx() }
+                            val cellHPx = with(density) { Tokens.SidePill.GridCellHeight.toPx() }
+                            val headerHPx = with(density) { Tokens.TouchTarget.toPx() }
+                            val gapPx = with(density) { Tokens.Tiny.toPx() }
+                            val maxSheetHPx = minOf(
+                                bodySizePx.height.takeIf { it > 0f } ?: with(density) { Tokens.SidePill.FolderSheetMaxHeight.toPx() },
+                                with(density) { Tokens.SidePill.FolderSheetMaxHeight.toPx() },
+                            )
+                            val rowCount = ((folderApps.size + 1 + cols - 1) / cols).coerceAtLeast(1)
+                            val desiredSheetHPx = (headerHPx + padPx * 2f + gapPx * 2f + rowCount * cellHPx).coerceAtMost(maxSheetHPx)
+                            val bodyW = bodySizePx.width.takeIf { it > 0f } ?: with(density) { (panelWidth - Tokens.Medium * 2).toPx() }
+                            val bodyH = bodySizePx.height.takeIf { it > 0f } ?: maxSheetHPx
+                            val fallbackBall = Rect(
+                                Offset((bodyW - iconPx) / 2f, (bodyH - iconPx) / 2f),
+                                Size(iconPx, iconPx),
+                            )
+                            val ballRect = folderBallBounds[folder.id]?.takeIf { bodyOriginInRoot != Offset.Zero }
+                                ?.translate(-bodyOriginInRoot)
+                                ?: fallbackBall
+                            val sheetTop = (ballRect.center.y - desiredSheetHPx / 2f).coerceIn(0f, (bodyH - desiredSheetHPx).coerceAtLeast(0f))
+                            val sheetRect = Rect(0f, sheetTop, bodyW, sheetTop + desiredSheetHPx)
+                            val curRect = Rect(
+                                left = ballRect.left + (sheetRect.left - ballRect.left) * pFolder,
+                                top = ballRect.top + (sheetRect.top - ballRect.top) * pFolder,
+                                right = ballRect.right + (sheetRect.right - ballRect.right) * pFolder,
+                                bottom = ballRect.bottom + (sheetRect.bottom - ballRect.bottom) * pFolder,
+                            )
+                            val curCornerPx = (ballRect.width / 2f) + (folderRadiusPx - ballRect.width / 2f) * pFolder
+                            val curShape = RoundedCornerShape(with(density) { curCornerPx.toDp() })
+                            val chromeFade = livingRamp(pFolder, 0.36f, 0.64f)
+                            val isMorphing = pFolder < 0.995f
+                            val flyingCount = min(4, folderApps.size)
+                            val flyingDestRects = remember { mutableStateMapOf<String, Rect>() }
+
+                            // Transparent tap-outside catcher so background fades smoothly with no hard edge.
+                            if (!holdOverlayOpen) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                            when {
+                                                renamingFolder -> renamingFolder = false
+                                                addingToFolder -> {
+                                                    addingToFolder = false
+                                                    addToFolderFilter = ""
+                                                }
+                                                else -> openFolderId = null
+                                            }
+                                        },
+                                )
+                            }
+
+                            // Morphing folder sheet growing directly out of the folder ball's own bounds.
                             Box(
                                 Modifier
-                                    .fillMaxSize()
-                                    .background(CockpitLivePalette.Oled.copy(alpha = 0.62f * p))
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        if (renamingFolder) renamingFolder = false
-                                        else if (addingToFolder) addingToFolder = false
-                                        else openFolderId = null
-                                    },
-                                contentAlignment = Alignment.Center,
+                                    .layout { measurable, _ ->
+                                        val w = curRect.width.roundToInt().coerceAtLeast(0)
+                                        val h = curRect.height.roundToInt().coerceAtLeast(0)
+                                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                                        layout(w, h) { placeable.place(curRect.left.roundToInt(), curRect.top.roundToInt()) }
+                                    }
+                                    .clip(curShape)
+                                    .background(LivingPalette.Obsidian, curShape)
+                                    .background(PillPalette.MenuSurface, curShape)
+                                    .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), curShape)
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                                    .testTag("side-panel-folder-sheet"),
                             ) {
-                                val folderApps = folder.packages.mapNotNull { byPkg[it] }
                                 Column(
                                     Modifier
-                                        .fillMaxWidth()
-                                        .graphicsLayer {
-                                            val s = 0.78f + 0.22f * p
-                                            scaleX = s
-                                            scaleY = s
-                                            alpha = p.coerceIn(0f, 1f)
-                                        }
-                                        .clip(Tokens.SidePill.FolderShape)
-                                        .background(PillPalette.MenuSurface, Tokens.SidePill.FolderShape)
-                                        .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.FolderShape)
-                                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                                        .padding(Tokens.Medium)
-                                        .testTag("side-panel-folder-sheet"),
+                                        .fillMaxSize()
+                                        .padding(Tokens.Medium),
                                 ) {
                                     Row(
-                                        Modifier.fillMaxWidth(),
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer { alpha = chromeFade * (if (holdOverlayOpen) 0.30f else 1f) },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
                                     ) {
@@ -1196,147 +1401,121 @@ fun SidePanel(
                                             onAdd = {},
                                             iconAlpha = { 1f },
                                             onSlotPosition = { _, _ -> },
-                                            modifier = Modifier.heightIn(max = 220.dp),
+                                            modifier = Modifier.weight(1f),
                                         )
                                     } else {
-                                        AppGrid(
-                                            items = folderApps,
-                                            cols = cols,
-                                            showAdd = true,
-                                            showLabels = settingsState.showAppNames,
-                                            heldPackage = heldTarget?.takeIf { it.source == HeldSource.FOLDER && it.folderId == folder.id }?.packageName,
-                                            onTap = onLaunchApp,
-                                            onLongPress = { pkg, bounds ->
-                                                holdSubmenu = false
-                                                heldTarget = HeldTarget(
-                                                    packageName = pkg,
-                                                    source = HeldSource.FOLDER,
-                                                    folderId = folder.id,
-                                                    slotBoundsInPanel = bounds.translate(-rest.topLeft),
+                                        LazyVerticalGrid(
+                                            columns = GridCells.Fixed(cols),
+                                            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .testTag("side-panel-folder-grid"),
+                                        ) {
+                                            itemsIndexed(
+                                                items = folderApps,
+                                                key = { _, a -> "f:${folder.id}:${a.packageName}" },
+                                            ) { idx, app ->
+                                                val isHeldInFolder = heldTarget?.source == HeldSource.FOLDER &&
+                                                    heldTarget?.isFolder == false &&
+                                                    heldTarget?.folderId == folder.id &&
+                                                    heldTarget?.packageName == app.packageName
+                                                var cellBounds by remember { mutableStateOf(Rect.Zero) }
+                                                AppCell(
+                                                    app = app,
+                                                    held = isHeldInFolder,
+                                                    highlighted = false,
+                                                    showLabel = settingsState.showAppNames,
+                                                    onTap = { onLaunchApp(app.packageName) },
+                                                    onLongPress = {
+                                                        holdSubmenu = false
+                                                        heldTarget = HeldTarget(
+                                                            packageName = app.packageName,
+                                                            isFolder = false,
+                                                            source = HeldSource.FOLDER,
+                                                            folderId = folder.id,
+                                                            slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
+                                                        )
+                                                    },
+                                                    iconAlpha = {
+                                                        val hideForFlight = isMorphing && idx < flyingCount
+                                                        val insideFolderFade = if (holdOverlayOpen && !isHeldInFolder) 0.30f else 1f
+                                                        if (hideForFlight) 0f else chromeFade * insideFolderFade
+                                                    },
+                                                    onIconBounds = { rect ->
+                                                        if (bodyOriginInRoot != Offset.Zero) {
+                                                            flyingDestRects[app.packageName] = rect.translate(-bodyOriginInRoot)
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .onGloballyPositioned { coords ->
+                                                            cellBounds = Rect(
+                                                                coords.positionInRoot(),
+                                                                Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                            )
+                                                            if (isHeldInFolder && rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                                heldTarget = heldTarget?.copy(slotBoundsInPanel = cellBounds.translate(-rest.topLeft))
+                                                            }
+                                                        },
                                                 )
-                                            },
-                                            onAdd = { addingToFolder = true },
-                                            iconAlpha = { 1f },
-                                            onSlotPosition = { _, _ -> },
-                                            scrollable = false,
-                                        )
+                                            }
+                                            item(key = "folder-add") {
+                                                Box(Modifier.graphicsLayer { alpha = chromeFade * (if (holdOverlayOpen) 0.30f else 1f) }) {
+                                                    AddCell(
+                                                        onAdd = { addingToFolder = true },
+                                                        showLabel = settingsState.showAppNames,
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Hold menu: dimmed background, menu anchored beside the held app.
-                        val activeHold = heldTarget
-                        val heldApp = activeHold?.let { byPkg[it.packageName] }
-                        if (activeHold != null && heldApp != null) {
-                            BoxWithConstraints(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(CockpitLivePalette.Oled.copy(alpha = 0.56f))
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                        if (pickingFolderForPkg != null) pickingFolderForPkg = null
-                                        else {
-                                            holdSubmenu = false
-                                            heldTarget = null
+                            // Flying mini icons traveling straight from their centered spots in the ball to their full slots in the sheet.
+                            if (isMorphing && !addingToFolder) {
+                                for (idx in 0 until flyingCount) {
+                                    val app = folderApps[idx]
+                                    val startMini = folderMiniRectInBall(ballRect, flyingCount, idx, miniPx, with(density) { 2.dp.toPx() })
+                                    val col = idx % cols
+                                    val row = idx / cols
+                                    val slotW = (sheetRect.width - padPx * 2f) / cols
+                                    val fallbackDest = Rect(
+                                        Offset(
+                                            sheetRect.left + padPx + col * slotW + (slotW - iconPx) / 2f,
+                                            sheetRect.top + padPx + headerHPx + gapPx + row * cellHPx + gapPx,
+                                        ),
+                                        Size(iconPx, iconPx),
+                                    )
+                                    val dest = flyingDestRects[app.packageName] ?: fallbackDest
+                                    val curIconRect = Rect(
+                                        left = startMini.left + (dest.left - startMini.left) * pFolder,
+                                        top = startMini.top + (dest.top - startMini.top) * pFolder,
+                                        right = startMini.right + (dest.right - startMini.right) * pFolder,
+                                        bottom = startMini.bottom + (dest.bottom - startMini.bottom) * pFolder,
+                                    )
+                                    Box(
+                                        Modifier
+                                            .layout { measurable, _ ->
+                                                val w = curIconRect.width.roundToInt().coerceAtLeast(1)
+                                                val h = curIconRect.height.roundToInt().coerceAtLeast(1)
+                                                val placeable = measurable.measure(Constraints.fixed(w, h))
+                                                layout(w, h) { placeable.place(curIconRect.left.roundToInt(), curIconRect.top.roundToInt()) }
+                                            }
+                                            .zIndex(5f)
+                                            .clip(CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val bmp = app.iconBitmap
+                                        if (bmp != null && !bmp.isRecycled) {
+                                            Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize().clip(CircleShape))
+                                        } else {
+                                            Box(Modifier.fillMaxSize().background(PillPalette.HighlightFill, CircleShape), contentAlignment = Alignment.Center) {
+                                                Text(app.label.take(1).uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                                            }
                                         }
-                                    },
-                            ) {
-                                val menuW = with(density) { Tokens.SidePill.PopupWidth.toPx() }
-                                val boxW = constraints.maxWidth.toFloat()
-                                val boxH = constraints.maxHeight.toFloat()
-                                val slot = activeHold.slotBoundsInPanel
-                                val anchorX = if (slot == Rect.Zero) {
-                                    ((boxW - menuW) / 2f).roundToInt()
-                                } else {
-                                    val rightCandidate = slot.right + with(density) { Tokens.Small.toPx() }
-                                    val leftCandidate = slot.left - menuW - with(density) { Tokens.Small.toPx() }
-                                    val chosen = if (rightCandidate + menuW <= boxW) rightCandidate else leftCandidate
-                                    chosen.coerceIn(0f, (boxW - menuW).coerceAtLeast(0f)).roundToInt()
-                                }
-                                val anchorY = if (slot == Rect.Zero) {
-                                    (boxH * 0.25f).roundToInt()
-                                } else {
-                                    slot.top.coerceIn(0f, (boxH - with(density) { 180.dp.toPx() }).coerceAtLeast(0f)).roundToInt()
-                                }
-                                Box(Modifier.offset { IntOffset(anchorX, anchorY) }) {
-                                    if (pickingFolderForPkg != null) {
-                                        AddToFolderPicker(
-                                            sourcePkg = heldApp.packageName,
-                                            entries = entries,
-                                            byPkg = byPkg,
-                                            onPickFolder = { folderId ->
-                                                onAddAppToFolder(folderId, heldApp.packageName)
-                                                pickingFolderForPkg = null
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                            },
-                                            onPairWithApp = { targetIdx ->
-                                                val srcIdx = activeHold.rootIndex
-                                                if (srcIdx != null && srcIdx != targetIdx) {
-                                                    onCreateOrAddFolder(srcIdx, targetIdx)
-                                                }
-                                                pickingFolderForPkg = null
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                            },
-                                        )
-                                    } else {
-                                        HoldMenu(
-                                            app = heldApp,
-                                            target = activeHold,
-                                            expanded = holdSubmenu,
-                                            canRemove = entries.any {
-                                                when (it) {
-                                                    is SidePanelEntry.App -> it.packageName == heldApp.packageName
-                                                    is SidePanelEntry.Folder -> heldApp.packageName in it.packages
-                                                }
-                                            },
-                                            onSplitScreen = {
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                                onSplitScreenApp(heldApp.packageName)
-                                            },
-                                            onToggleMoveOrRemove = { holdSubmenu = !holdSubmenu },
-                                            onAppInfo = {
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                                onAppInfo(heldApp.packageName)
-                                            },
-                                            onMoveLeft = {
-                                                when (activeHold.source) {
-                                                    HeldSource.GRID -> activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
-                                                    HeldSource.FOLDER -> activeHold.folderId?.let { onMoveAppInFolderBy(it, heldApp.packageName, -1) }
-                                                    else -> {}
-                                                }
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                            },
-                                            onMoveRight = {
-                                                when (activeHold.source) {
-                                                    HeldSource.GRID -> activeHold.rootIndex?.let { onMoveEntryBy(it, +1) }
-                                                    HeldSource.FOLDER -> activeHold.folderId?.let { onMoveAppInFolderBy(it, heldApp.packageName, +1) }
-                                                    else -> {}
-                                                }
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                            },
-                                            onAddToFolder = { pickingFolderForPkg = heldApp.packageName },
-                                            onTakeOutOfFolder = {
-                                                activeHold.folderId?.let { onTakeOutOfFolder(it, heldApp.packageName) }
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                            },
-                                            onRemove = {
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                                onRemoveApp(heldApp.packageName)
-                                            },
-                                            onOpenEdit = {
-                                                holdSubmenu = false
-                                                heldTarget = null
-                                                editing = true
-                                            },
-                                        )
                                     }
                                 }
                             }
@@ -1344,8 +1523,263 @@ fun SidePanel(
                     }
                 }
 
+                // Hold menu in the SAME outer side-panel coordinate space as slotBoundsInPanel (no hard black rectangle).
+                if (holdOverlayOpen && activeHold != null) {
+                    val padPx = with(density) { Tokens.Small.toPx() }.roundToInt()
+                    val gapPx = with(density) { Tokens.Small.toPx() }.roundToInt()
+                    val verticalGapPx = with(density) { Tokens.Tiny.toPx() }.roundToInt()
+                    val popupMaxW = minOf(Tokens.SidePill.HoldPopupMaxWidth, panelWidth - Tokens.Gutter)
+                    val slot = activeHold.slotBoundsInPanel
+
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .zIndex(20f)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                if (pickingFolderForPkg != null) pickingFolderForPkg = null
+                                else {
+                                    holdSubmenu = false
+                                    heldTarget = null
+                                }
+                            },
+                    ) {
+                        Box(
+                            Modifier
+                                .layout { measurable, constraints ->
+                                    val maxH = (constraints.maxHeight - padPx * 2).coerceAtLeast(0)
+                                    val maxW = (constraints.maxWidth - padPx * 2).coerceAtLeast(0)
+                                    val placed = measurable.measure(
+                                        constraints.copy(
+                                            minWidth = 0,
+                                            minHeight = 0,
+                                            maxWidth = maxW,
+                                            maxHeight = maxH,
+                                        ),
+                                    )
+                                    val panelW = constraints.maxWidth
+                                    val panelH = constraints.maxHeight
+                                    val x: Int
+                                    val y: Int
+                                    if (slot == Rect.Zero) {
+                                        x = ((panelW - placed.width) / 2).coerceIn(padPx, (panelW - padPx - placed.width).coerceAtLeast(padPx))
+                                        y = ((panelH - placed.height) / 2).coerceIn(padPx, (panelH - padPx - placed.height).coerceAtLeast(padPx))
+                                    } else {
+                                        val rightCandidate = (slot.right + gapPx).roundToInt()
+                                        val leftCandidate = (slot.left - gapPx - placed.width).roundToInt()
+                                        val fitsRight = rightCandidate + placed.width <= panelW - padPx
+                                        val fitsLeft = leftCandidate >= padPx
+                                        if (fitsRight) {
+                                            x = rightCandidate
+                                            y = slot.top.roundToInt().coerceIn(padPx, (panelH - padPx - placed.height).coerceAtLeast(padPx))
+                                        } else if (fitsLeft) {
+                                            x = leftCandidate
+                                            y = slot.top.roundToInt().coerceIn(padPx, (panelH - padPx - placed.height).coerceAtLeast(padPx))
+                                        } else {
+                                            val idealX = if (slot.center.x <= panelW / 2f) {
+                                                slot.left.roundToInt()
+                                            } else {
+                                                (slot.right - placed.width).roundToInt()
+                                            }
+                                            x = idealX.coerceIn(padPx, (panelW - padPx - placed.width).coerceAtLeast(padPx))
+                                            val belowY = (slot.bottom + verticalGapPx).roundToInt()
+                                            val aboveY = (slot.top - verticalGapPx - placed.height).roundToInt()
+                                            y = when {
+                                                belowY + placed.height <= panelH - padPx -> belowY
+                                                aboveY >= padPx -> aboveY
+                                                else -> aboveY.coerceIn(padPx, (panelH - padPx - placed.height).coerceAtLeast(padPx))
+                                            }
+                                        }
+                                    }
+                                    layout(placed.width, placed.height) { placed.place(x, y) }
+                                },
+                        ) {
+                            when {
+                                pickingFolderForPkg != null && heldApp != null -> {
+                                    AddToFolderPicker(
+                                        sourcePkg = heldApp.packageName,
+                                        entries = entries,
+                                        byPkg = byPkg,
+                                        maxWidth = popupMaxW,
+                                        onPickFolder = { folderId ->
+                                            onAddAppToFolder(folderId, heldApp.packageName)
+                                            pickingFolderForPkg = null
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onPairWithApp = { targetIdx ->
+                                            val srcIdx = activeHold.rootIndex
+                                            if (srcIdx != null && srcIdx != targetIdx) {
+                                                onCreateOrAddFolder(srcIdx, targetIdx)
+                                            }
+                                            pickingFolderForPkg = null
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                    )
+                                }
+                                heldFolder != null -> {
+                                    FolderHoldMenu(
+                                        maxWidth = popupMaxW,
+                                        onMoveLeft = {
+                                            activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onMoveRight = {
+                                            activeHold.rootIndex?.let { onMoveEntryBy(it, +1) }
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onRename = {
+                                            renameDraft = heldFolder.name
+                                            renamingFolder = true
+                                            openFolderId = heldFolder.id
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onRemove = {
+                                            confirmRemoveFolder = heldFolder
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                    )
+                                }
+                                heldApp != null -> {
+                                    HoldMenu(
+                                        target = activeHold,
+                                        expanded = holdSubmenu,
+                                        maxWidth = popupMaxW,
+                                        canRemove = entries.any {
+                                            when (it) {
+                                                is SidePanelEntry.App -> it.packageName == heldApp.packageName
+                                                is SidePanelEntry.Folder -> heldApp.packageName in it.packages
+                                            }
+                                        },
+                                        onSplitScreen = {
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                            onSplitScreenApp(heldApp.packageName)
+                                        },
+                                        onToggleMoveOrRemove = { holdSubmenu = !holdSubmenu },
+                                        onAppInfo = {
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                            onAppInfo(heldApp.packageName)
+                                        },
+                                        onMoveLeft = {
+                                            when (activeHold.source) {
+                                                HeldSource.GRID -> activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
+                                                HeldSource.FOLDER -> activeHold.folderId?.let { onMoveAppInFolderBy(it, heldApp.packageName, -1) }
+                                                else -> {}
+                                            }
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onMoveRight = {
+                                            when (activeHold.source) {
+                                                HeldSource.GRID -> activeHold.rootIndex?.let { onMoveEntryBy(it, +1) }
+                                                HeldSource.FOLDER -> activeHold.folderId?.let { onMoveAppInFolderBy(it, heldApp.packageName, +1) }
+                                                else -> {}
+                                            }
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onAddToFolder = { pickingFolderForPkg = heldApp.packageName },
+                                        onTakeOutOfFolder = {
+                                            activeHold.folderId?.let { onTakeOutOfFolder(it, heldApp.packageName) }
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                        },
+                                        onRemove = {
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                            onRemoveApp(heldApp.packageName)
+                                        },
+                                        onOpenEdit = {
+                                            holdSubmenu = false
+                                            heldTarget = null
+                                            editing = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Shared folder remove confirmation dialog (works from Edit AND Folder hold menu; no black rectangle).
+                val folderToRemove = confirmRemoveFolder
+                if (folderToRemove != null) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .zIndex(25f)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                confirmRemoveFolder = null
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Tokens.Medium)
+                                .clip(Tokens.SidePill.PopupShape)
+                                .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
+                                .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                                .padding(Tokens.Medium)
+                                .testTag("side-panel-remove-folder-dialog"),
+                        ) {
+                            Text(
+                                text = "Remove ${folderToRemove.name}?",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(Tokens.Tiny))
+                            Text(
+                                text = "Its apps will also leave the side panel.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LivingPalette.Quiet,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = Tokens.Small),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .heightIn(min = Tokens.TouchTarget)
+                                        .clip(Tokens.PillShape)
+                                        .clickable(role = Role.Button) { confirmRemoveFolder = null }
+                                        .padding(horizontal = Tokens.Medium),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Cancel", style = MaterialTheme.typography.labelLarge, color = LivingPalette.Quiet)
+                                }
+                                Box(
+                                    Modifier
+                                        .heightIn(min = Tokens.TouchTarget)
+                                        .clip(Tokens.PillShape)
+                                        .clickable(role = Role.Button) {
+                                            onRemoveFolder(folderToRemove.id)
+                                            confirmRemoveFolder = null
+                                        }
+                                        .padding(horizontal = Tokens.Medium)
+                                        .testTag("side-panel-confirm-remove-folder"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "Remove",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = GlassPalette.DestructiveRed,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Six flying chevrons leaving the pill's chevron (1.92 R below its middle) and closing into circles.
-                if (flows && !settled && gridSlotPositions.isNotEmpty() && rest != Rect.Zero && page == SidePanelPage.APPS) {
+                if (flows && !settled && gridSlotPositions.isNotEmpty() && rest != Rect.Zero && page == SidePanelPage.APPS && bodyMode == PanelBodyMode.MAIN) {
                     Canvas(Modifier.fillMaxSize()) {
                         drawBurstChevrons(
                             timeSec = time.value,
@@ -1360,6 +1794,87 @@ fun SidePanel(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun folderMiniRectInBall(ballRect: Rect, count: Int, index: Int, miniPx: Float, gapPx: Float): Rect {
+    val cx = ballRect.center.x
+    val cy = ballRect.center.y
+    val step = miniPx + gapPx
+    return when {
+        count <= 1 -> Rect(Offset(cx - miniPx / 2f, cy - miniPx / 2f), Size(miniPx, miniPx))
+        count == 2 -> {
+            val leftX = cx - miniPx - gapPx / 2f
+            Rect(Offset(leftX + index * step, cy - miniPx / 2f), Size(miniPx, miniPx))
+        }
+        count == 3 -> {
+            val topY = cy - miniPx - gapPx / 2f
+            if (index < 2) {
+                val leftX = cx - miniPx - gapPx / 2f
+                Rect(Offset(leftX + index * step, topY), Size(miniPx, miniPx))
+            } else {
+                Rect(Offset(cx - miniPx / 2f, topY + step), Size(miniPx, miniPx))
+            }
+        }
+        else -> {
+            val leftX = cx - miniPx - gapPx / 2f
+            val topY = cy - miniPx - gapPx / 2f
+            val col = index % 2
+            val row = index / 2
+            Rect(Offset(leftX + col * step, topY + row * step), Size(miniPx, miniPx))
+        }
+    }
+}
+
+@Composable
+internal fun FolderMiniIconsGrid(preview: List<PinnedAppInfo>) {
+    when (preview.size) {
+        0 -> Unit
+        1 -> Box(contentAlignment = Alignment.Center) { MiniPreviewIcon(preview[0]) }
+        2 -> Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiniPreviewIcon(preview[0])
+            MiniPreviewIcon(preview[1])
+        }
+        3 -> Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                MiniPreviewIcon(preview[0])
+                MiniPreviewIcon(preview[1])
+            }
+            MiniPreviewIcon(preview[2])
+        }
+        else -> Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                MiniPreviewIcon(preview[0])
+                MiniPreviewIcon(preview[1])
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                MiniPreviewIcon(preview[2])
+                MiniPreviewIcon(preview[3])
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPreviewIcon(app: PinnedAppInfo) {
+    val bmp = app.iconBitmap
+    Box(Modifier.size(Tokens.SidePill.FolderMiniIcon).clip(CircleShape), contentAlignment = Alignment.Center) {
+        if (bmp != null && !bmp.isRecycled) {
+            Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize().clip(CircleShape))
+        } else {
+            Box(Modifier.fillMaxSize().background(PillPalette.HighlightFill, CircleShape), contentAlignment = Alignment.Center) {
+                Text(app.label.take(1).uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
@@ -1509,14 +2024,17 @@ private fun EntryGrid(
     cols: Int,
     showAdd: Boolean,
     showLabels: Boolean,
-    heldPackage: String?,
+    heldTarget: HeldTarget?,
+    hiddenFolderId: String?,
     onTapApp: (String) -> Unit,
     onTapFolder: (SidePanelEntry.Folder) -> Unit,
     onLongPressApp: (packageName: String, rootIndex: Int, boundsInRoot: Rect) -> Unit,
+    onLongPressFolder: (folder: SidePanelEntry.Folder, rootIndex: Int, boundsInRoot: Rect) -> Unit,
+    onFillHeldBounds: (Rect) -> Unit,
     onAdd: () -> Unit,
-    iconAlpha: (Int) -> Float,
+    iconAlpha: (index: Int, isHeldCell: Boolean, hiddenForMorph: Boolean) -> Float,
     onSlotPosition: (Int, Offset) -> Unit,
-    onFolderBounds: (String, Rect) -> Unit,
+    onFolderBallBounds: (String, Rect) -> Unit,
 ) {
     val totalCount = entries.size + if (showAdd) 1 else 0
     val rows = (totalCount + cols - 1) / cols
@@ -1532,19 +2050,23 @@ private fun EntryGrid(
                                     val app = byPkg[entry.packageName]
                                     if (app != null) {
                                         var bounds by remember { mutableStateOf(Rect.Zero) }
+                                        val isHeld = heldTarget?.source == HeldSource.GRID &&
+                                            heldTarget.isFolder.not() &&
+                                            heldTarget.packageName == app.packageName
                                         AppCell(
                                             app = app,
-                                            held = heldPackage == app.packageName,
+                                            held = isHeld,
                                             highlighted = false,
                                             showLabel = showLabels,
                                             onTap = { onTapApp(app.packageName) },
                                             onLongPress = { onLongPressApp(app.packageName, idx, bounds) },
-                                            iconAlpha = { iconAlpha(idx) },
+                                            iconAlpha = { iconAlpha(idx, isHeld, false) },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .onGloballyPositioned { coords ->
                                                     val topLeft = coords.positionInRoot()
                                                     bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                                    if (isHeld) onFillHeldBounds(bounds)
                                                     onSlotPosition(
                                                         idx,
                                                         Offset(
@@ -1559,20 +2081,27 @@ private fun EntryGrid(
                                     }
                                 }
                                 is SidePanelEntry.Folder -> {
+                                    var bounds by remember { mutableStateOf(Rect.Zero) }
+                                    val isHeld = heldTarget?.source == HeldSource.GRID &&
+                                        heldTarget.isFolder &&
+                                        heldTarget.folderId == entry.id
+                                    val hideForMorph = hiddenFolderId == entry.id
                                     FolderCell(
                                         folder = entry,
                                         byPkg = byPkg,
-                                        held = false,
+                                        held = isHeld,
                                         highlighted = false,
                                         showLabel = showLabels,
                                         onTap = { onTapFolder(entry) },
-                                        onLongPress = { onTapFolder(entry) },
-                                        iconAlpha = { iconAlpha(idx) },
+                                        onLongPress = { onLongPressFolder(entry, idx, bounds) },
+                                        iconAlpha = { iconAlpha(idx, isHeld, hideForMorph) },
+                                        onBallBounds = { ball -> onFolderBallBounds(entry.id, ball) },
                                         modifier = Modifier
                                             .weight(1f)
                                             .onGloballyPositioned { coords ->
                                                 val topLeft = coords.positionInRoot()
-                                                onFolderBounds(entry.id, Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat())))
+                                                bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                                if (isHeld) onFillHeldBounds(bounds)
                                                 onSlotPosition(
                                                     idx,
                                                     Offset(
@@ -1586,7 +2115,9 @@ private fun EntryGrid(
                             }
                         }
                         idx == entries.size && showAdd -> {
-                            AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.weight(1f))
+                            Box(Modifier.weight(1f).graphicsLayer { alpha = iconAlpha(idx, false, false) }) {
+                                AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.fillMaxWidth())
+                            }
                         }
                         else -> Spacer(Modifier.weight(1f))
                     }
@@ -1612,49 +2143,83 @@ internal fun AppGrid(
     highlightFirst: Boolean = false,
     scrollable: Boolean = true,
 ) {
-    val totalCount = items.size + if (showAdd) 1 else 0
-    val rows = (totalCount + cols - 1) / cols
-    Column(
-        modifier
-            .fillMaxWidth()
-            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
-        for (r in 0 until rows) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                for (c in 0 until cols) {
-                    val idx = r * cols + c
-                    when {
-                        idx < items.size -> {
-                            val app = items[idx]
-                            var bounds by remember { mutableStateOf(Rect.Zero) }
-                            AppCell(
-                                app = app,
-                                held = heldPackage == app.packageName,
-                                highlighted = highlightFirst && idx == 0,
-                                showLabel = showLabels,
-                                onTap = { onTap(app.packageName) },
-                                onLongPress = { onLongPress(app.packageName, bounds) },
-                                iconAlpha = { iconAlpha(idx) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .onGloballyPositioned { coords ->
-                                        val topLeft = coords.positionInRoot()
-                                        bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
-                                        onSlotPosition(
-                                            idx,
-                                            Offset(
-                                                topLeft.x + coords.size.width / 2f,
-                                                topLeft.y + coords.size.height * 0.36f,
-                                            ),
-                                        )
-                                    },
+    if (scrollable) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            itemsIndexed(items = items, key = { _, app -> app.packageName }) { idx, app ->
+                var bounds by remember { mutableStateOf(Rect.Zero) }
+                AppCell(
+                    app = app,
+                    held = heldPackage == app.packageName,
+                    highlighted = highlightFirst && idx == 0,
+                    showLabel = showLabels,
+                    onTap = { onTap(app.packageName) },
+                    onLongPress = { onLongPress(app.packageName, bounds) },
+                    iconAlpha = { iconAlpha(idx) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            val topLeft = coords.positionInRoot()
+                            bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                            onSlotPosition(
+                                idx,
+                                Offset(
+                                    topLeft.x + coords.size.width / 2f,
+                                    topLeft.y + coords.size.height * 0.36f,
+                                ),
                             )
+                        },
+                )
+            }
+            if (showAdd) {
+                item(key = "add") {
+                    AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    } else {
+        val totalCount = items.size + if (showAdd) 1 else 0
+        val rows = (totalCount + cols - 1) / cols
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+            for (r in 0 until rows) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    for (c in 0 until cols) {
+                        val idx = r * cols + c
+                        when {
+                            idx < items.size -> {
+                                val app = items[idx]
+                                var bounds by remember { mutableStateOf(Rect.Zero) }
+                                AppCell(
+                                    app = app,
+                                    held = heldPackage == app.packageName,
+                                    highlighted = highlightFirst && idx == 0,
+                                    showLabel = showLabels,
+                                    onTap = { onTap(app.packageName) },
+                                    onLongPress = { onLongPress(app.packageName, bounds) },
+                                    iconAlpha = { iconAlpha(idx) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onGloballyPositioned { coords ->
+                                            val topLeft = coords.positionInRoot()
+                                            bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                            onSlotPosition(
+                                                idx,
+                                                Offset(
+                                                    topLeft.x + coords.size.width / 2f,
+                                                    topLeft.y + coords.size.height * 0.36f,
+                                                ),
+                                            )
+                                        },
+                                )
+                            }
+                            idx == items.size && showAdd -> {
+                                AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.weight(1f))
+                            }
+                            else -> Spacer(Modifier.weight(1f))
                         }
-                        idx == items.size && showAdd -> {
-                            AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.weight(1f))
-                        }
-                        else -> Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -1674,9 +2239,30 @@ internal fun FolderCell(
     onLongPress: () -> Unit,
     iconAlpha: () -> Float,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
+    onBallBounds: (Rect) -> Unit = {},
 ) {
     val haptics = rememberAppHaptics()
     val preview = folder.packages.mapNotNull { byPkg[it] }.take(4)
+    val clickMod = if (interactive) {
+        Modifier.combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+            onClickLabel = "Open folder ${folder.name}",
+            onLongClickLabel = "Options for folder ${folder.name}",
+            onClick = {
+                haptics.tick()
+                onTap()
+            },
+            onLongClick = {
+                haptics.confirm()
+                onLongPress()
+            },
+        )
+    } else {
+        Modifier
+    }
     Column(
         modifier
             .heightIn(min = if (showLabel) Tokens.SidePill.GridCellHeight else Tokens.TouchTarget)
@@ -1690,21 +2276,7 @@ internal fun FolderCell(
                     Modifier
                 },
             )
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClickLabel = "Open folder ${folder.name}",
-                onLongClickLabel = "Options for folder ${folder.name}",
-                onClick = {
-                    haptics.tick()
-                    onTap()
-                },
-                onLongClick = {
-                    haptics.confirm()
-                    onLongPress()
-                },
-            )
+            .then(clickMod)
             .semantics(mergeDescendants = true) { contentDescription = "${folder.name} folder, ${folder.packages.size} apps" }
             .padding(vertical = Tokens.Tiny, horizontal = Tokens.GridGap)
             .testTag("side-panel-folder-${folder.id}"),
@@ -1714,6 +2286,14 @@ internal fun FolderCell(
         Box(
             Modifier
                 .size(Tokens.SidePill.GridIcon)
+                .onGloballyPositioned { coords ->
+                    onBallBounds(
+                        Rect(
+                            coords.positionInRoot(),
+                            Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                        ),
+                    )
+                }
                 .graphicsLayer { alpha = iconAlpha() }
                 .clip(CircleShape)
                 .background(PillPalette.ChoiceTrack, CircleShape)
@@ -1725,32 +2305,7 @@ internal fun FolderCell(
                 .padding(5.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (r in 0..1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        for (c in 0..1) {
-                            val app = preview.getOrNull(r * 2 + c)
-                            if (app != null) {
-                                val bmp = app.iconBitmap
-                                Box(
-                                    Modifier.size(Tokens.SidePill.FolderMiniIcon).clip(CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (bmp != null && !bmp.isRecycled) {
-                                        Image(bitmap = bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize().clip(CircleShape))
-                                    } else {
-                                        Box(Modifier.fillMaxSize().background(PillPalette.HighlightFill, CircleShape), contentAlignment = Alignment.Center) {
-                                            Text(app.label.take(1).uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp), color = MaterialTheme.colorScheme.onSurface)
-                                        }
-                                    }
-                                }
-                            } else {
-                                Spacer(Modifier.size(Tokens.SidePill.FolderMiniIcon))
-                            }
-                        }
-                    }
-                }
-            }
+            FolderMiniIconsGrid(preview)
         }
         if (showLabel) {
             Spacer(Modifier.height(Tokens.Tiny))
@@ -1777,8 +2332,29 @@ internal fun AppCell(
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
     tagPrefix: String = "side-panel-app",
+    interactive: Boolean = true,
+    onIconBounds: (Rect) -> Unit = {},
 ) {
     val haptics = rememberAppHaptics()
+    val clickMod = if (interactive) {
+        Modifier.combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+            onClickLabel = "Open ${app.label}",
+            onLongClickLabel = "Options for ${app.label}",
+            onClick = {
+                haptics.tick()
+                onTap()
+            },
+            onLongClick = {
+                haptics.confirm()
+                onLongPress()
+            },
+        )
+    } else {
+        Modifier
+    }
     Column(
         modifier
             .heightIn(min = if (showLabel) Tokens.SidePill.GridCellHeight else Tokens.TouchTarget)
@@ -1792,21 +2368,7 @@ internal fun AppCell(
                     Modifier
                 },
             )
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClickLabel = "Open ${app.label}",
-                onLongClickLabel = "Options for ${app.label}",
-                onClick = {
-                    haptics.tick()
-                    onTap()
-                },
-                onLongClick = {
-                    haptics.confirm()
-                    onLongPress()
-                },
-            )
+            .then(clickMod)
             .semantics(mergeDescendants = true) { contentDescription = app.label }
             .padding(vertical = Tokens.Tiny, horizontal = Tokens.GridGap)
             .testTag("$tagPrefix-${app.packageName}"),
@@ -1816,6 +2378,14 @@ internal fun AppCell(
         Box(
             Modifier
                 .size(Tokens.SidePill.GridIcon)
+                .onGloballyPositioned { coords ->
+                    onIconBounds(
+                        Rect(
+                            coords.positionInRoot(),
+                            Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                        ),
+                    )
+                }
                 .graphicsLayer { alpha = iconAlpha() }
                 .clip(CircleShape)
                 .background(PillPalette.ChoiceTrack, CircleShape)
@@ -1905,6 +2475,10 @@ internal fun SearchField(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    var fieldValue by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    if (fieldValue.text != query) {
+        fieldValue = TextFieldValue(query, TextRange(query.length))
+    }
     LaunchedEffect(autoFocus) {
         if (autoFocus) {
             runCatching { focusRequester.requestFocus() }
@@ -1929,8 +2503,11 @@ internal fun SearchField(
                 Text(placeholder, style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet)
             }
             BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
+                value = fieldValue,
+                onValueChange = { next ->
+                    fieldValue = next
+                    if (next.text != query) onQueryChange(next.text)
+                },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(GlassPalette.PrimaryCyan),
@@ -1950,9 +2527,9 @@ internal fun SearchField(
 
 @Composable
 private fun HoldMenu(
-    app: PinnedAppInfo,
     target: HeldTarget,
     expanded: Boolean,
+    maxWidth: androidx.compose.ui.unit.Dp,
     canRemove: Boolean,
     onSplitScreen: () -> Unit,
     onToggleMoveOrRemove: () -> Unit,
@@ -1966,8 +2543,11 @@ private fun HoldMenu(
 ) {
     Column(
         Modifier
-            .width(Tokens.SidePill.PopupWidth)
+            .width(IntrinsicSize.Max)
+            .widthIn(min = Tokens.SidePill.PopupWidth, max = maxWidth)
+            .verticalScroll(rememberScrollState())
             .clip(Tokens.SidePill.PopupShape)
+            .background(LivingPalette.Obsidian, Tokens.SidePill.PopupShape)
             .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
             .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
             .padding(vertical = Tokens.Tiny)
@@ -1997,19 +2577,49 @@ private fun HoldMenu(
 }
 
 @Composable
+private fun FolderHoldMenu(
+    maxWidth: androidx.compose.ui.unit.Dp,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(
+        Modifier
+            .width(IntrinsicSize.Max)
+            .widthIn(min = Tokens.SidePill.PopupWidth, max = maxWidth)
+            .verticalScroll(rememberScrollState())
+            .clip(Tokens.SidePill.PopupShape)
+            .background(LivingPalette.Obsidian, Tokens.SidePill.PopupShape)
+            .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
+            .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
+            .padding(vertical = Tokens.Tiny)
+            .testTag("side-panel-hold-menu"),
+    ) {
+        HoldMenuRow(Icons.Outlined.ChevronLeft, "Move left", onMoveLeft, "side-panel-hold-move-left")
+        HoldMenuRow(Icons.Outlined.ChevronRight, "Move right", onMoveRight, "side-panel-hold-move-right")
+        HoldMenuRow(Icons.Outlined.Edit, "Rename", onRename, "side-panel-hold-rename-folder")
+        HoldMenuRow(Icons.Outlined.DeleteOutline, "Remove folder", onRemove, "side-panel-hold-remove-folder")
+    }
+}
+
+@Composable
 private fun AddToFolderPicker(
     sourcePkg: String,
     entries: List<SidePanelEntry>,
     byPkg: Map<String, PinnedAppInfo>,
+    maxWidth: androidx.compose.ui.unit.Dp,
     onPickFolder: (String) -> Unit,
     onPairWithApp: (Int) -> Unit,
 ) {
     Column(
         Modifier
-            .width(Tokens.SidePill.PopupWidth)
+            .width(IntrinsicSize.Max)
+            .widthIn(min = Tokens.SidePill.PopupWidth, max = maxWidth)
             .heightIn(max = 260.dp)
             .verticalScroll(rememberScrollState())
             .clip(Tokens.SidePill.PopupShape)
+            .background(LivingPalette.Obsidian, Tokens.SidePill.PopupShape)
             .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
             .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
             .padding(vertical = Tokens.Tiny)
@@ -2071,8 +2681,8 @@ private fun HoldMenuRow(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = 2,
+            softWrap = true,
         )
     }
 }

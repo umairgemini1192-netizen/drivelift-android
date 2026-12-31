@@ -1,11 +1,13 @@
 package com.drivelift.app.feature.sidepanel
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.WeakHashMap
 
 /** One item in the side panel grid. Folders are wired in PR B; schema lives here so data survives upgrades. */
 sealed interface SidePanelEntry {
@@ -28,8 +30,7 @@ class SidePanelStore(context: Context) {
         get() = synchronized(storeLock) { prefs.getBoolean(KEY_SEEDED, false) }
 
     fun entries(): List<SidePanelEntry> = synchronized(storeLock) {
-        val raw = prefs.getString(KEY_ENTRIES, null) ?: return@synchronized emptyList()
-        decodeEntries(raw)
+        readEntriesLocked()
     }
 
     fun setEntries(entries: List<SidePanelEntry>) = synchronized(storeLock) {
@@ -37,15 +38,19 @@ class SidePanelStore(context: Context) {
     }
 
     private fun readEntriesLocked(): List<SidePanelEntry> {
+        cachedEntriesByPrefs[prefs]?.let { return it }
         val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
-        return decodeEntries(raw)
+        val decoded = decodeEntries(raw)
+        cachedEntriesByPrefs[prefs] = decoded
+        return decoded
     }
 
     private fun writeEntriesLocked(entries: List<SidePanelEntry>) {
+        cachedEntriesByPrefs[prefs] = entries
         prefs.edit()
             .putString(KEY_ENTRIES, encodeEntries(entries))
             .putBoolean(KEY_SEEDED, true)
-            .commit()
+            .apply()
     }
 
     /** Flat list of every package currently placed directly on the panel or inside a folder. */
@@ -70,6 +75,54 @@ class SidePanelStore(context: Context) {
         }
         if (exists) return@synchronized
         writeEntriesLocked(current + SidePanelEntry.App(packageName))
+    }
+
+    /** Inserts [packageName] into the root grid at [index] if not already present anywhere on the panel. */
+    fun insertAppAt(packageName: String, index: Int) = synchronized(storeLock) {
+        if (packageName.isBlank()) return@synchronized
+        val current = readEntriesLocked()
+        val exists = current.any {
+            when (it) {
+                is SidePanelEntry.App -> it.packageName == packageName
+                is SidePanelEntry.Folder -> packageName in it.packages
+            }
+        }
+        if (exists) return@synchronized
+        val mutable = current.toMutableList()
+        mutable.add(index.coerceIn(0, mutable.size), SidePanelEntry.App(packageName))
+        writeEntriesLocked(mutable)
+    }
+
+    /**
+     * Drops an app from the tray directly onto root entry [targetIndex], forming a new folder
+     * (App + App) or appending to an existing folder. Returns the folder id if changed.
+     */
+    fun createOrAddFolderWithPackage(
+        packageName: String,
+        targetIndex: Int,
+        defaultName: String = "Folder",
+    ): String? = synchronized(storeLock) {
+        if (packageName.isBlank()) return@synchronized null
+        val list = readEntriesLocked().toMutableList()
+        if (targetIndex !in list.indices) return@synchronized null
+        val exists = list.any {
+            when (it) {
+                is SidePanelEntry.App -> it.packageName == packageName
+                is SidePanelEntry.Folder -> packageName in it.packages
+            }
+        }
+        if (exists) return@synchronized null
+        val newTarget = when (val target = list[targetIndex]) {
+            is SidePanelEntry.App -> SidePanelEntry.Folder(
+                id = "f_${System.nanoTime()}",
+                name = defaultName,
+                packages = listOf(target.packageName, packageName),
+            )
+            is SidePanelEntry.Folder -> target.copy(packages = target.packages + packageName)
+        }
+        list[targetIndex] = newTarget
+        writeEntriesLocked(list)
+        newTarget.id
     }
 
     /** Removes [packageName] from the root grid or any folder containing it. */
@@ -314,6 +367,7 @@ class SidePanelStore(context: Context) {
 
     companion object {
         private val storeLock = Any()
+        private val cachedEntriesByPrefs = WeakHashMap<SharedPreferences, List<SidePanelEntry>>()
         const val PREFS = "drivelift-side-panel"
         const val KEY_ENTRIES = "entries_json"
         const val KEY_SEEDED = "seeded"
@@ -371,6 +425,8 @@ class SidePanelStore(context: Context) {
             }
         }.getOrDefault(emptyList())
 
+        private val IGNORED_PACKAGE_PREFIXES = setOf("com", "org", "net", "android")
+
         /**
          * Ranks installed apps matching [query], best match first:
          * exact label -> prefix -> word-start match -> substring -> alphabetical.
@@ -385,7 +441,11 @@ class SidePanelStore(context: Context) {
                     label.startsWith(q) -> 1
                     label.split(' ', '-', '_').any { it.startsWith(q) } -> 2
                     label.contains(q) -> 3
-                    app.packageName.lowercase().contains(q) -> 4
+                    q.length >= 3 && app.packageName
+                        .lowercase()
+                        .split('.')
+                        .filterNot { it in IGNORED_PACKAGE_PREFIXES }
+                        .any { it.contains(q) } -> 4
                     else -> return@mapNotNull null
                 }
                 score to app

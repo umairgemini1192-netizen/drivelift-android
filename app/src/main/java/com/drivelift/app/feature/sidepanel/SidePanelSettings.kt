@@ -15,9 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +50,7 @@ import com.drivelift.app.feature.volumebubble.PillCanvas
 import com.drivelift.app.feature.volumebubble.PillSize
 import com.drivelift.app.feature.volumebubble.PillVisualState
 import com.drivelift.app.feature.volumebubble.SidePanelPage
+import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LivingChoice
 import com.drivelift.app.ui.LivingPalette
@@ -91,25 +95,26 @@ internal fun SidePanelSettingsPage(
     actions: SidePanelSettingsActions,
     modifier: Modifier = Modifier,
 ) {
+    val isLargeText = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     Column(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .testTag("side-panel-settings-page"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
     ) {
         // Live preview card using the real pill (drawPill), not older beads.
         Row(
             Modifier
                 .fillMaxWidth()
                 .livingSlab(GlassPalette.PrimaryCyan.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
-                .padding(horizontal = Tokens.Medium, vertical = Tokens.Small),
+                .padding(horizontal = Tokens.Medium, vertical = Tokens.Snug),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
         ) {
             Box(
                 Modifier
-                    .size(width = 36.dp, height = 64.dp)
+                    .size(width = 32.dp, height = 52.dp)
                     .clip(Tokens.PanelShape)
                     .background(PillPalette.BodyBase, Tokens.PanelShape)
                     .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PanelShape),
@@ -123,7 +128,7 @@ internal fun SidePanelSettingsPage(
                         see = (1f - state.seeThroughPercent / 100f).coerceIn(0.4f, 1f),
                         thin = 0f,
                     ),
-                    modifier = Modifier.size(width = 24.dp, height = 56.dp),
+                    modifier = Modifier.size(width = 22.dp, height = 46.dp),
                     fitToBounds = true,
                 )
             }
@@ -155,6 +160,7 @@ internal fun SidePanelSettingsPage(
             selected = state.onRight,
             onSelect = actions.onEdgeChange,
             optionTag = { if (it) "settings-edge-right" else "settings-edge-left" },
+            isLargeText = isLargeText,
         )
         SettingsChoiceRow(
             label = "Size",
@@ -162,6 +168,7 @@ internal fun SidePanelSettingsPage(
             selected = state.pillSize,
             onSelect = actions.onSizeChange,
             optionTag = { "settings-size-${it.name.lowercase()}" },
+            isLargeText = isLargeText,
         )
         SettingsChoiceRow(
             label = "Full-screen apps",
@@ -169,38 +176,74 @@ internal fun SidePanelSettingsPage(
             selected = state.fullScreenMode,
             onSelect = actions.onFullScreenChange,
             optionTag = { "settings-fullscreen-${it.name.lowercase()}" },
+            isLargeText = isLargeText,
         )
 
-        // See-through slider (0%..60%).
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = Tokens.TouchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "See-through",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.width(88.dp),
-            )
-            Slider(
-                value = state.seeThroughPercent.toFloat(),
-                onValueChange = { actions.onSeeThroughChange(it.roundToInt().coerceIn(0, 60)) },
-                valueRange = 0f..60f,
-                colors = SliderDefaults.colors(
-                    thumbColor = PillPalette.ChoiceDropEdge,
-                    activeTrackColor = PillPalette.ChoiceDrop,
-                    inactiveTrackColor = PillPalette.ChoiceTrack,
-                ),
-                modifier = Modifier.weight(1f).testTag("settings-see-through-slider"),
-            )
-            Text(
-                text = "${state.seeThroughPercent}%",
-                style = MaterialTheme.typography.labelSmall,
-                color = LivingPalette.Quiet,
-                modifier = Modifier.width(34.dp),
-            )
+        // See-through slider (0%..60%): one line at normal text, stacked at large text.
+        val sliderColors = SliderDefaults.colors(
+            thumbColor = CockpitLivePalette.White,
+            activeTrackColor = PillPalette.ChoiceDrop,
+            inactiveTrackColor = PillPalette.ChoiceTrack,
+        )
+        if (isLargeText) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "See-through",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${state.seeThroughPercent}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LivingPalette.Quiet,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Slider(
+                    value = state.seeThroughPercent.toFloat(),
+                    onValueChange = { actions.onSeeThroughChange(it.roundToInt().coerceIn(0, 60)) },
+                    valueRange = 0f..60f,
+                    colors = sliderColors,
+                    modifier = Modifier.fillMaxWidth().testTag("settings-see-through-slider"),
+                )
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Tokens.TouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "See-through",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Slider(
+                    value = state.seeThroughPercent.toFloat(),
+                    onValueChange = { actions.onSeeThroughChange(it.roundToInt().coerceIn(0, 60)) },
+                    valueRange = 0f..60f,
+                    colors = sliderColors,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = Tokens.Small)
+                        .testTag("settings-see-through-slider"),
+                )
+                Text(
+                    text = "${state.seeThroughPercent}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LivingPalette.Quiet,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
 
         SettingsSwitchRow(
@@ -216,7 +259,7 @@ internal fun SidePanelSettingsPage(
             tag = "settings-vibrate-touch",
         )
 
-        LivingRuler(Modifier.padding(vertical = Tokens.Tiny))
+        LivingRuler(Modifier.padding(vertical = Tokens.GridGap))
 
         Row(
             Modifier
@@ -233,13 +276,13 @@ internal fun SidePanelSettingsPage(
                     text = "More settings",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                 )
                 Text(
-                    text = "Columns, names, first page, excluded",
+                    text = "Gestures, columns, names",
                     style = MaterialTheme.typography.labelSmall,
                     color = LivingPalette.Quiet,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                 )
             }
             Icon(Icons.Outlined.ChevronRight, null, tint = LivingPalette.Quiet, modifier = Modifier.size(Tokens.IconSmall))
@@ -254,57 +297,67 @@ internal fun SidePanelMoreSettingsPage(
     actions: SidePanelSettingsActions,
     modifier: Modifier = Modifier,
 ) {
+    val isLargeText = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
     var filter by remember { mutableStateOf("") }
     val filteredApps = remember(allApps, filter) {
         SidePanelStore.searchApps(filter, allApps)
     }
 
-    Column(
-        modifier
+    LazyColumn(
+        modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .testTag("side-panel-more-settings-page"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
+        verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
     ) {
-        SettingsChoiceRow(
-            label = "Columns",
-            options = listOf(3 to "3", 4 to "4", 5 to "5"),
-            selected = state.panelColumns,
-            onSelect = actions.onColumnsChange,
-            optionTag = { "settings-columns-$it" },
-        )
-        SettingsSwitchRow(
-            label = "App names",
-            checked = state.showAppNames,
-            onCheckedChange = actions.onShowNamesChange,
-            tag = "settings-show-names",
-        )
-        SettingsChoiceRow(
-            label = "First page",
-            options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
-            selected = state.firstPage,
-            onSelect = actions.onFirstPageChange,
-            optionTag = { "settings-first-page-${it.name.lowercase()}" },
-        )
+        item(key = "controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.GridGap)) {
+                SettingsChoiceRow(
+                    label = "Columns",
+                    options = listOf(3 to "3", 4 to "4", 5 to "5"),
+                    selected = state.panelColumns,
+                    onSelect = actions.onColumnsChange,
+                    optionTag = { "settings-columns-$it" },
+                    isLargeText = isLargeText,
+                )
+                SettingsSwitchRow(
+                    label = "App names",
+                    checked = state.showAppNames,
+                    onCheckedChange = actions.onShowNamesChange,
+                    tag = "settings-show-names",
+                )
+                SettingsChoiceRow(
+                    label = "First page",
+                    options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
+                    selected = state.firstPage,
+                    onSelect = actions.onFirstPageChange,
+                    optionTag = { "settings-first-page-${it.name.lowercase()}" },
+                    isLargeText = isLargeText,
+                )
 
-        LivingRuler(Modifier.padding(vertical = Tokens.Tiny))
+                LivingRuler(Modifier.padding(vertical = Tokens.Tiny))
 
-        val excludedCount = state.excludedPackages.size
-        Text(
-            text = if (excludedCount == 0) "Apps to stay out of (none)" else if (excludedCount == 1) "Apps to stay out of (1 app)" else "Apps to stay out of ($excludedCount apps)",
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        SearchField(
-            query = filter,
-            placeholder = "Filter apps",
-            onQueryChange = { filter = it },
-            onClear = { filter = "" },
-            tag = "settings-excluded-search",
-            autoFocus = false,
-        )
-        Spacer(Modifier.height(Tokens.Tiny))
-        for (app in filteredApps) {
+                val excludedCount = state.excludedPackages.size
+                Text(
+                    text = when (excludedCount) {
+                        0 -> "Apps to stay out of (none)"
+                        1 -> "Apps to stay out of (1 app)"
+                        else -> "Apps to stay out of ($excludedCount apps)"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                SearchField(
+                    query = filter,
+                    placeholder = "Filter apps",
+                    onQueryChange = { filter = it },
+                    onClear = { filter = "" },
+                    tag = "settings-excluded-search",
+                    autoFocus = false,
+                )
+                Spacer(Modifier.height(Tokens.GridGap))
+            }
+        }
+        items(filteredApps, key = { it.packageName }) { app ->
             val excluded = app.packageName in state.excludedPackages
             Row(
                 Modifier
@@ -341,19 +394,51 @@ private fun <T> SettingsChoiceRow(
     selected: T,
     onSelect: (T) -> Unit,
     optionTag: (T) -> String,
+    isLargeText: Boolean,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        LivingChoice(
-            options = options,
-            selected = selected,
-            onSelect = onSelect,
-            optionTag = optionTag,
-        )
+    if (isLargeText) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+            )
+            LivingChoice(
+                options = options,
+                selected = selected,
+                onSelect = onSelect,
+                optionTag = optionTag,
+            )
+        }
+    } else {
+        val choiceWidth = if (options.size <= 2) {
+            Tokens.SidePill.SettingsChoiceCompactWidth
+        } else {
+            Tokens.SidePill.SettingsChoiceWideWidth
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = Tokens.TouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+            LivingChoice(
+                options = options,
+                selected = selected,
+                onSelect = onSelect,
+                optionTag = optionTag,
+                modifier = Modifier.width(choiceWidth),
+            )
+        }
     }
 }
 
@@ -384,6 +469,17 @@ private fun SettingsSwitchRow(
             color = if (checked) MaterialTheme.colorScheme.onSurface else LivingPalette.Quiet,
             modifier = Modifier.padding(end = Tokens.Small),
         )
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = CockpitLivePalette.White,
+                checkedTrackColor = PillPalette.ChoiceDrop,
+                checkedBorderColor = PillPalette.ChoiceDropEdge,
+                uncheckedThumbColor = LivingPalette.Quiet,
+                uncheckedTrackColor = PillPalette.ChoiceTrack,
+                uncheckedBorderColor = PillPalette.SearchBorder,
+            ),
+        )
     }
 }

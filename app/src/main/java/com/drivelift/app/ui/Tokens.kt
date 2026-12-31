@@ -419,8 +419,8 @@ object Tokens {
         const val SAVER_FPS = 6
 
         val PanelWidth = 320.dp
-        val PanelHeight = 470.dp
-        val PanelHeightLarge = 592.dp
+        val PanelHeight = 520.dp
+        val PanelHeightLarge = 604.dp
         val PanelRadius = 31.dp
         val PanelShape = RoundedCornerShape(PanelRadius)
         val PanelEdgeGap = 12.dp
@@ -432,6 +432,7 @@ object Tokens {
         val SearchDrawnHeight = 34.dp
         val SearchTouchHeight = 48.dp
         val PopupWidth = 176.dp
+        val HoldPopupMaxWidth = 252.dp
         val PopupRadius = 18.dp
         val PopupShape = RoundedCornerShape(PopupRadius)
         val HeaderActionSize = 48.dp
@@ -439,12 +440,21 @@ object Tokens {
         val FolderMiniIcon = 14.dp
         val FolderRadius = 22.dp
         val FolderShape = RoundedCornerShape(FolderRadius)
+        val FolderSheetMaxHeight = 256.dp
         val MinusBadge = 18.dp
         val ToolCircle = 42.dp
         val TrayHeight = 146.dp
+        val TrayMinGridHeight = 76.dp
+        val TrayDefaultGridHeight = 148.dp
         val LetterStripHeight = 20.dp
         val EditDragEdge = 36.dp
+        val SettingsChoiceCompactWidth = 148.dp
+        val SettingsChoiceWideWidth = 158.dp
         const val FOLDER_OPEN_MS = 500
+        const val FOLDER_HOVER_MS = 300L
+        const val DRAG_GLIDE_MS = 180
+        const val WAVE_STEP_MS = 22
+        const val WAVE_MOVE_MS = 190
         const val TOOL_ACTION_DELAY_MS = 220L
         const val TOOL_SUPPRESS_MS = 1_200L
 

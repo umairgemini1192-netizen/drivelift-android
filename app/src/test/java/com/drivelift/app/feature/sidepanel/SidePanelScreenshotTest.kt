@@ -22,11 +22,17 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.cockpit.hardware.AndroidAutoTileState
 import com.drivelift.app.feature.cockpit.hardware.BluetoothTileState
@@ -238,6 +244,7 @@ class SidePanelScreenshotTest {
         onRight = false,
         onWhite = false,
         searchQuery = "c",
+        a11yRunning = true,
     ) {
         compose.onNodeWithTag("side-panel-search-input-row", useUnmergedTree = true).assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-search-input").assertExists()
@@ -250,9 +257,13 @@ class SidePanelScreenshotTest {
         name = "side-panel-hold",
         onRight = false,
         onWhite = false,
-        heldPkg = "com.syn.browser",
+        useFolders = true,
     ) {
-        compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("side-panel-app-com.syn.alpha", useUnmergedTree = true).performTouchInput { longClick() }
+        pump(4)
+        val panelBounds = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+        val menuBounds = compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Hold menu must stay inside panel: menu=$menuBounds panel=$panelBounds", menuBounds.left >= panelBounds.left && menuBounds.right <= panelBounds.right && menuBounds.top >= panelBounds.top && menuBounds.bottom <= panelBounds.bottom)
         compose.onNodeWithTag("side-panel-hold-split").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-hold-move-remove").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-hold-info").assertHeightIsAtLeast(Tokens.TouchTarget)
@@ -263,9 +274,85 @@ class SidePanelScreenshotTest {
         name = "side-panel-hold-right",
         onRight = true,
         onWhite = false,
-        heldPkg = "com.syn.browser",
+        useFolders = true,
     ) {
+        compose.onNodeWithTag("side-panel-app-com.syn.browser", useUnmergedTree = true).performTouchInput { longClick() }
+        pump(4)
         compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelHoldMenuSecondPage() = capturePanel(
+        name = "side-panel-hold-move",
+        onRight = false,
+        onWhite = false,
+        useFolders = true,
+    ) {
+        compose.onNodeWithTag("side-panel-app-com.syn.browser", useUnmergedTree = true).performTouchInput { longClick() }
+        pump(4)
+        compose.onNodeWithTag("side-panel-hold-move-remove", useUnmergedTree = true).performClick()
+        pump(4)
+        val panelBounds = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+        val menuBounds = compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Page 2 menu must stay inside panel: menu=$menuBounds panel=$panelBounds", menuBounds.left >= panelBounds.left && menuBounds.right <= panelBounds.right && menuBounds.top >= panelBounds.top && menuBounds.bottom <= panelBounds.bottom)
+        compose.onNodeWithTag("side-panel-hold-move-left", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelEditDragVioletFolderTarget() {
+        for (variant in Variant.entries) {
+            show(
+                variant,
+                {
+                    GlassBackdrop {
+                        SidePanel(
+                            apps = syntheticApps,
+                            recentApps = syntheticRecent,
+                            allApps = allSyntheticApps,
+                            entries = syntheticEntries,
+                            onRightEdge = false,
+                            onLaunchApp = {},
+                            onAddApp = {},
+                            onRemoveApp = {},
+                            onAppInfo = {},
+                            onClose = {},
+                            start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                            initialEditing = true,
+                        )
+                    }
+                },
+            ) {
+                val srcCenter = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+                val dstCenter = editRootEdgeOf("side-panel-edit-app-com.syn.browser", 0.34f)
+                compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                    down(srcCenter)
+                    advanceEventTime(600L)
+                    moveTo(dstCenter, delayMillis = 80L)
+                }
+                pump(8)
+                compose.mainClock.advanceTimeBy(400L)
+                pump(4)
+                compose.onNodeWithTag("side-panel-edit-folder-target", useUnmergedTree = true).assertExists()
+                if (record) compose.onRoot().captureRoboImage("build/outputs/screenshots/side-panel-edit-drag-folder-${variant.name.lowercase()}.png")
+                compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { cancel() }
+            }
+        }
+    }
+
+    @Test
+    fun sidePanelEditTrayFilter() = capturePanel(
+        name = "side-panel-edit-tray-filter",
+        onRight = false,
+        onWhite = false,
+        useFolders = true,
+        editing = true,
+    ) {
+        compose.onNodeWithTag("side-panel-tray-search-toggle", useUnmergedTree = true).performClick()
+        pump(3)
+        compose.onNodeWithTag("side-panel-tray-search", useUnmergedTree = true).performTextInput("c")
+        pump(4)
+        compose.onNodeWithTag("side-panel-tray-grid", useUnmergedTree = true).assertHeightIsAtLeast(70.dp)
+        compose.onNodeWithTag("side-panel-tray-app-com.syn.calc", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -357,6 +444,11 @@ class SidePanelScreenshotTest {
     ) {
         compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("settings-more-row").assertHeightIsAtLeast(Tokens.TouchTarget)
+        if (RuntimeEnvironment.getApplication().resources.configuration.fontScale < 1.3f) {
+            val panel = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+            val more = compose.onNodeWithTag("settings-more-row").getUnclippedBoundsInRoot()
+            assertTrue("More settings must fit without scrolling at normal text: more=$more panel=$panel", more.bottom <= panel.bottom)
+        }
     }
 
     @Test
@@ -882,6 +974,429 @@ class SidePanelScreenshotTest {
             compose.onNodeWithTag("side-panel-hold-take-out", useUnmergedTree = true).performClick()
             pump(2)
             assertEquals("f_ai" to "com.syn.camera", takenOut)
+        }
+    }
+
+    private fun editRootCenterOf(tag: String, editTag: String = "side-panel-edit-page"): Offset {
+        val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+        val root = compose.onNodeWithTag(editTag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        return Offset(
+            (((node.left + node.right).value / 2f) - root.left.value) * density,
+            (((node.top + node.bottom).value / 2f) - root.top.value) * density,
+        )
+    }
+
+    private fun editRootEdgeOf(tag: String, rightFraction: Float): Offset {
+        val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+        val root = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val w = (node.right - node.left).value
+        return Offset(
+            ((node.left.value + w * rightFraction) - root.left.value) * density,
+            (((node.top + node.bottom).value / 2f) - root.top.value) * density,
+        )
+    }
+
+    private fun withStoreBackedPanel(
+        initial: List<SidePanelEntry>,
+        allApps: List<PinnedAppInfo> = allSyntheticApps,
+        editing: Boolean = true,
+        onRight: Boolean = false,
+        verify: (SidePanelStore, ActivityScenario<ComponentActivity>) -> Unit,
+    ) {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SidePanelStore(ctx)
+        store.setEntries(initial)
+        val byPkg = allApps.associateBy { it.packageName }
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    val entriesState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(store.entries()) }
+                    val entries = entriesState.value
+                    val shown = entries.flatMap {
+                        when (it) {
+                            is SidePanelEntry.App -> listOfNotNull(byPkg[it.packageName])
+                            is SidePanelEntry.Folder -> it.packages.mapNotNull { pkg -> byPkg[pkg] }
+                        }
+                    }
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = shown,
+                                recentApps = emptyList(),
+                                allApps = allApps,
+                                entries = entries,
+                                onRightEdge = onRight,
+                                onLaunchApp = {},
+                                onAddApp = { pkg -> store.addApp(pkg); entriesState.value = store.entries() },
+                                onRemoveApp = { pkg -> store.removeApp(pkg); entriesState.value = store.entries() },
+                                onAppInfo = {},
+                                onClose = {},
+                                onReorder = { f, t -> store.reorder(f, t); entriesState.value = store.entries() },
+                                onMoveEntryBy = { i, d -> store.moveEntryBy(i, d); entriesState.value = store.entries() },
+                                onCreateOrAddFolder = { s, t -> store.createFolderOrAdd(s, t); entriesState.value = store.entries() },
+                                onInsertTrayAppAt = { p, i -> store.insertAppAt(p, i); entriesState.value = store.entries() },
+                                onCreateOrAddFolderFromTray = { p, t -> store.createOrAddFolderWithPackage(p, t); entriesState.value = store.entries() },
+                                onAddAppToFolder = { id, p -> store.addAppToFolder(id, p); entriesState.value = store.entries() },
+                                onTakeOutOfFolder = { id, p -> store.takeOutOfFolder(id, p); entriesState.value = store.entries() },
+                                onRenameFolder = { id, n -> store.renameFolder(id, n); entriesState.value = store.entries() },
+                                onRemoveFolder = { id -> store.removeFolder(id); entriesState.value = store.entries() },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialEditing = editing,
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            verify(store, scenario)
+        }
+    }
+
+    @Test
+    fun realDragReordersAndMovesOthersBeforeFingerLifts() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            val src = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val dstOuter = editRootEdgeOf("side-panel-edit-app-com.syn.camera", 0.90f)
+            val browserBefore = compose.onNodeWithTag("side-panel-edit-app-com.syn.browser", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(src)
+                advanceEventTime(600L)
+                moveTo(editRootEdgeOf("side-panel-edit-app-com.syn.browser", 0.12f), delayMillis = 50L)
+                moveTo(dstOuter, delayMillis = 80L)
+            }
+            pump(10)
+            val browserWhileHeld = compose.onNodeWithTag("side-panel-edit-app-com.syn.browser", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue(
+                "Other apps must move before finger lifts: before=$browserBefore held=$browserWhileHeld",
+                browserWhileHeld.left < browserBefore.left,
+            )
+
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            val saved = store.entries().map { (it as SidePanelEntry.App).packageName }
+            assertEquals(listOf("com.syn.browser", "com.syn.camera", "com.syn.alpha", "com.syn.clock"), saved)
+        }
+    }
+
+    @Test
+    fun realDragRestsForFolderAndDropsIntoExistingFolder() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            // 1. Rest Alpha on Browser center for >= 300 ms -> violet folder target -> drop creates folder.
+            val alphaPos = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val browserPos = editRootCenterOf("side-panel-edit-app-com.syn.browser")
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(alphaPos)
+                advanceEventTime(600L)
+                moveTo(browserPos, delayMillis = 60L)
+            }
+            pump(4)
+            compose.mainClock.advanceTimeBy(380L)
+            pump(4)
+            compose.onNodeWithTag("side-panel-edit-folder-target", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            val created = store.entries().firstOrNull { it is SidePanelEntry.Folder } as? SidePanelEntry.Folder
+            assertTrue("Dropping after 300 ms dwell must create a folder, got ${store.entries()}", created != null)
+            assertEquals(setOf("com.syn.browser", "com.syn.alpha"), created!!.packages.toSet())
+
+            // 2. Drag Camera onto that existing folder -> wait >= 300 ms -> drop adds Camera to folder.
+            val camPos = editRootCenterOf("side-panel-edit-app-com.syn.camera")
+            val folderPos = editRootCenterOf("side-panel-folder-${created.id}")
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(camPos)
+                advanceEventTime(600L)
+                moveTo(folderPos, delayMillis = 60L)
+            }
+            pump(4)
+            compose.mainClock.advanceTimeBy(380L)
+            pump(4)
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            val updated = store.entries().first { it is SidePanelEntry.Folder } as SidePanelEntry.Folder
+            assertEquals(setOf("com.syn.browser", "com.syn.alpha", "com.syn.camera"), updated.packages.toSet())
+
+            // 3. Drag folder onto Clock center and wait 400 ms -> folder must NEVER nest into another folder.
+            val folderPos2 = editRootCenterOf("side-panel-folder-${updated.id}")
+            val clockPos = editRootCenterOf("side-panel-edit-app-com.syn.clock")
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(folderPos2)
+                advanceEventTime(600L)
+                moveTo(clockPos, delayMillis = 60L)
+            }
+            pump(4)
+            compose.mainClock.advanceTimeBy(420L)
+            pump(4)
+            compose.onNodeWithTag("side-panel-edit-folder-target", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            assertEquals(1, store.folderCount())
+        }
+    }
+
+    @Test
+    fun realDragFromTrayToGridPlaceAndIntoFolder() {
+        val initial = syntheticApps.take(3).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            // Drag Calculator from tray into slot 1 outer edge -> inserted cleanly.
+            val trayCalc = editRootCenterOf("side-panel-tray-app-com.syn.calc")
+            val targetOuter = editRootEdgeOf("side-panel-edit-app-com.syn.browser", 0.10f)
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(trayCalc)
+                advanceEventTime(600L)
+                moveTo(targetOuter, delayMillis = 90L)
+                up()
+            }
+            pump(6)
+            assertTrue("Calculator must be inserted from tray", "com.syn.calc" in store.appPackages())
+
+            // Drag Chat from tray onto Alpha center for 350 ms -> creates folder with Alpha + Chat.
+            val trayChat = editRootCenterOf("side-panel-tray-app-com.syn.chat")
+            val alphaCenter = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(trayChat)
+                advanceEventTime(600L)
+                moveTo(alphaCenter, delayMillis = 90L)
+            }
+            pump(4)
+            compose.mainClock.advanceTimeBy(380L)
+            pump(4)
+            compose.onNodeWithTag("side-panel-edit-folder-target", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            val folder = store.entries().firstOrNull { it is SidePanelEntry.Folder } as? SidePanelEntry.Folder
+            assertTrue("Tray drop onto app center must create folder", folder != null && "com.syn.chat" in folder.packages)
+        }
+    }
+
+    @Test
+    fun realDragCancelledByBackSavesNothingAndSameFingerDoesNotRestart() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, scenario ->
+            val before = store.entries()
+            val src = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val dst = editRootEdgeOf("side-panel-edit-app-com.syn.camera", 0.90f)
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(src)
+                advanceEventTime(600L)
+                moveTo(dst, delayMillis = 80L)
+            }
+            pump(4)
+            compose.onNodeWithTag("side-panel-floating-drag-icon", useUnmergedTree = true).assertExists()
+
+            // Press Back while the finger is STILL DOWN.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump(4)
+            assertEquals("Cancelled drag must save nothing", before, store.entries())
+
+            // Same finger continues moving & resting >= 600 ms before lifting -> must NOT start a new drag!
+            val clockPos = editRootCenterOf("side-panel-edit-app-com.syn.clock")
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                moveTo(clockPos, delayMillis = 80L)
+                advanceEventTime(700L)
+                up()
+            }
+            pump(6)
+            compose.onNodeWithTag("side-panel-floating-drag-icon", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals("Same finger after Back must not reorder or save anything", before, store.entries())
+        }
+    }
+
+    @Test
+    fun realDragInScrollableGridAutoScrollsWhileRestingNearEdge() {
+        val twentyApps = (0 until 20).map { i ->
+            PinnedAppInfo("com.syn.grid$i", "App $i")
+        }
+        val initial = twentyApps.map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial, allApps = twentyApps) { store, _ ->
+            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val editRoot = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val gridBounds = compose.onNodeWithTag("side-panel-edit-grid", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val startPos = editRootCenterOf("side-panel-edit-app-com.syn.grid0")
+            val nearBottom = Offset(
+                ((gridBounds.left + gridBounds.right).value / 2f - editRoot.left.value) * density,
+                (gridBounds.bottom.value - editRoot.top.value - 12f) * density,
+            )
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(startPos)
+                advanceEventTime(600L)
+                moveTo(nearBottom, delayMillis = 60L)
+            }
+            // Hold stationary near the bottom edge while advancing display frames so grid auto-scrolls.
+            pump(24)
+            val afterScroll = compose.onAllNodesWithTag("side-panel-edit-app-com.syn.grid19", useUnmergedTree = true).fetchSemanticsNodes()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput { up() }
+            pump(6)
+            assertTrue("Auto-scroll near bottom edge should reveal later rows", afterScroll.isNotEmpty())
+            val finalIdx = store.appPackages().indexOf("com.syn.grid0")
+            assertTrue("Dragged row-0 app should have moved past index 0 after auto-scroll, got $finalIdx", finalIdx > 0)
+        }
+    }
+
+    @Test
+    fun holdMenuFirstAndLastRowBothEdgesBothPagesAndFolder() {
+        val twelveApps = (0 until 12).map { i -> PinnedAppInfo("com.syn.h$i", "App $i") }
+        val entries = listOf(SidePanelEntry.Folder("f_test", "Tools", listOf("com.syn.h0", "com.syn.h1"))) +
+            twelveApps.drop(2).map { SidePanelEntry.App(it.packageName) }
+
+        for (onRight in listOf(false, true)) {
+            for (tag in listOf("side-panel-app-com.syn.h2", "side-panel-app-com.syn.h11")) {
+                withStoreBackedPanel(entries, allApps = twelveApps, editing = false, onRight = onRight) { _, _ ->
+                    val panel = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+                    val cell = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                    compose.onNodeWithTag(tag, useUnmergedTree = true).performTouchInput { longClick() }
+                    pump(4)
+                    val p1 = compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                    assertTrue("p1 inside panel (onRight=$onRight, tag=$tag): $p1 vs $panel", p1.left >= panel.left && p1.right <= panel.right && p1.top >= panel.top && p1.bottom <= panel.bottom)
+                    assertTrue("p1 beside cell (no overlap over held cell): $p1 vs $cell", p1.left >= cell.right - 2.dp || p1.right <= cell.left + 2.dp || p1.top >= cell.bottom - 2.dp || p1.bottom <= cell.top + 2.dp)
+
+                    compose.onNodeWithTag("side-panel-hold-move-remove", useUnmergedTree = true).performClick()
+                    pump(4)
+                    val p2 = compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                    assertTrue("p2 inside panel (onRight=$onRight, tag=$tag): $p2 vs $panel", p2.left >= panel.left && p2.right <= panel.right && p2.top >= panel.top && p2.bottom <= panel.bottom)
+                }
+            }
+            // Folder hold menu check.
+            withStoreBackedPanel(entries, allApps = twelveApps, editing = false, onRight = onRight) { _, _ ->
+                compose.onNodeWithTag("side-panel-folder-f_test", useUnmergedTree = true).performTouchInput { longClick() }
+                pump(4)
+                compose.onNodeWithTag("side-panel-hold-move-left", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("side-panel-hold-move-right", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("side-panel-hold-rename-folder", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("side-panel-hold-remove-folder", useUnmergedTree = true).assertExists()
+            }
+        }
+    }
+
+    @Test
+    fun trayResultsVisibleWithFilterOpenAndAll26LettersSlideable() {
+        val alphaApps = ('A'..'Z').map { ch -> PinnedAppInfo("com.syn.let.$ch", "$ch App") }
+        withStoreBackedPanel(emptyList(), allApps = alphaApps, editing = true) { _, _ ->
+            for (ch in 'A'..'Z') {
+                compose.onNodeWithTag("side-panel-tray-letter-$ch", useUnmergedTree = true).assertExists()
+            }
+            // Slide finger left-to-right across the letter strip to Z.
+            val strip = compose.onNodeWithTag("side-panel-tray-letters", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val wPx = (strip.right - strip.left).value * density
+            val hPx = (strip.bottom - strip.top).value * density
+            compose.onNodeWithTag("side-panel-tray-letters", useUnmergedTree = true).performTouchInput {
+                down(Offset(4f, hPx / 2f))
+                moveTo(Offset(wPx - 4f, hPx / 2f), delayMillis = 60L)
+                up()
+            }
+            pump(6)
+            compose.onNodeWithTag("side-panel-tray-app-com.syn.let.Z", useUnmergedTree = true).assertExists()
+
+            // Open inline tray filter and confirm at least one whole row of results is visible.
+            compose.onNodeWithTag("side-panel-tray-search-toggle", useUnmergedTree = true).performClick()
+            pump(3)
+            compose.onNodeWithTag("side-panel-tray-search", useUnmergedTree = true).performTextInput("z")
+            pump(4)
+            compose.onNodeWithTag("side-panel-tray-grid", useUnmergedTree = true).assertHeightIsAtLeast(Tokens.SidePill.TrayMinGridHeight - 2.dp)
+            compose.onNodeWithTag("side-panel-tray-app-com.syn.let.Z", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
+    fun twoHundredSyntheticAppsComposeOnlyVisibleCells() {
+        val twoHundred = (0 until 200).map { i -> PinnedAppInfo("com.syn.bulk$i", "App %03d".format(i)) }
+        // 1. Edit tray.
+        withStoreBackedPanel(emptyList(), allApps = twoHundred, editing = true) { _, _ ->
+            val trayCount = compose.onAllNodesWithTag("side-panel-tray-grid", useUnmergedTree = true).fetchSemanticsNodes().size
+            assertTrue(trayCount == 1)
+            val composed = (0 until 200).count { i ->
+                compose.onAllNodesWithTag("side-panel-tray-app-com.syn.bulk$i", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue("Edit tray must stay lazy with 200 apps, got $composed composed", composed in 1..45)
+        }
+        // 2. Add picker.
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = emptyList(),
+                        recentApps = emptyList(),
+                        allApps = twoHundred,
+                        entries = emptyList(),
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        initialAdding = true,
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                    )
+                }
+            },
+        ) {
+            val composed = (0 until 200).count { i ->
+                compose.onAllNodesWithTag("side-panel-app-com.syn.bulk$i", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue("Add grid must stay lazy with 200 apps, got $composed composed", composed in 1..45)
+        }
+        // 3. Search.
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = emptyList(),
+                        recentApps = emptyList(),
+                        allApps = twoHundred,
+                        entries = emptyList(),
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        initialSearchQuery = "app",
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                    )
+                }
+            },
+        ) {
+            val composed = (0 until 200).count { i ->
+                compose.onAllNodesWithTag("side-panel-app-com.syn.bulk$i", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue("Search grid must stay lazy with 200 apps, got $composed composed", composed in 1..45)
+        }
+        // 4. More settings excluded list.
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = emptyList(),
+                        recentApps = emptyList(),
+                        allApps = twoHundred,
+                        entries = emptyList(),
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        initialSettingsPage = SidePanelSettingsPageMode.MORE,
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                    )
+                }
+            },
+        ) {
+            val composed = (0 until 200).count { i ->
+                compose.onAllNodesWithTag("settings-excluded-com.syn.bulk$i", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue("More settings excluded list must stay lazy with 200 apps, got $composed composed", composed in 1..45)
         }
     }
 

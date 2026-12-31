@@ -43,6 +43,14 @@ class SidePanelActivity : ComponentActivity() {
     private val start = mutableStateOf<PanelStart?>(null)
     private var glassStep = -1
 
+    internal val isLeavingForTest: Boolean
+        get() = leave.value
+
+    private fun closeIntoPill(prefs: VolumeBubblePrefs) {
+        start.value = edgeStart(prefs)
+        leave.value = true
+    }
+
     override fun onResume() {
         super.onResume()
         isOpen = true
@@ -143,10 +151,14 @@ class SidePanelActivity : ComponentActivity() {
                             CockpitHaptics.performClick(this@SidePanelActivity)
                             cockpit.torchController.toggleTorch()
                         },
-                        onTapAndroidAuto = { cockpit.quickControlsController.toggleAndroidAuto(onOpenedSettings = { finish() }) },
+                        onTapAndroidAuto = {
+                            cockpit.quickControlsController.toggleAndroidAuto(
+                                onOpenedSettings = { closeIntoPill(prefs) },
+                            )
+                        },
                         onLongPressAndroidAuto = {
                             cockpit.quickControlsController.openAndroidAutoAppInfo()
-                            finish()
+                            closeIntoPill(prefs)
                         },
                     )
                 }
@@ -206,17 +218,25 @@ class SidePanelActivity : ComponentActivity() {
                     allApps = allApps,
                     entries = entries,
                     onRightEdge = openedOnRight,
-                    onLaunchApp = { pkg -> launch(repo.buildLaunchIntent(pkg)) },
-                    onSplitScreenApp = { pkg -> launchSplitScreen(repo.buildLaunchIntent(pkg)) },
+                    onLaunchApp = { pkg -> launch(repo.buildLaunchIntent(pkg), prefs) },
+                    onSplitScreenApp = { pkg -> launchSplitScreen(repo.buildLaunchIntent(pkg), prefs) },
                     onAddApp = { pkg ->
                         store.addApp(pkg)
+                        entries = store.entries()
+                    },
+                    onInsertTrayAppAt = { pkg, idx ->
+                        store.insertAppAt(pkg, idx)
+                        entries = store.entries()
+                    },
+                    onCreateOrAddFolderFromTray = { pkg, dstIdx ->
+                        store.createOrAddFolderWithPackage(pkg, dstIdx)
                         entries = store.entries()
                     },
                     onRemoveApp = { pkg ->
                         store.removeApp(pkg)
                         entries = store.entries()
                     },
-                    onAppInfo = { pkg -> openAppInfo(pkg) },
+                    onAppInfo = { pkg -> openAppInfo(pkg, prefs) },
                     onReorder = { fromIdx, toIdx ->
                         store.reorder(fromIdx, toIdx)
                         entries = store.entries()
@@ -253,12 +273,12 @@ class SidePanelActivity : ComponentActivity() {
                     torchState = torchState,
                     accessibilityRunning = CockpitAccessibilityService.isRunning(),
                     switchActions = switchActions,
-                    onTapTool = { tool -> runTool(tool, cockpit.quickControlsController::openInternetPanel) },
+                    onTapTool = { tool -> runTool(tool, prefs, cockpit.quickControlsController::openInternetPanel) },
                     onOpenAccessibilitySettings = {
                         runCatching {
                             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
-                        finish()
+                        closeIntoPill(prefs)
                     },
                     settingsState = settingsState,
                     settingsActions = settingsActions,
@@ -285,7 +305,7 @@ class SidePanelActivity : ComponentActivity() {
         excludedPackages = prefs.excludedPackages,
     )
 
-    private fun runTool(tool: SidePanelTool, openWifi: () -> Unit) {
+    private fun runTool(tool: SidePanelTool, prefs: VolumeBubblePrefs, openWifi: () -> Unit) {
         val action = tool.globalAction
         if (action != null) {
             SidePanelTools.scheduleGlobalActionAfterClose(action)
@@ -293,25 +313,26 @@ class SidePanelActivity : ComponentActivity() {
             return
         }
         when (tool) {
-            SidePanelTool.DESKTOP_DROP -> launch(homeScreenIntent(HomeRoute.DESKTOP_DROP))
-            SidePanelTool.TRANSFERS -> launch(homeScreenIntent(HomeRoute.TRANSFERS))
-            SidePanelTool.BATTERY -> launch(homeScreenIntent(HomeRoute.BATTERY))
+            SidePanelTool.DESKTOP_DROP -> launch(homeScreenIntent(HomeRoute.DESKTOP_DROP), prefs)
+            SidePanelTool.TRANSFERS -> launch(homeScreenIntent(HomeRoute.TRANSFERS), prefs)
+            SidePanelTool.BATTERY -> launch(homeScreenIntent(HomeRoute.BATTERY), prefs)
             SidePanelTool.CLEAN_UP -> launch(
                 Intent(this, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_OPEN_CLEANER, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                prefs,
             )
             SidePanelTool.VAULT -> {
                 runCatching { VaultActivity.launch(this) }
                     .onFailure { Toast.makeText(this, "Could not open Vault.", Toast.LENGTH_SHORT).show() }
-                finish()
+                closeIntoPill(prefs)
             }
             SidePanelTool.WIFI -> {
                 runCatching { openWifi() }
                     .onFailure { Toast.makeText(this, "Could not open Wi-Fi panel.", Toast.LENGTH_SHORT).show() }
-                finish()
+                closeIntoPill(prefs)
             }
-            SidePanelTool.ALL_SETTINGS -> launch(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            SidePanelTool.ALL_SETTINGS -> launch(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), prefs)
             else -> {}
         }
     }
@@ -332,17 +353,17 @@ class SidePanelActivity : ComponentActivity() {
         )
     }
 
-    private fun launch(intent: Intent?) {
+    private fun launch(intent: Intent?, prefs: VolumeBubblePrefs) {
         if (intent == null) {
             Toast.makeText(this, "Could not open that app.", Toast.LENGTH_SHORT).show()
             return
         }
         runCatching { startActivity(intent) }
             .onFailure { Toast.makeText(this, "Could not open that app.", Toast.LENGTH_SHORT).show() }
-        finish()
+        closeIntoPill(prefs)
     }
 
-    private fun launchSplitScreen(intent: Intent?) {
+    private fun launchSplitScreen(intent: Intent?, prefs: VolumeBubblePrefs) {
         if (intent == null) {
             Toast.makeText(this, "Could not open that app.", Toast.LENGTH_SHORT).show()
             return
@@ -353,15 +374,15 @@ class SidePanelActivity : ComponentActivity() {
             runCatching { startActivity(intent) }
                 .onFailure { Toast.makeText(this, "Could not open that app.", Toast.LENGTH_SHORT).show() }
         }
-        finish()
+        closeIntoPill(prefs)
     }
 
-    private fun openAppInfo(packageName: String) {
+    private fun openAppInfo(packageName: String, prefs: VolumeBubblePrefs) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(intent) }
             .onFailure { Toast.makeText(this, "Could not open app info.", Toast.LENGTH_SHORT).show() }
-        finish()
+        closeIntoPill(prefs)
     }
 
     companion object {

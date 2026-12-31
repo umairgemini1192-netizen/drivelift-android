@@ -40,19 +40,25 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
 import com.drivelift.app.feature.cockpit.hardware.TorchUiState
 import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
 import com.drivelift.app.feature.cockpit.ui.SwitchDeck
 import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
+import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LivingFitText
 import com.drivelift.app.ui.LivingPalette
@@ -62,6 +68,51 @@ import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.livingRamp
 import com.drivelift.app.ui.rememberAppHaptics
 
+/** Three subtle ring tints matching the approved Tools page grouping. */
+enum class ToolRingTint { CYAN, VIOLET, EMERALD }
+
+/** Stroked safe icon for Vault so Vault and Lock screen never share the same padlock glyph. */
+internal val VaultSafeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "VaultSafe",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(CockpitLivePalette.White),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            // Safe outer rounded square (4..20, radius 3).
+            moveTo(7f, 4f)
+            lineTo(17f, 4f)
+            quadTo(20f, 4f, 20f, 7f)
+            lineTo(20f, 17f)
+            quadTo(20f, 20f, 17f, 20f)
+            lineTo(7f, 20f)
+            quadTo(4f, 20f, 4f, 17f)
+            lineTo(4f, 7f)
+            quadTo(4f, 4f, 7f, 4f)
+            close()
+            // Center dial ring (radius 3.4 at 12,12).
+            moveTo(15.4f, 12f)
+            arcTo(3.4f, 3.4f, 0f, isMoreThanHalf = true, isPositiveArc = false, 8.6f, 12f)
+            arcTo(3.4f, 3.4f, 0f, isMoreThanHalf = true, isPositiveArc = false, 15.4f, 12f)
+            // Dial spoke.
+            moveTo(12f, 12f)
+            lineTo(14.3f, 12f)
+            // Left door hinges.
+            moveTo(4f, 8.5f)
+            lineTo(5.8f, 8.5f)
+            moveTo(4f, 15.5f)
+            lineTo(5.8f, 15.5f)
+        }
+    }.build()
+}
+
 /** The 12 tool buttons shown below the 4 shared Cockpit LivingSwitches on the side panel Tools page. */
 enum class SidePanelTool(
     val id: String,
@@ -69,6 +120,7 @@ enum class SidePanelTool(
     val icon: ImageVector,
     val requiresAccessibility: Boolean,
     val globalAction: Int?,
+    val ringTint: ToolRingTint,
 ) {
     SCREENSHOT(
         id = "screenshot",
@@ -76,6 +128,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Screenshot,
         requiresAccessibility = true,
         globalAction = AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,
+        ringTint = ToolRingTint.CYAN,
     ),
     SPLIT_SCREEN(
         id = "split_screen",
@@ -83,6 +136,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Splitscreen,
         requiresAccessibility = true,
         globalAction = AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN,
+        ringTint = ToolRingTint.CYAN,
     ),
     LOCK_SCREEN(
         id = "lock_screen",
@@ -90,6 +144,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Lock,
         requiresAccessibility = true,
         globalAction = AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN,
+        ringTint = ToolRingTint.CYAN,
     ),
     NOTIFICATIONS(
         id = "notifications",
@@ -97,6 +152,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Notifications,
         requiresAccessibility = true,
         globalAction = AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,
+        ringTint = ToolRingTint.CYAN,
     ),
     DESKTOP_DROP(
         id = "desktop_drop",
@@ -104,13 +160,15 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Devices,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.VIOLET,
     ),
     VAULT(
         id = "vault",
         label = "Vault",
-        icon = Icons.Outlined.Lock,
+        icon = VaultSafeIcon,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.VIOLET,
     ),
     CLEAN_UP(
         id = "clean_up",
@@ -118,6 +176,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.CleaningServices,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.VIOLET,
     ),
     TRANSFERS(
         id = "transfers",
@@ -125,6 +184,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.SwapVert,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.VIOLET,
     ),
     QUICK_SETTINGS(
         id = "quick_settings",
@@ -132,6 +192,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Tune,
         requiresAccessibility = true,
         globalAction = AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS,
+        ringTint = ToolRingTint.EMERALD,
     ),
     WIFI(
         id = "wifi",
@@ -139,6 +200,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Wifi,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.EMERALD,
     ),
     BATTERY(
         id = "battery",
@@ -146,6 +208,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.BatteryChargingFull,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.EMERALD,
     ),
     ALL_SETTINGS(
         id = "all_settings",
@@ -153,6 +216,7 @@ enum class SidePanelTool(
         icon = Icons.Outlined.Settings,
         requiresAccessibility = false,
         globalAction = null,
+        ringTint = ToolRingTint.EMERALD,
     ),
 }
 
@@ -362,12 +426,22 @@ internal fun ToolCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        val ringColor = when (tool.ringTint) {
+            ToolRingTint.CYAN -> GlassPalette.PrimaryCyan
+            ToolRingTint.VIOLET -> GlassPalette.SecondaryViolet
+            ToolRingTint.EMERALD -> GlassPalette.SuccessGreen
+        }
         Box(
             Modifier
                 .size(Tokens.SidePill.ToolCircle)
                 .clip(CircleShape)
                 .background(PillPalette.ChoiceTrack, CircleShape)
-                .border(Tokens.Hairline, PillPalette.SearchBorder, CircleShape),
+                .background(ringColor.copy(alpha = if (enabled) 0.11f else 0.04f), CircleShape)
+                .border(
+                    Tokens.Hairline,
+                    ringColor.copy(alpha = if (enabled) 0.52f else 0.22f),
+                    CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
