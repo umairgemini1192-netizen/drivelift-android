@@ -1618,7 +1618,7 @@ fun SidePanel(
                                     )
                                 }
                                 heldFolder != null -> {
-                                    FolderHoldMenu(
+                                    HeldGroupOptions(
                                         maxWidth = popupMaxW,
                                         onMoveLeft = {
                                             activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
@@ -2577,7 +2577,7 @@ private fun HoldMenu(
 }
 
 @Composable
-private fun FolderHoldMenu(
+private fun HeldGroupOptions(
     maxWidth: androidx.compose.ui.unit.Dp,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
