@@ -137,4 +137,68 @@ class SidePanelStoreTest {
             assertTrue("Missing com.threadB.app$i", "com.threadB.app$i" in saved)
         }
     }
+
+    @Test
+    fun folderLifecycleCreateRenameTakeOutAndUnwrapSurvivesRestart() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SidePanelStore(context)
+        store.setEntries(
+            listOf(
+                SidePanelEntry.App("com.a"),
+                SidePanelEntry.App("com.b"),
+                SidePanelEntry.App("com.c"),
+                SidePanelEntry.App("com.d"),
+            ),
+        )
+        // Drop com.b onto com.a -> folder at index 0 with [com.a, com.b].
+        val folderId = store.createFolderOrAdd(sourceIndex = 1, targetIndex = 0, defaultName = "Work")
+        assertTrue(folderId != null)
+        assertEquals(4, store.appCount())
+        assertEquals(1, store.folderCount())
+
+        // Add com.c into folder, rename it, then reload a fresh store instance (restart).
+        store.addAppToFolder(folderId!!, "com.c")
+        store.renameFolder(folderId, "Daily")
+        val reloaded = SidePanelStore(context)
+        val folder = reloaded.entries().first() as SidePanelEntry.Folder
+        assertEquals("Daily", folder.name)
+        assertEquals(listOf("com.a", "com.b", "com.c"), folder.packages)
+        assertEquals(4, reloaded.appCount())
+
+        // Move inside folder and reorder root.
+        reloaded.moveAppInFolderBy(folderId, "com.c", -1)
+        assertEquals(listOf("com.a", "com.c", "com.b"), (reloaded.entries().first() as SidePanelEntry.Folder).packages)
+
+        // Take out until 1 app left -> folder unwraps at index 0 with last remaining app in place.
+        reloaded.takeOutOfFolder(folderId, "com.b")
+        assertEquals(1, reloaded.folderCount())
+        reloaded.takeOutOfFolder(folderId, "com.c")
+        assertEquals(0, reloaded.folderCount())
+        assertEquals(
+            listOf(
+                SidePanelEntry.App("com.a"),
+                SidePanelEntry.App("com.c"),
+                SidePanelEntry.App("com.b"),
+                SidePanelEntry.App("com.d"),
+            ),
+            SidePanelStore(context).entries(),
+        )
+    }
+
+    @Test
+    fun reorderAndMoveEntryByPersistAcrossRestart() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SidePanelStore(context)
+        store.setEntries(
+            listOf(
+                SidePanelEntry.App("com.one"),
+                SidePanelEntry.App("com.two"),
+                SidePanelEntry.App("com.three"),
+            ),
+        )
+        store.moveEntryBy(0, +1)
+        assertEquals(listOf("com.two", "com.one", "com.three"), SidePanelStore(context).appPackages())
+        store.reorder(2, 0)
+        assertEquals(listOf("com.three", "com.two", "com.one"), SidePanelStore(context).appPackages())
+    }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -24,17 +25,26 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
+import com.drivelift.app.feature.cockpit.hardware.AndroidAutoTileState
+import com.drivelift.app.feature.cockpit.hardware.BluetoothTileState
+import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
+import com.drivelift.app.feature.cockpit.hardware.CockpitRingerMode
+import com.drivelift.app.feature.cockpit.hardware.RingerTileState
+import com.drivelift.app.feature.cockpit.hardware.TorchUiState
 import com.drivelift.app.feature.volumebubble.PanelStart
 import com.drivelift.app.feature.volumebubble.PillSize
 import com.drivelift.app.feature.volumebubble.PillVisualState
+import com.drivelift.app.feature.volumebubble.SidePanelPage
 import com.drivelift.app.feature.volumebubble.drawPill
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.Tokens
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,9 +57,10 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * Synthetic screenshots for PR A: every state of the two-part pill (plain software drawing;
- * the AGSL shader itself is verified on device) and the side panel Apps page on both edges,
- * in search, with the hold menu open, and over a bright white page.
+ * Synthetic screenshots and Compose behavior tests for PR B: two-part pill states (software
+ * fallback), Apps with folders, open folder sheet, hold menu, Edit mode with tray and letter
+ * strip, Tools page with the 4 shared Cockpit LivingSwitches + 12 tools, Settings with live
+ * real-pill preview, and More settings on both screen edges.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -99,12 +110,33 @@ class SidePanelScreenshotTest {
             PinnedAppInfo("com.syn.calc", "Calculator", iconBitmap = iconBitmap(AndroidColor.rgb(59, 130, 246), "+")),
             PinnedAppInfo("com.syn.chat", "Chat", iconBitmap = iconBitmap(AndroidColor.rgb(20, 184, 166), "H")),
             PinnedAppInfo("com.syn.clean", "Cleaner", iconBitmap = iconBitmap(AndroidColor.rgb(168, 85, 247), "L")),
+            PinnedAppInfo("com.syn.mail", "Mail", iconBitmap = iconBitmap(AndroidColor.rgb(239, 68, 68), "E")),
+            PinnedAppInfo("com.syn.photos", "Photos", iconBitmap = iconBitmap(AndroidColor.rgb(14, 165, 233), "P")),
+            PinnedAppInfo("com.syn.radio", "Radio", iconBitmap = iconBitmap(AndroidColor.rgb(234, 179, 8), "R")),
         )
     }
 
     private val syntheticRecent by lazy {
         listOf(syntheticApps[2], syntheticApps[1], syntheticApps[6], syntheticApps[7])
     }
+
+    private val syntheticEntries by lazy {
+        listOf(
+            SidePanelEntry.App("com.syn.alpha"),
+            SidePanelEntry.App("com.syn.browser"),
+            SidePanelEntry.Folder("f_ai", "Tools A", listOf("com.syn.camera", "com.syn.clock")),
+            SidePanelEntry.Folder("f_media", "Media", listOf("com.syn.gallery", "com.syn.music")),
+            SidePanelEntry.Folder("f_nav", "Travel", listOf("com.syn.maps", "com.syn.notes")),
+        )
+    }
+
+    private val syntheticQuickControls = CockpitQuickControlsState(
+        bluetooth = BluetoothTileState(isEnabled = true, connectedCount = 1, hasPermission = true),
+        ringer = RingerTileState(mode = CockpitRingerMode.SILENT),
+        androidAuto = AndroidAutoTileState(installed = true, enabled = true, busy = false),
+    )
+
+    private val syntheticTorch = TorchUiState(available = true, isOn = true, brightnessLevel = 1, maxLevel = 1)
 
     @After
     fun tearDown() {
@@ -184,21 +216,24 @@ class SidePanelScreenshotTest {
     }
 
     @Test
-    fun sidePanelAppsPageOnLeftEdge() = capturePanel("side-panel-apps", onRight = false, onWhite = false) {
+    fun sidePanelAppsPageOnLeftEdge() = capturePanel("side-panel-apps", onRight = false, onWhite = false, useFolders = true) {
         compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+        compose.onNodeWithText("8 apps, 3 folders").assertExists()
+        compose.onNodeWithTag("side-panel-edit-btn").assertHeightIsAtLeast(Tokens.TouchTarget)
+        compose.onNodeWithTag("side-panel-settings-btn").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-add").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-search-bar").assertHeightIsAtLeast(Tokens.TouchTarget)
     }
 
     @Test
-    fun sidePanelAppsPageOnRightEdgeKeepsLeftToRightOrder() = capturePanel("side-panel-right-edge", onRight = true, onWhite = false) {
+    fun sidePanelAppsPageOnRightEdgeKeepsLeftToRightOrder() = capturePanel("side-panel-right-edge", onRight = true, onWhite = false, useFolders = true) {
         val alpha = compose.onNodeWithTag("side-panel-app-com.syn.alpha").getUnclippedBoundsInRoot()
         val browser = compose.onNodeWithTag("side-panel-app-com.syn.browser").getUnclippedBoundsInRoot()
         assertTrue("Alpha stays left of Browser on right edge", alpha.left < browser.left)
     }
 
     @Test
-    fun sidePanelSearchHighlightsBestMatch() = capturePanel(
+    fun sidePanelSearchHighlightsBestMatchAndTools() = capturePanel(
         name = "side-panel-search",
         onRight = false,
         onWhite = false,
@@ -206,18 +241,31 @@ class SidePanelScreenshotTest {
     ) {
         compose.onNodeWithTag("side-panel-search-input-row", useUnmergedTree = true).assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-search-input").assertExists()
+        compose.onNodeWithTag("side-panel-search-apps-heading", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("side-panel-search-tools-heading", useUnmergedTree = true).assertExists()
     }
 
     @Test
-    fun sidePanelHoldMenuShowsAppInfoAndRemove() = capturePanel(
+    fun sidePanelHoldMenuShowsSplitMoveAndAppInfo() = capturePanel(
         name = "side-panel-hold",
         onRight = false,
         onWhite = false,
-        heldPkg = "com.syn.camera",
+        heldPkg = "com.syn.browser",
     ) {
         compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("side-panel-hold-split").assertHeightIsAtLeast(Tokens.TouchTarget)
+        compose.onNodeWithTag("side-panel-hold-move-remove").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-hold-info").assertHeightIsAtLeast(Tokens.TouchTarget)
-        compose.onNodeWithTag("side-panel-hold-remove").assertHeightIsAtLeast(Tokens.TouchTarget)
+    }
+
+    @Test
+    fun sidePanelHoldMenuRightEdge() = capturePanel(
+        name = "side-panel-hold-right",
+        onRight = true,
+        onWhite = false,
+        heldPkg = "com.syn.browser",
+    ) {
+        compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -226,9 +274,122 @@ class SidePanelScreenshotTest {
         onRight = false,
         onWhite = true,
         blursBehind = false,
+        useFolders = true,
     ) {
         compose.onNodeWithTag("side-panel-search-bar").assertHeightIsAtLeast(Tokens.TouchTarget)
     }
+
+    @Test
+    fun sidePanelOpenFolderLeftEdge() = capturePanel(
+        name = "side-panel-folder",
+        onRight = false,
+        onWhite = false,
+        useFolders = true,
+        openFolderId = "f_ai",
+    ) {
+        compose.onNodeWithTag("side-panel-folder-sheet", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("side-panel-folder-rename-btn").assertHeightIsAtLeast(Tokens.TouchTarget)
+    }
+
+    @Test
+    fun sidePanelOpenFolderRightEdge() = capturePanel(
+        name = "side-panel-folder-right",
+        onRight = true,
+        onWhite = false,
+        useFolders = true,
+        openFolderId = "f_ai",
+    ) {
+        compose.onNodeWithTag("side-panel-folder-sheet", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelEditLeftEdge() = capturePanel(
+        name = "side-panel-edit",
+        onRight = false,
+        onWhite = false,
+        useFolders = true,
+        editing = true,
+    ) {
+        compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("side-panel-tray-letters", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelEditRightEdge() = capturePanel(
+        name = "side-panel-edit-right",
+        onRight = true,
+        onWhite = false,
+        useFolders = true,
+        editing = true,
+    ) {
+        compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelToolsLeftEdge() = capturePanel(
+        name = "side-panel-tools",
+        onRight = false,
+        onWhite = false,
+        page = SidePanelPage.TOOLS,
+        a11yRunning = true,
+    ) {
+        compose.onNodeWithTag("side-panel-switch-deck", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("side-panel-tool-screenshot").assertHeightIsAtLeast(Tokens.TouchTarget)
+    }
+
+    @Test
+    fun sidePanelToolsRightEdge() = capturePanel(
+        name = "side-panel-tools-right",
+        onRight = true,
+        onWhite = false,
+        page = SidePanelPage.TOOLS,
+        a11yRunning = true,
+    ) {
+        compose.onNodeWithTag("side-panel-switch-deck", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelSettingsLeftEdge() = capturePanel(
+        name = "side-panel-settings",
+        onRight = false,
+        onWhite = false,
+        settingsPage = SidePanelSettingsPageMode.MAIN,
+    ) {
+        compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("settings-more-row").assertHeightIsAtLeast(Tokens.TouchTarget)
+    }
+
+    @Test
+    fun sidePanelSettingsRightEdge() = capturePanel(
+        name = "side-panel-settings-right",
+        onRight = true,
+        onWhite = false,
+        settingsPage = SidePanelSettingsPageMode.MAIN,
+    ) {
+        compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelMoreSettingsLeftEdge() = capturePanel(
+        name = "side-panel-more-settings",
+        onRight = false,
+        onWhite = false,
+        settingsPage = SidePanelSettingsPageMode.MORE,
+    ) {
+        compose.onNodeWithTag("side-panel-more-settings-page", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun sidePanelMoreSettingsRightEdge() = capturePanel(
+        name = "side-panel-more-settings-right",
+        onRight = true,
+        onWhite = false,
+        settingsPage = SidePanelSettingsPageMode.MORE,
+    ) {
+        compose.onNodeWithTag("side-panel-more-settings-page", useUnmergedTree = true).assertExists()
+    }
+
+    // ---- Non-recording behavior tests ----
 
     @Test
     fun sidePanelTracksPillHeightAtTopMiddleAndBottomOnBothEdges() {
@@ -268,7 +429,139 @@ class SidePanelScreenshotTest {
     }
 
     @Test
-    fun backClosesHoldThenSearchAndAddBeforePanel() {
+    fun holdMenuMoveOrRemoveExposesEveryTalkBackAction() {
+        var movedLeft: Pair<Int, Int>? = null
+        var movedRight: Pair<Int, Int>? = null
+        var addedToFolder: Pair<String, String>? = null
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = syntheticApps,
+                        recentApps = syntheticRecent,
+                        allApps = allSyntheticApps,
+                        entries = syntheticEntries,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        onMoveEntryBy = { idx, delta ->
+                            if (delta < 0) movedLeft = idx to delta else movedRight = idx to delta
+                        },
+                        onAddAppToFolder = { fid, pkg -> addedToFolder = fid to pkg },
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                        initialHeldPackage = "com.syn.browser",
+                        initialHoldSubmenu = true,
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-hold-move-left", useUnmergedTree = true).performClick()
+            pump(2)
+            assertEquals(1 to -1, movedLeft)
+        }
+
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = syntheticApps,
+                        recentApps = syntheticRecent,
+                        allApps = allSyntheticApps,
+                        entries = syntheticEntries,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        onMoveEntryBy = { idx, delta ->
+                            if (delta > 0) movedRight = idx to delta
+                        },
+                        onAddAppToFolder = { fid, pkg -> addedToFolder = fid to pkg },
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                        initialHeldPackage = "com.syn.alpha",
+                        initialHoldSubmenu = true,
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-hold-move-right", useUnmergedTree = true).performClick()
+            pump(2)
+            assertEquals(0 to 1, movedRight)
+        }
+
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = syntheticApps,
+                        recentApps = syntheticRecent,
+                        allApps = allSyntheticApps,
+                        entries = syntheticEntries,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        onAddAppToFolder = { fid, pkg -> addedToFolder = fid to pkg },
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                        initialHeldPackage = "com.syn.alpha",
+                        initialHoldSubmenu = true,
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-hold-add-folder", useUnmergedTree = true).performClick()
+            pump(2)
+            compose.onNodeWithTag("side-panel-pick-folder-f_ai", useUnmergedTree = true).performClick()
+            pump(2)
+            assertEquals("f_ai" to "com.syn.alpha", addedToFolder)
+        }
+    }
+
+    @Test
+    fun toolsWithoutServiceShowExplanationNotice() {
+        var toolTapped = false
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = syntheticApps,
+                        recentApps = syntheticRecent,
+                        allApps = allSyntheticApps,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        quickControls = syntheticQuickControls,
+                        torchState = syntheticTorch,
+                        accessibilityRunning = false,
+                        onTapTool = { toolTapped = true },
+                        initialPage = SidePanelPage.TOOLS,
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-tool-screenshot").performClick()
+            pump(2)
+            compose.onNodeWithTag("side-panel-tool-notice", useUnmergedTree = true).assertExists()
+            assertTrue("Greyed tool must not trigger action without service", !toolTapped)
+        }
+    }
+
+    @Test
+    fun backClosesHoldThenSearchAndEveryLayerBeforePanel() {
         var closed = 0
         RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
         RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
@@ -282,6 +575,7 @@ class SidePanelScreenshotTest {
                                 apps = syntheticApps,
                                 recentApps = syntheticRecent,
                                 allApps = allSyntheticApps,
+                                entries = syntheticEntries,
                                 onRightEdge = false,
                                 onLaunchApp = {},
                                 onAddApp = {},
@@ -291,28 +585,29 @@ class SidePanelScreenshotTest {
                                 start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
                                 initialSearchQuery = "c",
                                 initialHeldPackage = "com.syn.camera",
+                                initialHoldSubmenu = true,
                             )
                         }
                     }
                 }
             }
             pump()
-            compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertExists()
+            // Hold submenu -> hold menu -> search.
+            compose.onNodeWithTag("side-panel-hold-move-left", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-hold-move-remove", useUnmergedTree = true).assertExists()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             pump()
             compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("side-panel-search-input").assertExists()
-            assertTrue("Back closed panel before search", closed == 0)
-
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             pump()
             compose.onNodeWithTag("side-panel-search-input").assertDoesNotExist()
-            compose.onNodeWithTag("side-panel-search-bar").assertExists()
-            assertTrue("Back closed panel while closing search", closed == 0)
+            assertTrue("Back closed panel prematurely", closed == 0)
         }
 
-        // Verify Add layer closes on Back too.
-        closed = 0
+        // Folder rename -> folder.
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
@@ -322,6 +617,7 @@ class SidePanelScreenshotTest {
                                 apps = syntheticApps,
                                 recentApps = syntheticRecent,
                                 allApps = allSyntheticApps,
+                                entries = syntheticEntries,
                                 onRightEdge = false,
                                 onLaunchApp = {},
                                 onAddApp = {},
@@ -329,19 +625,90 @@ class SidePanelScreenshotTest {
                                 onAppInfo = {},
                                 onClose = { closed++ },
                                 start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
-                                initialAdding = true,
+                                initialOpenFolderId = "f_ai",
+                                initialRenamingFolder = true,
                             )
                         }
                     }
                 }
             }
             pump()
-            compose.onNodeWithText("Add apps").assertExists()
+            compose.onNodeWithTag("side-panel-folder-rename-input", useUnmergedTree = true).assertExists()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             pump()
-            compose.onNodeWithText("Add apps").assertDoesNotExist()
-            compose.onNodeWithText("Side panel").assertExists()
-            assertTrue("Back closed panel while closing Add", closed == 0)
+            compose.onNodeWithTag("side-panel-folder-rename-input", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("side-panel-folder-sheet", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-folder-sheet", useUnmergedTree = true).assertDoesNotExist()
+            assertTrue("Back closed panel prematurely", closed == 0)
+        }
+
+        // More settings -> Settings -> main.
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                entries = syntheticEntries,
+                                onRightEdge = false,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = { closed++ },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialSettingsPage = SidePanelSettingsPageMode.MORE,
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("side-panel-more-settings-page", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertDoesNotExist()
+            assertTrue("Back closed panel prematurely", closed == 0)
+        }
+
+        // Edit -> main.
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                entries = syntheticEntries,
+                                onRightEdge = false,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = { closed++ },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialEditing = true,
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertDoesNotExist()
+            assertTrue("Back closed panel prematurely", closed == 0)
         }
     }
 
@@ -434,13 +801,103 @@ class SidePanelScreenshotTest {
         }
     }
 
+    @Test
+    fun backCancelsEditDragWithoutPersistingChanges() {
+        var reordered = false
+        var folderChanged = false
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                entries = syntheticEntries,
+                                onRightEdge = false,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = {},
+                                onReorder = { _, _ -> reordered = true },
+                                onCreateOrAddFolder = { _, _ -> folderChanged = true },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialEditing = true,
+                                initialActiveDrag = EditDragState(
+                                    sourceIndex = 0,
+                                    pointerInRoot = Offset.Zero,
+                                    hoverIndex = 1,
+                                    hoverCreatesFolder = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            // First Back cancels the drag while staying in Edit mode.
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).assertExists()
+            assertTrue("Cancelled drag must not reorder entries", !reordered)
+            assertTrue("Cancelled drag must not create or modify folders", !folderChanged)
+        }
+    }
+
+    @Test
+    fun holdMenuTakeOutOfFolderCallsCallback() {
+        var takenOut: Pair<String, String>? = null
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = syntheticApps,
+                        recentApps = syntheticRecent,
+                        allApps = allSyntheticApps,
+                        entries = syntheticEntries,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        onTakeOutOfFolder = { folderId, pkg -> takenOut = folderId to pkg },
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                        initialOpenFolderId = "f_ai",
+                        initialHeldPackage = "com.syn.camera",
+                        initialHeldSource = HeldSource.FOLDER,
+                        initialHeldFolderId = "f_ai",
+                        initialHoldSubmenu = true,
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-hold-take-out", useUnmergedTree = true).performClick()
+            pump(2)
+            assertEquals("f_ai" to "com.syn.camera", takenOut)
+        }
+    }
+
     private fun capturePanel(
         name: String,
         onRight: Boolean,
         onWhite: Boolean,
         blursBehind: Boolean = true,
+        useFolders: Boolean = false,
         searchQuery: String = "",
         heldPkg: String? = null,
+        openFolderId: String? = null,
+        editing: Boolean = false,
+        page: SidePanelPage = SidePanelPage.APPS,
+        a11yRunning: Boolean = false,
+        settingsPage: SidePanelSettingsPageMode = SidePanelSettingsPageMode.NONE,
         verify: () -> Unit,
     ) {
         for (variant in Variant.entries) {
@@ -456,16 +913,25 @@ class SidePanelScreenshotTest {
                             apps = syntheticApps,
                             recentApps = syntheticRecent,
                             allApps = allSyntheticApps,
+                            entries = if (useFolders) syntheticEntries else syntheticApps.map { SidePanelEntry.App(it.packageName) },
                             onRightEdge = onRight,
                             onLaunchApp = {},
                             onAddApp = {},
                             onRemoveApp = {},
                             onAppInfo = {},
                             onClose = {},
+                            quickControls = syntheticQuickControls,
+                            torchState = syntheticTorch,
+                            accessibilityRunning = a11yRunning,
+                            settingsState = SidePanelSettingsState(onRight = onRight, seeThroughPercent = 15),
                             start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
                             blursBehind = blursBehind,
+                            initialPage = page,
                             initialSearchQuery = searchQuery,
                             initialHeldPackage = heldPkg,
+                            initialOpenFolderId = openFolderId,
+                            initialEditing = editing,
+                            initialSettingsPage = settingsPage,
                         )
                     }
                 },

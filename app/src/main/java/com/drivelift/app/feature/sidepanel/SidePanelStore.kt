@@ -90,6 +90,161 @@ class SidePanelStore(context: Context) {
         writeEntriesLocked(updated)
     }
 
+    /** Total number of apps across root and inside every folder. */
+    fun appCount(): Int = synchronized(storeLock) {
+        readEntriesLocked().sumOf { entry ->
+            when (entry) {
+                is SidePanelEntry.App -> 1
+                is SidePanelEntry.Folder -> entry.packages.size
+            }
+        }
+    }
+
+    /** Total number of folders on the panel. */
+    fun folderCount(): Int = synchronized(storeLock) {
+        readEntriesLocked().count { it is SidePanelEntry.Folder }
+    }
+
+    /** Reorders root entries from [fromIndex] to [toIndex] atomically. */
+    fun reorder(fromIndex: Int, toIndex: Int) = synchronized(storeLock) {
+        val list = readEntriesLocked().toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@synchronized
+        val item = list.removeAt(fromIndex)
+        list.add(toIndex, item)
+        writeEntriesLocked(list)
+    }
+
+    /** Shifts the root entry at [index] by [delta] (-1 left, +1 right). */
+    fun moveEntryBy(index: Int, delta: Int) = synchronized(storeLock) {
+        val list = readEntriesLocked()
+        val target = (index + delta).coerceIn(0, list.lastIndex.coerceAtLeast(0))
+        if (index !in list.indices || target == index) return@synchronized
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        writeEntriesLocked(mutable)
+    }
+
+    /**
+     * Pairs root entry at [sourceIndex] onto [targetIndex] to form a folder (App onto App) or
+     * append to an existing folder (App onto Folder). Returns the folder id if changed.
+     */
+    fun createFolderOrAdd(
+        sourceIndex: Int,
+        targetIndex: Int,
+        defaultName: String = "Folder",
+    ): String? = synchronized(storeLock) {
+        val list = readEntriesLocked().toMutableList()
+        if (sourceIndex !in list.indices || targetIndex !in list.indices || sourceIndex == targetIndex) return@synchronized null
+        val source = list[sourceIndex] as? SidePanelEntry.App ?: return@synchronized null
+        val target = list[targetIndex]
+        val newTarget = when (target) {
+            is SidePanelEntry.App -> {
+                val id = "f_${System.nanoTime()}"
+                SidePanelEntry.Folder(id, defaultName, listOf(target.packageName, source.packageName))
+            }
+            is SidePanelEntry.Folder -> {
+                if (source.packageName in target.packages) return@synchronized target.id
+                target.copy(packages = target.packages + source.packageName)
+            }
+        }
+        list[targetIndex] = newTarget
+        list.removeAt(sourceIndex)
+        writeEntriesLocked(list)
+        (newTarget as SidePanelEntry.Folder).id
+    }
+
+    /** Adds [packageName] into [folderId], removing it from any prior root/folder location first. */
+    fun addAppToFolder(folderId: String, packageName: String) = synchronized(storeLock) {
+        if (packageName.isBlank()) return@synchronized
+        val without = readEntriesLocked().mapNotNull { entry ->
+            when (entry) {
+                is SidePanelEntry.App -> entry.takeUnless { it.packageName == packageName }
+                is SidePanelEntry.Folder -> {
+                    if (entry.id == folderId) entry
+                    else {
+                        val left = entry.packages.filterNot { it == packageName }
+                        when {
+                            left.isEmpty() -> null
+                            left.size == 1 -> SidePanelEntry.App(left.first())
+                            else -> entry.copy(packages = left)
+                        }
+                    }
+                }
+            }
+        }
+        val updated = without.map { entry ->
+            if (entry is SidePanelEntry.Folder && entry.id == folderId && packageName !in entry.packages) {
+                entry.copy(packages = entry.packages + packageName)
+            } else {
+                entry
+            }
+        }
+        writeEntriesLocked(updated)
+    }
+
+    /**
+     * Takes [packageName] out of [folderId] and places it right after the folder.
+     * When only one app remains in the folder, the folder disappears and that app stays in its place.
+     */
+    fun takeOutOfFolder(folderId: String, packageName: String) = synchronized(storeLock) {
+        val list = readEntriesLocked().toMutableList()
+        val idx = list.indexOfFirst { it is SidePanelEntry.Folder && it.id == folderId }
+        if (idx < 0) return@synchronized
+        val folder = list[idx] as SidePanelEntry.Folder
+        if (packageName !in folder.packages) return@synchronized
+        val left = folder.packages.filterNot { it == packageName }
+        when {
+            left.isEmpty() -> {
+                list[idx] = SidePanelEntry.App(packageName)
+            }
+            left.size == 1 -> {
+                list[idx] = SidePanelEntry.App(left.first())
+                list.add(idx + 1, SidePanelEntry.App(packageName))
+            }
+            else -> {
+                list[idx] = folder.copy(packages = left)
+                list.add(idx + 1, SidePanelEntry.App(packageName))
+            }
+        }
+        writeEntriesLocked(list)
+    }
+
+    /** Moves [packageName] inside [folderId] by [delta] (-1 left, +1 right). */
+    fun moveAppInFolderBy(folderId: String, packageName: String, delta: Int) = synchronized(storeLock) {
+        val updated = readEntriesLocked().map { entry ->
+            if (entry is SidePanelEntry.Folder && entry.id == folderId) {
+                val pkgs = entry.packages.toMutableList()
+                val idx = pkgs.indexOf(packageName)
+                val target = (idx + delta).coerceIn(0, pkgs.lastIndex.coerceAtLeast(0))
+                if (idx >= 0 && target != idx) {
+                    pkgs.removeAt(idx)
+                    pkgs.add(target, packageName)
+                }
+                entry.copy(packages = pkgs)
+            } else {
+                entry
+            }
+        }
+        writeEntriesLocked(updated)
+    }
+
+    /** Renames [folderId] to [newName] (trimmed, ignored if blank). */
+    fun renameFolder(folderId: String, newName: String) = synchronized(storeLock) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return@synchronized
+        val updated = readEntriesLocked().map { entry ->
+            if (entry is SidePanelEntry.Folder && entry.id == folderId) entry.copy(name = clean) else entry
+        }
+        writeEntriesLocked(updated)
+    }
+
+    /** Removes [folderId] and all apps inside it from the panel. */
+    fun removeFolder(folderId: String) = synchronized(storeLock) {
+        val updated = readEntriesLocked().filterNot { it is SidePanelEntry.Folder && it.id == folderId }
+        writeEntriesLocked(updated)
+    }
+
     /**
      * Removes stored packages only when [isInstalled] returns false (never because an app is
      * temporarily absent from the launcher list while updating or disabled).

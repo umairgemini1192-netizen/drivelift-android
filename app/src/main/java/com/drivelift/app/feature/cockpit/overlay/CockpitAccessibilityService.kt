@@ -344,7 +344,20 @@ class CockpitAccessibilityService :
         @Volatile
         private var activeInstance: CockpitAccessibilityService? = null
 
-        fun isRunning(): Boolean = activeInstance != null
+        @Volatile
+        internal var isRunningOverrideForTest: Boolean? = null
+
+        @Volatile
+        internal var globalActionRunnerForTest: ((Int) -> Boolean)? = null
+
+        fun isRunning(): Boolean = isRunningOverrideForTest ?: (activeInstance != null)
+
+        /** Performs an Android global action on the user's explicit side-panel Tools tap. */
+        fun performGlobalToolAction(action: Int): Boolean {
+            globalActionRunnerForTest?.let { return it(action) }
+            val service = activeInstance ?: return false
+            return runCatching { service.performGlobalAction(action) }.getOrDefault(false)
+        }
 
         /**
          * Whether Android lets the running service see key events with the volume keys setting on:

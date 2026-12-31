@@ -66,6 +66,11 @@ import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.transfer.Notifications
 
 class MainActivity : FragmentActivity() {
+    companion object {
+        /** Opens Storage Cleaner behind LockGate (from side panel Tools). */
+        const val EXTRA_OPEN_CLEANER = "com.drivelift.app.sidepanel.OPEN_CLEANER"
+    }
+
     private val vm: AppViewModel by viewModels()
 
     /** Set when Back leaves the root screen; the session ends once the app is off screen. */
@@ -143,6 +148,8 @@ class MainActivity : FragmentActivity() {
             return
         }
         when {
+            isNew && intent?.getBooleanExtra(EXTRA_OPEN_CLEANER, false) == true ->
+                vm.openCleanerPending.value = true
             intent?.getBooleanExtra(Notifications.EXTRA_OPEN_TRANSFERS, false) == true ->
                 vm.tab.value = AppViewModel.TAB_TRANSFERS
             intent?.getBooleanExtra(Notifications.EXTRA_OPEN_SAVE_LINKS, false) == true ->
@@ -279,6 +286,15 @@ fun AppRoot(vm: AppViewModel) {
         }
     }
     val homeRoute by vm.homeRoute.collectAsStateWithLifecycle()
+    val openCleanerPending by vm.openCleanerPending.collectAsStateWithLifecycle()
+    LaunchedEffect(openCleanerPending) {
+        if (openCleanerPending) {
+            closeScreensOverTabs()
+            vm.tab.value = AppViewModel.TAB_PHONE
+            setPhoneStack(listOf(PhoneBackStack.CLEANER))
+            vm.openCleanerPending.value = false
+        }
+    }
     LaunchedEffect(homeRoute) {
         // This runs inside the lock gate, so a request from Home waits here until DriveLift is unlocked.
         val route = homeRoute ?: return@LaunchedEffect

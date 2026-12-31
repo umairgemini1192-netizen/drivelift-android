@@ -434,6 +434,19 @@ object Tokens {
         val PopupWidth = 176.dp
         val PopupRadius = 18.dp
         val PopupShape = RoundedCornerShape(PopupRadius)
+        val HeaderActionSize = 48.dp
+        val HeaderActionIcon = 18.dp
+        val FolderMiniIcon = 14.dp
+        val FolderRadius = 22.dp
+        val FolderShape = RoundedCornerShape(FolderRadius)
+        val MinusBadge = 18.dp
+        val ToolCircle = 42.dp
+        val TrayHeight = 146.dp
+        val LetterStripHeight = 20.dp
+        val EditDragEdge = 36.dp
+        const val FOLDER_OPEN_MS = 500
+        const val TOOL_ACTION_DELAY_MS = 220L
+        const val TOOL_SUPPRESS_MS = 1_200L
 
         const val BURST_COUNT = 6
         const val BURST_MS = 460

@@ -76,6 +76,11 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
     private var lastForegroundPkg: String? = null
     private var systemBarsHidden = false
     private var fullScreenWoken = false
+    private var suppressedForTool = false
+    private val clearToolSuppression = Runnable {
+        suppressedForTool = false
+        applyVisibilityAndState()
+    }
 
     val isShown: Boolean get() = pillView != null
 
@@ -381,7 +386,7 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         val prefs = VolumeBubblePrefs(context)
         val excluded = lastForegroundPkg != null && lastForegroundPkg in prefs.excludedPackages
         val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE && !fullScreenWoken
-        val hidden = !prefs.enabled || excluded || hideForFullScreen
+        val hidden = !prefs.enabled || excluded || hideForFullScreen || suppressedForTool
         val panelCovered = VolumePanelActivity.isOpen || SidePanelActivity.isOpen
         val untouchable = hidden || panelCovered
 
@@ -607,6 +612,18 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         fun notifyPanelChanged() {
             for (window in activeWindows) {
                 window.handler.post { window.applyVisibilityAndState() }
+            }
+        }
+
+        /** Temporarily hides the pill (for example during a Screenshot global action). */
+        fun suppressForGlobalAction(durationMs: Long = Tokens.SidePill.TOOL_SUPPRESS_MS) {
+            for (window in activeWindows) {
+                window.handler.post {
+                    window.suppressedForTool = true
+                    window.applyVisibilityAndState()
+                    window.handler.removeCallbacks(window.clearToolSuppression)
+                    window.handler.postDelayed(window.clearToolSuppression, durationMs)
+                }
             }
         }
 

@@ -64,6 +64,16 @@ enum class FullScreenMode(val label: String) {
     }
 }
 
+/** First page shown when the side panel opens. */
+enum class SidePanelPage(val label: String) {
+    APPS("Apps"),
+    TOOLS("Tools");
+
+    companion object {
+        fun fromStored(name: String?): SidePanelPage = entries.firstOrNull { it.name == name } ?: APPS
+    }
+}
+
 /** What a burst of taps on the pill means. */
 enum class BubbleGesture { OPEN_PANEL, TOGGLE_MEDIA_MUTE, TOGGLE_VIBRATE, OPEN_SIDE_PANEL }
 
@@ -383,6 +393,21 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getStringSet(KEY_EXCLUDED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_EXCLUDED_PACKAGES, value.toSet()).apply()
 
+    /** Number of columns in the side panel app grid (3..5). */
+    var panelColumns: Int
+        get() = prefs.getInt(KEY_PANEL_COLUMNS, 4).coerceIn(3, 5)
+        set(value) = prefs.edit().putInt(KEY_PANEL_COLUMNS, value.coerceIn(3, 5)).apply()
+
+    /** Whether app and folder labels show under icons in the side panel. */
+    var showAppNames: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_APP_NAMES, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_APP_NAMES, value).apply()
+
+    /** First page shown when the side panel opens. */
+    var firstPage: SidePanelPage
+        get() = SidePanelPage.fromStored(prefs.getString(KEY_FIRST_PAGE, null))
+        set(value) = prefs.edit().putString(KEY_FIRST_PAGE, value.name).apply()
+
     companion object {
         const val PREFS = "drivelift-volume-bubble"
         const val KEY_ENABLED = "enabled"
@@ -398,6 +423,9 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_VIBRATE_ON_TOUCH = "vibrate_on_touch"
         const val KEY_SHOW_RECENT = "show_recent_apps"
         const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
+        const val KEY_PANEL_COLUMNS = "panel_columns"
+        const val KEY_SHOW_APP_NAMES = "show_app_names"
+        const val KEY_FIRST_PAGE = "first_page"
     }
 }
 

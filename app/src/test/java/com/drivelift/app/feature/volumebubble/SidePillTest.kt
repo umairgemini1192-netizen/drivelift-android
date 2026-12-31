@@ -15,6 +15,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
+import com.drivelift.app.feature.sidepanel.SidePanelActivity
+import com.drivelift.app.feature.sidepanel.SidePanelTools
 import com.drivelift.app.ui.MotionKit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -928,6 +930,93 @@ class SidePillTest {
             assertTrue("Expected held touch near 30 fps (avg <= 45 ms), got $avgGapMs ms", avgGapMs <= 45.0)
         } finally {
             window.onVisualFrameForTest = null
+            window.remove()
+        }
+    }
+
+    @Test
+    fun everyNewSettingSurvivesRestartAndReachesPillWindow() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            prefs.onRight = false
+            prefs.pillSize = PillSize.LARGE
+            prefs.fullScreenMode = FullScreenMode.HIDE
+            prefs.seeThroughPercent = 40
+            prefs.vibrateOnTouch = false
+            prefs.showRecentApps = false
+            prefs.panelColumns = 5
+            prefs.showAppNames = false
+            prefs.firstPage = SidePanelPage.TOOLS
+            prefs.excludedPackages = setOf("com.example.bank")
+            shadowOf(Looper.getMainLooper()).idle()
+
+            // Fresh instance simulates app restart.
+            val reloaded = VolumeBubblePrefs(context)
+            assertFalse(reloaded.onRight)
+            assertEquals(PillSize.LARGE, reloaded.pillSize)
+            assertEquals(FullScreenMode.HIDE, reloaded.fullScreenMode)
+            assertEquals(40, reloaded.seeThroughPercent)
+            assertFalse(reloaded.vibrateOnTouch)
+            assertFalse(reloaded.showRecentApps)
+            assertEquals(5, reloaded.panelColumns)
+            assertFalse(reloaded.showAppNames)
+            assertEquals(SidePanelPage.TOOLS, reloaded.firstPage)
+            assertEquals(setOf("com.example.bank"), reloaded.excludedPackages)
+
+            // Reaches live window: excluded app hides pill, size updates lp.
+            val lp = window.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            val density = context.resources.displayMetrics.density
+            assertEquals((PillSize.LARGE.heightDp * density).roundToInt() + (12f * density).roundToInt() * 2, lp.height)
+            window.onForegroundPackageChanged("com.example.bank")
+            assertEquals(0f, lp.alpha, 0.001f)
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun toolGlobalActionRequiresServiceAndWaitsForPanelClose() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        try {
+            window.show()
+            // Without service running, performGlobalToolAction returns false.
+            CockpitAccessibilityService.isRunningOverrideForTest = false
+            CockpitAccessibilityService.globalActionRunnerForTest = null
+            assertFalse(CockpitAccessibilityService.performGlobalToolAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT))
+
+            // With service running, waits until SidePanelActivity.isOpen is false and hides pill immediately.
+            var calledWith: Int? = null
+            CockpitAccessibilityService.isRunningOverrideForTest = true
+            CockpitAccessibilityService.globalActionRunnerForTest = { action ->
+                assertFalse("Panel must be closed before global action fires", SidePanelActivity.isOpen)
+                calledWith = action
+                true
+            }
+            SidePanelActivity.setOpenForTest(true)
+            SidePanelTools.scheduleGlobalActionAfterClose(
+                action = android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,
+                delayMs = 50L,
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(80L, TimeUnit.MILLISECONDS)
+            assertNull("Action must not fire while panel is still open", calledWith)
+            val lp = window.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            assertEquals("Pill must be hidden before global action", 0f, lp.alpha, 0.001f)
+
+            SidePanelActivity.setOpenForTest(false)
+            shadowOf(Looper.getMainLooper()).idleFor(100L, TimeUnit.MILLISECONDS)
+            assertEquals(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, calledWith)
+        } finally {
+            SidePanelActivity.setOpenForTest(false)
+            CockpitAccessibilityService.isRunningOverrideForTest = null
+            CockpitAccessibilityService.globalActionRunnerForTest = null
             window.remove()
         }
     }
