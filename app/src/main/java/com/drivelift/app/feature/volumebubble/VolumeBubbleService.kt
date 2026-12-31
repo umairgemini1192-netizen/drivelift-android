@@ -137,7 +137,8 @@ class VolumeBubbleService : Service() {
 
         /** The action that opens the volume panel, for any DriveLift notification. */
         fun panelIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-            context, 1, Intent(context, VolumePanelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, 1, Intent(context, VolumePanelActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }

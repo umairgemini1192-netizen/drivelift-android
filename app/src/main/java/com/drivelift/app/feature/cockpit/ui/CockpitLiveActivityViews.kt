@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,13 +65,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -85,25 +89,35 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.drivelift.app.feature.cockpit.activities.CallState
 import com.drivelift.app.feature.cockpit.activities.CockpitDurationFormat
-import com.drivelift.app.feature.cockpit.activities.TripDistanceFormat
-import com.drivelift.app.feature.cockpit.activities.TripProgress
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
 import com.drivelift.app.feature.cockpit.activities.MapsTurnDirection
+import com.drivelift.app.feature.cockpit.activities.TripDistanceFormat
+import com.drivelift.app.feature.cockpit.activities.TripProgress
 import com.drivelift.app.feature.cockpit.hardware.CockpitHaptics
 import com.drivelift.app.feature.cockpit.notifications.CallAudioOutput
 import com.drivelift.app.feature.cockpit.notifications.CallAudioUiState
+import com.drivelift.app.ui.AppMotion
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.LIVE_LAMP
+import com.drivelift.app.ui.LIVE_ROAD
+import com.drivelift.app.ui.LampFace
+import com.drivelift.app.ui.LivingBall
+import com.drivelift.app.ui.LivingFitText
+import com.drivelift.app.ui.LivingPalette
+import com.drivelift.app.ui.LocalMotionLevel
 import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.MotionLevel
+import com.drivelift.app.ui.RoadFace
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -129,8 +143,8 @@ private const val WAVEFORM_STATIC_PHASE = 0.1f
 private const val WAVEFORM_MIN_FRACTION = 0.34f
 private const val WAVEFORM_HARMONIC_WEIGHT = 0.25f
 private const val WAVEFORM_HARMONIC_OFFSET = 0.3f
-private const val PULSE_HALO_SCALE = 0.25f
-private const val PULSE_HALO_ALPHA = 0.45f
+private const val RING_REACH = 0.42f
+private const val RING_ALPHA = 0.75f
 private const val SWAP_MIN_ALPHA = 0.2f
 private const val AXIS_LOCK_PX = 12f
 private const val DOT_MIN_ALPHA = 0.35f
@@ -547,7 +561,7 @@ internal fun RowScope.CollapsedNavigationContent(nav: CockpitLiveActivity.MapsNa
 
 /**
  * Body of the expanded island for a call, a screen recording or navigation. The caller supplies the
- * surface (pure OLED black with the specular rim), padding and the swipe gestures.
+ * surface (the living glass), padding and the swipe gestures.
  */
 @Composable
 internal fun DedicatedActivityCard(
@@ -592,8 +606,7 @@ internal fun DedicatedActivityCard(
                 if (primary !is CockpitLiveActivity.MapsNavActivity) {
                     CallCircleButton(
                         size = Tokens.Cockpit.HeaderActionWell,
-                        container = CockpitLivePalette.Charcoal,
-                        content = CockpitLivePalette.Cyan,
+                        tint = CockpitLivePalette.Cyan,
                         icon = Icons.Outlined.SwapHoriz,
                         description = "Swap activity",
                         tag = "cockpit-cycle-next",
@@ -628,22 +641,38 @@ private fun ActivityPagerDots(count: Int, activeIndex: Int) {
     }
 }
 
+/**
+ * A glass ball that is a button. [lit] fills it with light of its [tone]; otherwise only its rim
+ * carries it. [ring] is a ring that leaves the ball, from 0 to 1, or below 0 for none.
+ */
 @Composable
 private fun CallCircleButton(
     size: Dp,
-    container: Color,
-    content: Color,
     icon: ImageVector,
     description: String,
     tag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tone: Color = LivingPalette.Edge,
+    lit: Boolean = false,
+    tint: Color = CockpitLivePalette.White,
+    ring: () -> Float = { -1f },
 ) {
     val hapticContext = LocalContext.current
     val touchSize = size.coerceAtLeast(Tokens.TouchTarget)
+    val light by animateFloatAsState(if (lit) 1f else 0f, AppMotion.spec(Tokens.Living.SWITCH_MS), label = "button-light")
     Box(
         modifier = modifier
             .size(touchSize)
+            .drawBehind {
+                val r = size.toPx() / 2f
+                if (light > 0f) {
+                    val glow = r * 1.35f
+                    drawCircle(Brush.radialGradient(0.62f to tone.copy(alpha = 0.40f * light), 1f to tone.copy(alpha = 0f), center = center, radius = glow), glow)
+                }
+                val u = ring()
+                if (u in 0f..1f) drawCircle(tone, r * (1f + RING_REACH * u), alpha = RING_ALPHA * (1f - u) * (1f - u), style = Stroke(Tokens.Stroke.toPx()))
+            }
             .clip(CircleShape)
             .clickable(role = Role.Button, onClickLabel = description) {
                 CockpitHaptics.performClick(hapticContext)
@@ -655,17 +684,43 @@ private fun CallCircleButton(
         Box(
             modifier = Modifier
                 .size(size)
-                .clip(CircleShape)
-                .background(container),
+                .drawBehind {
+                    val r = this.size.minDimension / 2f
+                    drawCircle(LivingPalette.Obsidian, r)
+                    // The light lies in the bottom of the ball, so the sign on it stays easy to read.
+                    val foot = center + Offset(0f, r * 0.55f)
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to tone.copy(alpha = 0.12f + 0.78f * light), 0.55f to tone.copy(alpha = 0.05f + 0.50f * light), 1f to tone.copy(alpha = 0.22f * light),
+                            center = foot, radius = r * 1.5f,
+                        ),
+                        r,
+                    )
+                    drawArc(
+                        CockpitLivePalette.White, 205f, 130f, false, center - Offset(r * 0.86f, r * 0.86f), Size(r * 1.72f, r * 1.72f),
+                        alpha = 0.10f + 0.16f * light, style = Stroke(Tokens.Hairline.toPx() * 1.5f, cap = StrokeCap.Round),
+                    )
+                    drawCircle(tone, r - Tokens.Living.Rim.toPx() / 2f, alpha = 0.70f + 0.30f * light, style = Stroke(Tokens.Living.Rim.toPx()))
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = description,
-                tint = content,
-                modifier = Modifier.size(Tokens.Icon),
-            )
+            Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(Tokens.Icon))
         }
+    }
+}
+
+/** 0 to 1 once every [periodMs], [shift] of a turn later; below 0 while nothing may move. */
+private fun beat(clock: State<Long>, moving: Boolean, periodMs: Int, shift: Float = 0f): Float =
+    if (moving) (clock.value / periodMs.toFloat() + shift) % 1f else -1f
+
+@Composable
+private fun CallWho(call: CockpitLiveActivity.CallActivity, modifier: Modifier, under: @Composable () -> Unit) {
+    Column(modifier) {
+        LivingFitText(
+            call.callerName, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), CockpitLivePalette.White,
+            Modifier.fillMaxWidth().testTag("cockpit-call-caller"),
+        )
+        under()
     }
 }
 
@@ -674,75 +729,81 @@ private fun IncomingCallBanner(
     call: CockpitLiveActivity.CallActivity,
     actions: CockpitActivityActions,
 ) {
-    val reducedMotion = LocalReducedMotion.current
-    val transition = rememberInfiniteTransition(label = "cockpit_answer_pulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = Tokens.Cockpit.ANSWER_PULSE_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "answer_pulse",
-    )
+    val clock = rememberLivingClock()
+    val moving = LocalMotionLevel.current == MotionLevel.FULL
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("cockpit-call-incoming"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
     ) {
-        CallAvatar(avatar = call.avatar, name = call.callerName, size = Tokens.Cockpit.CallAvatar)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = call.callerName,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = CockpitLivePalette.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("cockpit-call-caller"),
-            )
+        CallAvatar(
+            avatar = call.avatar, name = call.callerName, size = Tokens.Cockpit.CallAvatar,
+            modifier = Modifier.drawBehind {
+                // The call arrives in rings.
+                val r = size.minDimension / 2f
+                drawCircle(CockpitLivePalette.Answer, r + Tokens.Stroke.toPx(), style = Stroke(Tokens.Living.Rim.toPx()))
+                for (k in 0..1) {
+                    val u = beat(clock, moving, Tokens.Cockpit.ANSWER_PULSE_MS * 2, k / 2f)
+                    if (u >= 0f) drawCircle(CockpitLivePalette.Answer, r * (1.06f + RING_REACH * u), alpha = RING_ALPHA * (1f - u), style = Stroke(Tokens.Hairline.toPx() * 1.5f))
+                }
+            },
+        )
+        CallWho(call, Modifier.weight(1f)) {
             Text(
                 text = call.sourceLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LivingPalette.Quiet,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         CallCircleButton(
             size = Tokens.Cockpit.CallActionButton,
-            container = CockpitLivePalette.Decline,
-            content = CockpitLivePalette.White,
+            tone = CockpitLivePalette.Decline,
+            lit = true,
             icon = Icons.Outlined.CallEnd,
             description = "Decline call from ${call.callerName}",
             tag = "cockpit-call-decline",
             onClick = { actions.onDeclineCall(call) },
         )
-        Box(contentAlignment = Alignment.Center) {
-            if (!reducedMotion) {
-                Box(
-                    modifier = Modifier
-                        .size(Tokens.Cockpit.CallActionButton)
-                        .graphicsLayer {
-                            val scale = 1f + PULSE_HALO_SCALE * pulse
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = PULSE_HALO_ALPHA * (1f - pulse)
-                        }
-                        .clip(CircleShape)
-                        .background(CockpitLivePalette.Answer),
-                )
+        CallCircleButton(
+            size = Tokens.Cockpit.CallActionButton,
+            tone = CockpitLivePalette.Answer,
+            lit = true,
+            icon = Icons.Outlined.Call,
+            description = "Answer call from ${call.callerName}",
+            tag = "cockpit-call-answer",
+            onClick = { actions.onAnswerCall(call) },
+            ring = { beat(clock, moving, Tokens.Cockpit.ANSWER_PULSE_MS) },
+        )
+    }
+}
+
+/** A string between two voices. It swings while the call is live and lies flat while you are muted. */
+@Composable
+private fun VoiceString(clock: State<Long>, muted: Boolean, modifier: Modifier = Modifier) {
+    val swing by animateFloatAsState(if (muted) 0f else 1f, AppMotion.spec(Tokens.Living.SWITCH_MS), label = "voice")
+    Canvas(modifier.fillMaxWidth().height(Tokens.Section)) {
+        val t = clock.value / 1_000f
+        val ends = Brush.horizontalGradient(
+            0f to CockpitLivePalette.Answer.copy(alpha = 0f), 0.2f to CockpitLivePalette.Answer, 0.8f to CockpitLivePalette.Cyan, 1f to CockpitLivePalette.Cyan.copy(alpha = 0f),
+        )
+        for (strand in 0..1) {
+            val line = Path()
+            val steps = 48
+            for (i in 0..steps) {
+                val x = i / steps.toFloat()
+                val envelope = sin(PI.toFloat() * x)
+                val way = if (strand == 0) 1f else -1f
+                val y = sin(x * 15f - way * t * 5.2f + strand) * 0.55f + sin(x * 27f + way * t * 3.7f) * 0.30f * (0.6f + 0.4f * sin(t * 2.3f))
+                val at = Offset(x * size.width, size.height / 2f + y * envelope * swing * size.height * 0.46f)
+                if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
             }
-            CallCircleButton(
-                size = Tokens.Cockpit.CallActionButton,
-                container = CockpitLivePalette.Answer,
-                content = CockpitLivePalette.White,
-                icon = Icons.Outlined.Call,
-                description = "Answer call from ${call.callerName}",
-                tag = "cockpit-call-answer",
-                onClick = { actions.onAnswerCall(call) },
-            )
+            val strength = if (strand == 0) 1f else 0.45f
+            drawPath(line, ends, alpha = 0.22f * strength, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(line, ends, alpha = strength, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
         }
     }
 }
@@ -756,6 +817,7 @@ private fun OngoingCallCard(
     val now by rememberTickingNowMs()
     val refresh by rememberUpdatedState(actions.onRefreshCallAudio)
     val screenOn = rememberIslandScreenFlow()
+    val clock = rememberLivingClock()
     LaunchedEffect(call.id, screenOn) {
         screenOn.whileOn(Tokens.Cockpit.AUDIO_REFRESH_MS) { refresh(call) }
     }
@@ -763,27 +825,22 @@ private fun OngoingCallCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("cockpit-call-ongoing"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Gutter),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
         ) {
-            CallAvatar(avatar = call.avatar, name = call.callerName, size = Tokens.Cockpit.CallAvatar)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = call.callerName,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = CockpitLivePalette.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("cockpit-call-caller"),
-                )
+            CallAvatar(
+                avatar = call.avatar, name = call.callerName, size = Tokens.Cockpit.CallAvatar,
+                modifier = Modifier.drawBehind { drawCircle(CockpitLivePalette.Answer, size.minDimension / 2f + Tokens.Stroke.toPx(), style = Stroke(Tokens.Living.Rim.toPx())) },
+            )
+            CallWho(call, Modifier.weight(1f)) {
                 Text(
                     text = "${call.sourceLabel} · ${CockpitDurationFormat.clock(now - call.startedAtMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = TABULAR_DIGITS),
+                    color = LivingPalette.Quiet,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("cockpit-call-subtitle"),
@@ -799,14 +856,13 @@ private fun OngoingCallCard(
             }
             CallCircleButton(
                 size = Tokens.Cockpit.CallInfoButton,
-                container = CockpitLivePalette.Charcoal,
-                content = CockpitLivePalette.White,
                 icon = Icons.Outlined.Info,
                 description = "Open call details",
                 tag = "cockpit-call-info",
                 onClick = { actions.onOpenCall(call) },
             )
         }
+        VoiceString(clock, muted = audio.isMuted)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val buttonSize = if (maxWidth < Tokens.Cockpit.COMPACT_CALL_WIDTH_DP.dp) {
                 Tokens.Cockpit.CallControlCompact
@@ -820,8 +876,8 @@ private fun OngoingCallCard(
             ) {
                 CallCircleButton(
                     size = buttonSize,
-                    container = if (audio.isOutputActive) CockpitLivePalette.White else CockpitLivePalette.Charcoal,
-                    content = if (audio.isOutputActive) CockpitLivePalette.OnLight else CockpitLivePalette.White,
+                    tone = if (audio.isOutputActive) CockpitLivePalette.Cyan else LivingPalette.Edge,
+                    lit = audio.isOutputActive,
                     icon = audioOutputIcon(audio.output),
                     description = "Audio output: ${audioOutputLabel(audio.output)}. Switch audio output",
                     tag = "cockpit-call-audio",
@@ -829,8 +885,8 @@ private fun OngoingCallCard(
                 )
                 CallCircleButton(
                     size = buttonSize,
-                    container = if (audio.isMuted) CockpitLivePalette.White else CockpitLivePalette.Charcoal,
-                    content = if (audio.isMuted) CockpitLivePalette.OnLight else CockpitLivePalette.White,
+                    tone = if (audio.isMuted) GlassPalette.SecondaryViolet else LivingPalette.Edge,
+                    lit = audio.isMuted,
                     icon = if (audio.isMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
                     description = if (audio.isMuted) "Unmute microphone" else "Mute microphone",
                     tag = "cockpit-call-mute",
@@ -838,8 +894,6 @@ private fun OngoingCallCard(
                 )
                 CallCircleButton(
                     size = buttonSize,
-                    container = CockpitLivePalette.Charcoal,
-                    content = CockpitLivePalette.White,
                     icon = Icons.Outlined.Videocam,
                     description = if (call.isVideo) "Open video call" else "Open call",
                     tag = "cockpit-call-open",
@@ -847,8 +901,8 @@ private fun OngoingCallCard(
                 )
                 CallCircleButton(
                     size = buttonSize,
-                    container = CockpitLivePalette.Decline,
-                    content = CockpitLivePalette.White,
+                    tone = CockpitLivePalette.Decline,
+                    lit = true,
                     icon = Icons.Outlined.CallEnd,
                     description = "Hang up",
                     tag = "cockpit-call-hangup",
@@ -880,41 +934,39 @@ private fun RecordingBanner(
 ) {
     val now by rememberTickingNowMs()
     val hapticContext = LocalContext.current
+    val clock = rememberLivingClock()
+    val moving = LocalMotionLevel.current == MotionLevel.FULL
+    val red = CockpitLivePalette.Recording
+    fun breath() = if (moving) 0.5f + 0.5f * sin(clock.value * 2f * PI.toFloat() / (Tokens.Cockpit.RECORDING_PULSE_MS * 2f)) else 1f
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("cockpit-recording-banner"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                PulsingDot(color = CockpitLivePalette.Recording)
-                Text(
-                    text = CockpitDurationFormat.clock(now - recording.startedAtMs),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = CockpitLivePalette.Recording,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("cockpit-recording-clock"),
-                )
-            }
+        // The recording light, breathing.
+        LivingBall(
+            source = LIVE_LAMP, size = Tokens.Cockpit.CallAvatar, time = clock, rim = { red },
+            modifier = Modifier.drawBehind {
+                val reach = size.minDimension * 0.78f
+                drawCircle(Brush.radialGradient(0.5f to red.copy(alpha = 0.18f + 0.26f * breath()), 1f to red.copy(alpha = 0f), center = center, radius = reach), reach)
+            },
+            face = { LampFace(1f, 0.10f + 0.45f * breath(), red) },
+        )
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Screen Recording",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = CockpitLivePalette.White,
+                text = CockpitDurationFormat.clock(now - recording.startedAtMs),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_DIGITS),
+                color = red,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("cockpit-recording-clock"),
             )
+            LivingFitText("Screen Recording", MaterialTheme.typography.bodyMedium, LivingPalette.Quiet, Modifier.fillMaxWidth())
         }
         Box(
             modifier = Modifier
-                .size(Tokens.TouchTarget)
+                .size(Tokens.Cockpit.CallControlStandard)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = "Stop screen recording") {
                     CockpitHaptics.performClick(hapticContext)
@@ -925,8 +977,8 @@ private fun RecordingBanner(
         ) {
             Box(
                 modifier = Modifier
-                    .size(Tokens.Cockpit.CallControlCompact)
-                    .clip(CircleShape)
+                    .fillMaxSize()
+                    .background(Brush.radialGradient(listOf(red.copy(alpha = 0.34f), LivingPalette.Obsidian)), CircleShape)
                     .border(Tokens.Cockpit.StopRingWidth, CockpitLivePalette.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -934,7 +986,7 @@ private fun RecordingBanner(
                     modifier = Modifier
                         .size(Tokens.Cockpit.RecordingStopBox + Tokens.Tiny)
                         .clip(RoundedCornerShape(Tokens.Tiny))
-                        .background(CockpitLivePalette.Recording)
+                        .background(red)
                         .semantics { contentDescription = "Stop screen recording" },
                 )
             }
@@ -967,6 +1019,9 @@ private fun NavigationCard(
     } else {
         null
     }
+    val clock = rememberLivingClock()
+    val road = remember { Meter() }
+    val turnTone = MaterialTheme.colorScheme.tertiary
     val etaValue = nav.etaText.ifBlank { "--" }
     val leftLabel = "LEFT"
     val leftValue = TripDistanceFormat.hudValue(nav.remainingTripKm, nav.tripUsesMiles)
@@ -989,24 +1044,15 @@ private fun NavigationCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Row),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Cockpit.NavTurnBadgeSize)
-                    .clip(RoundedCornerShape(Tokens.RowLoose))
-                    .background(
-                        if (maneuverStyle == ManeuverIconStyle.LIGHT_BADGE) {
-                            CockpitLivePalette.White
-                        } else {
-                            CockpitLivePalette.Charcoal
-                        },
-                    )
-                    .border(
-                        width = Tokens.Hairline,
-                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(Tokens.RowLoose),
-                    )
-                    .testTag("cockpit-nav-turn-icon"),
-                contentAlignment = Alignment.Center,
+            // The road runs under the turn, faster as you drive faster.
+            LivingBall(
+                source = LIVE_ROAD, size = Tokens.Cockpit.NavTurnBadgeSize, time = clock, rim = { turnTone },
+                modifier = Modifier.testTag("cockpit-nav-turn-icon"),
+                face = { RoadFace(1f, road.advance(clock.value / 1_000f, 0.12f + (nav.speedKmh ?: 0) / 110f), 0f, turnTone) },
+                over = { at, r ->
+                    if (maneuverStyle == ManeuverIconStyle.LIGHT_BADGE) drawCircle(CockpitLivePalette.White, r * 0.74f, at)
+                    else drawCircle(Brush.radialGradient(0.35f to LivingPalette.Obsidian.copy(alpha = 0.85f), 1f to LivingPalette.Obsidian.copy(alpha = 0f), center = at, radius = r * 0.92f), r * 0.92f, at)
+                },
             ) {
                 if (maneuverImage != null) {
                     Image(
@@ -1018,13 +1064,13 @@ private fun NavigationCard(
                         } else {
                             null
                         },
-                        modifier = Modifier.size(Tokens.Cockpit.NavTurnBadgeSize - Tokens.Small),
+                        modifier = Modifier.size(Tokens.Cockpit.NavTurnBadgeSize * 0.62f),
                     )
                 } else {
                     Icon(
                         imageVector = navManeuverIcon(nav.turnDirection),
                         contentDescription = "Next maneuver",
-                        tint = MaterialTheme.colorScheme.tertiary,
+                        tint = CockpitLivePalette.White,
                         modifier = Modifier.size(Tokens.Header),
                     )
                 }
@@ -1052,7 +1098,7 @@ private fun NavigationCard(
                     Text(
                         text = nav.destinationText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = LivingPalette.Quiet,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1061,8 +1107,7 @@ private fun NavigationCard(
             if (canSwap) {
                 CallCircleButton(
                     size = Tokens.Cockpit.HeaderActionWell,
-                    container = CockpitLivePalette.Charcoal,
-                    content = CockpitLivePalette.Cyan,
+                    tint = CockpitLivePalette.Cyan,
                     icon = Icons.Outlined.SwapHoriz,
                     description = "Swap activity",
                     tag = "cockpit-cycle-next",
@@ -1071,8 +1116,6 @@ private fun NavigationCard(
             }
             CallCircleButton(
                 size = Tokens.Cockpit.HeaderActionWell,
-                container = CockpitLivePalette.Charcoal,
-                content = CockpitLivePalette.White,
                 icon = Icons.AutoMirrored.Outlined.OpenInNew,
                 description = "Open Maps",
                 tag = "cockpit-expanded-open-app",
@@ -1167,20 +1210,19 @@ private fun NavigationCard(
 
         // Crisp 2 dp trip progress hairline at the bottom of the HUD.
         if (trip != null) {
-            Box(
-                modifier = Modifier
+            val driven by animateFloatAsState(trip.fraction, AppMotion.spec(Tokens.Living.SWAP_MS), label = "trip")
+            Canvas(
+                Modifier
                     .fillMaxWidth()
                     .height(Tokens.Cockpit.NavProgressHairline)
-                    .clip(CircleShape)
-                    .background(CockpitLivePalette.Charcoal)
                     .testTag("cockpit-nav-progress"),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(trip.fraction)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.tertiary),
-                )
+                val y = size.height / 2f
+                val head = size.width * driven
+                drawLine(LivingPalette.Edge, Offset(0f, y), Offset(size.width, y), size.height, StrokeCap.Round, alpha = 0.35f)
+                if (head > 0f) drawLine(Brush.horizontalGradient(listOf(turnTone.copy(alpha = 0.35f), turnTone), endX = head), Offset(0f, y), Offset(head, y), size.height, StrokeCap.Round)
+                drawCircle(turnTone, Tokens.Snug.toPx(), Offset(head, y), alpha = 0.28f)
+                drawCircle(CockpitLivePalette.White, Tokens.Stroke.toPx() * 1.2f, Offset(head, y))
             }
         }
     }
@@ -1198,23 +1240,18 @@ private fun NavHudMetricCell(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(GlassPalette.Well)
-            .border(Tokens.Hairline, GlassPalette.WellEdge, shape)
+            .background(LivingPalette.Obsidian.copy(alpha = 0.55f))
+            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0f), accent.copy(alpha = 0.10f))))
+            .border(Tokens.Hairline, accent.copy(alpha = 0.38f), shape)
             .padding(horizontal = Tokens.Snug, vertical = Tokens.Snug)
             .semantics(mergeDescendants = true) { contentDescription = "$label $value" }
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Tokens.Stroke),
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = TABULAR_DIGITS,
-            ),
-            color = accent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        LivingFitText(
+            value, MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_DIGITS),
+            accent, Modifier.fillMaxWidth(), TextAlign.Center,
         )
         Text(
             text = label,
@@ -1222,7 +1259,7 @@ private fun NavHudMetricCell(
                 fontSize = Tokens.Cockpit.NavTripTextSize,
                 fontWeight = FontWeight.SemiBold,
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = LivingPalette.Quiet,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -24,6 +24,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -358,35 +360,37 @@ class CockpitPr99StackedSpeedsWifiCardWidgetTest {
 
             // One-tap Wi-Fi location hint works cleanly.
             compose.onNodeWithTag("cockpit-wifi-location-hint")
+                .performScrollTo()
                 .assertHeightIsAtLeast(Tokens.TouchTarget)
                 .performClick()
             compose.waitForIdle()
             assertEquals(1, locationHintClicks)
 
-            // Aligned 2-column Quick Deck Grid: Row 1 & Row 2 share exact column edges, Torch has
-            // label and spans the exact grid outer edges (no lone odd-sized square).
-            val wifiBounds = compose.onNodeWithTag("cockpit-tile-wifi").getBoundsInRoot()
-            val dataBounds = compose.onNodeWithTag("cockpit-tile-data").getBoundsInRoot()
-            val btBounds = compose.onNodeWithTag("cockpit-tile-bluetooth").getBoundsInRoot()
-            val ringerBounds = compose.onNodeWithTag("cockpit-tile-ringer").getBoundsInRoot()
-            val torchBounds = compose.onNodeWithTag("cockpit-torch-toggle").getBoundsInRoot()
-
-            assertEquals(wifiBounds.left.value, btBounds.left.value, 1f)
-            assertEquals(wifiBounds.right.value, btBounds.right.value, 1f)
-            assertEquals(dataBounds.left.value, ringerBounds.left.value, 1f)
-            assertEquals(dataBounds.right.value, ringerBounds.right.value, 1f)
-            assertEquals(wifiBounds.left.value, torchBounds.left.value, 1f)
-            assertEquals(dataBounds.right.value, torchBounds.right.value, 1f)
-            compose.onNodeWithText("Torch").assertIsDisplayed()
+            // The network in use is the big ball on the right and the other waits left of it. The
+            // switches under them share one line and one width, inside the panel's edges.
+            val card = compose.onNodeWithTag("cockpit-expanded-card").getUnclippedBoundsInRoot()
+            val wifiBounds = compose.onNodeWithTag("cockpit-tile-wifi").getUnclippedBoundsInRoot()
+            val dataBounds = compose.onNodeWithTag("cockpit-tile-data").getUnclippedBoundsInRoot()
+            assertTrue("mobile data ends before the big ball", dataBounds.right <= wifiBounds.left)
+            assertTrue("the big ball stays inside the panel", wifiBounds.right <= card.right)
+            val switches = listOf("cockpit-tile-bluetooth", "cockpit-tile-ringer", "cockpit-torch-toggle")
+                .map { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+            switches.forEach { switch ->
+                assertEquals(switches[0].top.value, switch.top.value, 1f)
+                assertEquals((switches[0].right - switches[0].left).value, (switch.right - switch.left).value, 1f)
+                assertTrue("switches stand under both networks", switch.top >= wifiBounds.bottom && switch.top >= dataBounds.bottom)
+            }
+            assertTrue("switches fill the panel's width", switches.last().right > wifiBounds.left)
+            compose.onNodeWithText("Torch").performScrollTo().assertIsDisplayed()
 
             // Full SSID/status is present in the tile content description.
-            compose.onNodeWithContentDescription("Wi-Fi, Wi-Fi connected").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Wi-Fi, Wi-Fi connected").performScrollTo().assertIsDisplayed()
 
             // Pinned apps wrap into a grid (owner report, 18 December 2026: the scrolling row cut
             // the last app off at the right edge): every app sits whole inside the row's width.
-            val grid = compose.onNodeWithTag("cockpit-pinned-apps-row").getBoundsInRoot()
+            val grid = compose.onNodeWithTag("cockpit-pinned-apps-row").getUnclippedBoundsInRoot()
             manyPinned.forEach { app ->
-                val tile = compose.onNodeWithTag("cockpit-pinned-${app.packageName}").assertExists().getBoundsInRoot()
+                val tile = compose.onNodeWithTag("cockpit-pinned-${app.packageName}").assertExists().getUnclippedBoundsInRoot()
                 assertTrue("${app.label} starts inside the grid", tile.left >= grid.left - 1.dp)
                 assertTrue("${app.label} ends inside the grid", tile.right <= grid.right + 1.dp)
             }

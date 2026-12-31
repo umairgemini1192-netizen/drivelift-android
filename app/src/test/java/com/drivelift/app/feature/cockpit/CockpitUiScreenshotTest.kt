@@ -114,6 +114,15 @@ import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.appVersionLabel
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import com.drivelift.app.feature.cockpit.hardware.AndroidAutoTileState
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsMode
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsTileState
+import com.drivelift.app.feature.cockpit.ui.LocalIslandMobileSignalOverride
+import com.drivelift.app.feature.cockpit.ui.LocalRateHistory
+import com.drivelift.app.feature.cockpit.ui.RateHistory
+import com.drivelift.app.feature.cockpit.widget.MobileSignal
+import com.drivelift.app.feature.cockpit.widget.MobileSignalState
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -621,6 +630,84 @@ class CockpitUiScreenshotTest {
         }
     }
 
+    /** The redesigned panel as it opens on a normal day: networks, last minute, switches, DNS, apps. */
+    @Test
+    fun livingCockpitPanelShowsBothNetworksTheLastMinuteAndEverySwitch() {
+        val history = RateHistory { 100_000L }.apply {
+            for (second in 0..60) {
+                push(
+                    up = 90_000L + 70_000L * (second * 7 % 11) / 10,
+                    down = 400_000L + 900_000L * (second * 5 % 13) / 12,
+                    at = 40_000L + second * 1_000L,
+                )
+            }
+        }
+        val controls = syntheticQuickControls.copy(
+            privateDns = PrivateDnsTileState(PrivateDnsMode.HOSTNAME, "dns.example.net", canSwitch = true, label = "dns.example.net"),
+            androidAuto = AndroidAutoTileState(installed = true, enabled = true),
+        )
+        launchAndAssert(
+            name = "cockpit-living-panel",
+            content = {
+                CompositionLocalProvider(
+                    LocalIdleNetworkOverride provides IdleNetworkSnapshot(IdleNetworkKind.WIFI, "Wi-Fi", 212_000L, 1_400_000L),
+                    LocalIslandWifiSignalOverride provides WifiSignal(WifiSignalState.CONNECTED, -65),
+                    LocalIslandMobileSignalOverride provides MobileSignal(MobileSignalState.CONNECTED, level = 3, dbm = -101, networkType = "4G"),
+                    LocalRateHistory provides history,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(Tokens.Medium),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ExpandedCockpitCard(
+                            slotState = CockpitSlotState(isExpanded = true),
+                            telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = true),
+                            torchState = TorchUiState(available = true, isOn = true, brightnessLevel = 4, maxLevel = 5, supportsBrightnessSlider = true),
+                            quickControls = controls,
+                            pinnedApps = syntheticPinned,
+                            onCollapse = {},
+                            onCycleNext = {},
+                            onCyclePrevious = {},
+                            onSoftDismiss = {},
+                            onRestoreDismissed = {},
+                            onTapActivity = {},
+                            onStopDesktopDrop = {},
+                            onOpenDriveLiftCockpit = {},
+                            onToggleInlineReply = {},
+                            onSendWhatsAppReply = { _, _ -> },
+                            onToggleTorch = {},
+                            onTorchBrightnessChange = {},
+                            onToggleTorchSos = {},
+                            onLaunchPinnedApp = {},
+                        )
+                    }
+                }
+            },
+            verify = {
+                val card = compose.onNodeWithTag("cockpit-expanded-card").getBoundsInRoot()
+                val tags = listOf(
+                    "cockpit-tile-wifi", "cockpit-tile-data", "cockpit-tile-bluetooth", "cockpit-tile-ringer",
+                    "cockpit-torch-toggle", "cockpit-tile-android-auto", "cockpit-tile-dns",
+                )
+                tags.forEach { tag ->
+                    val box = compose.onNodeWithTag(tag)
+                        .assertHeightIsAtLeast(Tokens.TouchTarget)
+                        .assertWidthIsAtLeast(Tokens.TouchTarget)
+                        .getUnclippedBoundsInRoot()
+                    assertTrue("$tag starts inside the panel", box.left >= card.left)
+                    assertTrue("$tag ends inside the panel", box.right <= card.right)
+                }
+                compose.onAllNodesWithText("-65 dBm", useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithText("dns.example.net").assertExists()
+                compose.onNodeWithTag("cockpit-torch-slider").assertExists()
+                // The two networks never lie over each other.
+                val wifi = compose.onNodeWithTag("cockpit-tile-wifi").getUnclippedBoundsInRoot()
+                val data = compose.onNodeWithTag("cockpit-tile-data").getUnclippedBoundsInRoot()
+                assertTrue("mobile data ends before the big Wi-Fi ball", data.right <= wifi.left)
+            },
+        )
+    }
+
     @Test
     fun expandedIslandDisablesTorchWhenCameraBusy() {
         val slotState = CockpitSlotState(
@@ -853,11 +940,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.124 (build 116)",
+            "DriveLift 1.0.0-preview.125 (build 117)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.124 (build 116 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.125 (build 117 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -2485,9 +2572,22 @@ class CockpitUiScreenshotTest {
                     assertSpeedDisplayed("1.4M", atLeast = 3)
                 }
 
-                // The expanded strip names the connection with its strength in dBm.
-                compose.onNodeWithText("Wi-Fi \u00B7 -65 dBm").assertExists()
-                compose.onNodeWithTag("cockpit-expanded-net-connection").assertExists()
+                // The open panel shows the strength in dBm inside the big network ball.
+                compose.onAllNodesWithText("-65 dBm", useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithTag("cockpit-expanded-net-connection", useUnmergedTree = true).assertExists()
+                assertTrue(
+                    "live Wi-Fi reading must not show Wi-Fi Off",
+                    compose.onAllNodesWithText("Wi-Fi Off", substring = true, useUnmergedTree = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                assertTrue(
+                    "live Wi-Fi reading must not announce Wi-Fi Off",
+                    compose.onAllNodesWithContentDescription("Wi-Fi Off", substring = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                compose.onAllNodesWithText("Connected", useUnmergedTree = true)[0].assertExists()
 
                 val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
                 for (index in 0..2) {

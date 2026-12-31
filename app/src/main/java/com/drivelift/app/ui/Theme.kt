@@ -239,6 +239,31 @@ object CockpitLivePalette {
     val White = Color(0xFFFFFFFF)
 }
 
+/** The living glass (31 December 2026): what lies under its light, and the light of its lamps. */
+object LivingPalette {
+    /** The dark every ball and bar stands on. */
+    val Obsidian = Color(0xFF03080C)
+
+    /** A rim or a sign with nothing to say. */
+    val Edge = Color(0xFF7399A6)
+    val Quiet = Color(0xFFADC4CF)
+
+    /** The air round the network that is in use. */
+    val Air = Color(0xFF0A80EB)
+
+    /** Notifications, beside the ringer's violet. */
+    val Sky = Color(0xFF6BA8FF)
+
+    /** The alarm's own gold. */
+    val Alarm = Color(0xFFFFBD33)
+
+    /** Torch amber, screen gold, the hot middle of a lamp, and a sign drawn on it. */
+    val Torch = Color(0xFFFF9E29)
+    val Screen = Color(0xFFFFE69E)
+    val LampWhite = Color(0xFFFFF8E8)
+    val LampInk = Color(0xFF3A2A08)
+}
+
 /**
  * Tabular digits (rule 11 in docs/AI_CONTEXT.md): every digit is the same width, so times,
  * speeds, sizes, percentages and counters do not shift sideways as they change. Set once on
