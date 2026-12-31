@@ -264,6 +264,38 @@ object LivingPalette {
     val LampInk = Color(0xFF3A2A08)
 }
 
+/** Colors for the two-part edge pill and its side panel (approved 31 December 2026). */
+object PillPalette {
+    val Teal = Color(0xFF00DBD1)
+    val CyanGlow = Color(0xFF00E0F0)
+    val CyanRim = Color(0xFF00E6F2)
+    val RedMuted = Color(0xFFFF4545)
+    val VioletGlow = Color(0xFFA866DB)
+    val ChevronViolet = Color(0xFFB370E0)
+    val ChevronCyan = Color(0xFF29E6ED)
+    val ChevronInnerStart = Color(0xFF998FBD)
+    val ChevronInnerEnd = Color(0xFF66C7E6)
+    val SpeakerWhite = Color(0xFFE6E8EB)
+    val SpeakerScrim = Color(0x9903080C)
+    val BodyBase = Color(0xFF040609)
+    val BodyLower = Color(0xFF070B0E)
+    val BodyWall = Color(0xFF0A1018)
+    val ShadowBlack = Color(0x99000000)
+    val SpecularWhite = Color(0xFFEDF2F7)
+    val LowerCoolGlow = Color(0xFF6B8FA8)
+    val ChoiceTrack = Color(0x99070B14)
+    val ChoiceDrop = Color(0xFF7B61B8)
+    val ChoiceDropEnd = Color(0xFF5E4799)
+    val ChoiceDropEdge = Color(0xFFC4B5FD)
+    val IconRing = Color(0x4DFFFFFF)
+    val AddDashed = Color(0x66ADC4CF)
+    val MenuSurface = Color(0xF20B1022)
+    val SearchFill = Color(0xB8080D16)
+    val SearchBorder = Color(0x407399A6)
+    val HighlightFill = Color(0x406D51B5)
+    val HighlightEdge = Color(0xCCA78BFA)
+}
+
 /**
  * Tabular digits (rule 11 in docs/AI_CONTEXT.md): every digit is the same width, so times,
  * speeds, sizes, percentages and counters do not shift sideways as they change. Set once on

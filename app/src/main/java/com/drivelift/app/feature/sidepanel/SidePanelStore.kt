@@ -1,0 +1,159 @@
+package com.drivelift.app.feature.sidepanel
+
+import android.content.Context
+import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One item in the side panel grid. Folders are wired in PR B; schema lives here so data survives upgrades. */
+sealed interface SidePanelEntry {
+    data class App(val packageName: String) : SidePanelEntry
+    data class Folder(
+        val id: String,
+        val name: String,
+        val packages: List<String>,
+    ) : SidePanelEntry
+}
+
+/**
+ * Local-only store for the side panel's apps, folders, and order.
+ * Separate from PinnedAppsRepository because PinnedAppsRepository holds only a flat list.
+ */
+class SidePanelStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    val isSeeded: Boolean
+        get() = prefs.getBoolean(KEY_SEEDED, false)
+
+    fun entries(): List<SidePanelEntry> {
+        val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
+        return decodeEntries(raw)
+    }
+
+    fun setEntries(entries: List<SidePanelEntry>) {
+        prefs.edit()
+            .putString(KEY_ENTRIES, encodeEntries(entries))
+            .putBoolean(KEY_SEEDED, true)
+            .apply()
+    }
+
+    /** Flat list of every package currently placed directly on the panel or inside a folder. */
+    fun appPackages(): List<String> = entries().flatMap { entry ->
+        when (entry) {
+            is SidePanelEntry.App -> listOf(entry.packageName)
+            is SidePanelEntry.Folder -> entry.packages
+        }
+    }
+
+    /** Adds [packageName] to the root grid if not already present anywhere on the panel. */
+    fun addApp(packageName: String) {
+        if (packageName.isBlank()) return
+        if (packageName in appPackages()) return
+        setEntries(entries() + SidePanelEntry.App(packageName))
+    }
+
+    /** Removes [packageName] from the root grid or any folder containing it. */
+    fun removeApp(packageName: String) {
+        val updated = entries().mapNotNull { entry ->
+            when (entry) {
+                is SidePanelEntry.App -> entry.takeUnless { it.packageName == packageName }
+                is SidePanelEntry.Folder -> {
+                    val left = entry.packages.filterNot { it == packageName }
+                    when {
+                        left.isEmpty() -> null
+                        left.size == 1 -> SidePanelEntry.App(left.first())
+                        else -> entry.copy(packages = left)
+                    }
+                }
+            }
+        }
+        setEntries(updated)
+    }
+
+    /** Seeds up to [limit] launchable installed apps on first run only. */
+    fun seedIfFirstRun(installed: List<PinnedAppInfo>, limit: Int = DEFAULT_SEED_COUNT) {
+        if (isSeeded) return
+        val initial = installed.take(limit).map { SidePanelEntry.App(it.packageName) }
+        setEntries(initial)
+    }
+
+    companion object {
+        const val PREFS = "drivelift-side-panel"
+        const val KEY_ENTRIES = "entries_json"
+        const val KEY_SEEDED = "seeded"
+        const val DEFAULT_SEED_COUNT = 8
+
+        internal fun encodeEntries(entries: List<SidePanelEntry>): String {
+            val arr = JSONArray()
+            for (entry in entries) {
+                val obj = JSONObject()
+                when (entry) {
+                    is SidePanelEntry.App -> {
+                        obj.put("type", "app")
+                        obj.put("pkg", entry.packageName)
+                    }
+                    is SidePanelEntry.Folder -> {
+                        obj.put("type", "folder")
+                        obj.put("id", entry.id)
+                        obj.put("name", entry.name)
+                        val pkgs = JSONArray()
+                        for (p in entry.packages) pkgs.put(p)
+                        obj.put("pkgs", pkgs)
+                    }
+                }
+                arr.put(obj)
+            }
+            return arr.toString()
+        }
+
+        internal fun decodeEntries(raw: String): List<SidePanelEntry> = runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    when (obj.optString("type")) {
+                        "app" -> {
+                            val pkg = obj.optString("pkg")
+                            if (pkg.isNotBlank()) add(SidePanelEntry.App(pkg))
+                        }
+                        "folder" -> {
+                            val id = obj.optString("id")
+                            val name = obj.optString("name")
+                            val pkgsJson = obj.optJSONArray("pkgs") ?: JSONArray()
+                            val pkgs = buildList {
+                                for (j in 0 until pkgsJson.length()) {
+                                    val p = pkgsJson.optString(j)
+                                    if (p.isNotBlank()) add(p)
+                                }
+                            }
+                            if (id.isNotBlank() && pkgs.isNotEmpty()) {
+                                add(SidePanelEntry.Folder(id, name.ifBlank { "Folder" }, pkgs))
+                            }
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        /**
+         * Ranks installed apps matching [query], best match first:
+         * exact label -> prefix -> word-start match -> substring -> alphabetical.
+         */
+        fun searchApps(query: String, apps: List<PinnedAppInfo>): List<PinnedAppInfo> {
+            val q = query.trim().lowercase()
+            if (q.isEmpty()) return apps.sortedBy { it.label.lowercase() }
+            return apps.mapNotNull { app ->
+                val label = app.label.lowercase()
+                val score = when {
+                    label == q -> 0
+                    label.startsWith(q) -> 1
+                    label.split(' ', '-', '_').any { it.startsWith(q) } -> 2
+                    label.contains(q) -> 3
+                    app.packageName.lowercase().contains(q) -> 4
+                    else -> return@mapNotNull null
+                }
+                score to app
+            }.sortedWith(compareBy({ it.first }, { it.second.label.lowercase() })).map { it.second }
+        }
+    }
+}

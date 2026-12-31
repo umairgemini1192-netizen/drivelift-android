@@ -91,15 +91,22 @@ class VolumeBubbleTest {
     }
 
     @Test
-    fun ringDrawableDrawsEveryState() {
-        val d = BubbleRingDrawable(fill = 0x33000000, edge = 0x4DFFFFFF, cyan = 0xFF22D3EE.toInt(), red = 0xFFFF4D5E.toInt(), thinPx = 2f, ringPx = 5f)
-        d.setBounds(0, 0, 96, 96)
-        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
-        for (ring in BubbleRing.entries) {
-            d.ring = ring
-            d.draw(android.graphics.Canvas(bitmap))
-            assertEquals(ring, d.ring)
+    fun pillDrawsEverySoundStateWithoutCrashing() {
+        val states = listOf(
+            PillVisualState(volumeFraction = 0.55f),
+            PillVisualState(volumeFraction = 0f, muted = 1f),
+            PillVisualState(volumeFraction = 0f, muted = 1f, silent = 1f),
+            PillVisualState(volumeFraction = 0.55f, vibrate = true, vibrateShakeDp = 1f),
+            PillVisualState(volumeFraction = 1f, onRight = true, size = PillSize.LARGE),
+            PillVisualState(volumeFraction = 0.1f, size = PillSize.SMALL, see = 0.4f),
+            PillVisualState(volumeFraction = 0.5f, thin = 1f),
+        )
+        val bitmap = android.graphics.Bitmap.createBitmap(200, 560, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        for (state in states) {
+            drawPill(canvas, 200f, 560f, density = 2.625f, state = state, shader = null, useHardwareShader = false)
         }
+        assertTrue(bitmap.width == 200 && bitmap.height == 560)
     }
 
     @Test

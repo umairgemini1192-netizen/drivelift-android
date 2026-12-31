@@ -149,6 +149,7 @@ class CockpitAccessibilityService :
             val pkg = event.packageName?.toString()
             if (!pkg.isNullOrBlank() && pkg != applicationContext.packageName && pkg != "com.android.systemui") {
                 lastForegroundPackage = pkg
+                volumeBubble?.onForegroundPackageChanged(pkg)
             }
             val graph = Graph.get(applicationContext)
             graph.appLock.onForegroundWindowChanged(

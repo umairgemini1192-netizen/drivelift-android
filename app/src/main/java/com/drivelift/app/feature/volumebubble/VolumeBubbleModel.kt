@@ -2,30 +2,102 @@ package com.drivelift.app.feature.volumebubble
 
 import android.content.Context
 import android.media.AudioManager
+import com.drivelift.app.ui.Tokens
 
-/** What a burst of taps on the bubble means. */
-enum class BubbleGesture { OPEN_PANEL, TOGGLE_MEDIA_MUTE, TOGGLE_VIBRATE }
+/** Which half of the two-part edge pill a touch landed on. */
+enum class PillHalf { UPPER, LOWER }
+
+/** Drawn pill sizes in dp. R is half the pill's width; medium is the default. */
+enum class PillSize(
+    val widthDp: Float,
+    val heightDp: Float,
+    val rDp: Float,
+    val upperDp: Float,
+    val lowerDp: Float,
+    val restShownDp: Float,
+    val label: String,
+) {
+    SMALL(
+        widthDp = Tokens.SidePill.SMALL_WIDTH_DP,
+        heightDp = Tokens.SidePill.SMALL_HEIGHT_DP,
+        rDp = Tokens.SidePill.SMALL_R_DP,
+        upperDp = Tokens.SidePill.SMALL_UPPER_DP,
+        lowerDp = Tokens.SidePill.SMALL_LOWER_DP,
+        restShownDp = Tokens.SidePill.SMALL_REST_SHOWN_DP,
+        label = "Small",
+    ),
+    MEDIUM(
+        widthDp = Tokens.SidePill.MEDIUM_WIDTH_DP,
+        heightDp = Tokens.SidePill.MEDIUM_HEIGHT_DP,
+        rDp = Tokens.SidePill.MEDIUM_R_DP,
+        upperDp = Tokens.SidePill.MEDIUM_UPPER_DP,
+        lowerDp = Tokens.SidePill.MEDIUM_LOWER_DP,
+        restShownDp = Tokens.SidePill.MEDIUM_REST_SHOWN_DP,
+        label = "Medium",
+    ),
+    LARGE(
+        widthDp = Tokens.SidePill.LARGE_WIDTH_DP,
+        heightDp = Tokens.SidePill.LARGE_HEIGHT_DP,
+        rDp = Tokens.SidePill.LARGE_R_DP,
+        upperDp = Tokens.SidePill.LARGE_UPPER_DP,
+        lowerDp = Tokens.SidePill.LARGE_LOWER_DP,
+        restShownDp = Tokens.SidePill.LARGE_REST_SHOWN_DP,
+        label = "Large",
+    );
+
+    companion object {
+        fun fromStored(name: String?): PillSize = entries.firstOrNull { it.name == name } ?: MEDIUM
+    }
+}
+
+/** How the pill behaves when another app hides the system bars (full screen). */
+enum class FullScreenMode(val label: String) {
+    HIDE("Hide"),
+    THIN_LINE("Thin line"),
+    STAY("Stay");
+
+    companion object {
+        fun fromStored(name: String?): FullScreenMode = entries.firstOrNull { it.name == name } ?: THIN_LINE
+    }
+}
+
+/** What a burst of taps on the pill means. */
+enum class BubbleGesture { OPEN_PANEL, TOGGLE_MEDIA_MUTE, TOGGLE_VIBRATE, OPEN_SIDE_PANEL }
 
 /**
- * Counts taps on the floating volume bubble (owner request, 12 December 2026): one tap opens the
- * panel, two mute or unmute media, three switch the ringer to vibrate and back. A third tap acts at
- * once; one or two taps act when no further tap comes within [windowMs]. The window is short so a
- * single tap still feels quick.
+ * Counts taps on the two-part edge pill.
+ *
+ * Upper half: one tap opens the volume panel, two mute or unmute media, three switch the ringer to
+ * vibrate and back. A third tap acts at once; one or two taps act when no further tap comes within
+ * [windowMs]. Lower half: one tap opens the side panel at once with no wait, flushing any pending
+ * upper tap so two quick taps on different halves are two single taps, never a mute.
  */
 class BubbleTaps(val windowMs: Long = TAP_WINDOW_MS) {
     private var count = 0
 
-    /** A tap. Returns the gesture to run now (only for the third tap), or null to wait [windowMs]. */
-    fun onTap(): BubbleGesture? {
-        count++
-        if (count >= 3) {
-            count = 0
-            return BubbleGesture.TOGGLE_VIBRATE
+    data class TapOutcome(val immediate: BubbleGesture?, val flushed: BubbleGesture? = null)
+
+    /** A tap on [half]. Returns what should run now and any pending upper gesture flushed first. */
+    fun onTap(half: PillHalf): TapOutcome = when (half) {
+        PillHalf.LOWER -> {
+            val flushed = onQuiet()
+            TapOutcome(immediate = BubbleGesture.OPEN_SIDE_PANEL, flushed = flushed)
         }
-        return null
+        PillHalf.UPPER -> {
+            count++
+            if (count >= 3) {
+                count = 0
+                TapOutcome(immediate = BubbleGesture.TOGGLE_VIBRATE)
+            } else {
+                TapOutcome(immediate = null)
+            }
+        }
     }
 
-    /** No tap came within [windowMs] of the last one. Returns the gesture for the taps so far, if any. */
+    /** Convenience overload for upper-half taps. Returns the gesture to run now (third tap only). */
+    fun onTap(): BubbleGesture? = onTap(PillHalf.UPPER).immediate
+
+    /** No tap came within [windowMs] of the last upper tap. Returns the gesture for the taps so far, if any. */
     fun onQuiet(): BubbleGesture? {
         val taps = count
         count = 0
@@ -74,6 +146,38 @@ object BubblePlacement {
 
     /** How long the bubble stays fully out after the last touch, longer than a triple tap. */
     const val TUCK_DELAY_MS = 2_500L
+
+    /** The seam offset below the pill's vertical centre, in pixels. */
+    fun pillSeamOffsetPx(size: PillSize, density: Float): Float =
+        Tokens.SidePill.SEAM_R * size.rDp * density
+
+    /** Which half of the pill owns a touch whose centre is at [touchY] (in the same coordinates as [pillTopY]). */
+    fun pillHitHalf(touchY: Float, pillTopY: Float, size: PillSize, density: Float): PillHalf {
+        val pillHeightPx = size.heightDp * density
+        val seamY = pillTopY + pillHeightPx / 2f + pillSeamOffsetPx(size, density)
+        return if (touchY < seamY) PillHalf.UPPER else PillHalf.LOWER
+    }
+
+    /** Width of the touch target in dp: never under 48 dp, even at Small or at rest. */
+    fun pillTouchWidthDp(size: PillSize): Float = maxOf(Tokens.SidePill.OLD_BUBBLE_DP, size.widthDp)
+
+    /** Left x of the drawn pill at rest: [restShownPx] visible on its edge. */
+    fun pillRestX(onRight: Boolean, pillWidthPx: Int, restShownPx: Int, screenWidthPx: Int): Int =
+        if (onRight) screenWidthPx - restShownPx else restShownPx - pillWidthPx
+
+    /** Left x of the drawn pill while slid out on touch: [marginPx] from its edge. */
+    fun pillShownX(onRight: Boolean, pillWidthPx: Int, marginPx: Int, screenWidthPx: Int): Int =
+        if (onRight) (screenWidthPx - pillWidthPx - marginPx).coerceAtLeast(0) else marginPx
+
+    /** Moves a stored top-y from the old 48 dp round bubble so the new pill keeps the same centre, then clamps. */
+    fun migrateOldBubbleY(storedY: Int, oldBubbleHeightPx: Int, newPillHeightPx: Int, screenHeightPx: Int): Int {
+        val centre = storedY + oldBubbleHeightPx / 2
+        return clampY(centre - newPillHeightPx / 2, newPillHeightPx, screenHeightPx)
+    }
+
+    /** Clamps the pill top-y after screen rotation or size change. */
+    fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
+        clampY(y, (size.heightDp * density).toInt(), screenHeightPx)
 }
 
 /**
@@ -124,7 +228,7 @@ const val SILENT_NEEDS_ACCESS =
 fun gestureToast(gesture: BubbleGesture, mutedNow: Boolean, ringerNow: Int): String = when (gesture) {
     BubbleGesture.TOGGLE_MEDIA_MUTE -> if (mutedNow) "Media muted" else "Media unmuted"
     BubbleGesture.TOGGLE_VIBRATE -> if (ringerNow == AudioManager.RINGER_MODE_VIBRATE) "Vibrate on" else "Ringer on"
-    BubbleGesture.OPEN_PANEL -> ""
+    BubbleGesture.OPEN_PANEL, BubbleGesture.OPEN_SIDE_PANEL -> ""
 }
 
 /** The streams on the panel, top to bottom, with the label the owner sees. */
@@ -174,14 +278,54 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getInt(KEY_Y, -1)
         set(value) = prefs.edit().putInt(KEY_Y, value).apply()
 
+    /** True once a stored top-y from the old 48 dp bubble has been moved to keep its centre. */
+    var yMigrated: Boolean
+        get() = prefs.getBoolean(KEY_Y_MIGRATED, false)
+        set(value) = prefs.edit().putBoolean(KEY_Y_MIGRATED, value).apply()
+
+    /** Drawn pill size; medium is the default. */
+    var pillSize: PillSize
+        get() = PillSize.fromStored(prefs.getString(KEY_SIZE, null))
+        set(value) = prefs.edit().putString(KEY_SIZE, value.name).apply()
+
+    /** Behaviour when another app hides the system bars. */
+    var fullScreenMode: FullScreenMode
+        get() = FullScreenMode.fromStored(prefs.getString(KEY_FULL_SCREEN, null))
+        set(value) = prefs.edit().putString(KEY_FULL_SCREEN, value.name).apply()
+
+    /** 0 (solid) to 60 (60% see-through). */
+    var seeThroughPercent: Int
+        get() = prefs.getInt(KEY_SEE_THROUGH, 0).coerceIn(0, 60)
+        set(value) = prefs.edit().putInt(KEY_SEE_THROUGH, value.coerceIn(0, 60)).apply()
+
+    var vibrateOnTouch: Boolean
+        get() = prefs.getBoolean(KEY_VIBRATE_ON_TOUCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_VIBRATE_ON_TOUCH, value).apply()
+
+    var showRecentApps: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_RECENT, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_RECENT, value).apply()
+
+    /** Package names over which the pill hides. Empty by default. */
+    var excludedPackages: Set<String>
+        get() = prefs.getStringSet(KEY_EXCLUDED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_EXCLUDED_PACKAGES, value.toSet()).apply()
+
     companion object {
         const val PREFS = "drivelift-volume-bubble"
         const val KEY_ENABLED = "enabled"
         const val KEY_RIGHT = "on_right"
         const val KEY_Y = "y"
+        const val KEY_Y_MIGRATED = "y_migrated_to_pill"
         const val KEY_VOLUME_KEYS = "volume_keys"
         const val KEY_LAST_KEY_AT = "last_volume_key_at"
         const val KEY_LAST_KEY_VERDICT = "last_volume_key_verdict"
+        const val KEY_SIZE = "pill_size"
+        const val KEY_FULL_SCREEN = "full_screen_mode"
+        const val KEY_SEE_THROUGH = "see_through_percent"
+        const val KEY_VIBRATE_ON_TOUCH = "vibrate_on_touch"
+        const val KEY_SHOW_RECENT = "show_recent_apps"
+        const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
     }
 }
 

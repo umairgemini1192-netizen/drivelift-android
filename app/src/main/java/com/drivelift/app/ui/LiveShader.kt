@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 internal class LiveShader @RequiresApi(Build.VERSION_CODES.TIRAMISU) constructor(source: String) {
     private val program = RuntimeShader(source)
     val brush = ShaderBrush(program)
+    val androidShader: android.graphics.Shader get() = program
 
     fun set(name: String, vararg values: Float) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) program.setFloatUniform(name, values)

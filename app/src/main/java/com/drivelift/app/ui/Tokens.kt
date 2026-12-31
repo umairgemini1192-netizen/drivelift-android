@@ -368,6 +368,82 @@ object Tokens {
         const val CHART_FLOOR = 250_000f
     }
 
+    /** Two-part edge pill and side panel dimensions, motion timings, and refresh rates. */
+    object SidePill {
+        const val SMALL_R_DP = 16.8f
+        const val MEDIUM_R_DP = 20f
+        const val LARGE_R_DP = 24f
+
+        const val SMALL_WIDTH_DP = 34f
+        const val MEDIUM_WIDTH_DP = 40f
+        const val LARGE_WIDTH_DP = 48f
+
+        const val SMALL_HEIGHT_DP = 123f
+        const val MEDIUM_HEIGHT_DP = 146f
+        const val LARGE_HEIGHT_DP = 175f
+
+        const val SMALL_UPPER_DP = 74f
+        const val MEDIUM_UPPER_DP = 88f
+        const val LARGE_UPPER_DP = 105f
+
+        const val SMALL_LOWER_DP = 49f
+        const val MEDIUM_LOWER_DP = 58f
+        const val LARGE_LOWER_DP = 69f
+
+        const val SMALL_REST_SHOWN_DP = 23.5f
+        const val MEDIUM_REST_SHOWN_DP = 28f
+        const val LARGE_REST_SHOWN_DP = 33.6f
+
+        const val SEAM_R = 0.75f
+        const val HALF_HEIGHT_R = 3.64f
+        const val SEAM_BAND_DP = 4f
+        const val SHOWN_MARGIN_DP = 2f
+        const val GLOW_PAD_DP = 12f
+        const val MAX_EXCLUSION_DP = 200f
+        const val THIN_LINE_DP = 2.3f
+        const val OLD_BUBBLE_DP = 48f
+        const val TOUCH_SCALE = 1.022f
+
+        const val SLIDE_OUT_MS = 140L
+        const val SLIDE_IN_MS = 300L
+        const val THIN_MS = 500L
+        const val MUTE_IN_MS = 220L
+        const val MUTE_OUT_MS = 300L
+        const val TOUCH_IN_MS = 100L
+        const val TOUCH_OUT_MS = 250L
+        const val VOLUME_STEP_MS = 90L
+        const val VIBRATE_SHAKE_MS = 400L
+
+        const val REST_FPS = 12
+        const val ACTIVE_FPS = 30
+        const val SAVER_FPS = 6
+
+        val PanelWidth = 320.dp
+        val PanelHeight = 470.dp
+        val PanelHeightLarge = 592.dp
+        val PanelRadius = 31.dp
+        val PanelShape = RoundedCornerShape(PanelRadius)
+        val PanelEdgeGap = 12.dp
+        val HeaderPillBadge = 32.dp
+        val ChoiceHeight = 30.dp
+        val GridCellWidth = 72.dp
+        val GridCellHeight = 74.dp
+        val GridIcon = 42.dp
+        val SearchDrawnHeight = 34.dp
+        val SearchTouchHeight = 48.dp
+        val PopupWidth = 176.dp
+        val PopupRadius = 18.dp
+        val PopupShape = RoundedCornerShape(PopupRadius)
+
+        const val BURST_COUNT = 6
+        const val BURST_MS = 460
+        const val BURST_STEP_MS = 24
+        const val BURST_CLOSE_FACTOR = 1.3f
+        val BurstStartSize = 10.dp
+        val BurstEndSize = 21.dp
+        val BurstStroke = 1.2.dp
+    }
+
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */
     object Cockpit {
         val PillHeight = 36.dp
