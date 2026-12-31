@@ -77,24 +77,30 @@ class SidePanelScreenshotTest {
         return bmp
     }
 
-    private val syntheticApps = listOf(
-        PinnedAppInfo("com.syn.alpha", "Alpha", iconBitmap = iconBitmap(AndroidColor.rgb(34, 197, 94), "A")),
-        PinnedAppInfo("com.syn.browser", "Browser", iconBitmap = iconBitmap(AndroidColor.rgb(14, 165, 233), "B")),
-        PinnedAppInfo("com.syn.camera", "Camera", iconBitmap = iconBitmap(AndroidColor.rgb(99, 102, 241), "C")),
-        PinnedAppInfo("com.syn.clock", "Clock", iconBitmap = iconBitmap(AndroidColor.rgb(245, 158, 11), "K")),
-        PinnedAppInfo("com.syn.gallery", "Gallery", iconBitmap = iconBitmap(AndroidColor.rgb(236, 72, 153), "G")),
-        PinnedAppInfo("com.syn.maps", "Maps", iconBitmap = iconBitmap(AndroidColor.rgb(16, 185, 129), "M")),
-        PinnedAppInfo("com.syn.music", "Music", iconBitmap = iconBitmap(AndroidColor.rgb(139, 92, 246), "U")),
-        PinnedAppInfo("com.syn.notes", "Notes", iconBitmap = iconBitmap(AndroidColor.rgb(251, 146, 60), "N")),
-    )
+    private val syntheticApps by lazy {
+        listOf(
+            PinnedAppInfo("com.syn.alpha", "Alpha", iconBitmap = iconBitmap(AndroidColor.rgb(34, 197, 94), "A")),
+            PinnedAppInfo("com.syn.browser", "Browser", iconBitmap = iconBitmap(AndroidColor.rgb(14, 165, 233), "B")),
+            PinnedAppInfo("com.syn.camera", "Camera", iconBitmap = iconBitmap(AndroidColor.rgb(99, 102, 241), "C")),
+            PinnedAppInfo("com.syn.clock", "Clock", iconBitmap = iconBitmap(AndroidColor.rgb(245, 158, 11), "K")),
+            PinnedAppInfo("com.syn.gallery", "Gallery", iconBitmap = iconBitmap(AndroidColor.rgb(236, 72, 153), "G")),
+            PinnedAppInfo("com.syn.maps", "Maps", iconBitmap = iconBitmap(AndroidColor.rgb(16, 185, 129), "M")),
+            PinnedAppInfo("com.syn.music", "Music", iconBitmap = iconBitmap(AndroidColor.rgb(139, 92, 246), "U")),
+            PinnedAppInfo("com.syn.notes", "Notes", iconBitmap = iconBitmap(AndroidColor.rgb(251, 146, 60), "N")),
+        )
+    }
 
-    private val allSyntheticApps = syntheticApps + listOf(
-        PinnedAppInfo("com.syn.calc", "Calculator", iconBitmap = iconBitmap(AndroidColor.rgb(59, 130, 246), "+")),
-        PinnedAppInfo("com.syn.chat", "Chat", iconBitmap = iconBitmap(AndroidColor.rgb(20, 184, 166), "H")),
-        PinnedAppInfo("com.syn.clean", "Cleaner", iconBitmap = iconBitmap(AndroidColor.rgb(168, 85, 247), "L")),
-    )
+    private val allSyntheticApps by lazy {
+        syntheticApps + listOf(
+            PinnedAppInfo("com.syn.calc", "Calculator", iconBitmap = iconBitmap(AndroidColor.rgb(59, 130, 246), "+")),
+            PinnedAppInfo("com.syn.chat", "Chat", iconBitmap = iconBitmap(AndroidColor.rgb(20, 184, 166), "H")),
+            PinnedAppInfo("com.syn.clean", "Cleaner", iconBitmap = iconBitmap(AndroidColor.rgb(168, 85, 247), "L")),
+        )
+    }
 
-    private val syntheticRecent = listOf(syntheticApps[2], syntheticApps[1], syntheticApps[6], syntheticApps[7])
+    private val syntheticRecent by lazy {
+        listOf(syntheticApps[2], syntheticApps[1], syntheticApps[6], syntheticApps[7])
+    }
 
     @After
     fun tearDown() {

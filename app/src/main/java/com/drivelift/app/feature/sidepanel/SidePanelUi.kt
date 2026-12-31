@@ -34,8 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,8 +58,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -84,7 +82,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
@@ -525,6 +522,7 @@ fun SidePanel(
                                                         onTap = { onLaunchApp(recent.packageName) },
                                                         onLongPress = { heldPackage = recent.packageName },
                                                         iconAlpha = { 1f },
+                                                        tagPrefix = "side-panel-recent",
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                 }
@@ -640,6 +638,7 @@ fun SidePanel(
                                 y = (from.box.center.y - rest.top).coerceIn(0f, size.height),
                             ),
                             slots = gridSlotPositions,
+                            restTopLeft = rest.topLeft,
                             onRightEdge = onRightEdge,
                         )
                     }
@@ -654,6 +653,7 @@ private fun DrawScope.drawBurstChevrons(
     closing: Boolean,
     origin: Offset,
     slots: Map<Int, Offset>,
+    restTopLeft: Offset,
     onRightEdge: Boolean,
 ) {
     val startSize = Tokens.SidePill.BurstStartSize.toPx()
@@ -664,7 +664,8 @@ private fun DrawScope.drawBurstChevrons(
     val echoes = listOf(0f to 1f, -0.06f to 0.34f, -0.12f to 0.16f)
 
     for (index in 0 until Tokens.SidePill.BURST_COUNT) {
-        val target = slots[index] ?: continue
+        val rawTarget = slots[index] ?: continue
+        val target = rawTarget - restTopLeft
         val raw = if (closing) {
             val closeDur = durS / Tokens.SidePill.BURST_CLOSE_FACTOR
             1f - ((timeSec - index * (stepS / Tokens.SidePill.BURST_CLOSE_FACTOR)) / closeDur)
@@ -768,6 +769,7 @@ private fun AppCell(
     onLongPress: () -> Unit,
     iconAlpha: () -> Float,
     modifier: Modifier = Modifier,
+    tagPrefix: String = "side-panel-app",
 ) {
     val haptics = rememberAppHaptics()
     Column(
@@ -800,7 +802,7 @@ private fun AppCell(
             )
             .semantics(mergeDescendants = true) { contentDescription = app.label }
             .padding(vertical = Tokens.Tiny, horizontal = Tokens.GridGap)
-            .testTag("side-panel-app-${app.packageName}"),
+            .testTag("$tagPrefix-${app.packageName}"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -955,7 +957,7 @@ private fun HoldMenu(
         )
         if (canRemove) {
             HoldMenuRow(
-                icon = Icons.Outlined.RemoveCircleOutline,
+                icon = Icons.Outlined.DeleteOutline,
                 label = "Remove",
                 onClick = onRemove,
                 tag = "side-panel-hold-remove",

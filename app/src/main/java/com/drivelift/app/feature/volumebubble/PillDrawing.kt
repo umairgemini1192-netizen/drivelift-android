@@ -19,10 +19,8 @@ import androidx.compose.ui.graphics.toArgb
 import com.drivelift.app.ui.LiveShader
 import com.drivelift.app.ui.PillPalette
 import com.drivelift.app.ui.Tokens
-import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Complete visual state of the two-part edge pill for one drawn frame. */

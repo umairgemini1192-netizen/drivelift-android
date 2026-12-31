@@ -166,7 +166,6 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
             val curPillW = (curSize.widthDp * density).roundToInt()
             val curWinW = lp.width
             val curWinH = lp.height
-            val pillLeft = (curWinW - curPillW) / 2f
             val pillTop = (curWinH - curPillH) / 2f
 
             when (event.actionMasked) {

@@ -16,9 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import com.drivelift.app.Graph
-import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.volumebubble.PanelStart
 import com.drivelift.app.feature.volumebubble.VolumeBubblePrefs
+import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.rememberCrossWindowBlur

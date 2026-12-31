@@ -3,6 +3,7 @@ package com.drivelift.app.feature.volumebubble
 import android.content.Context
 import android.media.AudioManager
 import com.drivelift.app.ui.Tokens
+import kotlin.math.roundToInt
 
 /** Which half of the two-part edge pill a touch landed on. */
 enum class PillHalf { UPPER, LOWER }
@@ -177,7 +178,7 @@ object BubblePlacement {
 
     /** Clamps the pill top-y after screen rotation or size change. */
     fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
-        clampY(y, (size.heightDp * density).toInt(), screenHeightPx)
+        clampY(y, (size.heightDp * density).roundToInt(), screenHeightPx)
 }
 
 /**
