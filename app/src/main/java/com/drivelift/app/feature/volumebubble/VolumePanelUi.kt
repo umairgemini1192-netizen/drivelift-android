@@ -967,7 +967,8 @@ private fun BrightnessPart(control: BrightnessControl, clock: State<Long>, opene
             modifier = Modifier
                 .fillMaxWidth()
                 .arrives(10f, opened)
-                .semantics {
+                // Its own stop for TalkBack: the panel takes taps, so it would otherwise swallow the bar.
+                .semantics(mergeDescendants = true) {
                     contentDescription = "Screen brightness"
                     progressBarRangeInfo = ProgressBarRangeInfo(percent.toFloat(), 1f..100f)
                     setProgress { goal ->
