@@ -450,7 +450,7 @@ object Tokens {
         val LetterStripHeight = 20.dp
         val EditDragEdge = 36.dp
         val SettingsChoiceCompactWidth = 148.dp
-        val SettingsChoiceWideWidth = 158.dp
+        val SettingsChoiceWideWidth = 176.dp
         const val FOLDER_OPEN_MS = 500
         const val FOLDER_HOVER_MS = 300L
         const val MOVE_HOVER_MS = 220L

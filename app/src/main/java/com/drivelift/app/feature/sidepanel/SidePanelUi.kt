@@ -1631,31 +1631,50 @@ fun SidePanel(
                                     )
                                 }
                                 heldFolder != null -> {
-                                    HeldGroupOptions(
-                                        maxWidth = popupMaxW,
-                                        onMoveLeft = {
-                                            activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
-                                            holdSubmenu = false
-                                            heldTarget = null
-                                        },
-                                        onMoveRight = {
-                                            activeHold.rootIndex?.let { onMoveEntryBy(it, +1) }
-                                            holdSubmenu = false
-                                            heldTarget = null
-                                        },
-                                        onRename = {
-                                            renameDraft = heldFolder.name
-                                            renamingFolder = true
-                                            openFolderId = heldFolder.id
-                                            holdSubmenu = false
-                                            heldTarget = null
-                                        },
-                                        onRemove = {
-                                            confirmRemoveFolder = heldFolder
-                                            holdSubmenu = false
-                                            heldTarget = null
-                                        },
-                                    )
+                                    fun closeHold() {
+                                        holdSubmenu = false
+                                        heldTarget = null
+                                    }
+                                    HoldMenuFrame(popupMaxW) {
+                                        HoldMenuRow(
+                                            Icons.Outlined.ChevronLeft,
+                                            "Move left",
+                                            {
+                                                activeHold.rootIndex?.let { onMoveEntryBy(it, -1) }
+                                                closeHold()
+                                            },
+                                            "side-panel-hold-move-left",
+                                        )
+                                        HoldMenuRow(
+                                            Icons.Outlined.ChevronRight,
+                                            "Move right",
+                                            {
+                                                activeHold.rootIndex?.let { onMoveEntryBy(it, +1) }
+                                                closeHold()
+                                            },
+                                            "side-panel-hold-move-right",
+                                        )
+                                        HoldMenuRow(
+                                            Icons.Outlined.Edit,
+                                            "Rename",
+                                            {
+                                                renameDraft = heldFolder.name
+                                                renamingFolder = true
+                                                openFolderId = heldFolder.id
+                                                closeHold()
+                                            },
+                                            "side-panel-hold-rename-folder",
+                                        )
+                                        HoldMenuRow(
+                                            Icons.Outlined.DeleteOutline,
+                                            "Remove folder",
+                                            {
+                                                confirmRemoveFolder = heldFolder
+                                                closeHold()
+                                            },
+                                            "side-panel-hold-remove-folder",
+                                        )
+                                    }
                                 }
                                 heldApp != null -> {
                                     HoldMenu(
@@ -2557,18 +2576,7 @@ private fun HoldMenu(
     onRemove: () -> Unit,
     onOpenEdit: () -> Unit,
 ) {
-    Column(
-        Modifier
-            .width(IntrinsicSize.Max)
-            .widthIn(min = Tokens.SidePill.PopupWidth, max = maxWidth)
-            .verticalScroll(rememberScrollState())
-            .clip(Tokens.SidePill.PopupShape)
-            .background(LivingPalette.Obsidian, Tokens.SidePill.PopupShape)
-            .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
-            .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
-            .padding(vertical = Tokens.Tiny)
-            .testTag("side-panel-hold-menu"),
-    ) {
+    HoldMenuFrame(maxWidth) {
         if (!expanded) {
             HoldMenuRow(Icons.Outlined.Splitscreen, "Split screen", onSplitScreen, "side-panel-hold-split")
             HoldMenuRow(Icons.Outlined.Edit, "Move or remove", onToggleMoveOrRemove, "side-panel-hold-move-remove")
@@ -2592,13 +2600,11 @@ private fun HoldMenu(
     }
 }
 
+/** The one frame for what a held cell offers, whether it holds an app or a folder. */
 @Composable
-private fun HeldGroupOptions(
+private fun HoldMenuFrame(
     maxWidth: androidx.compose.ui.unit.Dp,
-    onMoveLeft: () -> Unit,
-    onMoveRight: () -> Unit,
-    onRename: () -> Unit,
-    onRemove: () -> Unit,
+    rows: @Composable () -> Unit,
 ) {
     Column(
         Modifier
@@ -2612,10 +2618,7 @@ private fun HeldGroupOptions(
             .padding(vertical = Tokens.Tiny)
             .testTag("side-panel-hold-menu"),
     ) {
-        HoldMenuRow(Icons.Outlined.ChevronLeft, "Move left", onMoveLeft, "side-panel-hold-move-left")
-        HoldMenuRow(Icons.Outlined.ChevronRight, "Move right", onMoveRight, "side-panel-hold-move-right")
-        HoldMenuRow(Icons.Outlined.Edit, "Rename", onRename, "side-panel-hold-rename-folder")
-        HoldMenuRow(Icons.Outlined.DeleteOutline, "Remove folder", onRemove, "side-panel-hold-remove-folder")
+        rows()
     }
 }
 
