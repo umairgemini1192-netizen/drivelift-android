@@ -87,6 +87,17 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         applyVisibilityAndState()
     }
     internal fun isThinTargetForTest(): Boolean = pillView?.isThinNow() == true
+    internal fun isClockRunningForTest(): Boolean = pillView?.isClockRunning() == true
+    internal fun isSlideRunningForTest(): Boolean = pillView?.isSlideRunning() == true
+    internal fun shownMutedForTest(): Float = pillView?.shownMutedForTest() ?: 0f
+    internal fun shownThinForTest(): Float = pillView?.shownThinForTest() ?: 0f
+    internal fun shownPanelAlphaForTest(): Float = pillView?.shownPanelAlphaForTest() ?: 0f
+    internal fun refreshSoundForTest() { refreshSoundState() }
+    internal fun refreshPowerSaveForTest() { pillView?.refreshPowerSave() }
+    internal fun lastTouchRectForTest(): Rect? = pillView?.lastTouchRectForTest
+    internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)?
+        get() = pillView?.onFrameForTest
+        set(value) { pillView?.onFrameForTest = value }
 
     /** Puts the pill on screen if it is not there yet. */
     fun show() {
@@ -141,6 +152,7 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            alpha = 1f
             x = restPillX - (winW - pillW) / 2
             y = startPillY - (winH - pillH) / 2
         }
@@ -312,7 +324,10 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
     }
 
     private fun windowSizeFor(size: PillSize, density: Float): Pair<Int, Int> {
-        val includeGlow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        // Untrusted TYPE_APPLICATION_OVERLAY cannot safely hold a glow margin (Android 12+ drops
+        // pass-through touches while window alpha is high). Only the accessibility overlay keeps it.
+        val trustedOverlay = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        val includeGlow = trustedOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         val (baseW, baseH) = BubblePlacement.pillWindowSizePx(size, density, includeGlowMargin = includeGlow)
         if (!includeGlow) return baseW to baseH
         // Ensure at rest the window itself reaches at least 48 dp inward from the screen edge.
@@ -352,7 +367,6 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         val targetWinX = targetPillX - (lp.width - pillW) / 2
         val duration = if (out) Tokens.SidePill.SLIDE_OUT_MS else Tokens.SidePill.SLIDE_IN_MS
         view.animateWindowX(lp, targetWinX, duration, wm, sW)
-        view.updateRegions(size, prefs.onRight, targetWinX, sW)
     }
 
     private fun applyVisibilityAndState() {
@@ -371,8 +385,12 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         } else {
             lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         }
-        if (flags != lp.flags) {
+        // On Android 12+ an untrusted overlay blocks touches beneath it while LayoutParams.alpha is
+        // high even if View.alpha is 0. Drop window alpha to 0 when hidden while keeping it attached.
+        val wantedAlpha = if (hidden) 0f else 1f
+        if (flags != lp.flags || lp.alpha != wantedAlpha) {
             lp.flags = flags
+            lp.alpha = wantedAlpha
             runCatching { wm?.updateViewLayout(view, lp) }
         }
 
@@ -407,9 +425,10 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         lp.height = winH
         lp.x = pillX - (winW - pillW) / 2
         lp.y = pillY - (winH - pillH) / 2
-        runCatching { wm.updateViewLayout(view, lp) }
+        // Sync size/side before updateViewLayout so any synchronous onSizeChanged uses the new PillSize.
         view.setWindowPosition(lp.x, screenW)
         view.syncPrefs(prefs)
+        runCatching { wm.updateViewLayout(view, lp) }
         view.updateRegions(size, prefs.onRight, lp.x, screenW)
     }
 
@@ -487,10 +506,15 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         }
     }
 
-    /** Screen dimensions changed (rotation): keep the pill clamped and tucked at its edge. */
+    /** Screen dimensions changed (rotation): cancel any slide, reset wake, clamp and re-evaluate thin line. */
     fun onConfigurationChanged() {
         handler.removeCallbacks(tuck)
-        handler.post { applySizeAndPosition() }
+        handler.post {
+            pillView?.cancelSlide()
+            fullScreenWoken = false
+            applySizeAndPosition()
+            applyVisibilityAndState()
+        }
     }
 
     /** Removes the pill from the screen and stops all listeners and clocks. */
@@ -608,7 +632,11 @@ private class PillOverlayView(
     private val power = context.getSystemService(PowerManager::class.java)
 
     private var running = false
+    private var pendingDelayed = false
     private var lastFrameNs = 0L
+    internal var lastTouchRectForTest: Rect? = null
+        private set
+    internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)? = null
     private var timeSec = 0f
     private var sparkPhase = 0f
     private var fastSparkPhase = 0f
@@ -663,7 +691,7 @@ private class PillOverlayView(
 
     private var slideFromX = 0
     private var slideToX = 0
-    private var slideStartMs = 0L
+    private var slideStartNs = -1L
     private var slideDurationMs = 0L
     private var slideLp: WindowManager.LayoutParams? = null
     private var slideWm: WindowManager? = null
@@ -715,6 +743,14 @@ private class PillOverlayView(
         thermalStatus = cachedThermal,
     )
 
+    private fun animationsOff(): Boolean = motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances
+
+    fun isClockRunning(): Boolean = running
+    fun isSlideRunning(): Boolean = slideLp != null
+    fun shownMutedForTest(): Float = shownMuted
+    fun shownThinForTest(): Float = shownThin
+    fun shownPanelAlphaForTest(): Float = shownPanelAlpha
+
     fun refreshPowerSave() {
         cachedBatterySaver = power?.isPowerSaveMode == true
         syncClock()
@@ -723,17 +759,23 @@ private class PillOverlayView(
     fun isHiddenOrCovered(): Boolean = hiddenForMode || panelCovered
 
     fun setHiddenForMode(hidden: Boolean) {
+        if (hiddenForMode == hidden) return
         hiddenForMode = hidden
         alpha = if (hidden) 0f else 1f
-        if (hidden) shownPanelAlpha = 0f else if (!panelCovered && motionLevel() == MotionLevel.STILL) shownPanelAlpha = 1f
+        if (hidden) {
+            shownPanelAlpha = 0f
+        } else if (animationsOff()) {
+            shownPanelAlpha = targetPanelAlpha
+        }
         invalidate()
+        syncClock()
     }
 
     fun setPanelCovered(covered: Boolean) {
         if (panelCovered == covered) return
         panelCovered = covered
         targetPanelAlpha = if (covered) 0f else 1f
-        if (motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances) {
+        if (animationsOff()) {
             shownPanelAlpha = targetPanelAlpha
         }
         invalidate()
@@ -761,7 +803,7 @@ private class PillOverlayView(
 
     fun setThinTarget(thin: Boolean) {
         targetThin = if (thin) 1f else 0f
-        if (motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances) {
+        if (animationsOff()) {
             shownThin = targetThin
         }
         invalidate()
@@ -771,7 +813,7 @@ private class PillOverlayView(
     fun setTouchTarget(upper: Float, lower: Float) {
         targetUpper = upper
         targetLower = lower
-        if (motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances) {
+        if (animationsOff()) {
             shownUpper = upper
             shownLower = lower
         }
@@ -794,7 +836,7 @@ private class PillOverlayView(
         targetMuted = if (muted) 1f else 0f
         targetSilent = if (silent) 1f else 0f
         this.vibrate = vibrate
-        if (motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances) {
+        if (animationsOff()) {
             shownVolume = targetVolume
             shownMuted = targetMuted
             shownSilent = targetSilent
@@ -805,26 +847,36 @@ private class PillOverlayView(
     }
 
     fun cancelSlide() {
+        slideStartNs = -1L
         slideLp = null
         slideWm = null
     }
 
     fun animateWindowX(lp: WindowManager.LayoutParams, toX: Int, durationMs: Long, wm: WindowManager, screenW: Int) {
-        if (motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances || durationMs <= 0L) {
+        if (animationsOff() || durationMs <= 0L) {
             lp.x = toX
             setWindowPosition(toX, screenW)
             slideLp = null
+            slideWm = null
             runCatching { wm.updateViewLayout(this, lp) }
+            updateRegions(size, onRight, toX, screenW)
             return
         }
         slideFromX = lp.x
         slideToX = toX
-        slideStartMs = SystemClock.uptimeMillis()
+        slideStartNs = -1L
         slideDurationMs = durationMs
         slideLp = lp
         slideWm = wm
         slideScreenW = screenW
         syncClock()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            updateRegions(size, onRight, windowLeftPx, screenWidthPx)
+        }
     }
 
     fun updateRegions(pillSize: PillSize, onRight: Boolean, windowLeft: Int, screenW: Int) {
@@ -833,7 +885,7 @@ private class PillOverlayView(
         val w = width
         val h = height
         if (w <= 0 || h <= 0) {
-            post { updateRegions(pillSize, onRight, windowLeftPx, screenWidthPx) }
+            // Do not post a stale pillSize snapshot; onSizeChanged will call updateRegions with current prefs.
             return
         }
         val maxH = (Tokens.SidePill.MAX_EXCLUSION_DP * density).roundToInt()
@@ -851,6 +903,7 @@ private class PillOverlayView(
             screenWidthPx = screenW,
         )
         val touchRect = Rect(tLeft, top, tRight, bottom)
+        lastTouchRectForTest = Rect(touchRect)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             systemGestureExclusionRects = if (hiddenForMode || panelCovered) emptyList() else listOf(touchRect)
         }
@@ -860,54 +913,106 @@ private class PillOverlayView(
         }
     }
 
-    private fun isAnimating(): Boolean = slideLp != null ||
-        targetUpper > 0f || targetLower > 0f ||
+    private fun hasActiveMotion(): Boolean = slideLp != null ||
         abs(shownUpper - targetUpper) > 0.01f ||
         abs(shownLower - targetLower) > 0.01f ||
         abs(shownVolume - targetVolume) > 0.005f ||
+        volAnimElapsed < Tokens.SidePill.VOLUME_STEP_MS / 1000f ||
         abs(shownMuted - targetMuted) > 0.01f ||
         abs(shownSilent - targetSilent) > 0.01f ||
         abs(shownThin - targetThin) > 0.01f ||
         abs(shownPanelAlpha - targetPanelAlpha) > 0.01f ||
-        sloshElapsed < 2.2f || shakeElapsed < Tokens.SidePill.VIBRATE_SHAKE_MS / 1000f
+        shakeElapsed < Tokens.SidePill.VIBRATE_SHAKE_MS / 1000f
 
-    private fun applyFrameRateHint(active: Boolean) {
+    private fun isLiquidSettling(): Boolean = sloshElapsed < 2.2f
+
+    private fun snapAllToTargets() {
+        shownVolume = targetVolume
+        volAnimFrom = targetVolume
+        volAnimElapsed = 1f
+        shownMuted = targetMuted
+        shownSilent = targetSilent
+        shownUpper = targetUpper
+        shownLower = targetLower
+        shownThin = targetThin
+        shownPanelAlpha = if (hiddenForMode) 0f else targetPanelAlpha
+        shakeElapsed = 10f
+        sloshElapsed = 10f
+        slideLp?.let { lp ->
+            lp.x = slideToX
+            setWindowPosition(slideToX, slideScreenW)
+            slideWm?.let { wm -> runCatching { wm.updateViewLayout(this, lp) } }
+            updateRegions(size, onRight, slideToX, slideScreenW)
+            slideStartNs = -1L
+            slideLp = null
+            slideWm = null
+        }
+    }
+
+    private fun shouldClockRun(): Boolean {
+        if (!screenOn || animationsOff() || hiddenForMode) return false
+        val pending = hasActiveMotion()
+        if (panelCovered && !pending) return false
+        val settledThin = targetThin >= 0.99f && shownThin >= 0.99f
+        if (settledThin && !pending) return false
+        return true
+    }
+
+    private enum class FrameRateTier { HIGH, NORMAL, LOW }
+
+    private fun applyFrameRateHint(tier: FrameRateTier) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            requestedFrameRate = if (active) {
-                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
-            } else {
-                View.REQUESTED_FRAME_RATE_CATEGORY_LOW
+            requestedFrameRate = when (tier) {
+                FrameRateTier.HIGH -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                FrameRateTier.NORMAL -> View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+                FrameRateTier.LOW -> View.REQUESTED_FRAME_RATE_CATEGORY_LOW
             }
         }
     }
 
     fun syncClock() {
-        val level = motionLevel()
-        val animatingFade = abs(shownPanelAlpha - targetPanelAlpha) > 0.01f
-        val settledHidden = hiddenForMode || (panelCovered && !animatingFade)
-        val settledThin = targetThin >= 0.99f && shownThin >= 0.99f
-        val shouldRun = screenOn && !settledHidden && !settledThin &&
-            level != MotionLevel.STILL && MotionKit.playEntrances
-        if (shouldRun && !running) {
+        if (animationsOff()) {
+            snapAllToTargets()
+            if (running) {
+                running = false
+                pendingDelayed = false
+                choreographer.removeFrameCallback(this)
+                applyFrameRateHint(FrameRateTier.LOW)
+            }
+            invalidate()
+            return
+        }
+        val want = shouldClockRun()
+        if (want && !running) {
             running = true
+            pendingDelayed = false
             lastFrameNs = 0L
             choreographer.postFrameCallback(this)
-        } else if (!shouldRun && running) {
-            running = false
+        } else if (want && running && pendingDelayed && hasActiveMotion()) {
+            // Promote immediately from a delayed rest callback to the very next display frame.
+            pendingDelayed = false
             choreographer.removeFrameCallback(this)
-            applyFrameRateHint(false)
+            choreographer.postFrameCallback(this)
+        } else if (!want && running) {
+            running = false
+            pendingDelayed = false
+            choreographer.removeFrameCallback(this)
+            applyFrameRateHint(FrameRateTier.LOW)
         }
     }
 
     fun stop() {
         running = false
+        pendingDelayed = false
         choreographer.removeFrameCallback(this)
         runCatching { context.contentResolver.unregisterContentObserver(animatorObserver) }
         runCatching { power?.removeThermalStatusListener(thermalListener) }
     }
 
     override fun doFrame(frameTimeNanos: Long) {
+        val workStartNs = System.nanoTime()
         if (!running) return
+        pendingDelayed = false
         val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0f, 0.25f)
         lastFrameNs = frameTimeNanos
 
@@ -947,36 +1052,66 @@ private class PillOverlayView(
         val panelFadeDur = if (targetPanelAlpha < shownPanelAlpha) 0.13f else 0.12f
         shownPanelAlpha = approach(shownPanelAlpha, targetPanelAlpha, dt / panelFadeDur)
 
+        var currentX = windowLeftPx
         slideLp?.let { lp ->
-            val u = ((SystemClock.uptimeMillis() - slideStartMs).toFloat() / slideDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+            if (slideStartNs < 0L) slideStartNs = frameTimeNanos
+            val elapsedMs = ((frameTimeNanos - slideStartNs) / 1_000_000f).coerceAtLeast(0f)
+            val u = (elapsedMs / slideDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
             val eased = u * u * (3f - 2f * u)
-            lp.x = (slideFromX + (slideToX - slideFromX) * eased).roundToInt()
+            lp.x = if (u >= 1f) slideToX else (slideFromX + (slideToX - slideFromX) * eased).roundToInt()
+            currentX = lp.x
             setWindowPosition(lp.x, slideScreenW)
             slideWm?.let { wm -> runCatching { wm.updateViewLayout(this, lp) } }
             updateRegions(size, onRight, lp.x, slideScreenW)
             if (u >= 1f) {
+                slideStartNs = -1L
                 slideLp = null
                 slideWm = null
             }
         }
 
-        val active = isAnimating()
-        applyFrameRateHint(active)
         invalidate()
+        onFrameForTest?.invoke(frameTimeNanos, currentX, slideLp != null)
 
-        val level = motionLevel()
-        val fps = when {
-            level == MotionLevel.CALM || cachedBatterySaver -> Tokens.SidePill.SAVER_FPS
-            active -> Tokens.SidePill.ACTIVE_FPS
-            else -> Tokens.SidePill.REST_FPS
+        // Decide in ONE place whether the clock keeps running, then schedule only if still running.
+        syncClock()
+        if (!running) return
+
+        val moving = hasActiveMotion()
+        val settling = isLiquidSettling()
+        val tier = when {
+            moving -> FrameRateTier.HIGH
+            settling -> FrameRateTier.NORMAL
+            else -> FrameRateTier.LOW
         }
+        applyFrameRateHint(tier)
 
-        if ((targetThin >= 0.99f && shownThin >= 0.99f) || (panelCovered && shownPanelAlpha <= 0.01f)) {
-            syncClock()
+        if (moving) {
+            // Every display frame while moving or fading, even in battery saver or on a warm phone.
+            pendingDelayed = false
+            choreographer.postFrameCallback(this)
         } else {
-            // Schedule next wake only when the next picture is due instead of every display vsync.
-            val delayMs = (1000L / fps.coerceAtLeast(1)).coerceAtLeast(16L)
-            choreographer.postFrameCallbackDelayed(this, delayMs)
+            val level = motionLevel()
+            val fps = when {
+                level == MotionLevel.CALM || cachedBatterySaver -> Tokens.SidePill.SAVER_FPS
+                settling -> Tokens.SidePill.ACTIVE_FPS
+                else -> Tokens.SidePill.REST_FPS
+            }
+            val realNowNs = System.nanoTime()
+            val nowNs = if (abs(realNowNs - frameTimeNanos) < 2_000_000_000L) {
+                realNowNs
+            } else {
+                frameTimeNanos + (realNowNs - workStartNs).coerceAtLeast(0L)
+            }
+            val refreshHz = (display?.refreshRate ?: 60f).coerceIn(30f, 240f)
+            val delayMs = nextFrameDelayMs(frameTimeNanos, nowNs, fps, refreshHz)
+            if (delayMs <= 0L) {
+                pendingDelayed = false
+                choreographer.postFrameCallback(this)
+            } else {
+                pendingDelayed = true
+                choreographer.postFrameCallbackDelayed(this, delayMs)
+            }
         }
     }
 
@@ -1027,4 +1162,21 @@ private class PillOverlayView(
         stop()
         super.onDetachedFromWindow()
     }
+}
+
+/**
+ * Computes the postFrameCallbackDelayed wait so the next frame lands on the display vsync where
+ * the picture is due: count from [frameTimeNanos] and subtract half a display frame.
+ */
+internal fun nextFrameDelayMs(
+    frameTimeNanos: Long,
+    nowNanos: Long,
+    fps: Int,
+    refreshHz: Float,
+): Long {
+    val safeHz = refreshHz.coerceIn(30f, 240f)
+    val displayFrameNs = (1_000_000_000.0 / safeHz).toLong()
+    val targetIntervalNs = 1_000_000_000L / fps.coerceAtLeast(1)
+    val dueAtNs = frameTimeNanos + targetIntervalNs - displayFrameNs / 2L
+    return ((dueAtNs - nowNanos) / 1_000_000L).coerceAtLeast(0L)
 }

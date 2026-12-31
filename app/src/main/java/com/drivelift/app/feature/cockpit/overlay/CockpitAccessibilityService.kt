@@ -150,15 +150,14 @@ class CockpitAccessibilityService :
             val keyboardPkg = HomeCover.keyboardPackage(
                 Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD),
             )
-            val nextPkg = com.drivelift.app.feature.volumebubble.BubblePlacement.nextForegroundPackage(
-                current = lastForegroundPackage,
+            val realPkg = com.drivelift.app.feature.volumebubble.BubblePlacement.foregroundPackageOrNull(
                 incoming = pkg,
                 selfPackage = applicationContext.packageName,
                 keyboardPackage = keyboardPkg,
             )
-            if (nextPkg != lastForegroundPackage) {
-                lastForegroundPackage = nextPkg
-                volumeBubble?.onForegroundPackageChanged(nextPkg)
+            if (realPkg != null) {
+                lastForegroundPackage = realPkg
+                volumeBubble?.onForegroundPackageChanged(realPkg)
             }
             val graph = Graph.get(applicationContext)
             graph.appLock.onForegroundWindowChanged(
@@ -248,6 +247,10 @@ class CockpitAccessibilityService :
         if (runCatching { ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
             volumeChangeReceiver = receiver
         }
+    }
+
+    internal fun setVolumeBubbleForTest(window: VolumeBubbleWindow?) {
+        volumeBubble = window
     }
 
     /**

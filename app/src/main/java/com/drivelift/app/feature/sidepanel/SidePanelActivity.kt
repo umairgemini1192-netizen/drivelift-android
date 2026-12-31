@@ -92,14 +92,14 @@ class SidePanelActivity : ComponentActivity() {
                 }
                 var entries by remember { mutableStateOf(store.entries()) }
 
-                // Refresh off the main thread so opening is instant from the cached list.
+                // Refresh and check uninstalled apps off the main thread so opening is instant from cache.
                 LaunchedEffect(Unit) {
                     val (freshAll, freshRecent) = withContext(Dispatchers.IO) {
-                        SidePanelAppCache.refresh(applicationContext)
+                        val loaded = SidePanelAppCache.refresh(applicationContext)
+                        store.seedIfFirstRun(loaded.first.filterNot { it.packageName == packageName })
+                        store.pruneUninstalled(packageManager)
+                        loaded
                     }
-                    val installedSet = freshAll.mapTo(HashSet()) { it.packageName }
-                    store.seedIfFirstRun(freshAll.filterNot { it.packageName == packageName })
-                    store.pruneMissing(installedSet)
                     allApps = freshAll
                     recentApps = if (prefs.showRecentApps) freshRecent else emptyList()
                     entries = store.entries()

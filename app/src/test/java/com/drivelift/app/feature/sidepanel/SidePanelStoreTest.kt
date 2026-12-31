@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.sidepanel
 
+import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -80,18 +82,28 @@ class SidePanelStoreTest {
     }
 
     @Test
-    fun pruneMissingDropsUninstalledAndUnwrapsSingleAppFolder() {
-        val store = SidePanelStore(ApplicationProvider.getApplicationContext())
+    fun pruneUninstalledKeepsInstalledAndDisabledAndRemovesOnlyMissing() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val shadowPm = shadowOf(context.packageManager)
+        for (pkg in listOf("com.alpha", "com.cam", "com.updating")) {
+            shadowPm.installPackage(PackageInfo().apply { packageName = pkg })
+        }
+        val store = SidePanelStore(context)
         store.setEntries(
             listOf(
                 SidePanelEntry.App("com.alpha"),
+                SidePanelEntry.App("com.updating"),
                 SidePanelEntry.App("com.gone"),
                 SidePanelEntry.Folder("f1", "Media", listOf("com.cam", "com.deleted")),
             ),
         )
-        store.pruneMissing(setOf("com.alpha", "com.cam"))
+        store.pruneUninstalled(context.packageManager)
         assertEquals(
-            listOf(SidePanelEntry.App("com.alpha"), SidePanelEntry.App("com.cam")),
+            listOf(
+                SidePanelEntry.App("com.alpha"),
+                SidePanelEntry.App("com.updating"),
+                SidePanelEntry.App("com.cam"),
+            ),
             store.entries(),
         )
     }

@@ -1,6 +1,8 @@
 package com.drivelift.app.feature.sidepanel
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -70,15 +72,17 @@ class SidePanelStore(context: Context) {
         setEntries(updated)
     }
 
-    /** Removes any stored packages that are no longer installed. */
-    fun pruneMissing(installedPackages: Set<String>) {
-        if (installedPackages.isEmpty()) return
+    /**
+     * Removes stored packages only when [isInstalled] returns false (never because an app is
+     * temporarily absent from the launcher list while updating or disabled).
+     */
+    fun pruneUninstalled(isInstalled: (String) -> Boolean) {
         val current = entries()
         val pruned = current.mapNotNull { entry ->
             when (entry) {
-                is SidePanelEntry.App -> entry.takeIf { it.packageName in installedPackages }
+                is SidePanelEntry.App -> entry.takeIf { isInstalled(it.packageName) }
                 is SidePanelEntry.Folder -> {
-                    val left = entry.packages.filter { it in installedPackages }
+                    val left = entry.packages.filter { isInstalled(it) }
                     when {
                         left.isEmpty() -> null
                         left.size == 1 -> SidePanelEntry.App(left.first())
@@ -88,6 +92,31 @@ class SidePanelStore(context: Context) {
             }
         }
         if (pruned != current) setEntries(pruned)
+    }
+
+    /**
+     * Deletes an entry only when [PackageManager] reports [PackageManager.NameNotFoundException]
+     * (including disabled components). Must be called off the main thread.
+     */
+    fun pruneUninstalled(packageManager: PackageManager) {
+        pruneUninstalled { pkg ->
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(
+                        pkg,
+                        PackageManager.PackageInfoFlags.of(PackageManager.MATCH_DISABLED_COMPONENTS.toLong()),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS)
+                }
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            } catch (_: Throwable) {
+                true
+            }
+        }
     }
 
     /** Seeds up to [limit] launchable installed apps on first run only. */

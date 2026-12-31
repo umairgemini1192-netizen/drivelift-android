@@ -103,7 +103,7 @@ fun VolumeBubbleSection() {
                     enabled = false
                 }
             },
-            title = { Text("Allow the bubble over other apps") },
+            title = { Text("Allow the edge pill over other apps") },
             text = { Text(OVERLAY_EXPLANATION, style = MaterialTheme.typography.bodyMedium) },
             confirmButton = {
                 TextButton(

@@ -12,9 +12,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -365,6 +368,69 @@ class SidePanelScreenshotTest {
         ) {
             compose.onNodeWithText("1 app").assertExists()
             compose.onNodeWithText("1 apps").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun addDoesNotRequestKeyboardWhileSearchDoes() {
+        class FakeKeyboard : SoftwareKeyboardController {
+            var showCount = 0
+            override fun show() { showCount++ }
+            override fun hide() {}
+        }
+
+        val addKeyboard = FakeKeyboard()
+        show(
+            Variant.STANDARD,
+            {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides addKeyboard) {
+                    GlassBackdrop {
+                        SidePanel(
+                            apps = syntheticApps,
+                            recentApps = syntheticRecent,
+                            allApps = allSyntheticApps,
+                            onRightEdge = false,
+                            onLaunchApp = {},
+                            onAddApp = {},
+                            onRemoveApp = {},
+                            onAppInfo = {},
+                            onClose = {},
+                            start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                            initialAdding = true,
+                        )
+                    }
+                }
+            },
+        ) {
+            compose.onNodeWithText("Add apps").assertExists()
+            assertTrue("Add picker must not request keyboard on open, got ${addKeyboard.showCount}", addKeyboard.showCount == 0)
+        }
+
+        val searchKeyboard = FakeKeyboard()
+        show(
+            Variant.STANDARD,
+            {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides searchKeyboard) {
+                    GlassBackdrop {
+                        SidePanel(
+                            apps = syntheticApps,
+                            recentApps = syntheticRecent,
+                            allApps = allSyntheticApps,
+                            onRightEdge = false,
+                            onLaunchApp = {},
+                            onAddApp = {},
+                            onRemoveApp = {},
+                            onAppInfo = {},
+                            onClose = {},
+                            start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                            initialSearchQuery = "c",
+                        )
+                    }
+                }
+            },
+        ) {
+            compose.onNodeWithTag("side-panel-search-input").assertExists()
+            assertTrue("Search must request keyboard on open, got ${searchKeyboard.showCount}", searchKeyboard.showCount > 0)
         }
     }
 

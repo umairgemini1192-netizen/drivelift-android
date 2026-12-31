@@ -462,6 +462,7 @@ fun SidePanel(
                                         onQueryChange = { addFilter = it },
                                         onClear = { addFilter = "" },
                                         tag = "side-panel-add-search",
+                                        autoFocus = false,
                                     )
                                     Spacer(Modifier.height(Tokens.Small))
                                     AppGrid(
@@ -492,6 +493,7 @@ fun SidePanel(
                                             searching = false
                                         },
                                         tag = "side-panel-search-input",
+                                        autoFocus = true,
                                     )
                                     Spacer(Modifier.height(Tokens.Small))
                                     if (results.isEmpty()) {
@@ -974,12 +976,15 @@ private fun SearchField(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     tag: String,
+    autoFocus: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-        keyboard?.show()
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
     }
     Row(
         Modifier

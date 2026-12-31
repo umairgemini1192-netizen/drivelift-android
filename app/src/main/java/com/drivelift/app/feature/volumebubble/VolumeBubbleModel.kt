@@ -226,6 +226,23 @@ object BubblePlacement {
     }
 
     /**
+     * Returns [incoming] if it is a real foreground app for excluded-app hiding, or null when it
+     * should be ignored (blank, DriveLift itself, system overlays, permission dialog, or keyboard).
+     */
+    fun foregroundPackageOrNull(
+        incoming: String?,
+        selfPackage: String,
+        keyboardPackage: String?,
+    ): String? = when {
+        incoming.isNullOrBlank() -> null
+        incoming == selfPackage -> null
+        incoming == "com.android.systemui" || incoming == "android" -> null
+        incoming == "com.android.permissioncontroller" || incoming == "com.google.android.permissioncontroller" -> null
+        !keyboardPackage.isNullOrBlank() && incoming == keyboardPackage -> null
+        else -> incoming
+    }
+
+    /**
      * Resolves foreground package updates for excluded-app hiding while ignoring system overlays,
      * DriveLift itself, and the active keyboard (so typing in a bank app never brings the pill back).
      */
@@ -234,14 +251,7 @@ object BubblePlacement {
         incoming: String?,
         selfPackage: String,
         keyboardPackage: String?,
-    ): String? = when {
-        incoming.isNullOrBlank() -> current
-        incoming == selfPackage -> current
-        incoming == "com.android.systemui" || incoming == "android" -> current
-        incoming == "com.android.permissioncontroller" || incoming == "com.google.android.permissioncontroller" -> current
-        !keyboardPackage.isNullOrBlank() && incoming == keyboardPackage -> current
-        else -> incoming
-    }
+    ): String? = foregroundPackageOrNull(incoming, selfPackage, keyboardPackage) ?: current
 }
 
 /**

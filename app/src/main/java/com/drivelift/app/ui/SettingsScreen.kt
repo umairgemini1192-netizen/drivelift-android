@@ -120,7 +120,7 @@ fun SettingsScreen(
                     onCancel = { warnAutoRemove = false },
                 )
             }
-            SectionHeading("Volume bubble")
+            SectionHeading("Edge pill")
             com.drivelift.app.feature.volumebubble.VolumeBubbleSection()
             SectionHeading("Edge light")
             com.drivelift.app.feature.edgelight.EdgeLightSection()

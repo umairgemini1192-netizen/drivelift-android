@@ -1,12 +1,21 @@
 package com.drivelift.app.feature.volumebubble
 
+import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.media.AudioManager
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
+import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
+import com.drivelift.app.ui.MotionKit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,15 +23,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.roundToInt
 
 /** Unit tests for the two-part edge pill geometry, gestures, migration, prefs, and shader contract. */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class SidePillTest {
     @Test
@@ -187,10 +199,10 @@ class SidePillTest {
             val density = context.resources.displayMetrics.density
             val size = prefs.pillSize
             val pillH = (size.heightDp * density).roundToInt()
-            val (winW, winH) = BubblePlacement.pillWindowSizePx(size, density, includeGlowMargin = true)
-            view!!.layout(0, 0, winW, winH)
-
-            val lp = view.layoutParams as WindowManager.LayoutParams
+            val lp = view!!.layoutParams as WindowManager.LayoutParams
+            val winW = lp.width
+            val winH = lp.height
+            view.layout(0, 0, winW, winH)
             val downTime = SystemClock.uptimeMillis()
             val startRawX = lp.x + winW / 2f
             val startRawY = lp.y + winH / 2f
@@ -436,6 +448,373 @@ class SidePillTest {
             info.recycle()
         } finally {
             window.remove()
+        }
+    }
+
+    private fun withEntrancesEnabled(block: () -> Unit) {
+        val before = MotionKit.playEntrances
+        MotionKit.playEntrances = true
+        try {
+            block()
+        } finally {
+            MotionKit.playEntrances = before
+        }
+    }
+
+    private fun stepFrames(steps: Int, stepMs: Long = 16L) {
+        val looper = shadowOf(Looper.getMainLooper())
+        repeat(steps) { looper.idleFor(stepMs, TimeUnit.MILLISECONDS) }
+    }
+
+    @Test
+    fun nextFrameDelayAlignsToDisplayVsync() {
+        val ms60At12 = nextFrameDelayMs(frameTimeNanos = 0L, nowNanos = 0L, fps = 12, refreshHz = 60f)
+        // 83.3 ms target - 8.3 ms half frame = 75 ms
+        assertEquals(75L, ms60At12)
+        val ms120At30 = nextFrameDelayMs(frameTimeNanos = 0L, nowNanos = 0L, fps = 30, refreshHz = 120f)
+        // 33.3 ms target - 4.16 ms half frame = 29 ms
+        assertEquals(29L, ms120At30)
+        val ms120At6 = nextFrameDelayMs(frameTimeNanos = 0L, nowNanos = 2_000_000L, fps = 6, refreshHz = 120f)
+        // 166.6 ms - 4.16 ms - 2 ms work = 160 ms
+        assertEquals(160L, ms120At6)
+    }
+
+    @Test
+    fun slideMovesOnEveryDisplayFrameIncludingBatterySaverAndLandsExactly() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.setPosition(onRight = false, y = 240, yMigrated = true)
+        val power = context.getSystemService(PowerManager::class.java)
+        shadowOf(power).setIsPowerSaveMode(true)
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            window.refreshPowerSaveForTest()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+            // Warm up Choreographer/clock so the first slide frame isn't skewed by test init latency.
+            stepFrames(2, 16L)
+
+            val density = context.resources.displayMetrics.density
+            val pillW = (prefs.pillSize.widthDp * density).roundToInt()
+            val sW = context.resources.displayMetrics.widthPixels
+            val expectedTargetWinX = BubblePlacement.pillShownX(
+                onRight = false,
+                pillWidthPx = pillW,
+                marginPx = (com.drivelift.app.ui.Tokens.SidePill.SHOWN_MARGIN_DP * density).roundToInt(),
+                screenWidthPx = sW,
+            ) - (lp.width - pillW) / 2
+
+            val frames = mutableListOf<Pair<Long, Int>>()
+            var slideActive = false
+            window.onFrameForTest = { frameNs, x, sliding ->
+                if (sliding || slideActive) {
+                    frames.add(frameNs to x)
+                    slideActive = sliding
+                }
+            }
+
+            val downX = lp.width / 2f
+            val downY = lp.height / 2f - 10f
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, downX, downY, 0)
+            assertTrue(view.dispatchTouchEvent(down))
+            down.recycle()
+
+            assertTrue("Expected slide to start", window.isSlideRunningForTest())
+            stepFrames(24, 16L)
+            val up = MotionEvent.obtain(now, now + 300, MotionEvent.ACTION_UP, downX, downY, 0)
+            view.dispatchTouchEvent(up)
+            up.recycle()
+            window.onFrameForTest = null
+
+            val distinctX = frames.map { it.second }.toSet()
+            assertTrue(
+                "Expected >= 6 distinct slide positions in battery saver, got distinctX=$distinctX frames=${frames.size}",
+                distinctX.size >= 6,
+            )
+            val maxGapMs = frames.zipWithNext { a, b -> (b.first - a.first) / 1_000_000.0 }.maxOrNull() ?: 999.0
+            assertTrue(
+                "Expected display-frame spacing (<= 25 ms) during slide in battery saver, got maxGapMs=$maxGapMs",
+                maxGapMs <= 25.0,
+            )
+            assertEquals("Slide should land exactly at target", expectedTargetWinX, lp.x)
+            assertFalse("Slide should stop once arrived", window.isSlideRunningForTest())
+        } finally {
+            shadowOf(power).setIsPowerSaveMode(false)
+            window.remove()
+        }
+    }
+
+    @Test
+    fun mutingWhileThinLineIsSettledUpdatesDrawnStateThenStopsClock() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 8, 0)
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+
+            window.setSystemBarsHiddenForTest(true)
+            stepFrames(60, 16L)
+            assertTrue("Thin line should settle at 1f", window.shownThinForTest() >= 0.99f)
+            assertFalse("Clock should stop once thin line is settled", window.isClockRunningForTest())
+
+            // Mute media while the thin line is settled and the clock is stopped.
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            window.refreshSoundForTest()
+            assertTrue("Clock must wake to animate mute on thin line", window.isClockRunningForTest())
+
+            stepFrames(40, 16L)
+            assertTrue("Expected shownMuted to reach 1f, was ${window.shownMutedForTest()}", window.shownMutedForTest() >= 0.99f)
+            assertFalse("Clock must stop again after mute animation completes", window.isClockRunningForTest())
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun leavingExcludedAppStraightIntoFullScreenDrawsThinLine() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        prefs.excludedPackages = setOf("com.example.bank")
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+
+            // Settle thin line in a full-screen video app.
+            window.onForegroundPackageChanged("com.example.video")
+            window.setSystemBarsHiddenForTest(true)
+            stepFrames(60, 16L)
+            assertTrue(window.shownThinForTest() >= 0.99f)
+            assertFalse(window.isClockRunningForTest())
+
+            // Enter excluded bank app while still full screen.
+            window.onForegroundPackageChanged("com.example.bank")
+            assertEquals(0f, lp.alpha, 0.001f)
+            assertEquals(0f, window.shownPanelAlphaForTest(), 0.001f)
+            assertFalse(window.isClockRunningForTest())
+
+            // Return straight to the full-screen video app.
+            window.onForegroundPackageChanged("com.example.video")
+            assertEquals(1f, lp.alpha, 0.001f)
+            assertTrue("Clock must wake to fade thin line back in", window.isClockRunningForTest())
+            stepFrames(25, 16L)
+            assertTrue("Expected shownPanelAlpha >= 0.99f, was ${window.shownPanelAlphaForTest()}", window.shownPanelAlphaForTest() >= 0.99f)
+            assertTrue(window.shownThinForTest() >= 0.99f)
+            assertFalse("Clock should stop again once faded back in", window.isClockRunningForTest())
+
+            val bmp = Bitmap.createBitmap(lp.width, lp.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bmp))
+            var visiblePixels = 0
+            for (y in 0 until bmp.height step 4) {
+                for (x in 0 until bmp.width) {
+                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 0) visiblePixels++
+                }
+            }
+            assertTrue("Thin line must draw visible pixels after leaving excluded app", visiblePixels > 0)
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun rotationWhileWokenCancelsSlideAndRestoresThinLine() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+
+            window.setSystemBarsHiddenForTest(true)
+            stepFrames(60, 16L)
+            assertTrue(window.shownThinForTest() >= 0.99f)
+
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lp.width / 2f, lp.height / 2f, 0)
+            val up = MotionEvent.obtain(now, now + 20, MotionEvent.ACTION_UP, lp.width / 2f, lp.height / 2f, 0)
+            assertTrue(view.dispatchTouchEvent(down))
+            assertTrue(view.dispatchTouchEvent(up))
+            down.recycle()
+            up.recycle()
+            assertTrue(window.isFullScreenWokenForTest())
+            assertTrue(window.isSlideRunningForTest())
+
+            window.onConfigurationChanged()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("Rotation must cancel in-flight slide", window.isSlideRunningForTest())
+            assertFalse("Rotation must reset fullScreenWoken", window.isFullScreenWokenForTest())
+            assertTrue("Rotation must restore thin line target", window.isThinTargetForTest())
+
+            stepFrames(60, 16L)
+            assertTrue("Expected thin line to settle after rotation, was ${window.shownThinForTest()}", window.shownThinForTest() >= 0.99f)
+            assertFalse(window.isClockRunningForTest())
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun sizeChangeSmallToLargeUpdatesTouchRegionToFitNewWindow() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.pillSize = PillSize.SMALL
+        val density = context.resources.displayMetrics.density
+
+        // Untrusted TYPE_APPLICATION_OVERLAY omits glow margin at every Android version.
+        val untrusted = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        try {
+            untrusted.show()
+            val ulp = untrusted.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            val (tightW, tightH) = BubblePlacement.pillWindowSizePx(PillSize.SMALL, density, includeGlowMargin = false)
+            assertEquals("Untrusted overlay must omit glow margin width", tightW, ulp.width)
+            assertEquals("Untrusted overlay must omit glow margin height", tightH, ulp.height)
+        } finally {
+            untrusted.remove()
+        }
+
+        // Trusted TYPE_ACCESSIBILITY_OVERLAY updates touchable region on size change via onSizeChanged.
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+            val smallRect = window.lastTouchRectForTest()
+            assertNotNull(smallRect)
+
+            prefs.pillSize = PillSize.LARGE
+            shadowOf(Looper.getMainLooper()).idle()
+            val updatedLp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, updatedLp.width, updatedLp.height)
+            val largeRect = window.lastTouchRectForTest()
+            assertNotNull(largeRect)
+
+            assertTrue(
+                "Large touch rect must be taller than Small (small=$smallRect, large=$largeRect, lp=${updatedLp.width}x${updatedLp.height}, view=${view.width}x${view.height})",
+                largeRect!!.height() > smallRect!!.height(),
+            )
+            assertTrue("Touch rect must stay inside new window width", largeRect.left >= 0 && largeRect.right <= updatedLp.width)
+            assertTrue("Touch rect must stay inside new window height", largeRect.top >= 0 && largeRect.bottom <= updatedLp.height)
+            assertTrue("Touch rect width >= 48 dp", largeRect.width() >= (48f * density).roundToInt() - 1)
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun hiddenWindowSetsLayoutParamsAlphaZeroAndStaysAttached() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.excludedPackages = setOf("com.example.bank")
+        prefs.fullScreenMode = FullScreenMode.HIDE
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            assertEquals(1f, lp.alpha, 0.001f)
+
+            window.onForegroundPackageChanged("com.example.bank")
+            assertEquals(0f, lp.alpha, 0.001f)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+            assertEquals(View.VISIBLE, view.visibility)
+            assertTrue(window.isShown)
+
+            window.onForegroundPackageChanged("com.example.home")
+            assertEquals(1f, lp.alpha, 0.001f)
+            assertTrue((lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0)
+
+            window.setSystemBarsHiddenForTest(true)
+            assertEquals(0f, lp.alpha, 0.001f)
+            assertEquals(View.VISIBLE, view.visibility)
+            assertTrue(window.isShown)
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun samePackageEventReachesNewWindowInAccessibilityService() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.excludedPackages = setOf("com.example.bank")
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, "com.example.keyboard/.Latin")
+        shadowOf(context.packageManager).addActivityIfNotPresent(ComponentName("com.example.bank", "com.example.bank.Main"))
+
+        val service = Robolectric.buildService(CockpitAccessibilityService::class.java).get()
+        val window1 = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        val window2 = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window1.show()
+            service.setVolumeBubbleForTest(window1)
+            service.onAccessibilityEvent(
+                AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                    packageName = "com.example.bank"
+                    className = "com.example.bank.Main"
+                },
+            )
+            assertEquals(0f, (window1.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams).alpha, 0.001f)
+
+            // Replace with a brand-new window (simulating pill toggled off then on while bank app is foreground).
+            window1.remove()
+            window2.show()
+            assertEquals(1f, (window2.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams).alpha, 0.001f)
+            service.setVolumeBubbleForTest(window2)
+
+            service.onAccessibilityEvent(
+                AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                    packageName = "com.example.bank"
+                    className = "com.example.bank.Main"
+                },
+            )
+            assertEquals(
+                "Same foreground package must still reach the new window",
+                0f,
+                (window2.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams).alpha,
+                0.001f,
+            )
+
+            // Keyboard event must not unhide the pill over the excluded bank app.
+            service.onAccessibilityEvent(
+                AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply {
+                    packageName = "com.example.keyboard"
+                    className = "android.inputmethodservice.SoftInputWindow"
+                },
+            )
+            assertEquals(0f, (window2.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams).alpha, 0.001f)
+        } finally {
+            service.setVolumeBubbleForTest(null)
+            window1.remove()
+            window2.remove()
         }
     }
 }
