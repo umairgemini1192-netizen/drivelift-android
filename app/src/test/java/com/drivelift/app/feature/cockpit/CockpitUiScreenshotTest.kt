@@ -2575,6 +2575,19 @@ class CockpitUiScreenshotTest {
                 // The open panel shows the strength in dBm inside the big network ball.
                 compose.onAllNodesWithText("-65 dBm", useUnmergedTree = true)[0].assertExists()
                 compose.onNodeWithTag("cockpit-expanded-net-connection", useUnmergedTree = true).assertExists()
+                assertTrue(
+                    "live Wi-Fi reading must not show Wi-Fi Off",
+                    compose.onAllNodesWithText("Wi-Fi Off", substring = true, useUnmergedTree = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                assertTrue(
+                    "live Wi-Fi reading must not announce Wi-Fi Off",
+                    compose.onAllNodesWithContentDescription("Wi-Fi Off", substring = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                compose.onAllNodesWithText("Connected", useUnmergedTree = true)[0].assertExists()
 
                 val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
                 for (index in 0..2) {

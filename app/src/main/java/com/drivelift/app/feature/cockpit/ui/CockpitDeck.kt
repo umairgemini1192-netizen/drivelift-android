@@ -289,6 +289,7 @@ internal fun NetworkStage(
     val swap by animateFloatAsState(if (mobileInUse) 1f else 0f, AppMotion.spec(Tokens.Living.SWAP_MS), label = "network-swap")
     // A live reading proves the radio is on, also while its switch state has not arrived yet.
     val wifiEnabled = quickControls.wifi.isEnabled || wifi != null
+    val wifiLabel = if (wifi != null && !quickControls.wifi.isEnabled) "Connected" else quickControls.wifi.label
     val dataEnabled = quickControls.mobileData.isEnabled || mobileInUse
     val wifiOn by animateFloatAsState(if (wifiEnabled) 1f else 0f, AppMotion.spec(Tokens.Living.SWITCH_MS), label = "wifi-on")
     val dataOn by animateFloatAsState(if (dataEnabled) 1f else 0f, AppMotion.spec(Tokens.Living.SWITCH_MS), label = "data-on")
@@ -387,7 +388,7 @@ internal fun NetworkStage(
 
             // Each network is one button in the seat it has now. TalkBack always reads Wi-Fi first.
             NetworkButton(
-                name = "Wi-Fi", value = quickControls.wifi.label, inUse = !mobileInUse, on = wifiEnabled,
+                name = "Wi-Fi", value = wifiLabel, inUse = !mobileInUse, on = wifiEnabled,
                 figure = wifi?.dbmText, reading = wifi?.contentDescription ?: net.label.takeIf { !mobileInUse },
                 settled = { 1f - swap }, big = big, small = small, words = words, foot = height, row = row, left = left, order = 1f,
                 clickLabel = "Open internet controls", longClickLabel = "Open Wi-Fi settings",

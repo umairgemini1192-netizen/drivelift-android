@@ -8,6 +8,12 @@ package com.drivelift.app.ui
  */
 
 internal const val LIVE_NOISE = """
+float fall(float x) {
+    return exp(clamp(x,-60.0,60.0));
+}
+float power(float x,float y) {
+    return exp2(max(log2(max(x,0.000001))*y,-80.0));
+}
 float sq(float x) {
     return x*x;
 }
@@ -41,10 +47,10 @@ float3 lens(float3 c,float2 p,float3 rimc) {
     c*=1.0-0.72*smoothstep(0.72,1.0,r);
     float cr=smoothstep(0.90,0.965,r)*(1.0-smoothstep(0.965,0.995,r));
     float an=dot(normalize(p+0.0001),normalize(float2(-0.55,0.83)));
-    return c+rimc*cr*(0.46*pow(max(an,0.0),3.0)+0.18*pow(max(-an,0.0),5.0));
+    return c+rimc*cr*(0.46*power(max(an,0.0),3.0)+0.18*power(max(-an,0.0),5.0));
 }
 float calm(float2 p,float2 s) {
-    return exp(-pow(sq(p.x/s.x)+sq(p.y/s.y),2.0));
+    return fall(-power(sq(p.x/s.x)+sq(p.y/s.y),2.0));
 }
 """
 
@@ -72,13 +78,13 @@ half4 main(float2 xy) {
             float fi=float(i);
             float2 q=p-orb(a-fi*0.095,fs);
             float f=1.0-fi/16.0;
-            c+=mix(col,float3(1.0),0.55*f*f*f)*exp(-dot(q,q)/(0.0016+0.0028*f))*f*f*(i==0?1.6:0.42)*on;
+            c+=mix(col,float3(1.0),0.55*f*f*f)*fall(-dot(q,q)/(0.0016+0.0028*f))*f*f*(i==0?1.6:0.42)*on;
         }
     }
     float2 A=orb(time*1.5,0.0),B=orb(time*1.5+3.14159,1.0),d=B-A;
     float u=clamp(dot(p-A,d)/dot(d,d),0.0,1.0);
     float l=length(p-A-d*u);
-    c+=col*exp(-sq(l/0.022))*lk*(0.35+0.5*exp(-sq((fract(time*0.9)-u)/0.10)));
+    c+=col*fall(-sq(l/0.022))*lk*(0.35+0.5*fall(-sq((fract(time*0.9)-u)/0.10)));
     c*=1.0-0.45*calm(p,float2(0.42,0.50));
     c=lens(c,p,mix(col,float3(0.7,0.95,1.0),0.6));
     float a=smoothstep(1.002,0.996,r);
@@ -105,21 +111,21 @@ half4 main(float2 xy) {
     for(int i=0;i<3;i++) {
         float u=fract(time*0.42+float(i)/3.0);
         float q=abs(r-(0.26+u*0.80)+0.012*sin(an*7.0+time*5.0));
-        c+=cr*w.x*exp(-sq(q/(0.018+0.03*u)))*(1.0-u)*(1.0-u)*0.95;
+        c+=cr*w.x*fall(-sq(q/(0.018+0.03*u)))*(1.0-u)*(1.0-u)*0.95;
     }
     for(int i=0;i<3;i++) {
         float fi=float(i);
         float y=(0.30-0.09*fi)*sin(p.x*(9.0+3.0*fi)+fi)*sin(time*(23.0+5.0*fi))*(1.0-p.x*p.x);
         float d=abs(p.y-y);
-        c+=cv*w.y*(exp(-sq(d/0.016))*0.75+exp(-d/0.07)*0.18)*(1.0-0.28*fi);
+        c+=cv*w.y*(fall(-sq(d/0.016))*0.75+fall(-d/0.07)*0.18)*(1.0-0.28*fi);
     }
     float h=p.y+0.34;
     float sk=smoothstep(0.0,0.02,h);
     float st=step(0.985,h21(floor(p*26.0)))*sk*0.5;
     float moon=smoothstep(0.17,0.155,length(p-float2(0.36,0.44)))*smoothstep(0.12,0.17,length(p-float2(0.43,0.49)));
-    float wa=(1.0-sk)*exp(-sq((p.x-0.36+0.03*sin(p.y*60.0+time*0.6))/0.07))*0.55;
-    c+=w.z*(cs*(sk*0.20*(1.0-h)+(1.0-sk)*0.07+exp(-abs(h)*40.0)*0.55)+float3(0.85,0.88,1.0)*(moon*0.85+wa*0.5+st));
-    c+=k*hit*exp(-sq((r-1.05*(1.0-hit))/0.10))*0.9;
+    float wa=(1.0-sk)*fall(-sq((p.x-0.36+0.03*sin(p.y*60.0+time*0.6))/0.07))*0.55;
+    c+=w.z*(cs*(sk*0.20*(1.0-h)+(1.0-sk)*0.07+fall(-abs(h)*40.0)*0.55)+float3(0.85,0.88,1.0)*(moon*0.85+wa*0.5+st));
+    c+=k*hit*fall(-sq((r-1.05*(1.0-hit))/0.10))*0.9;
     c*=1.0-0.52*calm(p,float2(0.42,0.46));
     c=lens(c,p,mix(k,float3(0.7,0.95,1.0),0.6));
     float a=smoothstep(1.002,0.996,r);
@@ -137,13 +143,13 @@ half4 main(float2 xy) {
     p.y=-p.y;
     float r=length(p);
     if(r>1.004) return half4(0.0);
-    float3 c=float3(0.008,0.014,0.020)+float3(0.10,0.13,0.15)*(0.35*exp(-sq((r-0.62)/0.05))+0.22*exp(-sq((r-0.84)/0.03)))*(1.0-on);
+    float3 c=float3(0.008,0.014,0.020)+float3(0.10,0.13,0.15)*(0.35*fall(-sq((r-0.62)/0.05))+0.22*fall(-sq((r-0.84)/0.03)))*(1.0-on);
     float an=atan(p.x,p.y);
-    float ray=pow(vn(float2(an*5.0+3.0,time*0.35)),2.0)*0.8+pow(vn(float2(an*13.0,time*0.6)),3.0)*0.7;
+    float ray=power(vn(float2(an*5.0+3.0,time*0.35)),2.0)*0.8+power(vn(float2(an*13.0,time*0.6)),3.0)*0.7;
     float g=on*(0.35+0.65*lvl);
-    c+=col*g*(0.95*exp(-r*1.5)+0.55*ray*exp(-r*0.9)+0.25);
-    c+=float3(1.0,0.93,0.78)*g*exp(-r*r*5.0)*1.15;
-    c+=col*g*0.5*exp(-sq((r-0.72)/0.012));
+    c+=col*g*(0.95*fall(-r*1.5)+0.55*ray*fall(-r*0.9)+0.25);
+    c+=float3(1.0,0.93,0.78)*g*fall(-r*r*5.0)*1.15;
+    c+=col*g*0.5*fall(-sq((r-0.72)/0.012));
     c=c/(1.0+0.25*max(max(c.r,c.g),c.b));
     c*=1.0-0.40*calm(p,float2(0.40,0.46))*(1.0-0.2*on);
     c=lens(c,p,mix(float3(0.7,0.95,1.0),col,on));
@@ -170,21 +176,21 @@ half4 main(float2 xy) {
     if(h>0.0) {
         float z=0.34/(h+0.02);
         float x=p.x*z*1.9;
-        float f=exp(-z*0.16);
+        float f=fall(-z*0.16);
         c+=float3(0.02,0.035,0.045)*f;
         float px=0.030*z;
-        float e=exp(-sq((abs(x)-1.15)/max(px,0.05)));
-        float lane=exp(-sq(x/max(px*0.8,0.035)))*smoothstep(0.42,0.5,fract(z*0.9+run))*smoothstep(1.0,0.92,fract(z*0.9+run));
-        float side=pow(vn(float2(floor(abs(x)*1.4)*7.0,z*2.2+run*2.4)),7.0)*smoothstep(1.4,2.2,abs(x));
+        float e=fall(-sq((abs(x)-1.15)/max(px,0.05)));
+        float lane=fall(-sq(x/max(px*0.8,0.035)))*smoothstep(0.42,0.5,fract(z*0.9+run))*smoothstep(1.0,0.92,fract(z*0.9+run));
+        float side=power(vn(float2(floor(abs(x)*1.4)*7.0,z*2.2+run*2.4)),7.0)*smoothstep(1.4,2.2,abs(x));
         c+=(col*e*0.95+float3(0.9,0.97,1.0)*lane*0.9+col*side*1.1)*f*g;
     }  else {
-        float s=pow(vn(float2(atan(p.x,p.y-hz)*16.0,length(p-float2(0.0,hz))*3.0-run*1.1)),9.0);
+        float s=power(vn(float2(atan(p.x,p.y-hz)*16.0,length(p-float2(0.0,hz))*3.0-run*1.1)),9.0);
         c+=mix(col,float3(1.0),0.4)*s*1.2*g*smoothstep(0.0,0.4,-h);
     }
-    c+=col*exp(-abs(h)*17.0)*exp(-sq(p.x/0.62))*0.75*g;
+    c+=col*fall(-abs(h)*17.0)*fall(-sq(p.x/0.62))*0.75*g;
     float an=atan(p.x,p.y)/6.2831853+0.5;
     float d=fract(an-time*0.9);
-    c+=mix(col,float3(1.0),0.4)*busy*exp(-sq((r-0.80)/0.016))*pow(d,3.0);
+    c+=mix(col,float3(1.0),0.4)*busy*fall(-sq((r-0.80)/0.016))*power(d,3.0);
     c*=1.0-0.45*calm(p-float2(0.0,0.03),float2(0.50,0.40));
     c=lens(c,p,float3(0.6,0.93,1.0));
     float a=smoothstep(1.002,0.996,r);
@@ -202,7 +208,7 @@ uniform float g;
 uniform float3 air;
 float ln(float x,float w) {
     float f=abs(fract(x+0.5)-0.5);
-    return exp(-sq(f/w));
+    return fall(-sq(f/w));
 }
 half4 main(float2 xy) {
     float2 p=(xy-ctr)/R;
@@ -224,7 +230,7 @@ half4 main(float2 xy) {
     float n=fb3(float2(lon*1.6+t*2.0,lat*2.4-time*0.05));
     float n2=fb3(float2(lon*3.1-t*3.0,lat*4.0)+n*2.2);
     float au=smoothstep(0.34,0.78,n2)*(0.35+0.65*z);
-    float3 c=float3(0.004,0.014,0.024)+air*(0.10*z+0.34*au*g+0.05)+air*exp(-(1.0-r)*7.0)*0.42*g;
+    float3 c=float3(0.004,0.014,0.024)+air*(0.10*z+0.34*au*g+0.05)+air*fall(-(1.0-r)*7.0)*0.42*g;
     c+=mix(air,float3(1.0),0.15)*grid*0.44*(0.30+0.70*z)*mix(0.5,1.0,g)+mix(air,float3(1.0),0.6)*dot_*0.75*g*(0.3+0.7*z);
     for(int i=0;i<9;i++) {
         float fi=float(i)-4.0;
@@ -234,9 +240,9 @@ half4 main(float2 xy) {
         float d=abs(lat-la);
         float u=fract(lon*(1.0/6.2831853)*3.0-sp+h21(float2(fi,2.0))*3.0);
         u=sp>=0.0?u:1.0-u;
-        float tr=pow(u,6.0)*smoothstep(1.0,0.985,u);
+        float tr=power(u,6.0)*smoothstep(1.0,0.985,u);
         float3 k=s<0.5?col:col2;
-        c+=mix(k,float3(1.0),0.55*pow(u,30.0))*tr*(exp(-sq(d/0.022))*2.1+exp(-d/0.07)*0.30)*(0.25+0.75*z)*g;
+        c+=mix(k,float3(1.0),0.55*power(u,30.0))*tr*(fall(-sq(d/0.022))*2.1+fall(-d/0.07)*0.30)*(0.25+0.75*z)*g;
     }
     c*=1.0-0.60*calm(p,float2(0.62,0.56));
     c=c/(1.0+0.18*max(max(c.r,c.g),c.b));
@@ -267,23 +273,23 @@ half4 main(float2 xy) {
     p.y=-p.y;
     float r=length(p);
     if(r>1.004) return half4(0.0);
-    float2 q=p*(1.0+0.09*pow(r,4.0));
+    float2 q=p*(1.0+0.09*power(r,4.0));
     float top=mix(-1.12,1.10,lvl);
     float back=top+0.045+wave(q.x,2.6);
     float d=top+wave(q.x,0.0)-q.y;
     float tm=calm(p-float2(0.0,ty),txt);
     float3 deep=col*float3(0.10,0.12,0.17)+float3(0.0,0.006,0.012);
-    float3 c=float3(0.006,0.016,0.024)+col*0.045*(1.0+q.y)+col*0.05*exp(-abs(q.y-top)*3.0);
+    float3 c=float3(0.006,0.016,0.024)+col*0.045*(1.0+q.y)+col*0.05*fall(-abs(q.y-top)*3.0);
     float b=smoothstep(-0.004,0.004,back-q.y);
-    c=mix(c,deep*1.5+col*0.12*exp(-(back-q.y)*5.0),b);
-    c+=col*0.34*exp(-sq((back-q.y)/0.007));
+    c=mix(c,deep*1.5+col*0.12*fall(-(back-q.y)*5.0),b);
+    c+=col*0.34*fall(-sq((back-q.y)/0.007));
     float in_=smoothstep(-0.004,0.004,d);
     float n=fb3(q*float2(2.6,1.7)+float2(time*0.10,-dir*run*0.16));
     float n2=fb3(q*float2(5.5,3.0)+n*2.0+float2(-time*0.16,-dir*run*0.30));
-    float caust=pow(clamp(1.0-abs(n2-0.5)*2.6,0.0,1.0),6.0);
+    float caust=power(clamp(1.0-abs(n2-0.5)*2.6,0.0,1.0),6.0);
     float3 body=mix(col*0.42,deep,smoothstep(0.0,1.15,d))*(0.62+0.62*n)+col*caust*0.22;
     c=mix(c,body,in_*0.96);
-    c+=mix(col,float3(1.0),0.55)*exp(-sq(d/0.0075))*0.95+col*0.42*exp(-abs(d)/0.045)+col*0.10*exp(-abs(d)/0.17);
+    c+=mix(col,float3(1.0),0.55)*fall(-sq(d/0.0075))*0.95+col*0.42*fall(-abs(d)/0.045)+col*0.10*fall(-abs(d)/0.17);
     float cl=sqrt(max(1.0-q.y*q.y,0.0009));
     float sn=q.x/cl;
     if(abs(sn)<1.0) {
@@ -304,22 +310,22 @@ half4 main(float2 xy) {
                 float cell=fract(v*(0.42+0.12*fi));
                 cell=dir>0.0?cell:1.0-cell;
                 float len=mix(3.4,1.5,clamp(spd,0.0,1.0));
-                float tail=pow(cell,len*2.2)*smoothstep(1.0,0.965,cell);
+                float tail=power(cell,len*2.2)*smoothstep(1.0,0.965,cell);
                 float w=(0.030+0.018*h2)*(1.0+0.25*fi);
-                float line=exp(-sq(f/(w*N*0.16)));
+                float line=fall(-sq(f/(w*N*0.16)));
                 L+=line*tail*(0.55+0.75*h2)*step(0.30-0.25*spd,h2);
-                W+=exp(-sq(f/(w*N*0.07)))*pow(cell,26.0)*smoothstep(1.0,0.985,cell)*step(0.45,h2);
+                W+=fall(-sq(f/(w*N*0.07)))*power(cell,26.0)*smoothstep(1.0,0.985,cell)*step(0.45,h2);
             }
         }
         float edge_=smoothstep(1.0,0.86,abs(sn));
         float k=(0.45+0.85*spd)*edge_*(1.0-0.80*tm)*on;
         float wet=mix(0.55,1.0,in_);
         c+=(col*L*1.05+mix(col,float3(1.0),0.75)*W*1.15)*k*wet;
-        float pole=exp(-sq((q.y-0.98)/0.20))*exp(-sq(q.x/0.30));
+        float pole=fall(-sq((q.y-0.98)/0.20))*fall(-sq(q.x/0.30));
         c+=mix(col,float3(1.0),0.4)*pole*(0.30+0.55*spd)*on;
     }
     c*=1.0-0.50*tm;
-    c+=mix(col,float3(1.0),0.5)*flash*(0.35+0.65*exp(-r*r*1.4));
+    c+=mix(col,float3(1.0),0.5)*flash*(0.35+0.65*fall(-r*r*1.4));
     c=c/(1.0+0.22*max(max(c.r,c.g),c.b));
     c=lens(c,p,mix(col,float3(0.7,0.95,1.0),0.5));
     float a=smoothstep(1.002,0.996,r);
@@ -351,11 +357,11 @@ half4 main(float2 xy) {
         float wob=(1.0-after)*0.05*sin(x*0.02+fi*2.0+time*2.0);
         float d=abs(y-ly-wob);
         float u=fract(x/w*1.3+time*(0.16+0.10*h0)*mix(0.10,1.0,on)+h0*5.0);
-        float t=pow(1.0-u,9.0)*smoothstep(0.0,0.02,u);
-        c+=(mix(float3(0.62,0.60,0.85),col,after)*(exp(-sq(d/0.035))*(0.05+1.1*t)+exp(-d/0.10)*0.16*t))*mix(0.25,1.0,on);
+        float t=power(1.0-u,9.0)*smoothstep(0.0,0.02,u);
+        c+=(mix(float3(0.62,0.60,0.85),col,after)*(fall(-sq(d/0.035))*(0.05+1.1*t)+fall(-d/0.10)*0.16*t))*mix(0.25,1.0,on);
     }
     c*=1.0-0.86*calm_;
-    float gl=exp(-abs(x-sx)/60.0)*exp(-y*y*1.2);
+    float gl=fall(-abs(x-sx)/60.0)*fall(-y*y*1.2);
     c+=col*gl*0.30*on;
     return half4(half3(clamp(c,0.0,1.0)*al),half(clamp(max(max(c.r,c.g),c.b),0.0,1.0)*al));
 }
@@ -392,7 +398,7 @@ half4 main(float2 p) {
         float o=length(max(u,0.0));
         float d=o+min(max(u.x,u.y),0.0)-isr;
         float2 n=(u.x>0.0&&u.y>0.0)?max(u,0.0)/max(o,0.001)*sign(q):(u.x>u.y?float2(sign(q.x),0.0):float2(0.0,sign(q.y)));
-        float e=exp(clamp(-d/k,-30.0,30.0))*isw;
+        float e=fall(clamp(-d/k,-30.0,30.0))*isw;
         s+=e;
         g+=n*e;
         di=d;
@@ -405,7 +411,7 @@ half4 main(float2 p) {
         float a=atan(q.y,q.x);
         float d=o+min(max(u.x,u.y),0.0)-lr-min(lens.z,lens.w)*(wob.x*cos(2.0*a+3.1416)+wob.y*cos(3.0*a+wph)+wob.z*cos(5.0*a-wph*1.7));
         float2 n=(u.x>0.0&&u.y>0.0)?u/sqrt(o*o+0.05*lr*lr)*1.025*sign(q):(u.x>u.y?float2(sign(q.x),0.0):float2(0.0,sign(q.y)));
-        float e=exp(clamp(-d/k,-30.0,30.0))*lw;
+        float e=fall(clamp(-d/k,-30.0,30.0))*lw;
         s+=e;
         g+=n*e;
     }
@@ -413,7 +419,7 @@ half4 main(float2 p) {
         float4 b=drop;
         float2 q=(p-b.xy)*float2(1.0,b.w);
         float l=length(q);
-        float e=exp(clamp(-(l-b.z)/k,-30.0,30.0));
+        float e=fall(clamp(-(l-b.z)/k,-30.0,30.0));
         s+=e;
         g+=q/sqrt(l*l+0.16*b.z*b.z)*1.077*float2(1.0,b.w)*e;
     }
@@ -431,7 +437,7 @@ half4 main(float2 p) {
     float m=1.0-in_;
     float2 n=g*m*m;
     float z=sqrt(max(0.0,1.0-dot(n,n)));
-    float mm=pow(1.0-clamp(-f/46.0,0.0,1.0),3.2);
+    float mm=power(1.0-clamp(-f/46.0,0.0,1.0),3.2);
     float sw=0.0;
     if(rough>0.0) {
         float2 q=p/118.0;
@@ -441,23 +447,23 @@ half4 main(float2 p) {
         if(lens.z>1.0) {
             float2 q2=p-lens.xy;
             float l=length(q2);
-            n+=q2/sqrt(l*l+900.0)*cos(l/30.0-time*17.0)*rough*0.13*exp(-l/230.0);
+            n+=q2/sqrt(l*l+900.0)*cos(l/30.0-time*17.0)*rough*0.13*fall(-l/230.0);
         }
     }
     float3 r=reflect(float3(0.0,0.0,-1.0),normalize(float3(n,z+0.02)));
-    float lamp=pow(max(dot(r,normalize(float3(-0.55,-0.72,0.42))),0.0),14.0)+0.35*pow(max(dot(r,normalize(float3(0.70,0.55,0.30))),0.0),18.0);
-    float band=exp(-sq((r.y+0.22+0.20*r.x)/0.24))*(1.0-abs(r.z)*0.75);
+    float lamp=power(max(dot(r,normalize(float3(-0.55,-0.72,0.42))),0.0),14.0)+0.35*power(max(dot(r,normalize(float3(0.70,0.55,0.30))),0.0),18.0);
+    float band=fall(-sq((r.y+0.22+0.20*r.x)/0.24))*(1.0-abs(r.z)*0.75);
     float3 c=float3(0.004,0.010,0.014)*(1.0+2.0*in_)+float3(0.86,0.97,1.0)*lamp*0.95+mix(col,float3(0.6,0.95,1.0),0.25)*(band*0.20+mm*0.46);
     if(rough>0.0) {
         float y=r.y+0.28*r.x;
-        float e2=exp(-sq((y+0.34)/0.16)),e1=exp(-sq((y-0.30)/0.075)),e3=exp(-sq((y+0.66)/0.09));
+        float e2=fall(-sq((y+0.34)/0.16)),e1=fall(-sq((y-0.30)/0.075)),e3=fall(-sq((y+0.66)/0.09));
         c+=(mix(col,float3(0.10,0.28,1.0),0.55)*e2*(0.45+0.45*e2)+mix(col,float3(0.7,0.97,1.0),0.5)*e1*0.72+float3(0.85,0.98,1.0)*e3*0.55)*rough*smoothstep(0.0,0.10,in_+0.04);
     }
     if(isw>0.0) c*=mix(1.0,smoothstep(-6.0,34.0,di),step(0.0,1.0));
-    float rim=exp(-sq((f+2.2)/1.9));
+    float rim=fall(-sq((f+2.2)/1.9));
     c+=mix(col,float3(1.0),0.30)*rim*line;
     float a=smoothstep(0.9,-0.9,f);
-    float out_=exp(-max(f,0.0)/10.0)*0.30*line*step(0.0,f);
+    float out_=fall(-max(f,0.0)/10.0)*0.30*line*step(0.0,f);
     float A=clamp(a,0.0,1.0)*alpha;
     float3 o=clamp(c,0.0,1.0)*A+col*out_*(1.0-a)*alpha;
     return half4(half3(o),half(clamp(A,0.0,1.0)));
