@@ -283,6 +283,79 @@ object Tokens {
         const val VIDEO_COMPARE_SYNC = 500
     }
 
+    /**
+     * The living glass (owner's go, 31 December 2026): the open Cockpit and the Volume panel. The
+     * panel is as wide as the decks on the launcher's Home; everything round on it is a part of
+     * [DesignWidth] and gets smaller with a narrower panel, down to [MIN_SCALE].
+     */
+    object Living {
+        val PanelWidth = 416.dp
+        val PanelRadius = 32.dp
+        val PanelShape = RoundedCornerShape(PanelRadius)
+        val DesignWidth = 384.dp
+        const val MIN_SCALE = 0.62f
+
+        val SwitchBall = 62.dp
+        val NetworkBall = 125.dp
+        val NetworkBallSmall = 50.dp
+        val LevelBall = 150.dp
+        val LevelBallSmall = 58.dp
+
+        /** The narrowest a switch's column may be, for each step of text size, before two rows. */
+        val SwitchColumnMin = 66.dp
+        val Rim = 1.2.dp
+        val Hair = 0.75.dp
+        val BarHeight = 48.dp
+        val SlabShape = RoundedCornerShape(20.dp)
+        val StripShape = RoundedCornerShape(24.dp)
+        val PinnedIcon = 44.dp
+
+        /** A speed with its unit, the speed chart, and the header with title and buttons on one line. */
+        val SpeedWidth = 74.dp
+        val ChartMin = 40.dp
+        val OneLineHeader = 300.dp
+        const val SMALLEST_TEXT = 0.72f
+
+        /** Under the glass: with Android's blur behind it, and without. */
+        const val COVER = 0.10f
+        const val COVER_NO_BLUR = 0.82f
+        const val VOLUME_COVER = 0.45f
+
+        /** Behind a panel, with Android's blur and without: how much of the screen's light is taken away. */
+        const val DIM_BLUR = 0.30f
+        const val DIM_NO_BLUR = 0.60f
+        const val BLUR_STEPS = 6
+
+        /** Opening: the glass comes to rest in about 0.8 s and the last part at about 1.2 s. */
+        const val OPEN_DAMPING = 0.78f
+        const val OPEN_STIFFNESS = 90f
+        const val OPEN_SECONDS = 1.4f
+        const val OPEN_MS = 1_400
+        const val CLOSE_MS = 560
+        const val CALM_MS = 250
+        const val ARRIVE_AFTER_S = 0.25f
+        const val ARRIVE_STEP_S = 0.034f
+        const val ARRIVE_S = 0.42f
+        const val BORDER_LIGHT_S = 1.0f
+
+        /** Changes: a switch, the two networks or two levels trading places, a bar, a word. */
+        const val SWITCH_MS = 420
+        const val SWAP_MS = 700
+        const val BAR_MS = 220
+        const val WORD_MS = 260
+        const val BLOOM_MS = 480
+        const val RING_MS = 420
+
+        /** Frames a second while a panel is used, and from [REST_AFTER_MS] after the last touch. */
+        const val LIVE_FPS = 30
+        const val REST_FPS = 12
+        const val REST_AFTER_MS = 10_000L
+
+        /** The speed chart: how far back it goes and the least it is scaled to, in bytes a second. */
+        const val CHART_SECONDS = 60
+        const val CHART_FLOOR = 250_000f
+    }
+
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */
     object Cockpit {
         val PillHeight = 36.dp

@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -634,6 +635,10 @@ internal fun rememberIdleNetworkSnapshot(): IdleNetworkSnapshot {
     val fallback = remember { MutableStateFlow(IdleNetworkSnapshot()) }
     val flow: StateFlow<IdleNetworkSnapshot> = monitor?.network ?: fallback
     val live by flow.collectAsState()
+    // The open panel's last minute is the reading the island already takes, kept as it goes by.
+    LaunchedEffect(flow, override == null) {
+        if (override == null && monitor != null) flow.collect { IslandRateHistory.push(it.uploadBytesPerSec, it.downloadBytesPerSec) }
+    }
     return override ?: live
 }
 
