@@ -107,4 +107,34 @@ class SidePanelStoreTest {
             store.entries(),
         )
     }
+
+    @Test
+    fun concurrentAddsFromTwoThreadsAreAllKept() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storeA = SidePanelStore(context)
+        val storeB = SidePanelStore(context)
+        storeA.setEntries(emptyList())
+
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val t1 = Thread {
+            latch.await()
+            for (i in 0 until 20) storeA.addApp("com.threadA.app$i")
+        }
+        val t2 = Thread {
+            latch.await()
+            for (i in 0 until 20) storeB.addApp("com.threadB.app$i")
+        }
+        t1.start()
+        t2.start()
+        latch.countDown()
+        t1.join(5_000)
+        t2.join(5_000)
+
+        val saved = SidePanelStore(context).appPackages().toSet()
+        assertEquals("Expected all 40 concurrently added apps to be kept, got ${saved.size}", 40, saved.size)
+        for (i in 0 until 20) {
+            assertTrue("Missing com.threadA.app$i", "com.threadA.app$i" in saved)
+            assertTrue("Missing com.threadB.app$i", "com.threadB.app$i" in saved)
+        }
+    }
 }

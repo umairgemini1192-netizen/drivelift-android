@@ -143,6 +143,10 @@ class VolumePanelActivity : ComponentActivity() {
         var isOpen: Boolean = false
             private set
 
+        internal fun setOpenForTest(open: Boolean) {
+            isOpen = open
+        }
+
         @Volatile
         private var shown: VolumePanelActivity? = null
 

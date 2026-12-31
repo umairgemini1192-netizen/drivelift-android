@@ -25,38 +25,56 @@ class SidePanelStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     val isSeeded: Boolean
-        get() = prefs.getBoolean(KEY_SEEDED, false)
+        get() = synchronized(storeLock) { prefs.getBoolean(KEY_SEEDED, false) }
 
-    fun entries(): List<SidePanelEntry> {
+    fun entries(): List<SidePanelEntry> = synchronized(storeLock) {
+        val raw = prefs.getString(KEY_ENTRIES, null) ?: return@synchronized emptyList()
+        decodeEntries(raw)
+    }
+
+    fun setEntries(entries: List<SidePanelEntry>) = synchronized(storeLock) {
+        writeEntriesLocked(entries)
+    }
+
+    private fun readEntriesLocked(): List<SidePanelEntry> {
         val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
         return decodeEntries(raw)
     }
 
-    fun setEntries(entries: List<SidePanelEntry>) {
+    private fun writeEntriesLocked(entries: List<SidePanelEntry>) {
         prefs.edit()
             .putString(KEY_ENTRIES, encodeEntries(entries))
             .putBoolean(KEY_SEEDED, true)
-            .apply()
+            .commit()
     }
 
     /** Flat list of every package currently placed directly on the panel or inside a folder. */
-    fun appPackages(): List<String> = entries().flatMap { entry ->
-        when (entry) {
-            is SidePanelEntry.App -> listOf(entry.packageName)
-            is SidePanelEntry.Folder -> entry.packages
+    fun appPackages(): List<String> = synchronized(storeLock) {
+        readEntriesLocked().flatMap { entry ->
+            when (entry) {
+                is SidePanelEntry.App -> listOf(entry.packageName)
+                is SidePanelEntry.Folder -> entry.packages
+            }
         }
     }
 
     /** Adds [packageName] to the root grid if not already present anywhere on the panel. */
-    fun addApp(packageName: String) {
-        if (packageName.isBlank()) return
-        if (packageName in appPackages()) return
-        setEntries(entries() + SidePanelEntry.App(packageName))
+    fun addApp(packageName: String) = synchronized(storeLock) {
+        if (packageName.isBlank()) return@synchronized
+        val current = readEntriesLocked()
+        val exists = current.any {
+            when (it) {
+                is SidePanelEntry.App -> it.packageName == packageName
+                is SidePanelEntry.Folder -> packageName in it.packages
+            }
+        }
+        if (exists) return@synchronized
+        writeEntriesLocked(current + SidePanelEntry.App(packageName))
     }
 
     /** Removes [packageName] from the root grid or any folder containing it. */
-    fun removeApp(packageName: String) {
-        val updated = entries().mapNotNull { entry ->
+    fun removeApp(packageName: String) = synchronized(storeLock) {
+        val updated = readEntriesLocked().mapNotNull { entry ->
             when (entry) {
                 is SidePanelEntry.App -> entry.takeUnless { it.packageName == packageName }
                 is SidePanelEntry.Folder -> {
@@ -69,7 +87,7 @@ class SidePanelStore(context: Context) {
                 }
             }
         }
-        setEntries(updated)
+        writeEntriesLocked(updated)
     }
 
     /**
@@ -77,21 +95,34 @@ class SidePanelStore(context: Context) {
      * temporarily absent from the launcher list while updating or disabled).
      */
     fun pruneUninstalled(isInstalled: (String) -> Boolean) {
-        val current = entries()
-        val pruned = current.mapNotNull { entry ->
-            when (entry) {
-                is SidePanelEntry.App -> entry.takeIf { isInstalled(it.packageName) }
-                is SidePanelEntry.Folder -> {
-                    val left = entry.packages.filter { isInstalled(it) }
-                    when {
-                        left.isEmpty() -> null
-                        left.size == 1 -> SidePanelEntry.App(left.first())
-                        else -> entry.copy(packages = left)
+        val snapshot = synchronized(storeLock) {
+            readEntriesLocked().flatMap {
+                when (it) {
+                    is SidePanelEntry.App -> listOf(it.packageName)
+                    is SidePanelEntry.Folder -> it.packages
+                }
+            }.toSet()
+        }
+        if (snapshot.isEmpty()) return
+        val missing = snapshot.filterNot(isInstalled).toSet()
+        if (missing.isEmpty()) return
+        synchronized(storeLock) {
+            val current = readEntriesLocked()
+            val pruned = current.mapNotNull { entry ->
+                when (entry) {
+                    is SidePanelEntry.App -> entry.takeUnless { it.packageName in missing }
+                    is SidePanelEntry.Folder -> {
+                        val left = entry.packages.filterNot { it in missing }
+                        when {
+                            left.isEmpty() -> null
+                            left.size == 1 -> SidePanelEntry.App(left.first())
+                            else -> entry.copy(packages = left)
+                        }
                     }
                 }
             }
+            if (pruned != current) writeEntriesLocked(pruned)
         }
-        if (pruned != current) setEntries(pruned)
     }
 
     /**
@@ -120,13 +151,14 @@ class SidePanelStore(context: Context) {
     }
 
     /** Seeds up to [limit] launchable installed apps on first run only. */
-    fun seedIfFirstRun(installed: List<PinnedAppInfo>, limit: Int = DEFAULT_SEED_COUNT) {
-        if (isSeeded) return
+    fun seedIfFirstRun(installed: List<PinnedAppInfo>, limit: Int = DEFAULT_SEED_COUNT) = synchronized(storeLock) {
+        if (prefs.getBoolean(KEY_SEEDED, false)) return@synchronized
         val initial = installed.take(limit).map { SidePanelEntry.App(it.packageName) }
-        setEntries(initial)
+        writeEntriesLocked(initial)
     }
 
     companion object {
+        private val storeLock = Any()
         const val PREFS = "drivelift-side-panel"
         const val KEY_ENTRIES = "entries_json"
         const val KEY_SEEDED = "seeded"

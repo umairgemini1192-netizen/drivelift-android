@@ -241,17 +241,6 @@ object BubblePlacement {
         !keyboardPackage.isNullOrBlank() && incoming == keyboardPackage -> null
         else -> incoming
     }
-
-    /**
-     * Resolves foreground package updates for excluded-app hiding while ignoring system overlays,
-     * DriveLift itself, and the active keyboard (so typing in a bank app never brings the pill back).
-     */
-    fun nextForegroundPackage(
-        current: String?,
-        incoming: String?,
-        selfPackage: String,
-        keyboardPackage: String?,
-    ): String? = foregroundPackageOrNull(incoming, selfPackage, keyboardPackage) ?: current
 }
 
 /**
