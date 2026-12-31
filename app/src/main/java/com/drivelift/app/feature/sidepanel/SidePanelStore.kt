@@ -70,6 +70,26 @@ class SidePanelStore(context: Context) {
         setEntries(updated)
     }
 
+    /** Removes any stored packages that are no longer installed. */
+    fun pruneMissing(installedPackages: Set<String>) {
+        if (installedPackages.isEmpty()) return
+        val current = entries()
+        val pruned = current.mapNotNull { entry ->
+            when (entry) {
+                is SidePanelEntry.App -> entry.takeIf { it.packageName in installedPackages }
+                is SidePanelEntry.Folder -> {
+                    val left = entry.packages.filter { it in installedPackages }
+                    when {
+                        left.isEmpty() -> null
+                        left.size == 1 -> SidePanelEntry.App(left.first())
+                        else -> entry.copy(packages = left)
+                    }
+                }
+            }
+        }
+        if (pruned != current) setEntries(pruned)
+    }
+
     /** Seeds up to [limit] launchable installed apps on first run only. */
     fun seedIfFirstRun(installed: List<PinnedAppInfo>, limit: Int = DEFAULT_SEED_COUNT) {
         if (isSeeded) return

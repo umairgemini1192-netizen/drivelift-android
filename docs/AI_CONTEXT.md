@@ -207,10 +207,7 @@ addresses cut to their host, and the blank watchdog keeps running after the page
 main (Phone) page header (testTag `phone-settings`) and from a button on the photo access screen, over
 any tab; Transfers has no gear. Back returns to where Settings was opened.
 
-**Volume bubble edge and ring (owner request, 13 December 2026):** the bubble rests half behind the
-screen edge (`BubblePlacement.dockedX`), slides fully out while touched (`shownX`) and tucks back
-`TUCK_DELAY_MS` after the last touch. `BubbleRingDrawable` draws its ring from `bubbleRing()`: red
-while media is muted or at 0, cyan top half and red bottom half when the ringer is also silent.
+**Two-part edge pill (updated 31 December 2026):** replaces the old round bubble with a living glass edge pill (`PillShader.kt`, `PillDrawing.kt`) hosted by `VolumeBubbleWindow`. It rests tucked at the screen edge (`BubblePlacement.pillRestX`), slides fully out while touched (`pillShownX`), and tucks back `TUCK_DELAY_MS` after the last touch. Upper half shows the live media volume level, speaker/mute/vibrate sign, and red (or cyan+red when silent) rim from `bubbleRing()`. Lower half holds the glowing chevron that opens `SidePanelActivity`. In full-screen apps it defaults to a 2.3 dp edge line whose first touch brings the pill back.
 After preview.71 the owner asked for no new APK until he says so: merge on green, but build no release kit.
 
 ## Encrypted vault (owner request, 10 December 2026)

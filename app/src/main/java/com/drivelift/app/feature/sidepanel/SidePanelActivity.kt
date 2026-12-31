@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,8 @@ import com.drivelift.app.feature.volumebubble.VolumeBubbleWindow
 import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.rememberCrossWindowBlur
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -76,8 +79,6 @@ class SidePanelActivity : ComponentActivity() {
         val prefs = VolumeBubblePrefs(this)
         val store = SidePanelStore(this)
         val repo = Graph.get(this).cockpit.pinnedAppsRepo
-        val allApps = repo.listLaunchableApps(excludeSelf = false)
-        store.seedIfFirstRun(allApps.filterNot { it.packageName == packageName })
 
         start.value = PanelStart.from(intent) ?: edgeStart(prefs)
         onBackPressedDispatcher.addCallback(this) { leave.value = true }
@@ -85,13 +86,28 @@ class SidePanelActivity : ComponentActivity() {
         setContent {
             DriveLiftTheme {
                 val blurs by rememberCrossWindowBlur()
-                val byPkg = remember(allApps) { allApps.associateBy { it.packageName } }
+                var allApps by remember { mutableStateOf(SidePanelAppCache.allApps) }
+                var recentApps by remember {
+                    mutableStateOf(if (prefs.showRecentApps) SidePanelAppCache.recentApps else emptyList())
+                }
                 var entries by remember { mutableStateOf(store.entries()) }
+
+                // Refresh off the main thread so opening is instant from the cached list.
+                LaunchedEffect(Unit) {
+                    val (freshAll, freshRecent) = withContext(Dispatchers.IO) {
+                        SidePanelAppCache.refresh(applicationContext)
+                    }
+                    val installedSet = freshAll.mapTo(HashSet()) { it.packageName }
+                    store.seedIfFirstRun(freshAll.filterNot { it.packageName == packageName })
+                    store.pruneMissing(installedSet)
+                    allApps = freshAll
+                    recentApps = if (prefs.showRecentApps) freshRecent else emptyList()
+                    entries = store.entries()
+                }
+
+                val byPkg = remember(allApps) { allApps.associateBy { it.packageName } }
                 val shownApps = remember(entries, byPkg) {
                     entries.filterIsInstance<SidePanelEntry.App>().mapNotNull { byPkg[it.packageName] }
-                }
-                val recentApps = remember(allApps, prefs.showRecentApps) {
-                    if (prefs.showRecentApps) SidePanelRecentApps.load(this@SidePanelActivity, allApps) else emptyList()
                 }
                 SidePanel(
                     apps = shownApps,
@@ -120,11 +136,9 @@ class SidePanelActivity : ComponentActivity() {
 
     private fun edgeStart(prefs: VolumeBubblePrefs): PanelStart {
         val metrics = resources.displayMetrics
-        return PanelStart.atEdge(
-            bubbleShown = prefs.enabled,
-            onRight = prefs.onRight,
-            bubbleTop = prefs.y,
-            sizePx = prefs.pillSize.widthDp * metrics.density,
+        return PanelStart.pillAtEdge(
+            prefs = prefs,
+            density = metrics.density,
             screenWidth = metrics.widthPixels.toFloat(),
             screenHeight = metrics.heightPixels.toFloat(),
         )

@@ -38,6 +38,11 @@ data class PillVisualState(
     val see: Float = 1f,
     val thin: Float = 0f,
     val timeSec: Float = 0f,
+    val pillCenterXOffsetPx: Float = 0f,
+    val thinEdgeLocalX: Float? = null,
+    val sparkPhase: Float? = null,
+    val fastSparkPhase: Float? = null,
+    val panelAlpha: Float = 1f,
 )
 
 /** One vertex of the continuous chevron line, in R units from the pill's middle (x toward screen). */
@@ -141,20 +146,24 @@ internal fun drawPill(
     useHardwareShader: Boolean = canvas.isHardwareAccelerated,
 ) {
     val r = state.size.rDp * density
-    val cx = width / 2f
+    val cx = width / 2f + state.pillCenterXOffsetPx
     val cy = height / 2f
     val side = if (state.onRight) -1f else 1f
     val thin = state.thin.coerceIn(0f, 1f)
-    val see = state.see.coerceIn(0.4f, 1f)
+    val panelAlpha = state.panelAlpha.coerceIn(0f, 1f)
+    if (panelAlpha <= 0.005f) return
+    val see = state.see.coerceIn(0.4f, 1f) * panelAlpha
     val muted = state.muted.coerceIn(0f, 1f)
     val silent = state.silent.coerceIn(0f, 1f)
     val lvl = if (muted > 0.99f) 0f else state.volumeFraction.coerceIn(0f, 1f)
     val up = state.upperTouched.coerceIn(0f, 1f)
     val dp = state.lowerTouched.coerceIn(0f, 1f)
     val time = wrapPillTime(state.timeSec)
+    val sparkPhase = state.sparkPhase ?: ((state.timeSec / 4.5f) % 1f)
+    val fastSparkPhase = state.fastSparkPhase ?: ((state.timeSec / 1.6f) % 1f)
 
     if (thin >= 0.98f) {
-        drawThinEdgeLine(canvas, width, height, density, state, r)
+        drawThinEdgeLine(canvas, width, height, density, state, r, panelAlpha)
         return
     }
 
@@ -207,31 +216,39 @@ internal fun drawPill(
     drawSpeakerSign(canvas, cx, cy, r, density, lvl, muted, state.vibrate, state.vibrateShakeDp, see * pillAlpha)
 
     // 5. Continuous chevron line with running white spark(s).
-    drawChevron(canvas, cx, cy, r, side, density, state.size, dp, time, see * pillAlpha)
+    drawChevron(canvas, cx, cy, r, side, density, state.size, dp, sparkPhase, fastSparkPhase, see * pillAlpha)
 
     canvas.restore()
 
     if (thin > 0.01f) {
-        canvas.saveLayerAlpha(0f, 0f, width, height, (thin * 255f).toInt().coerceIn(0, 255))
-        drawThinEdgeLine(canvas, width, height, density, state, r)
+        canvas.saveLayerAlpha(0f, 0f, width, height, (thin * panelAlpha * 255f).toInt().coerceIn(0, 255))
+        drawThinEdgeLine(canvas, width, height, density, state, r, 1f)
         canvas.restore()
     }
 }
 
-private fun drawThinEdgeLine(canvas: Canvas, width: Float, height: Float, density: Float, state: PillVisualState, r: Float) {
+private fun drawThinEdgeLine(
+    canvas: Canvas,
+    width: Float,
+    height: Float,
+    density: Float,
+    state: PillVisualState,
+    r: Float,
+    alphaFactor: Float,
+) {
     val lineW = Tokens.SidePill.THIN_LINE_DP * density
     val halfH = Tokens.SidePill.HALF_HEIGHT_R * r
     val top = (height / 2f - halfH).coerceAtLeast(0f)
     val bottom = (height / 2f + halfH).coerceAtMost(height)
     val seam = height / 2f + Tokens.SidePill.SEAM_R * r
-    val left = if (state.onRight) width - lineW else 0f
-    val right = if (state.onRight) width else lineW
+    val left = state.thinEdgeLocalX ?: if (state.onRight) width - lineW else 0f
+    val right = left + lineW
     val rad = lineW / 2f
 
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    val cyan = PillPalette.CyanRim.toArgb()
-    val red = PillPalette.RedMuted.toArgb()
-    val violet = PillPalette.ChevronViolet.toArgb()
+    val cyan = withAlpha(PillPalette.CyanRim.toArgb(), alphaFactor)
+    val red = withAlpha(PillPalette.RedMuted.toArgb(), alphaFactor)
+    val violet = withAlpha(PillPalette.ChevronViolet.toArgb(), alphaFactor)
 
     // Upper half: cyan, red when muted, or split cyan/red when silent and muted.
     if (state.muted > 0.5f && state.silent > 0.5f) {
@@ -553,32 +570,32 @@ private fun drawSpeakerSign(
         return
     }
 
-    // Speaker body shifted left slightly to balance the arcs on its right.
-    val left = cx - 0.36f * r
+    // Speaker body (~0.64 R high, 0.40 R wide), shifted left slightly to balance the arcs on its right.
+    val left = cx - 0.41f * r
     val cone = Path().apply {
-        moveTo(left, signY - 0.12f * r)
-        lineTo(left + 0.15f * r, signY - 0.12f * r)
-        lineTo(left + 0.36f * r, signY - 0.27f * r)
-        lineTo(left + 0.36f * r, signY + 0.27f * r)
-        lineTo(left + 0.15f * r, signY + 0.12f * r)
-        lineTo(left, signY + 0.12f * r)
+        moveTo(left, signY - 0.14f * r)
+        lineTo(left + 0.17f * r, signY - 0.14f * r)
+        lineTo(left + 0.40f * r, signY - 0.32f * r)
+        lineTo(left + 0.40f * r, signY + 0.32f * r)
+        lineTo(left + 0.17f * r, signY + 0.14f * r)
+        lineTo(left, signY + 0.14f * r)
         close()
     }
     canvas.drawPath(cone, paint)
 
-    val arcOriginX = left + 0.33f * r
-    val r1 = 0.21f * r
+    val arcOriginX = left + 0.37f * r
+    val r1 = 0.24f * r
     canvas.drawArc(RectF(arcOriginX - r1, signY - r1, arcOriginX + r1, signY + r1), -42f, 84f, false, paint)
     if (lvl > 0.40f || muted > 0.5f) {
-        val r2 = 0.37f * r
+        val r2 = 0.40f * r
         canvas.drawArc(RectF(arcOriginX - r2, signY - r2, arcOriginX + r2, signY + r2), -44f, 88f, false, paint)
     }
 
     if (muted > 0.5f) {
-        val slashX0 = cx - 0.42f * r
-        val slashY0 = signY - 0.36f * r
-        val slashX1 = cx + 0.40f * r
-        val slashY1 = signY + 0.36f * r
+        val slashX0 = cx - 0.46f * r
+        val slashY0 = signY - 0.39f * r
+        val slashX1 = cx + 0.44f * r
+        val slashY1 = signY + 0.39f * r
         // Dark under-stroke keeps the slash readable across the white speaker cone.
         val gapPaint = Paint(paint).apply {
             color = withAlpha(PillPalette.BodyBase.toArgb(), alphaFactor)
@@ -589,7 +606,7 @@ private fun drawSpeakerSign(
     }
 }
 
-/** Draws the single continuous chevron line with violet-to-cyan gradient, front glow, and moving spark(s). */
+/** Draws the single continuous chevron line with true end alpha fade, front glow, and soft running spark(s). */
 private fun drawChevron(
     canvas: Canvas,
     cx: Float,
@@ -599,7 +616,8 @@ private fun drawChevron(
     density: Float,
     size: PillSize,
     touch: Float,
-    timeSec: Float,
+    sparkPhase: Float,
+    fastSparkPhase: Float,
     alphaFactor: Float,
 ) {
     val sizeScale = sqrt(size.rDp / Tokens.SidePill.MEDIUM_R_DP)
@@ -640,7 +658,9 @@ private fun drawChevron(
     val inStart = PillPalette.ChevronInnerStart.toArgb()
     val inEnd = PillPalette.ChevronInnerEnd.toArgb()
 
-    // Soft cyan glow behind the front line only.
+    // Soft cyan glow behind the front line only (faded smoothly at the start too).
+    val frontMeasure = PathMeasure(frontPath, false)
+    val frontLen = frontMeasure.length
     val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -649,7 +669,11 @@ private fun drawChevron(
         color = withAlpha(cyan, (0.28f + 0.22f * touch) * alphaFactor)
         maskFilter = BlurMaskFilter(max(1.5f, 3.0f * density), BlurMaskFilter.Blur.NORMAL)
     }
-    canvas.drawPath(frontPath, glowPaint)
+    if (frontLen > 1f) {
+        val glowCore = Path()
+        frontMeasure.getSegment(frontLen * 0.08f, frontLen, glowCore, true)
+        canvas.drawPath(glowCore, glowPaint)
+    }
 
     fun gradientPaint(start: Int, end: Int, width: Float, brightness: Float): Paint {
         val grad = LinearGradient(
@@ -672,39 +696,64 @@ private fun drawChevron(
         }
     }
 
-    // Fade first 4.5% and last 10% of the continuous path cleanly.
+    // True alpha fade on the first 4.5% of the whole line (head of front) and last 10% (tail of middle).
     val measure = PathMeasure(fullPath, false)
     val totalLen = measure.length
     if (totalLen > 1f) {
-        // Draw each group's gradient with its specified brightness, then fade the two ends.
+        val fadeInEnd = totalLen * 0.045f
+        val fadeOutStart = totalLen * 0.90f
+        val middleMeasure = PathMeasure(middlePath, false)
+        val middleLen = middleMeasure.length
+
+        // Inner line stays full inside its group.
         canvas.drawPath(innerPath, gradientPaint(inStart, inEnd, innerW, 0.86f))
-        canvas.drawPath(middlePath, gradientPaint(inStart, inEnd, innerW, 0.80f))
-        canvas.drawPath(frontPath, gradientPaint(violet, cyan, frontW, 1.0f))
 
-        // Softly attenuate first 4.5% (start of front) and last 10% (tail of middle).
-        val endFadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = withAlpha(PillPalette.BodyLower.toArgb(), 0.72f * alphaFactor)
+        // Middle line: full until fadeOutStart, then smoothly faded to alpha 0 over the last 10% of fullPath.
+        val outLen = totalLen - fadeOutStart
+        if (middleLen > outLen && outLen > 1f) {
+            val midSolid = Path()
+            val midSolidEnd = middleLen - outLen
+            middleMeasure.getSegment(0f, midSolidEnd, midSolid, true)
+            canvas.drawPath(midSolid, gradientPaint(inStart, inEnd, innerW, 0.80f))
+            val steps = 8
+            for (i in 0 until steps) {
+                val u0 = i.toFloat() / steps
+                val u1 = (i + 1).toFloat() / steps
+                val seg = Path()
+                middleMeasure.getSegment(midSolidEnd + u0 * outLen, midSolidEnd + u1 * outLen, seg, true)
+                val fade = (1f - (u0 + u1) * 0.5f)
+                canvas.drawPath(seg, gradientPaint(inStart, inEnd, innerW, 0.80f * fade * fade))
+            }
+        } else {
+            canvas.drawPath(middlePath, gradientPaint(inStart, inEnd, innerW, 0.80f))
         }
-        val headSeg = Path()
-        measure.getSegment(0f, totalLen * 0.045f, headSeg, true)
-        endFadePaint.strokeWidth = frontW * 1.4f
-        canvas.drawPath(headSeg, endFadePaint)
-        val tailSeg = Path()
-        measure.getSegment(totalLen * 0.90f, totalLen, tailSeg, true)
-        endFadePaint.strokeWidth = innerW * 1.4f
-        canvas.drawPath(tailSeg, endFadePaint)
 
-        // Running white spark along the whole line (4.5 s lap, width ~4.5% of the line).
+        // Front line: smoothly faded from alpha 0 over the first 4.5% of fullPath, then full.
+        if (frontLen > fadeInEnd && fadeInEnd > 1f) {
+            val steps = 6
+            for (i in 0 until steps) {
+                val u0 = i.toFloat() / steps
+                val u1 = (i + 1).toFloat() / steps
+                val seg = Path()
+                frontMeasure.getSegment(u0 * fadeInEnd, u1 * fadeInEnd, seg, true)
+                val fade = (u0 + u1) * 0.5f
+                canvas.drawPath(seg, gradientPaint(violet, cyan, frontW, fade * fade))
+            }
+            val frontSolid = Path()
+            frontMeasure.getSegment(fadeInEnd, frontLen, frontSolid, true)
+            canvas.drawPath(frontSolid, gradientPaint(violet, cyan, frontW, 1.0f))
+        } else {
+            canvas.drawPath(frontPath, gradientPaint(violet, cyan, frontW, 1.0f))
+        }
+
+        // Running white spark along the whole line (4.5 s lap, width ~4.5%, soft tapered ends).
         val sparkLen = totalLen * 0.045f
-        val sparkHead = ((timeSec / 4.5f) % 1f) * totalLen
-        drawSpark(canvas, measure, sparkHead, sparkLen, totalLen, frontW * 1.45f, 0.92f * alphaFactor)
+        val head = sparkPhase.mod(1f) * totalLen
+        drawSpark(canvas, measure, head, sparkLen, totalLen, frontW * 1.45f, 0.92f * alphaFactor)
 
-        // Second faster spark while touched (1.6 s lap).
+        // Second faster spark while touched (1.6 s lap, independent phase).
         if (touch > 0.05f) {
-            val fastHead = ((timeSec / 1.6f) % 1f) * totalLen
+            val fastHead = fastSparkPhase.mod(1f) * totalLen
             drawSpark(canvas, measure, fastHead, sparkLen * 1.15f, totalLen, frontW * 1.65f, touch * alphaFactor)
         }
     }
@@ -719,19 +768,28 @@ private fun drawSpark(
     width: Float,
     alpha: Float,
 ) {
-    val start = (head - span).coerceAtLeast(0f)
-    val end = head.coerceAtMost(totalLen)
-    if (end <= start) return
-    val seg = Path()
-    measure.getSegment(start, end, seg, true)
+    val segCount = 6
+    val startBase = head - span
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = width
-        color = withAlpha(Color.WHITE, alpha)
     }
-    canvas.drawPath(seg, paint)
+    for (i in 0 until segCount) {
+        val u0 = i.toFloat() / segCount
+        val u1 = (i + 1).toFloat() / segCount
+        val s = (startBase + u0 * span).coerceIn(0f, totalLen)
+        val e = (startBase + u1 * span).coerceIn(0f, totalLen)
+        if (e <= s) continue
+        val mid = (u0 + u1) * 0.5f
+        // Bell-shaped envelope so both leading and trailing ends taper softly to zero.
+        val env = 4f * mid * (1f - mid)
+        val seg = Path()
+        measure.getSegment(s, e, seg, true)
+        paint.strokeWidth = width * (0.65f + 0.55f * env)
+        paint.color = withAlpha(Color.WHITE, alpha * env)
+        canvas.drawPath(seg, paint)
+    }
 }
 
 /** Compose wrapper for drawing the pill in the side panel header preview and screenshot tests. */

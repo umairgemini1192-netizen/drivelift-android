@@ -1,5 +1,6 @@
 package com.drivelift.app.ui
 
+import com.drivelift.app.feature.volumebubble.PILL_BODY_AGSL
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +17,7 @@ class LivingShadersTest {
         "LIVE_LIQUID" to LIVE_LIQUID,
         "LIVE_SHIELD" to LIVE_SHIELD,
         "LIVE_BODY" to LIVE_BODY,
+        "PILL_BODY_AGSL" to PILL_BODY_AGSL,
     )
 
     private val helperDef = Regex("""float\s+(?:fall|power)\s*\([^)]*\)\s*\{[^}]*\}""")

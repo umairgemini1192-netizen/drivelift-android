@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ActivityScenario
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
@@ -200,7 +201,7 @@ class SidePanelScreenshotTest {
         onWhite = false,
         searchQuery = "c",
     ) {
-        compose.onNodeWithTag("side-panel-search-input-row").assertHeightIsAtLeast(Tokens.TouchTarget)
+        compose.onNodeWithTag("side-panel-search-input-row", useUnmergedTree = true).assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-search-input").assertExists()
     }
 
@@ -211,7 +212,7 @@ class SidePanelScreenshotTest {
         onWhite = false,
         heldPkg = "com.syn.camera",
     ) {
-        compose.onNodeWithTag("side-panel-hold-menu").getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).getUnclippedBoundsInRoot()
         compose.onNodeWithTag("side-panel-hold-info").assertHeightIsAtLeast(Tokens.TouchTarget)
         compose.onNodeWithTag("side-panel-hold-remove").assertHeightIsAtLeast(Tokens.TouchTarget)
     }
@@ -224,6 +225,147 @@ class SidePanelScreenshotTest {
         blursBehind = false,
     ) {
         compose.onNodeWithTag("side-panel-search-bar").assertHeightIsAtLeast(Tokens.TouchTarget)
+    }
+
+    @Test
+    fun sidePanelTracksPillHeightAtTopMiddleAndBottomOnBothEdges() {
+        for (onRight in listOf(false, true)) {
+            val tops = mutableListOf<Float>()
+            for (startY in listOf(20f, 650f, 1320f)) {
+                show(
+                    Variant.STANDARD,
+                    {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                onRightEdge = onRight,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = {},
+                                start = PanelStart(Rect(0f, startY, 80f, startY + 200f), 40f),
+                            )
+                        }
+                    },
+                ) {
+                    val bounds = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
+                    tops.add(bounds.top.value)
+                    if (onRight) assertTrue("Expected panel on right side", bounds.right.value > 280f)
+                    else assertTrue("Expected panel on left side", bounds.left.value < 80f)
+                }
+            }
+            assertTrue(
+                "onRight=$onRight expected top < mid < bottom, got $tops",
+                tops[0] < tops[1] && tops[1] < tops[2],
+            )
+        }
+    }
+
+    @Test
+    fun backClosesHoldThenSearchAndAddBeforePanel() {
+        var closed = 0
+        RuntimeEnvironment.setQualifiers(Variant.STANDARD.qualifiers)
+        RuntimeEnvironment.setFontScale(Variant.STANDARD.fontScale)
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                onRightEdge = false,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = { closed++ },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialSearchQuery = "c",
+                                initialHeldPackage = "com.syn.camera",
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-hold-menu", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("side-panel-search-input").assertExists()
+            assertTrue("Back closed panel before search", closed == 0)
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithTag("side-panel-search-input").assertDoesNotExist()
+            compose.onNodeWithTag("side-panel-search-bar").assertExists()
+            assertTrue("Back closed panel while closing search", closed == 0)
+        }
+
+        // Verify Add layer closes on Back too.
+        closed = 0
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DriveLiftTheme {
+                        GlassBackdrop {
+                            SidePanel(
+                                apps = syntheticApps,
+                                recentApps = syntheticRecent,
+                                allApps = allSyntheticApps,
+                                onRightEdge = false,
+                                onLaunchApp = {},
+                                onAddApp = {},
+                                onRemoveApp = {},
+                                onAppInfo = {},
+                                onClose = { closed++ },
+                                start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                                initialAdding = true,
+                            )
+                        }
+                    }
+                }
+            }
+            pump()
+            compose.onNodeWithText("Add apps").assertExists()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            pump()
+            compose.onNodeWithText("Add apps").assertDoesNotExist()
+            compose.onNodeWithText("Side panel").assertExists()
+            assertTrue("Back closed panel while closing Add", closed == 0)
+        }
+    }
+
+    @Test
+    fun singleAppUsesSingularSubtitle() {
+        show(
+            Variant.STANDARD,
+            {
+                GlassBackdrop {
+                    SidePanel(
+                        apps = listOf(syntheticApps.first()),
+                        recentApps = emptyList(),
+                        allApps = syntheticApps,
+                        onRightEdge = false,
+                        onLaunchApp = {},
+                        onAddApp = {},
+                        onRemoveApp = {},
+                        onAppInfo = {},
+                        onClose = {},
+                        start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
+                    )
+                }
+            },
+        ) {
+            compose.onNodeWithText("1 app").assertExists()
+            compose.onNodeWithText("1 apps").assertDoesNotExist()
+        }
     }
 
     private fun capturePanel(

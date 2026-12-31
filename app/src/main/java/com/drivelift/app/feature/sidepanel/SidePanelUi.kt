@@ -1,5 +1,6 @@
 package com.drivelift.app.feature.sidepanel
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -66,13 +67,16 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -109,8 +113,13 @@ import com.drivelift.app.ui.livingBorderLight
 import com.drivelift.app.ui.livingRamp
 import com.drivelift.app.ui.livingSpringAt
 import com.drivelift.app.ui.rememberAppHaptics
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Side panel Apps page (PR A): opens as living glass out of the two-part edge pill, sends six
@@ -238,6 +247,21 @@ fun SidePanel(
     var adding by remember { mutableStateOf(initialAdding) }
     var addFilter by remember { mutableStateOf("") }
 
+    // Back closes one layer at a time: hold menu -> Add -> search -> panel.
+    BackHandler(enabled = heldPackage != null || adding || searching) {
+        when {
+            heldPackage != null -> heldPackage = null
+            adding -> {
+                adding = false
+                addFilter = ""
+            }
+            searching -> {
+                searchQuery = ""
+                searching = false
+            }
+        }
+    }
+
     val fontScale = density.fontScale
     val isLargeText = fontScale >= Tokens.STACK_AT_FONT_SCALE
     val targetPanelHeight = if (isLargeText) Tokens.SidePill.PanelHeightLarge else Tokens.SidePill.PanelHeight
@@ -322,9 +346,9 @@ fun SidePanel(
             Box(
                 Modifier
                     .width(panelWidth)
-                    .heightIn(max = panelMaxHeight)
                     .layout { measurable, limits ->
-                        val placed = measurable.measure(limits.copy(minHeight = 0))
+                        val maxH = min(limits.maxHeight, panelMaxHeight.roundToPx())
+                        val placed = measurable.measure(limits.copy(minHeight = 0, maxHeight = maxH))
                         val free = (limits.maxHeight - placed.height).coerceAtLeast(0)
                         layout(placed.width, limits.maxHeight) {
                             val above = coordinates?.positionInRoot()?.y ?: 0f
@@ -332,6 +356,7 @@ fun SidePanel(
                             placed.place(0, desired)
                         }
                     }
+                    .heightIn(max = panelMaxHeight)
                     .onGloballyPositioned {
                         val at = it.positionInRoot()
                         rest = Rect(at, Size(it.size.width.toFloat(), it.size.height.toFloat()))
@@ -392,7 +417,7 @@ fun SidePanel(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = if (adding) "Tap an app to add" else "${apps.size} apps",
+                                text = if (adding) "Tap an app to add" else if (apps.size == 1) "1 app" else "${apps.size} apps",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = LivingPalette.Quiet,
                                 maxLines = 1,
@@ -627,15 +652,15 @@ fun SidePanel(
                     }
                 }
 
-                // Six flying chevrons leaving the pill's chevron and closing into circles over the first six grid places.
+                // Six flying chevrons leaving the pill's chevron (1.92 R below its middle) and closing into circles.
                 if (flows && !settled && gridSlotPositions.isNotEmpty() && rest != Rect.Zero) {
                     Canvas(Modifier.fillMaxSize()) {
                         drawBurstChevrons(
                             timeSec = time.value,
                             closing = closing,
                             origin = Offset(
-                                x = (if (onRightEdge) size.width else 0f),
-                                y = (from.box.center.y - rest.top).coerceIn(0f, size.height),
+                                x = if (onRightEdge) size.width else 0f,
+                                y = (from.box.center.y + 1.92f * from.corner - rest.top).coerceIn(0f, size.height),
                             ),
                             slots = gridSlotPositions,
                             restTopLeft = rest.topLeft,
@@ -645,6 +670,49 @@ fun SidePanel(
                 }
             }
         }
+    }
+}
+
+private const val MORPH_POINTS = 60
+
+private val SMALL_CHEVRON_POLY: List<Offset> = listOf(
+    Offset(-0.62f, -1f),
+    Offset(-0.30f, -1f),
+    Offset(0.62f, 0f),
+    Offset(-0.30f, 1f),
+    Offset(-0.62f, 1f),
+    Offset(0.24f, 0f),
+)
+
+private val MORPH_CHEVRON_SAMPLES: List<Offset> = sampleClosedPolygon(SMALL_CHEVRON_POLY, MORPH_POINTS)
+private val MORPH_CIRCLE_SAMPLES: List<Offset> = List(MORPH_POINTS) { i ->
+    val startAngle = atan2(MORPH_CHEVRON_SAMPLES[0].y, MORPH_CHEVRON_SAMPLES[0].x)
+    val a = startAngle + 2f * PI.toFloat() * i / MORPH_POINTS
+    Offset(cos(a), sin(a))
+}
+
+private fun sampleClosedPolygon(poly: List<Offset>, count: Int): List<Offset> {
+    val lens = FloatArray(poly.size)
+    var total = 0f
+    for (i in poly.indices) {
+        val a = poly[i]
+        val b = poly[(i + 1) % poly.size]
+        val seg = hypot(b.x - a.x, b.y - a.y)
+        lens[i] = seg
+        total += seg
+    }
+    return List(count) { idx ->
+        var target = total * idx / count
+        for (i in poly.indices) {
+            if (target <= lens[i] || i == poly.lastIndex) {
+                val a = poly[i]
+                val b = poly[(i + 1) % poly.size]
+                val t = if (lens[i] > 0f) (target / lens[i]).coerceIn(0f, 1f) else 0f
+                return@List Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            }
+            target -= lens[i]
+        }
+        poly[0]
     }
 }
 
@@ -662,6 +730,7 @@ private fun DrawScope.drawBurstChevrons(
     val durS = Tokens.SidePill.BURST_MS / 1_000f
     val stepS = Tokens.SidePill.BURST_STEP_MS / 1_000f
     val echoes = listOf(0f to 1f, -0.06f to 0.34f, -0.12f to 0.16f)
+    val dir = if (onRightEdge) -1f else 1f
 
     for (index in 0 until Tokens.SidePill.BURST_COUNT) {
         val rawTarget = slots[index] ?: continue
@@ -676,20 +745,30 @@ private fun DrawScope.drawBurstChevrons(
             val u = (raw + lag).coerceIn(0f, 1f)
             if (u <= 0f || u >= 1f) continue
             val eased = u * u * (3f - 2f * u)
+            val morph = livingRamp(u, 0.34f, 0.46f)
             val cx = origin.x + (target.x - origin.x) * eased
             val cy = origin.y + (target.y - origin.y) * eased
-            val radius = (startSize + (endSize - startSize) * eased)
-            val color = lerp(PillPalette.ChevronViolet, PillPalette.ChevronCyan, eased)
-            val fade = alphaMul * (1f - livingRamp(u, 0.78f, 0.22f))
-            val sweep = 100f + 260f * eased
-            val startAngle = (if (onRightEdge) 180f else 0f) - sweep / 2f
-            drawArc(
-                color = color,
-                startAngle = startAngle,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = Offset(cx - radius, cy - radius),
-                size = Size(radius * 2f, radius * 2f),
+            val halfH = startSize + (endSize - startSize) * eased
+            val fade = alphaMul * (1f - livingRamp(u, 0.80f, 0.20f))
+
+            val path = Path()
+            for (i in 0 until MORPH_POINTS) {
+                val c = MORPH_CHEVRON_SAMPLES[i]
+                val o = MORPH_CIRCLE_SAMPLES[i]
+                val px = cx + dir * (c.x + (o.x - c.x) * morph) * halfH
+                val py = cy + (c.y + (o.y - c.y) * morph) * halfH
+                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+
+            val brush = Brush.linearGradient(
+                colors = listOf(PillPalette.ChevronViolet, PillPalette.ChevronCyan),
+                start = Offset(cx - dir * halfH, cy + halfH),
+                end = Offset(cx + dir * halfH, cy - halfH),
+            )
+            drawPath(
+                path = path,
+                brush = brush,
                 alpha = fade,
                 style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
@@ -896,6 +975,12 @@ private fun SearchField(
     onClear: () -> Unit,
     tag: String,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -919,7 +1004,7 @@ private fun SearchField(
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(GlassPalette.PrimaryCyan),
-                modifier = Modifier.fillMaxWidth().testTag(tag),
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).testTag(tag),
             )
         }
         Box(

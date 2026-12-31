@@ -37,15 +37,15 @@ import java.util.Date
 
 /** Why DriveLift asks for "Display over other apps", shown before Android's screen opens. */
 internal const val OVERLAY_EXPLANATION =
-    "The volume bubble floats over other apps, so Android needs you to allow DriveLift to " +
+    "The edge pill floats over other apps, so Android needs you to allow DriveLift to " +
         "\"Display over other apps\". On the next screen, find DriveLift and turn it on, then come back."
 
 internal fun bubbleDescription(enabled: Boolean, overlayAllowed: Boolean): String = when {
     enabled && overlayAllowed ->
-        "On. It rests half hidden at the screen edge. Tap it for the volume panel, double tap to mute media, triple tap for vibrate. Drag it to move. " +
-            "Its ring turns red while media is muted, and half cyan, half red when the ringer is silent too."
+        "On. It rests at the screen edge. Upper half: tap for the volume panel, double tap to mute media, triple tap for vibrate. " +
+            "Lower half: tap for the side panel. Drag either half to move. The rim turns red while media is muted, and cyan and red when the ringer is silent too."
     enabled -> "Waiting for \"Display over other apps\". Tap to allow it."
-    else -> "A small speaker bubble on screen. One tap opens volume sliders, two taps mute media, three switch vibrate."
+    else -> "A two-part edge pill. Upper half opens volume sliders, double tap mutes media, triple tap switches vibrate. Lower half opens the side panel."
 }
 
 /** The Settings panel for the floating volume bubble. */
@@ -83,7 +83,7 @@ fun VolumeBubbleSection() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = Tokens.Gutter)) {
-                Text("Floating volume bubble", style = MaterialTheme.typography.bodyLarge)
+                Text("Edge pill and side panel", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     bubbleDescription(enabled, overlayAllowed),
                     style = MaterialTheme.typography.bodySmall,

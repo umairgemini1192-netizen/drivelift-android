@@ -3,6 +3,8 @@ package com.drivelift.app.feature.volumebubble
 import android.content.Context
 import android.media.AudioManager
 import com.drivelift.app.ui.Tokens
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Which half of the two-part edge pill a touch landed on. */
@@ -131,17 +133,6 @@ object BubblePlacement {
     fun clampY(y: Int, bubbleHeight: Int, screenHeight: Int): Int =
         y.coerceIn(0, (screenHeight - bubbleHeight).coerceAtLeast(0))
 
-    /**
-     * Where the bubble rests: half of it tucked behind the screen edge it sits on (owner request,
-     * 13 December 2026). It slides fully out while touched and tucks back after [TUCK_DELAY_MS].
-     */
-    fun dockedX(onRight: Boolean, bubbleWidth: Int, screenWidth: Int): Int =
-        if (onRight) screenWidth - bubbleWidth / 2 else -(bubbleWidth / 2)
-
-    /** Where the bubble sits while touched: fully on screen at its edge. */
-    fun shownX(onRight: Boolean, bubbleWidth: Int, screenWidth: Int): Int =
-        if (onRight) (screenWidth - bubbleWidth).coerceAtLeast(0) else 0
-
     /** Whether a bubble released with its left side at [x] belongs on the right edge. */
     fun isOnRight(x: Int, bubbleWidth: Int, screenWidth: Int): Boolean = x + bubbleWidth / 2 >= screenWidth / 2
 
@@ -159,8 +150,8 @@ object BubblePlacement {
         return if (touchY < seamY) PillHalf.UPPER else PillHalf.LOWER
     }
 
-    /** Width of the touch target in dp: never under 48 dp, even at Small or at rest. */
-    fun pillTouchWidthDp(size: PillSize): Float = maxOf(Tokens.SidePill.OLD_BUBBLE_DP, size.widthDp)
+    /** Width of the touch target in dp: never under [Tokens.TouchTarget] (48 dp), even at Small or at rest. */
+    fun pillTouchWidthDp(size: PillSize): Float = maxOf(Tokens.TouchTarget.value, size.widthDp)
 
     /** Left x of the drawn pill at rest: [restShownPx] visible on its edge. */
     fun pillRestX(onRight: Boolean, pillWidthPx: Int, restShownPx: Int, screenWidthPx: Int): Int =
@@ -179,6 +170,78 @@ object BubblePlacement {
     /** Clamps the pill top-y after screen rotation or size change. */
     fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
         clampY(y, (size.heightDp * density).roundToInt(), screenHeightPx)
+
+    /** Left x inside the window for the 2.3 dp full-screen thin line so it sits on the real screen edge. */
+    fun thinLineLeftPx(
+        onRight: Boolean,
+        windowLeftPx: Int,
+        windowWidthPx: Int,
+        screenWidthPx: Int,
+        lineWidthPx: Float,
+    ): Float {
+        val screenEdgeX = if (onRight) screenWidthPx - lineWidthPx else 0f
+        return (screenEdgeX - windowLeftPx).coerceIn(0f, (windowWidthPx - lineWidthPx).coerceAtLeast(0f))
+    }
+
+    /**
+     * Exact touchable rectangle in window-local coordinates. Reaches at least 48 dp inward from the
+     * screen edge at every size and excludes the extra glow/shadow margin so touches there pass through.
+     */
+    fun pillTouchRectInWindow(
+        onRight: Boolean,
+        size: PillSize,
+        density: Float,
+        windowLeftPx: Int,
+        windowWidthPx: Int,
+        windowHeightPx: Int,
+        pillTopInWindowPx: Int,
+        screenWidthPx: Int,
+    ): Pair<Int, Int> {
+        val minTouchW = (pillTouchWidthDp(size) * density).roundToInt()
+        val rawLeft = if (onRight) {
+            min(screenWidthPx - minTouchW, screenWidthPx - (size.restShownDp * density).roundToInt()) - windowLeftPx
+        } else {
+            0 - windowLeftPx
+        }
+        val rawRight = if (onRight) {
+            screenWidthPx - windowLeftPx
+        } else {
+            max(minTouchW, (size.restShownDp * density).roundToInt()) - windowLeftPx
+        }
+        val left = rawLeft.coerceIn(0, windowWidthPx)
+        val right = rawRight.coerceIn(left, windowWidthPx)
+        // Store vertical bounds via helper below; this returns horizontal [left, right] in window coords.
+        return left to right
+    }
+
+    /** Computes the pill window horizontal bounds in screen coords so it reaches 48 dp inward and holds the glow margin. */
+    fun pillWindowSizePx(size: PillSize, density: Float, includeGlowMargin: Boolean): Pair<Int, Int> {
+        val pillW = (size.widthDp * density).roundToInt()
+        val pillH = (size.heightDp * density).roundToInt()
+        val touchW = (pillTouchWidthDp(size) * density).roundToInt()
+        val glow = if (includeGlowMargin) (Tokens.SidePill.GLOW_PAD_DP * density).roundToInt() else 0
+        val width = if (includeGlowMargin) maxOf(touchW + glow, pillW + glow * 2) else touchW
+        val height = if (includeGlowMargin) minOf((Tokens.SidePill.MAX_EXCLUSION_DP * density).roundToInt(), pillH + glow * 2) else pillH
+        return width to height
+    }
+
+    /**
+     * Resolves foreground package updates for excluded-app hiding while ignoring system overlays,
+     * DriveLift itself, and the active keyboard (so typing in a bank app never brings the pill back).
+     */
+    fun nextForegroundPackage(
+        current: String?,
+        incoming: String?,
+        selfPackage: String,
+        keyboardPackage: String?,
+    ): String? = when {
+        incoming.isNullOrBlank() -> current
+        incoming == selfPackage -> current
+        incoming == "com.android.systemui" || incoming == "android" -> current
+        incoming == "com.android.permissioncontroller" || incoming == "com.google.android.permissioncontroller" -> current
+        !keyboardPackage.isNullOrBlank() && incoming == keyboardPackage -> current
+        else -> incoming
+    }
 }
 
 /**
@@ -278,6 +341,15 @@ class VolumeBubblePrefs(context: Context) {
     var y: Int
         get() = prefs.getInt(KEY_Y, -1)
         set(value) = prefs.edit().putInt(KEY_Y, value).apply()
+
+    /** Writes edge side, vertical position, and migration flag together in one atomic edit. */
+    fun setPosition(onRight: Boolean, y: Int, yMigrated: Boolean = true) {
+        prefs.edit()
+            .putBoolean(KEY_RIGHT, onRight)
+            .putInt(KEY_Y, y)
+            .putBoolean(KEY_Y_MIGRATED, yMigrated)
+            .apply()
+    }
 
     /** True once a stored top-y from the old 48 dp bubble has been moved to keep its centre. */
     var yMigrated: Boolean

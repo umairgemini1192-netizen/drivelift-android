@@ -78,4 +78,21 @@ class SidePanelStoreTest {
             SidePanelStore.searchApps("cam", apps).map { it.label },
         )
     }
+
+    @Test
+    fun pruneMissingDropsUninstalledAndUnwrapsSingleAppFolder() {
+        val store = SidePanelStore(ApplicationProvider.getApplicationContext())
+        store.setEntries(
+            listOf(
+                SidePanelEntry.App("com.alpha"),
+                SidePanelEntry.App("com.gone"),
+                SidePanelEntry.Folder("f1", "Media", listOf("com.cam", "com.deleted")),
+            ),
+        )
+        store.pruneMissing(setOf("com.alpha", "com.cam"))
+        assertEquals(
+            listOf(SidePanelEntry.App("com.alpha"), SidePanelEntry.App("com.cam")),
+            store.entries(),
+        )
+    }
 }
