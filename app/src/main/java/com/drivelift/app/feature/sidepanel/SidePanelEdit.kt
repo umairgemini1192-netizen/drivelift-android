@@ -2,7 +2,6 @@ package com.drivelift.app.feature.sidepanel
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -11,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -98,7 +96,10 @@ sealed interface EditDragOrigin {
     data class Tray(val app: PinnedAppInfo) : EditDragOrigin
 }
 
-/** Active in-memory drag state in Edit mode; cancelled drags discard this and change nothing. */
+/**
+ * What an Edit drag has decided so far; cancelled drags discard this and change nothing. The finger's
+ * position is kept beside it, so a moving finger redraws only the floating icon and not the panel.
+ */
 data class EditDragState(
     val sourceIndex: Int = -1,
     val pointerInRoot: Offset = Offset.Zero,
@@ -111,12 +112,18 @@ data class EditDragState(
     val folderTargetKey: String? = null,
 )
 
-private data class SettlingIcon(
+/** An icon on its way from the finger to its place. With no [fixedTo] it follows its own cell. */
+private class SettlingIcon(
     val origin: EditDragOrigin,
     val itemKey: String,
-    val fromTopLeft: Offset,
-    val toTopLeft: Offset,
-)
+    val from: Offset,
+    val fixedTo: Offset?,
+) {
+    val progress = Animatable(0f)
+}
+
+/** Key of the dashed Add cell that closes the Edit grid. */
+private const val EDIT_ADD_KEY = "add"
 
 internal fun editEntryKey(entry: SidePanelEntry): String = when (entry) {
     is SidePanelEntry.App -> "app:${entry.packageName}"
@@ -144,6 +151,7 @@ internal fun SidePanelEditPage(
     onRequestRemoveFolder: (SidePanelEntry.Folder) -> Unit,
     onAddApp: (String) -> Unit,
     modifier: Modifier = Modifier,
+    currentDrag: () -> EditDragState? = { activeDrag },
 ) {
     val haptics = rememberAppHaptics()
     val density = LocalDensity.current
@@ -156,21 +164,25 @@ internal fun SidePanelEditPage(
     var editRootInWindow by remember { mutableStateOf(Offset.Zero) }
     var gridBoundsInEdit by remember { mutableStateOf(Rect.Zero) }
     var trayBoundsInEdit by remember { mutableStateOf(Rect.Zero) }
-    val minusRectsInEdit = remember { mutableStateMapOf<String, Rect>() }
+    val minusCenterByKey = remember { mutableStateMapOf<String, Offset>() }
     val iconTopLeftByKey = remember { mutableStateMapOf<String, Offset>() }
 
+    // The finger, read only while placing the floating icon and by the gesture itself.
+    var dragPointer by remember { mutableStateOf(activeDrag?.pointerInRoot ?: Offset.Zero) }
     var draftEntries by remember { mutableStateOf(entries) }
     var lastDrag by remember { mutableStateOf<EditDragState?>(null) }
-    var dragGeneration by remember { mutableIntStateOf(0) }
-    var cancelledGeneration by remember { mutableIntStateOf(-1) }
+    // Resting over the middle of a cell lights a folder; resting anywhere else moves the others aside.
     var dwellCandidateKey by remember { mutableStateOf<String?>(null) }
     var dwellCandidateIndex by remember { mutableStateOf<Int?>(null) }
+    var moveCandidateId by remember { mutableStateOf<String?>(null) }
+    var moveCandidateIndex by remember { mutableStateOf<Int?>(null) }
     var lastMovedTargetIndex by remember { mutableIntStateOf(-1) }
     var settling by remember { mutableStateOf<SettlingIcon?>(null) }
-    val settleAnim = remember { Animatable(0f) }
 
     val edgePx = with(density) { Tokens.SidePill.EditDragEdge.toPx() }
     val iconSizePx = with(density) { Tokens.SidePill.GridIcon.toPx() }
+    val minusNearPx = with(density) { Tokens.SidePill.MinusReachIn.toPx() }
+    val minusFarPx = with(density) { Tokens.SidePill.MinusReachOut.toPx() }
     val maxAutoScrollPxPerSec = with(density) { 420.dp.toPx() }
 
     val existingPkgs = remember(entries) {
@@ -189,7 +201,8 @@ internal fun SidePanelEditPage(
     }
 
     val latestEntries by rememberUpdatedState(entries)
-    val latestActiveDrag by rememberUpdatedState(activeDrag)
+    val latestOnRemoveApp by rememberUpdatedState(onRemoveApp)
+    val latestOnRequestRemoveFolder by rememberUpdatedState(onRequestRemoveFolder)
     val latestTrayApps by rememberUpdatedState(trayApps)
     val latestGridBounds by rememberUpdatedState(gridBoundsInEdit)
     val latestTrayBounds by rememberUpdatedState(trayBoundsInEdit)
@@ -197,33 +210,46 @@ internal fun SidePanelEditPage(
 
     // Keep draft synchronized with persisted entries when idle.
     LaunchedEffect(entries, activeDrag == null) {
-        if (activeDrag == null) {
-            draftEntries = entries
-            minusRectsInEdit.clear()
+        if (activeDrag == null) draftEntries = entries
+    }
+
+    fun clearCandidates() {
+        dwellCandidateKey = null
+        dwellCandidateIndex = null
+        moveCandidateId = null
+        moveCandidateIndex = null
+    }
+
+    /** Lets the floating icon glide from the finger to its place; it starts in this very frame. */
+    fun settle(icon: SettlingIcon) {
+        settling = icon
+        scope.launch {
+            if (latestFlows) {
+                icon.progress.animateTo(1f, tween(Tokens.SidePill.DRAG_GLIDE_MS, easing = FastOutSlowInEasing))
+            } else {
+                icon.progress.snapTo(1f)
+            }
+            if (settling === icon) settling = null
         }
     }
 
-    // Handle external cancellation (for example, Back pressed mid-drag).
+    // Back or a gesture taken by the system ends the drag without a drop: the icon glides home.
     LaunchedEffect(activeDrag) {
         val prev = lastDrag
         if (activeDrag == null && prev != null) {
-            cancelledGeneration = dragGeneration
-            dwellCandidateKey = null
-            dwellCandidateIndex = null
-            val from = prev.pointerInRoot - prev.grabOffset
-            val to = prev.originIconTopLeft
+            clearCandidates()
             draftEntries = entries
             lastDrag = null
             val origin = prev.origin
             if (origin != null) {
-                settling = SettlingIcon(origin, prev.itemKey, from, to)
-                if (flows) {
-                    settleAnim.snapTo(0f)
-                    settleAnim.animateTo(1f, tween(Tokens.SidePill.DRAG_GLIDE_MS, easing = FastOutSlowInEasing))
-                } else {
-                    settleAnim.snapTo(1f)
-                }
-                settling = null
+                settle(
+                    SettlingIcon(
+                        origin = origin,
+                        itemKey = prev.itemKey,
+                        from = dragPointer - prev.grabOffset,
+                        fixedTo = prev.originIconTopLeft.takeIf { origin is EditDragOrigin.Tray },
+                    ),
+                )
             }
         }
     }
@@ -235,257 +261,216 @@ internal fun SidePanelEditPage(
 
     fun moveDraftEntry(drag: EditDragState, targetIndex: Int) {
         val current = draftEntries.toMutableList()
-        val key = drag.itemKey
-        val existingIdx = current.indexOfFirst { editEntryKey(it) == key }
-        val clamped = targetIndex.coerceIn(0, (if (existingIdx >= 0) current.lastIndex else current.size).coerceAtLeast(0))
-        if (existingIdx >= 0) {
-            if (existingIdx == clamped) return
-            val item = current.removeAt(existingIdx)
-            current.add(clamped, item)
-            lastMovedTargetIndex = clamped
-            draftEntries = current
-        } else if (drag.origin is EditDragOrigin.Tray) {
-            val item = SidePanelEntry.App(drag.origin.app.packageName)
-            current.add(clamped, item)
-            lastMovedTargetIndex = clamped
-            draftEntries = current
+        val existingIdx = current.indexOfFirst { editEntryKey(it) == drag.itemKey }
+        val origin = drag.origin
+        val item = when {
+            existingIdx >= 0 -> current[existingIdx]
+            origin is EditDragOrigin.Tray -> SidePanelEntry.App(origin.app.packageName)
+            else -> return
         }
+        if (existingIdx >= 0) current.removeAt(existingIdx)
+        val clamped = targetIndex.coerceIn(0, current.size)
+        if (existingIdx == clamped) return
+        current.add(clamped, item)
+        // The grid would otherwise scroll along when its first visible cell is the one that moves.
+        editGridState.requestScrollToItem(
+            editGridState.firstVisibleItemIndex,
+            editGridState.firstVisibleItemScrollOffset,
+        )
+        lastMovedTargetIndex = clamped
+        draftEntries = current
     }
 
     fun removeTrayDraftIfPresent(drag: EditDragState) {
-        if (drag.origin is EditDragOrigin.Tray) {
-            val idx = draftEntries.indexOfFirst { editEntryKey(it) == drag.itemKey }
-            if (idx >= 0) {
-                val mutable = draftEntries.toMutableList()
-                mutable.removeAt(idx)
-                draftEntries = mutable
-            }
+        if (drag.origin is EditDragOrigin.Tray && draftEntries.any { editEntryKey(it) == drag.itemKey }) {
+            draftEntries = draftEntries.filterNot { editEntryKey(it) == drag.itemKey }
         }
     }
 
-    fun updateHoverAt(pointer: Offset, currentDrag: EditDragState) {
-        val gridRect = latestGridBounds
-        val isDraggedApp = currentDrag.origin is EditDragOrigin.Tray ||
-            (currentDrag.origin is EditDragOrigin.Grid && currentDrag.origin.entry is SidePanelEntry.App)
+    fun publish(updated: EditDragState) {
+        lastDrag = updated
+        onActiveDragChange(updated)
+    }
 
-        // Dragging a tray app back down into the tray removes its temporary grid slot.
-        if (currentDrag.origin is EditDragOrigin.Tray && pointer.y > gridRect.bottom + edgePx * 0.25f) {
-            dwellCandidateKey = null
-            dwellCandidateIndex = null
-            removeTrayDraftIfPresent(currentDrag)
-            val updated = currentDrag.copy(
-                pointerInRoot = pointer,
-                hoverIndex = null,
-                hoverCreatesFolder = false,
-                folderTargetKey = null,
-            )
-            lastDrag = updated
-            onActiveDragChange(updated)
+    /** Works out what the finger is over. It never revives a drag that Back has just ended. */
+    fun updateHoverAt(pointer: Offset) {
+        val drag = currentDrag() ?: return
+        dragPointer = pointer
+        val gridRect = latestGridBounds
+        val fromTray = drag.origin is EditDragOrigin.Tray
+        val isDraggedApp = fromTray || (drag.origin as? EditDragOrigin.Grid)?.entry is SidePanelEntry.App
+        val nothing = drag.copy(hoverIndex = null, hoverCreatesFolder = false, folderTargetKey = null)
+
+        // A tray app over the tray has no place in the grid yet, or gives it back.
+        if (fromTray && pointer.y > gridRect.bottom + edgePx * 0.25f) {
+            clearCandidates()
+            removeTrayDraftIfPresent(drag)
+            publish(nothing)
             return
         }
 
-        val visible = editGridState.layoutInfo.visibleItemsInfo
-        val hit = visible.firstOrNull { info -> itemRectInContainer(info, gridRect).contains(pointer) }
-        if (hit != null) {
-            val hitKey = hit.key as? String
-            val isSelf = hitKey == currentDrag.itemKey
-            val rect = itemRectInContainer(hit, gridRect)
-            val insetX = rect.width * 0.25f
-            val insetY = rect.height * 0.22f
-            val inCenter = pointer.x in (rect.left + insetX)..(rect.right - insetX) &&
-                pointer.y in (rect.top + insetY)..(rect.bottom - insetY)
+        fun offerMove(id: String, index: Int) {
+            dwellCandidateKey = null
+            dwellCandidateIndex = null
+            if (draftEntries.indexOfFirst { editEntryKey(it) == drag.itemKey } == index) {
+                moveCandidateId = null
+                moveCandidateIndex = null
+            } else if (moveCandidateId != id) {
+                moveCandidateId = id
+                moveCandidateIndex = index
+            }
+            publish(nothing.copy(hoverIndex = index))
+        }
 
-            if (!isSelf && isDraggedApp && inCenter && hitKey != null && hitKey != "add") {
-                // Rest over center for 300 ms before lighting violet for folder create/add.
-                if (dwellCandidateKey != hitKey) {
-                    dwellCandidateKey = hitKey
-                    dwellCandidateIndex = hit.index
-                    val updated = currentDrag.copy(
-                        pointerInRoot = pointer,
-                        hoverIndex = hit.index,
-                        hoverCreatesFolder = false,
-                        folderTargetKey = null,
-                    )
-                    lastDrag = updated
-                    onActiveDragChange(updated)
+        val hit = editGridState.layoutInfo.visibleItemsInfo
+            .firstOrNull { itemRectInContainer(it, gridRect).contains(pointer) }
+        val hitKey = hit?.key as? String
+        when {
+            hit != null && hitKey == drag.itemKey -> {
+                clearCandidates()
+                publish(nothing.copy(hoverIndex = hit.index))
+            }
+            hit != null && hitKey != null && hitKey != EDIT_ADD_KEY -> {
+                val rect = itemRectInContainer(hit, gridRect)
+                val insetX = rect.width * 0.25f
+                val insetY = rect.height * 0.22f
+                val inCenter = pointer.x in (rect.left + insetX)..(rect.right - insetX) &&
+                    pointer.y in (rect.top + insetY)..(rect.bottom - insetY)
+                if (isDraggedApp && inCenter) {
+                    moveCandidateId = null
+                    moveCandidateIndex = null
+                    if (dwellCandidateKey != hitKey) {
+                        dwellCandidateKey = hitKey
+                        dwellCandidateIndex = hit.index
+                        publish(nothing.copy(hoverIndex = hit.index))
+                    }
                 } else {
-                    val updated = currentDrag.copy(pointerInRoot = pointer)
-                    lastDrag = updated
-                    onActiveDragChange(updated)
+                    offerMove("$hitKey@${hit.index}", hit.index)
                 }
-                return
             }
-
-            // Outside the center core (or dragging a folder): clear dwell and wave-reorder live.
-            dwellCandidateKey = null
-            dwellCandidateIndex = null
-            if (!isSelf && hitKey != "add") {
-                moveDraftEntry(currentDrag, hit.index)
+            hit != null || gridRect.contains(pointer) -> {
+                // The Add cell and the empty space after it both mean "at the end".
+                val held = draftEntries.any { editEntryKey(it) == drag.itemKey }
+                offerMove("end", if (held) draftEntries.lastIndex else draftEntries.size)
             }
-            val updated = currentDrag.copy(
-                pointerInRoot = pointer,
-                hoverIndex = hit.index,
-                hoverCreatesFolder = false,
-                folderTargetKey = null,
-            )
-            lastDrag = updated
-            onActiveDragChange(updated)
-        } else {
-            // Empty space inside the pinned grid below/beside items -> move to the end.
-            dwellCandidateKey = null
-            dwellCandidateIndex = null
-            if (gridRect.contains(pointer)) {
-                val endIdx = if (currentDrag.origin is EditDragOrigin.Tray) draftEntries.size else draftEntries.lastIndex.coerceAtLeast(0)
-                moveDraftEntry(currentDrag, endIdx)
+            else -> {
+                clearCandidates()
+                publish(nothing)
             }
-            val updated = currentDrag.copy(
-                pointerInRoot = pointer,
-                hoverIndex = draftEntries.indexOfFirst { editEntryKey(it) == currentDrag.itemKey }.takeIf { it >= 0 },
-                hoverCreatesFolder = false,
-                folderTargetKey = null,
-            )
-            lastDrag = updated
-            onActiveDragChange(updated)
         }
     }
 
-    // 300 ms hover dwell timer for folder creation / adding into an existing folder.
+    // 300 ms over the middle of a cell lights it violet: a drop now makes or fills a folder.
     LaunchedEffect(activeDrag != null, dwellCandidateKey) {
         val candidate = dwellCandidateKey
         if (activeDrag == null || candidate == null) return@LaunchedEffect
         delay(Tokens.SidePill.FOLDER_HOVER_MS)
-        val drag = latestActiveDrag ?: return@LaunchedEffect
+        val drag = currentDrag() ?: return@LaunchedEffect
         if (dwellCandidateKey == candidate && drag.folderTargetKey != candidate) {
-            if (drag.origin is EditDragOrigin.Tray) {
-                removeTrayDraftIfPresent(drag)
-            }
             haptics.tick()
-            val updated = drag.copy(
-                hoverCreatesFolder = true,
-                folderTargetKey = candidate,
-                hoverIndex = dwellCandidateIndex,
+            publish(
+                drag.copy(
+                    hoverCreatesFolder = true,
+                    folderTargetKey = candidate,
+                    hoverIndex = dwellCandidateIndex,
+                ),
             )
-            lastDrag = updated
-            onActiveDragChange(updated)
         }
     }
 
-    // Continuous frame-by-frame auto-scroll while pointer rests near top/bottom edge of Edit grid.
-    val autoScrollSpeed = run {
-        val d = activeDrag ?: return@run 0f
-        if (gridBoundsInEdit == Rect.Zero) return@run 0f
-        val y = d.pointerInRoot.y
-        when {
-            y < gridBoundsInEdit.top + edgePx && editGridState.canScrollBackward -> {
-                val k = ((gridBoundsInEdit.top + edgePx - y) / edgePx).coerceIn(0.25f, 1.5f)
-                -maxAutoScrollPxPerSec * k
-            }
-            y > gridBoundsInEdit.bottom - edgePx && editGridState.canScrollForward -> {
-                val k = ((y - (gridBoundsInEdit.bottom - edgePx)) / edgePx).coerceIn(0.25f, 1.5f)
-                maxAutoScrollPxPerSec * k
-            }
-            else -> 0f
+    // The others wait a moment before they make room, so that a slow finger can still cross the edge
+    // of a cell and reach its middle.
+    LaunchedEffect(activeDrag != null, moveCandidateId) {
+        val candidate = moveCandidateId
+        if (activeDrag == null || candidate == null) return@LaunchedEffect
+        delay(Tokens.SidePill.MOVE_HOVER_MS)
+        val drag = currentDrag() ?: return@LaunchedEffect
+        val index = moveCandidateIndex
+        if (moveCandidateId == candidate && index != null) {
+            moveCandidateId = null
+            moveCandidateIndex = null
+            moveDraftEntry(drag, index)
         }
     }
-    LaunchedEffect(activeDrag != null, autoScrollSpeed != 0f) {
-        if (activeDrag == null || autoScrollSpeed == 0f) return@LaunchedEffect
+
+    // The grid keeps scrolling while the finger rests near its top or bottom edge.
+    LaunchedEffect(activeDrag != null) {
+        if (activeDrag == null) return@LaunchedEffect
         var prevNs = 0L
-        while (latestActiveDrag != null) {
-            withFrameNanos { ns ->
-                val dt = if (prevNs == 0L) 1f / 60f else ((ns - prevNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        while (true) {
+            val dt = withFrameNanos { ns ->
+                val step = if (prevNs == 0L) 0f else ((ns - prevNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 prevNs = ns
-                val d = latestActiveDrag ?: return@withFrameNanos
-                val y = d.pointerInRoot.y
-                val speed = when {
-                    y < latestGridBounds.top + edgePx && editGridState.canScrollBackward ->
-                        -maxAutoScrollPxPerSec * ((latestGridBounds.top + edgePx - y) / edgePx).coerceIn(0.25f, 1.5f)
-                    y > latestGridBounds.bottom - edgePx && editGridState.canScrollForward ->
-                        maxAutoScrollPxPerSec * ((y - (latestGridBounds.bottom - edgePx)) / edgePx).coerceIn(0.25f, 1.5f)
-                    else -> 0f
-                }
-                if (speed != 0f) {
-                    scope.launch {
-                        editGridState.scrollBy(speed * dt)
-                        latestActiveDrag?.let { cur -> updateHoverAt(cur.pointerInRoot, cur) }
-                    }
-                }
+                step
+            }
+            val drag = currentDrag() ?: break
+            if (drag.origin == null || latestGridBounds == Rect.Zero) continue
+            val y = dragPointer.y
+            val top = latestGridBounds.top + edgePx
+            val bottom = latestGridBounds.bottom - edgePx
+            val overTray = drag.origin is EditDragOrigin.Tray && y > latestGridBounds.bottom + edgePx * 0.25f
+            val speed = when {
+                overTray -> 0f
+                y < top && editGridState.canScrollBackward ->
+                    -maxAutoScrollPxPerSec * ((top - y) / edgePx).coerceIn(0.25f, 1.5f)
+                y > bottom && editGridState.canScrollForward ->
+                    maxAutoScrollPxPerSec * ((y - bottom) / edgePx).coerceIn(0.25f, 1.5f)
+                else -> 0f
+            }
+            if (speed != 0f && dt > 0f) {
+                editGridState.dispatchRawDelta(speed * dt)
+                updateHoverAt(dragPointer)
             }
         }
     }
 
     fun finishDrop(drag: EditDragState) {
         val origin = drag.origin ?: return
-        val fromTopLeft = drag.pointerInRoot - drag.grabOffset
+        val from = dragPointer - drag.grabOffset
         val targetFolderKey = drag.folderTargetKey
         val origEntries = latestEntries
-        val currentDraft = draftEntries
-        var targetIconTopLeft = drag.originIconTopLeft
+        // Let go before the others have moved: the place under the finger counts all the same.
+        val quickIdx = dwellCandidateIndex ?: moveCandidateIndex
+        val draftIdx = draftEntries.indexOfFirst { editEntryKey(it) == drag.itemKey }
+        var fixedTo: Offset? = null
 
         if (targetFolderKey != null) {
+            fixedTo = iconTopLeftByKey[targetFolderKey] ?: from
             val targetOrigIdx = origEntries.indexOfFirst { editEntryKey(it) == targetFolderKey }
             if (targetOrigIdx >= 0) {
-                targetIconTopLeft = iconTopLeftByKey[targetFolderKey] ?: drag.pointerInRoot - drag.grabOffset
                 when (origin) {
                     is EditDragOrigin.Grid -> onCreateOrAddFolder(origin.originalIndex, targetOrigIdx)
                     is EditDragOrigin.Tray -> onCreateOrAddFolderFromTray(origin.app.packageName, targetOrigIdx)
                 }
             }
         } else {
-            val draftIdx = currentDraft.indexOfFirst { editEntryKey(it) == drag.itemKey }
             when (origin) {
                 is EditDragOrigin.Grid -> {
-                    val quickTargetIdx = dwellCandidateIndex
-                    val finalIdx = when {
-                        quickTargetIdx != null && quickTargetIdx in origEntries.indices -> quickTargetIdx
-                        draftIdx >= 0 -> draftIdx
-                        else -> origin.originalIndex
-                    }
-                    if (finalIdx != origin.originalIndex) {
-                        targetIconTopLeft = editGridState.layoutInfo.visibleItemsInfo
-                            .firstOrNull { it.index == finalIdx }
-                            ?.let { itemRectInContainer(it, latestGridBounds).let { r -> Offset(r.center.x - iconSizePx / 2f, r.top + 4f) } }
-                            ?: fromTopLeft
-                        onReorder(origin.originalIndex, finalIdx)
-                    } else {
-                        targetIconTopLeft = drag.originIconTopLeft
-                    }
+                    val finalIdx = (quickIdx ?: draftIdx.takeIf { it >= 0 } ?: origin.originalIndex)
+                        .coerceIn(0, origEntries.lastIndex.coerceAtLeast(0))
+                    if (finalIdx != origin.originalIndex) onReorder(origin.originalIndex, finalIdx)
                 }
                 is EditDragOrigin.Tray -> {
-                    val insertIdx = when {
-                        dwellCandidateIndex != null -> dwellCandidateIndex!!.coerceIn(0, origEntries.size)
-                        draftIdx >= 0 -> draftIdx.coerceIn(0, origEntries.size)
-                        else -> -1
-                    }
-                    if (insertIdx >= 0 && drag.pointerInRoot.y <= latestGridBounds.bottom + edgePx * 0.25f) {
-                        targetIconTopLeft = editGridState.layoutInfo.visibleItemsInfo
-                            .firstOrNull { it.index == insertIdx }
-                            ?.let { itemRectInContainer(it, latestGridBounds).let { r -> Offset(r.center.x - iconSizePx / 2f, r.top + 4f) } }
-                            ?: fromTopLeft
-                        onInsertTrayAppAt(origin.app.packageName, insertIdx)
+                    val insertIdx = quickIdx ?: draftIdx
+                    if (insertIdx >= 0) {
+                        onInsertTrayAppAt(origin.app.packageName, insertIdx.coerceIn(0, origEntries.size))
+                    } else {
+                        fixedTo = drag.originIconTopLeft
                     }
                 }
             }
         }
 
-        // Clear lastDrag before clearing activeDrag so LaunchedEffect doesn't run cancel rollback.
-        dwellCandidateKey = null
-        dwellCandidateIndex = null
+        // All in one step, so that no frame shows the icon twice or not at all.
+        clearCandidates()
         lastDrag = null
         onActiveDragChange(null)
-
-        scope.launch {
-            settling = SettlingIcon(origin, drag.itemKey, fromTopLeft, targetIconTopLeft)
-            if (latestFlows) {
-                settleAnim.snapTo(0f)
-                settleAnim.animateTo(1f, tween(Tokens.SidePill.DRAG_GLIDE_MS, easing = FastOutSlowInEasing))
-            } else {
-                settleAnim.snapTo(1f)
-            }
-            settling = null
-        }
+        settle(SettlingIcon(origin, drag.itemKey, from, fixedTo))
     }
 
-    val displayedEntries = if (activeDrag != null) draftEntries else entries
+    // Between Back and the next frame the drag is over, but its icon still stands under the finger.
+    val shownDrag = activeDrag ?: lastDrag
+    val displayedEntries = if (shownDrag != null) draftEntries else entries
 
     BoxWithConstraints(
         modifier = modifier
@@ -494,61 +479,57 @@ internal fun SidePanelEditPage(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    // Never hijack taps on the minus buttons.
-                    if (minusRectsInEdit.values.any { it.contains(down.position) }) return@awaitEachGesture
-
+                    // A touch that only stops a scrolling grid is consumed and is no tap.
+                    val mayTap = !down.isConsumed
                     val gridRect = latestGridBounds
                     val trayRect = latestTrayBounds
-                    val gridHit = if (gridRect.contains(down.position)) {
+                    val onGrid = gridRect.contains(down.position)
+                    val gridHit = if (onGrid) {
                         editGridState.layoutInfo.visibleItemsInfo.firstOrNull {
                             itemRectInContainer(it, gridRect).contains(down.position)
                         }
                     } else null
-                    val trayHit = if (gridHit == null && trayRect.contains(down.position)) {
+                    // The minus reaches outwards from the icon's corner and never over the icon's middle.
+                    val minusKey = if (onGrid) {
+                        editGridState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { info ->
+                            val key = info.key as? String
+                            val center = key?.let { minusCenterByKey[it] }
+                            key?.takeIf {
+                                center != null &&
+                                    down.position.x - center.x in -minusNearPx..minusFarPx &&
+                                    down.position.y - center.y in -minusFarPx..minusNearPx
+                            }
+                        }
+                    } else null
+                    val trayHit = if (!onGrid && trayRect.contains(down.position)) {
                         trayGridState.layoutInfo.visibleItemsInfo.firstOrNull {
                             itemRectInContainer(it, trayRect).contains(down.position)
                         }
                     } else null
 
-                    val hitOrigin: EditDragOrigin
-                    val hitKey: String
-                    val hitIconTopLeft: Offset
-                    when {
-                        gridHit != null -> {
-                            val idx = gridHit.index
-                            val entry = latestEntries.getOrNull(idx) ?: return@awaitEachGesture
-                            val key = editEntryKey(entry)
-                            hitOrigin = EditDragOrigin.Grid(idx, entry)
-                            hitKey = key
-                            val r = itemRectInContainer(gridHit, gridRect)
-                            hitIconTopLeft = iconTopLeftByKey[key] ?: Offset(r.center.x - iconSizePx / 2f, r.top + 4f)
-                        }
-                        trayHit != null -> {
-                            val app = latestTrayApps.getOrNull(trayHit.index) ?: return@awaitEachGesture
-                            val key = "app:${app.packageName}"
-                            hitOrigin = EditDragOrigin.Tray(app)
-                            hitKey = key
-                            val r = itemRectInContainer(trayHit, trayRect)
-                            hitIconTopLeft = iconTopLeftByKey[key] ?: Offset(r.center.x - iconSizePx / 2f, r.top + 4f)
-                        }
+                    val gridIdx = latestEntries.indexOfFirst { editEntryKey(it) == (minusKey ?: gridHit?.key) }
+                    val trayApp = trayHit?.let { latestTrayApps.getOrNull(it.index) }
+                    val hitOrigin: EditDragOrigin = when {
+                        gridIdx >= 0 -> EditDragOrigin.Grid(gridIdx, latestEntries[gridIdx])
+                        trayApp != null -> EditDragOrigin.Tray(trayApp)
                         else -> return@awaitEachGesture
                     }
+                    val hitKey = when (hitOrigin) {
+                        is EditDragOrigin.Grid -> editEntryKey(hitOrigin.entry)
+                        is EditDragOrigin.Tray -> "app:${hitOrigin.app.packageName}"
+                    }
+                    val hitIconTopLeft = iconTopLeftByKey[hitKey]
+                        ?: (down.position - Offset(iconSizePx / 2f, iconSizePx / 2f))
 
                     // Wait for long press on Main pass without consuming so normal grid scrolling works.
                     var lastPos = down.position
                     var aborted = false
                     var lifted = false
-                    var movedAfterLongPress = false
-                    val timedOut = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Main)
                             val c = ev.changes.firstOrNull { it.id == down.id }
-                            if (c == null) {
-                                lifted = true
-                                break
-                            }
-                            lastPos = c.position
-                            if (c.isConsumed) {
+                            if (c == null || c.isConsumed) {
                                 aborted = true
                                 break
                             }
@@ -556,68 +537,76 @@ internal fun SidePanelEditPage(
                                 lifted = true
                                 break
                             }
-                            if (c.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
-                                movedAfterLongPress = true
-                                break
-                            }
+                            lastPos = c.position
+                            // The finger rested long enough before this first movement.
+                            if (c.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
                             if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                 aborted = true
                                 break
                             }
                         }
                     }
-                    if (lifted && !aborted) {
-                        if (hitOrigin is EditDragOrigin.Tray) {
-                            haptics.tick()
-                            onAddApp(hitOrigin.app.packageName)
+                    if (aborted) return@awaitEachGesture
+                    if (lifted) {
+                        if (!mayTap) return@awaitEachGesture
+                        when {
+                            hitOrigin is EditDragOrigin.Tray -> {
+                                haptics.tick()
+                                onAddApp(hitOrigin.app.packageName)
+                            }
+                            minusKey != null && hitOrigin is EditDragOrigin.Grid -> {
+                                haptics.tick()
+                                when (val entry = hitOrigin.entry) {
+                                    is SidePanelEntry.App -> latestOnRemoveApp(entry.packageName)
+                                    is SidePanelEntry.Folder -> latestOnRequestRemoveFolder(entry)
+                                }
+                            }
                         }
                         return@awaitEachGesture
                     }
-                    if (aborted || (timedOut != null && !movedAfterLongPress)) return@awaitEachGesture
 
                     // Long press confirmed: track on Initial pass so LazyVerticalGrid cannot cancel
                     // the gesture when the source cell scrolls out of view.
-                    val myGen = ++dragGeneration
                     draftEntries = latestEntries
-                    dwellCandidateKey = null
-                    dwellCandidateIndex = null
+                    clearCandidates()
+                    settling = null
                     lastMovedTargetIndex = -1
-                    val grab = down.position - hitIconTopLeft
+                    dragPointer = lastPos
+                    val originalIndex = (hitOrigin as? EditDragOrigin.Grid)?.originalIndex
                     val startState = EditDragState(
-                        sourceIndex = (hitOrigin as? EditDragOrigin.Grid)?.originalIndex ?: -1,
-                        pointerInRoot = lastPos,
-                        hoverIndex = (hitOrigin as? EditDragOrigin.Grid)?.originalIndex,
-                        hoverCreatesFolder = false,
+                        sourceIndex = originalIndex ?: -1,
+                        pointerInRoot = down.position,
+                        hoverIndex = originalIndex,
                         origin = hitOrigin,
                         itemKey = hitKey,
                         originIconTopLeft = hitIconTopLeft,
-                        grabOffset = grab,
-                        folderTargetKey = null,
+                        grabOffset = down.position - hitIconTopLeft,
                     )
-                    lastDrag = startState
                     haptics.confirm()
-                    onActiveDragChange(startState)
-                    if (movedAfterLongPress && (lastPos - down.position).getDistance() > 1f) {
-                        updateHoverAt(lastPos, startState)
-                    }
+                    publish(startState)
+                    if ((lastPos - down.position).getDistance() > 1f) updateHoverAt(lastPos)
 
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        val c = ev.changes.firstOrNull { it.id == down.id }
+                        // The system takes a gesture away by sending the lift already consumed.
+                        val taken = c == null || (!c.pressed && c.isConsumed)
                         ev.changes.forEach { it.consume() }
-
-                        // If Back cancelled this drag, consume until lift and never start another drag.
-                        if (cancelledGeneration == myGen) {
-                            if (ev.changes.none { it.pressed }) break
+                        val drag = currentDrag()
+                        if (drag == null) {
+                            // Back ended this drag: the same finger does nothing more until it lifts.
+                            if (taken || ev.changes.none { it.pressed }) break
                             continue
                         }
-                        if (!c.pressed) {
-                            val active = lastDrag ?: startState
-                            finishDrop(active)
+                        if (c == null || taken) {
+                            onActiveDragChange(null)
                             break
                         }
-                        val active = lastDrag ?: startState
-                        updateHoverAt(c.position, active)
+                        if (!c.pressed) {
+                            finishDrop(drag)
+                            break
+                        }
+                        updateHoverAt(c.position)
                     }
                 }
             }
@@ -662,21 +651,28 @@ internal fun SidePanelEditPage(
                     key = { _, entry -> editEntryKey(entry) },
                 ) { idx, entry ->
                     val key = editEntryKey(entry)
-                    val isDragged = activeDrag?.itemKey == key || settling?.itemKey == key
+                    val isDragged = shownDrag?.itemKey == key || settling?.itemKey == key
                     val isFolderTarget = activeDrag?.folderTargetKey == key
-                    val waveOffset = rememberWaveOffset(
-                        key = key,
-                        currentIndex = idx,
-                        targetIndex = lastMovedTargetIndex,
-                        active = activeDrag != null,
-                        flows = flows,
-                        cols = cols,
-                    )
+                    // The others give way as a wave that spreads from the place that opened up.
+                    val waveDelay = if (shownDrag != null && lastMovedTargetIndex >= 0) {
+                        (abs(idx - lastMovedTargetIndex) * Tokens.SidePill.WAVE_STEP_MS)
+                            .coerceAtMost(Tokens.SidePill.WAVE_MAX_DELAY_MS)
+                    } else {
+                        0
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .zIndex(if (isDragged) 0f else 1f)
-                            .offset { waveOffset }
+                            .animateItem(
+                                fadeInSpec = null,
+                                placementSpec = if (flows && !isDragged) {
+                                    tween(Tokens.SidePill.WAVE_MOVE_MS, delayMillis = waveDelay, easing = FastOutSlowInEasing)
+                                } else {
+                                    null
+                                },
+                                fadeOutSpec = null,
+                            )
                             .graphicsLayer { alpha = if (isDragged) 0f else 1f }
                             .then(
                                 if (isFolderTarget) {
@@ -710,18 +706,16 @@ internal fun SidePanelEditPage(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                     if (!isDragged) {
-                                        val minusHitRadiusPx = with(density) { 12.dp.toPx() }
-                                        MinusBadgeButton(
+                                        MinusBadge(
                                             label = "Remove ${app.label}",
-                                            onClick = { onRemoveApp(app.packageName) },
+                                            onRemove = { onRemoveApp(app.packageName) },
                                             tag = "side-panel-minus-${app.packageName}",
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .offset(x = 15.dp, y = (-11).dp)
                                                 .onGloballyPositioned { coords ->
                                                     val pos = coords.positionInRoot() - editRootInWindow
-                                                    val center = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-                                                    minusRectsInEdit[key] = Rect(center, minusHitRadiusPx)
+                                                    minusCenterByKey[key] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
                                                 },
                                         )
                                     }
@@ -744,18 +738,16 @@ internal fun SidePanelEditPage(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 if (!isDragged) {
-                                    val minusHitRadiusPx = with(density) { 12.dp.toPx() }
-                                    MinusBadgeButton(
+                                    MinusBadge(
                                         label = "Remove folder ${entry.name}",
-                                        onClick = { onRequestRemoveFolder(entry) },
+                                        onRemove = { onRequestRemoveFolder(entry) },
                                         tag = "side-panel-minus-folder-${entry.id}",
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .offset(x = 15.dp, y = (-11).dp)
                                             .onGloballyPositioned { coords ->
                                                 val pos = coords.positionInRoot() - editRootInWindow
-                                                val center = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-                                                minusRectsInEdit[key] = Rect(center, minusHitRadiusPx)
+                                                minusCenterByKey[key] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
                                             },
                                     )
                                 }
@@ -763,7 +755,7 @@ internal fun SidePanelEditPage(
                         }
                     }
                 }
-                item(key = "add") {
+                item(key = EDIT_ADD_KEY) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -860,7 +852,7 @@ internal fun SidePanelEditPage(
                         key = { _, app -> "tray:${app.packageName}" },
                     ) { _, app ->
                         val key = "app:${app.packageName}"
-                        val isDraggedFromTray = activeDrag?.itemKey == key || settling?.itemKey == key
+                        val isDraggedFromTray = shownDrag?.itemKey == key || settling?.itemKey == key
                         AppCell(
                             app = app,
                             held = false,
@@ -952,76 +944,35 @@ internal fun SidePanelEditPage(
             }
         }
 
-        // Floating dragged icon drawn above grid, ruler, and tray — follows finger exactly with zero tween.
-        val liveDrag = activeDrag
-        if (liveDrag != null && liveDrag.origin != null) {
-            val topLeft = liveDrag.pointerInRoot - liveDrag.grabOffset
+        // The held icon floats above grid, ruler and tray. Its place is read while placing, so it stays
+        // exactly under the finger on every frame, then glides into its cell.
+        val glide = settling.takeIf { shownDrag == null }
+        val floating = shownDrag?.origin ?: glide?.origin
+        if (floating != null) {
             FloatingDraggedIcon(
-                origin = liveDrag.origin,
+                origin = floating,
                 byPkg = byPkg,
                 modifier = Modifier
                     .zIndex(10f)
-                    .offset { IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()) }
+                    .offset {
+                        val at = if (glide != null) {
+                            val to = glide.fixedTo ?: iconTopLeftByKey[glide.itemKey] ?: glide.from
+                            glide.from + (to - glide.from) * glide.progress.value
+                        } else {
+                            dragPointer - (shownDrag?.grabOffset ?: Offset.Zero)
+                        }
+                        IntOffset(at.x.roundToInt(), at.y.roundToInt())
+                    }
                     .graphicsLayer {
-                        scaleX = 1.14f
-                        scaleY = 1.14f
+                        val lift = Tokens.SidePill.DRAG_LIFT * (1f - (glide?.progress?.value ?: 0f))
+                        scaleX = 1f + lift
+                        scaleY = 1f + lift
                     }
                     .shadow(12.dp, CircleShape, clip = false)
-                    .testTag("side-panel-floating-drag-icon"),
+                    .then(if (glide == null) Modifier.testTag("side-panel-floating-drag-icon") else Modifier),
             )
-        } else {
-            val glide = settling
-            if (glide != null) {
-                val p = settleAnim.value
-                val x = glide.fromTopLeft.x + (glide.toTopLeft.x - glide.fromTopLeft.x) * p
-                val y = glide.fromTopLeft.y + (glide.toTopLeft.y - glide.fromTopLeft.y) * p
-                FloatingDraggedIcon(
-                    origin = glide.origin,
-                    byPkg = byPkg,
-                    modifier = Modifier
-                        .zIndex(10f)
-                        .offset { IntOffset(x.roundToInt(), y.roundToInt()) },
-                )
-            }
         }
     }
-}
-
-@Composable
-private fun rememberWaveOffset(
-    key: String,
-    currentIndex: Int,
-    targetIndex: Int,
-    active: Boolean,
-    flows: Boolean,
-    cols: Int,
-): IntOffset {
-    var prevIndex by remember(key) { mutableIntStateOf(currentIndex) }
-    val offsetAnim = remember(key) { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val density = LocalDensity.current
-    val cellW = with(density) { Tokens.SidePill.GridCellWidth.toPx() }
-    val cellH = with(density) { Tokens.SidePill.GridCellHeight.toPx() }
-
-    LaunchedEffect(currentIndex, active, flows) {
-        val old = prevIndex
-        prevIndex = currentIndex
-        if (!active || !flows || old == currentIndex) {
-            if (!active) offsetAnim.snapTo(Offset.Zero)
-            return@LaunchedEffect
-        }
-        val oldCol = old % cols
-        val oldRow = old / cols
-        val newCol = currentIndex % cols
-        val newRow = currentIndex / cols
-        val delta = Offset((oldCol - newCol) * cellW, (oldRow - newRow) * cellH)
-        offsetAnim.snapTo(delta)
-        val distance = if (targetIndex >= 0) abs(currentIndex - targetIndex) else 1
-        delay((distance * Tokens.SidePill.WAVE_STEP_MS).coerceAtMost(110).toLong())
-        offsetAnim.animateTo(Offset.Zero, tween(Tokens.SidePill.WAVE_MOVE_MS, easing = FastOutSlowInEasing))
-    }
-
-    val v = offsetAnim.value
-    return IntOffset(v.x.roundToInt(), v.y.roundToInt())
 }
 
 @Composable
@@ -1065,18 +1016,25 @@ private fun DrawAppIconContent(app: PinnedAppInfo) {
     }
 }
 
+/** The drawn minus with its TalkBack action. The page's own gesture reads taps, so a drag can start here too. */
 @Composable
-private fun MinusBadgeButton(
+private fun MinusBadge(
     label: String,
-    onClick: () -> Unit,
+    onRemove: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier
             .size(Tokens.TouchTarget)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
-            .semantics { contentDescription = label }
+            .semantics {
+                role = Role.Button
+                contentDescription = label
+                onClick(label) {
+                    onRemove()
+                    true
+                }
+            }
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {

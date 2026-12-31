@@ -1210,6 +1210,129 @@ class SidePanelScreenshotTest {
     }
 
     @Test
+    fun aSlowFingerCrossesTheEdgeOfACellAndStillMakesAFolder() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            val from = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val to = editRootCenterOf("side-panel-edit-app-com.syn.browser")
+            val page = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true)
+            page.performTouchInput {
+                down(from)
+                advanceEventTime(600L)
+            }
+            pump(8)
+            // About 190 dp a second: the finger is seen several times in the outer part of Browser's cell.
+            val steps = 24
+            for (i in 1..steps) {
+                page.performTouchInput { moveTo(from + (to - from) * (i / steps.toFloat()), delayMillis = 16L) }
+                compose.mainClock.advanceTimeBy(16L)
+            }
+            compose.mainClock.advanceTimeBy(380L)
+            pump(3)
+            compose.onNodeWithTag("side-panel-edit-folder-target", useUnmergedTree = true).assertExists()
+            page.performTouchInput { up() }
+            pump(6)
+            val folder = store.entries().filterIsInstance<SidePanelEntry.Folder>().single()
+            assertEquals(setOf("com.syn.browser", "com.syn.alpha"), folder.packages.toSet())
+        }
+    }
+
+    @Test
+    fun aTapOnTheIconKeepsTheAppAndATapOnTheMinusTakesItOut() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val page = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true)
+            val minus = editRootCenterOf("side-panel-minus-com.syn.alpha")
+            // The icon's middle lies 15 dp left of the minus and 12 dp under it.
+            val iconMiddle = minus + Offset(-15f * density, 12f * density)
+            page.performTouchInput {
+                down(iconMiddle)
+                advanceEventTime(60L)
+                up()
+            }
+            pump(4)
+            assertEquals("A tap on the icon must not remove it", initial, store.entries())
+
+            page.performTouchInput {
+                down(minus)
+                advanceEventTime(60L)
+                up()
+            }
+            pump(4)
+            assertEquals(initial.drop(1), store.entries())
+        }
+    }
+
+    @Test
+    fun aDragTheSystemTakesAwaySavesNothing() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, _ ->
+            val src = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val dst = editRootEdgeOf("side-panel-edit-app-com.syn.camera", 0.90f)
+            val page = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true)
+            page.performTouchInput {
+                down(src)
+                advanceEventTime(600L)
+                moveTo(dst, delayMillis = 80L)
+            }
+            pump(8)
+            page.performTouchInput { cancel() }
+            pump(8)
+            compose.onNodeWithTag("side-panel-floating-drag-icon", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(initial, store.entries())
+        }
+    }
+
+    @Test
+    fun aMovingFingerDoesNotBringBackADragThatBackHasJustEnded() {
+        val initial = syntheticApps.take(4).map { SidePanelEntry.App(it.packageName) }
+        withStoreBackedPanel(initial) { store, scenario ->
+            val src = editRootCenterOf("side-panel-edit-app-com.syn.alpha")
+            val dst = editRootEdgeOf("side-panel-edit-app-com.syn.camera", 0.90f)
+            val page = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true)
+            page.performTouchInput {
+                down(src)
+                advanceEventTime(600L)
+                moveTo(dst, delayMillis = 80L)
+            }
+            pump(6)
+            // No frame between Back and the next movement, as on a phone with a finger that keeps moving.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            page.performTouchInput {
+                moveTo(dst + Offset(4f, 0f), delayMillis = 8L)
+                moveTo(dst + Offset(8f, 0f), delayMillis = 8L)
+                up()
+            }
+            pump(8)
+            compose.onNodeWithTag("side-panel-floating-drag-icon", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(initial, store.entries())
+        }
+    }
+
+    @Test
+    fun aTrayAppDropsOnAnEmptyPanel() {
+        withStoreBackedPanel(emptyList()) { store, _ ->
+            val src = editRootCenterOf("side-panel-tray-app-com.syn.calc")
+            val root = compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val grid = compose.onNodeWithTag("side-panel-edit-grid", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val firstCell = Offset(
+                (grid.left - root.left + 30.dp).value * density,
+                (grid.top - root.top + 30.dp).value * density,
+            )
+            compose.onNodeWithTag("side-panel-edit-page", useUnmergedTree = true).performTouchInput {
+                down(src)
+                advanceEventTime(600L)
+                moveTo(firstCell, delayMillis = 90L)
+                up()
+            }
+            pump(6)
+            assertEquals(listOf("com.syn.calc"), store.appPackages())
+        }
+    }
+
+    @Test
     fun realDragInScrollableGridAutoScrollsWhileRestingNearEdge() {
         val twentyApps = (0 until 20).map { i ->
             PinnedAppInfo("com.syn.grid$i", "App $i")

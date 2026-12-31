@@ -77,6 +77,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -476,7 +477,9 @@ fun SidePanel(
         }
     }
 
-    val pFolder = folderProgress.value
+    // The sheet's progress is read only while placing and drawing: the panel is not composed again on every frame.
+    val folderShows by remember { derivedStateOf { folderProgress.value > 0.001f } }
+    val folderMorphs by remember { derivedStateOf { folderProgress.value < 0.995f } }
     val activeHold = heldTarget
     val heldApp = activeHold?.takeIf { !it.isFolder }?.packageName?.let { byPkg[it] }
     val heldFolder = activeHold?.takeIf { it.isFolder }?.folderId?.let { id ->
@@ -485,16 +488,16 @@ fun SidePanel(
     val holdOverlayOpen = activeHold != null && (heldApp != null || heldFolder != null)
 
     // Seamless content fade with NO hard black rectangle inside the panel.
-    val baseFade = when {
+    fun baseFade(): Float = when {
         confirmRemoveFolder != null -> 0.28f
         holdOverlayOpen -> 0.30f
-        renderedFolder != null -> 1f - 0.72f * pFolder
+        renderedFolder != null -> 1f - 0.72f * folderProgress.value
         else -> 1f
     }
     fun cellFade(isHeldCell: Boolean, hiddenForMorph: Boolean = false): Float {
         if (hiddenForMorph) return 0f
         if (isHeldCell && holdOverlayOpen) return 1f
-        return baseFade
+        return baseFade()
     }
 
     val bodyMode = when {
@@ -637,7 +640,7 @@ fun SidePanel(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { alpha = baseFade }
+                            .graphicsLayer { alpha = baseFade() }
                             .arrives(0f, opened),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
@@ -853,6 +856,7 @@ fun SidePanel(
                                         trayQuery = trayQuery,
                                         activeDrag = activeDrag,
                                         onActiveDragChange = { activeDrag = it },
+                                        currentDrag = { activeDrag },
                                         onTraySearchingChange = { traySearching = it },
                                         onTrayQueryChange = { trayQuery = it },
                                         onReorder = onReorder,
@@ -909,7 +913,7 @@ fun SidePanel(
                                         SidePanelTools.searchTools(searchQuery)
                                     }
                                     Column(Modifier.fillMaxSize()) {
-                                        Box(Modifier.graphicsLayer { alpha = baseFade }) {
+                                        Box(Modifier.graphicsLayer { alpha = baseFade() }) {
                                             SearchField(
                                                 query = searchQuery,
                                                 placeholder = "Search all apps",
@@ -941,7 +945,7 @@ fun SidePanel(
                                                             color = LivingPalette.Quiet,
                                                             modifier = Modifier
                                                                 .padding(bottom = Tokens.Tiny)
-                                                                .graphicsLayer { alpha = baseFade }
+                                                                .graphicsLayer { alpha = baseFade() }
                                                                 .testTag("side-panel-search-apps-heading"),
                                                         )
                                                     }
@@ -990,7 +994,7 @@ fun SidePanel(
                                                             color = LivingPalette.Quiet,
                                                             modifier = Modifier
                                                                 .padding(top = Tokens.Small, bottom = Tokens.Tiny)
-                                                                .graphicsLayer { alpha = baseFade }
+                                                                .graphicsLayer { alpha = baseFade() }
                                                                 .testTag("side-panel-search-tools-heading"),
                                                         )
                                                     }
@@ -1008,7 +1012,7 @@ fun SidePanel(
                                                                     onTapTool(tool)
                                                                 }
                                                             },
-                                                            modifier = Modifier.graphicsLayer { alpha = baseFade },
+                                                            modifier = Modifier.graphicsLayer { alpha = baseFade() },
                                                         )
                                                     }
                                                 }
@@ -1024,7 +1028,7 @@ fun SidePanel(
                                             onSelect = { page = it },
                                             optionTag = { "side-panel-tab-${it.name.lowercase()}" },
                                             modifier = Modifier
-                                                .graphicsLayer { alpha = baseFade }
+                                                .graphicsLayer { alpha = baseFade() }
                                                 .arrives(0.5f, opened),
                                         )
                                         Spacer(Modifier.height(Tokens.Tiny))
@@ -1055,7 +1059,7 @@ fun SidePanel(
                                                                         color = LivingPalette.Quiet,
                                                                         modifier = Modifier
                                                                             .padding(bottom = Tokens.Tiny)
-                                                                            .graphicsLayer { alpha = baseFade }
+                                                                            .graphicsLayer { alpha = baseFade() }
                                                                             .arrives(1f, opened),
                                                                     )
                                                                     Row(
@@ -1102,7 +1106,7 @@ fun SidePanel(
                                                                     LivingRuler(
                                                                         Modifier
                                                                             .padding(vertical = Tokens.Small)
-                                                                            .graphicsLayer { alpha = baseFade },
+                                                                            .graphicsLayer { alpha = baseFade() },
                                                                         shown = { livingRamp(opened(), 0.25f, 0.50f) },
                                                                     )
                                                                 }
@@ -1113,7 +1117,7 @@ fun SidePanel(
                                                                     showAdd = true,
                                                                     showLabels = settingsState.showAppNames,
                                                                     heldTarget = heldTarget,
-                                                                    hiddenFolderId = renderedFolderId.takeIf { pFolder > 0.001f },
+                                                                    hiddenFolderId = renderedFolderId.takeIf { folderShows },
                                                                     onTapApp = onLaunchApp,
                                                                     onTapFolder = { folder ->
                                                                         openFolderId = folder.id
@@ -1173,7 +1177,7 @@ fun SidePanel(
                                                                 Modifier
                                                                     .fillMaxWidth()
                                                                     .height(Tokens.SidePill.SearchTouchHeight)
-                                                                    .graphicsLayer { alpha = baseFade }
+                                                                    .graphicsLayer { alpha = baseFade() }
                                                                     .clickable(role = Role.Button) { searching = true }
                                                                     .testTag("side-panel-search-bar")
                                                                     .arrives(3f, opened),
@@ -1230,7 +1234,7 @@ fun SidePanel(
                         }
 
                         // Transparent dismiss catcher + 0.5 s ball-to-sheet morphing folder sheet (no hard black rectangle).
-                        if (renderedFolder != null && bodyMode == PanelBodyMode.MAIN && pFolder > 0.001f) {
+                        if (renderedFolder != null && bodyMode == PanelBodyMode.MAIN && folderShows) {
                             val folder = renderedFolder
                             val folderApps = folder.packages.mapNotNull { byPkg[it] }
                             val padPx = with(density) { Tokens.Medium.toPx() }
@@ -1256,16 +1260,15 @@ fun SidePanel(
                                 ?: fallbackBall
                             val sheetTop = (ballRect.center.y - desiredSheetHPx / 2f).coerceIn(0f, (bodyH - desiredSheetHPx).coerceAtLeast(0f))
                             val sheetRect = Rect(0f, sheetTop, bodyW, sheetTop + desiredSheetHPx)
-                            val curRect = Rect(
-                                left = ballRect.left + (sheetRect.left - ballRect.left) * pFolder,
-                                top = ballRect.top + (sheetRect.top - ballRect.top) * pFolder,
-                                right = ballRect.right + (sheetRect.right - ballRect.right) * pFolder,
-                                bottom = ballRect.bottom + (sheetRect.bottom - ballRect.bottom) * pFolder,
+                            fun between(a: Float, b: Float) = a + (b - a) * folderProgress.value
+                            fun curRect() = Rect(
+                                left = between(ballRect.left, sheetRect.left),
+                                top = between(ballRect.top, sheetRect.top),
+                                right = between(ballRect.right, sheetRect.right),
+                                bottom = between(ballRect.bottom, sheetRect.bottom),
                             )
-                            val curCornerPx = (ballRect.width / 2f) + (folderRadiusPx - ballRect.width / 2f) * pFolder
-                            val curShape = RoundedCornerShape(with(density) { curCornerPx.toDp() })
-                            val chromeFade = livingRamp(pFolder, 0.36f, 0.64f)
-                            val isMorphing = pFolder < 0.995f
+                            fun curCornerPx() = between(ballRect.width / 2f, folderRadiusPx)
+                            fun chromeFade() = livingRamp(folderProgress.value, 0.36f, 0.64f)
                             val flyingCount = min(4, folderApps.size)
                             val flyingDestRects = remember { mutableStateMapOf<String, Rect>() }
 
@@ -1291,15 +1294,29 @@ fun SidePanel(
                             Box(
                                 Modifier
                                     .layout { measurable, _ ->
-                                        val w = curRect.width.roundToInt().coerceAtLeast(0)
-                                        val h = curRect.height.roundToInt().coerceAtLeast(0)
+                                        val at = curRect()
+                                        val w = at.width.roundToInt().coerceAtLeast(0)
+                                        val h = at.height.roundToInt().coerceAtLeast(0)
                                         val placeable = measurable.measure(Constraints.fixed(w, h))
-                                        layout(w, h) { placeable.place(curRect.left.roundToInt(), curRect.top.roundToInt()) }
+                                        layout(w, h) { placeable.place(at.left.roundToInt(), at.top.roundToInt()) }
                                     }
-                                    .clip(curShape)
-                                    .background(LivingPalette.Obsidian, curShape)
-                                    .background(PillPalette.MenuSurface, curShape)
-                                    .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), curShape)
+                                    .graphicsLayer {
+                                        shape = RoundedCornerShape(curCornerPx())
+                                        clip = true
+                                    }
+                                    .drawBehind {
+                                        val line = Tokens.Hairline.toPx()
+                                        val round = CornerRadius(curCornerPx())
+                                        drawRoundRect(LivingPalette.Obsidian, cornerRadius = round)
+                                        drawRoundRect(PillPalette.MenuSurface, cornerRadius = round)
+                                        drawRoundRect(
+                                            color = PillPalette.HighlightEdge.copy(alpha = 0.55f),
+                                            topLeft = Offset(line / 2f, line / 2f),
+                                            size = Size((size.width - line).coerceAtLeast(0f), (size.height - line).coerceAtLeast(0f)),
+                                            cornerRadius = CornerRadius((round.x - line / 2f).coerceAtLeast(0f)),
+                                            style = Stroke(width = line),
+                                        )
+                                    }
                                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                                     .testTag("side-panel-folder-sheet"),
                             ) {
@@ -1311,7 +1328,7 @@ fun SidePanel(
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
-                                            .graphicsLayer { alpha = chromeFade * (if (holdOverlayOpen) 0.30f else 1f) },
+                                            .graphicsLayer { alpha = chromeFade() * (if (holdOverlayOpen) 0.30f else 1f) },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
                                     ) {
@@ -1438,9 +1455,9 @@ fun SidePanel(
                                                         )
                                                     },
                                                     iconAlpha = {
-                                                        val hideForFlight = isMorphing && idx < flyingCount
+                                                        val hideForFlight = folderMorphs && idx < flyingCount
                                                         val insideFolderFade = if (holdOverlayOpen && !isHeldInFolder) 0.30f else 1f
-                                                        if (hideForFlight) 0f else chromeFade * insideFolderFade
+                                                        if (hideForFlight) 0f else chromeFade() * insideFolderFade
                                                     },
                                                     onIconBounds = { rect ->
                                                         if (bodyOriginInRoot != Offset.Zero) {
@@ -1461,7 +1478,7 @@ fun SidePanel(
                                                 )
                                             }
                                             item(key = "folder-add") {
-                                                Box(Modifier.graphicsLayer { alpha = chromeFade * (if (holdOverlayOpen) 0.30f else 1f) }) {
+                                                Box(Modifier.graphicsLayer { alpha = chromeFade() * (if (holdOverlayOpen) 0.30f else 1f) }) {
                                                     AddCell(
                                                         onAdd = { addingToFolder = true },
                                                         showLabel = settingsState.showAppNames,
@@ -1475,7 +1492,7 @@ fun SidePanel(
                             }
 
                             // Flying mini icons traveling straight from their centered spots in the ball to their full slots in the sheet.
-                            if (isMorphing && !addingToFolder) {
+                            if (folderMorphs && !addingToFolder) {
                                 for (idx in 0 until flyingCount) {
                                     val app = folderApps[idx]
                                     val startMini = folderMiniRectInBall(ballRect, flyingCount, idx, miniPx, with(density) { 2.dp.toPx() })
@@ -1489,20 +1506,16 @@ fun SidePanel(
                                         ),
                                         Size(iconPx, iconPx),
                                     )
-                                    val dest = flyingDestRects[app.packageName] ?: fallbackDest
-                                    val curIconRect = Rect(
-                                        left = startMini.left + (dest.left - startMini.left) * pFolder,
-                                        top = startMini.top + (dest.top - startMini.top) * pFolder,
-                                        right = startMini.right + (dest.right - startMini.right) * pFolder,
-                                        bottom = startMini.bottom + (dest.bottom - startMini.bottom) * pFolder,
-                                    )
                                     Box(
                                         Modifier
                                             .layout { measurable, _ ->
-                                                val w = curIconRect.width.roundToInt().coerceAtLeast(1)
-                                                val h = curIconRect.height.roundToInt().coerceAtLeast(1)
+                                                val dest = flyingDestRects[app.packageName] ?: fallbackDest
+                                                val left = between(startMini.left, dest.left)
+                                                val top = between(startMini.top, dest.top)
+                                                val w = (between(startMini.right, dest.right) - left).roundToInt().coerceAtLeast(1)
+                                                val h = (between(startMini.bottom, dest.bottom) - top).roundToInt().coerceAtLeast(1)
                                                 val placeable = measurable.measure(Constraints.fixed(w, h))
-                                                layout(w, h) { placeable.place(curIconRect.left.roundToInt(), curIconRect.top.roundToInt()) }
+                                                layout(w, h) { placeable.place(left.roundToInt(), top.roundToInt()) }
                                             }
                                             .zIndex(5f)
                                             .clip(CircleShape),
@@ -1698,6 +1711,9 @@ fun SidePanel(
                                         onOpenEdit = {
                                             holdSubmenu = false
                                             heldTarget = null
+                                            openFolderId = null
+                                            searching = false
+                                            searchQuery = ""
                                             editing = true
                                         },
                                     )

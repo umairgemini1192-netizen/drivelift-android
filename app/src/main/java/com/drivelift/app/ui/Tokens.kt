@@ -426,7 +426,6 @@ object Tokens {
         val PanelEdgeGap = 12.dp
         val HeaderPillBadge = 32.dp
         val ChoiceHeight = 30.dp
-        val GridCellWidth = 72.dp
         val GridCellHeight = 74.dp
         val GridIcon = 42.dp
         val SearchDrawnHeight = 34.dp
@@ -442,6 +441,8 @@ object Tokens {
         val FolderShape = RoundedCornerShape(FolderRadius)
         val FolderSheetMaxHeight = 256.dp
         val MinusBadge = 18.dp
+        val MinusReachIn = 11.dp
+        val MinusReachOut = 26.dp
         val ToolCircle = 42.dp
         val TrayHeight = 146.dp
         val TrayMinGridHeight = 76.dp
@@ -452,9 +453,12 @@ object Tokens {
         val SettingsChoiceWideWidth = 158.dp
         const val FOLDER_OPEN_MS = 500
         const val FOLDER_HOVER_MS = 300L
+        const val MOVE_HOVER_MS = 220L
         const val DRAG_GLIDE_MS = 180
         const val WAVE_STEP_MS = 22
         const val WAVE_MOVE_MS = 190
+        const val WAVE_MAX_DELAY_MS = 110
+        const val DRAG_LIFT = 0.14f
         const val TOOL_ACTION_DELAY_MS = 220L
         const val TOOL_SUPPRESS_MS = 1_200L
 
