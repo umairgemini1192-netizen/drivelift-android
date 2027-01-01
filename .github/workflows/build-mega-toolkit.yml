@@ -1,0 +1,340 @@
+name: Build MEGA SDK Toolkit
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified zip as a GitHub pre-release
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MEGA_SDK_TAG: v10.24.0
+  MEGA_SDK_COMMIT: f9ca0dc74d922ce7925449bed3bc1941824c79c3
+  VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  RELEASE_TAG: mega-toolkit-f9ca0dc74d92
+  ASSET_NAME: mega-toolkit-f9ca0dc74d92.zip
+  NDK_VERSION: 27.1.12297006
+  ANDROID_API_LEVEL: 30
+  BUILD_ARCHS: arm64-v8a x86_64
+  MAX_ARM64_RAW_BYTES: 31457280
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    outputs:
+      zip_sha256: ${{ steps.package.outputs.zip_sha256 }}
+
+    steps:
+      - name: Checkout repository for check scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Check repository visibility is public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          visibility="$(gh repo view "${GITHUB_REPOSITORY}" --json visibility --jq '.visibility')"
+          echo "Repository visibility: ${visibility}"
+          if [ "${visibility}" != "PUBLIC" ]; then
+            echo "ERROR: Repository is not PUBLIC (${visibility}); stopping to avoid paid minutes." >&2
+            exit 1
+          fi
+
+      - name: Install build tools (SWIG 4, CMake, Ninja, autoconf-archive)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            swig cmake ninja-build autoconf autoconf-archive automake libtool \
+            pkg-config nasm python3 curl zip unzip
+          swig -version | head -n 5
+          cmake --version | head -n 2
+
+      - name: Set up Java 17
+        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate or install Android NDK 27.1.12297006
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "${SDK_ROOT}" ]; then
+            echo "ERROR: ANDROID_SDK_ROOT / ANDROID_HOME is not set." >&2
+            exit 1
+          fi
+          NDK_ROOT="${SDK_ROOT}/ndk/${NDK_VERSION}"
+          if [ ! -f "${NDK_ROOT}/ndk-build" ]; then
+            SDKMANAGER="$(command -v sdkmanager || find "${SDK_ROOT}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+            yes | "${SDKMANAGER}" --licenses >/dev/null || true
+            "${SDKMANAGER}" "ndk;${NDK_VERSION}"
+          fi
+          test -f "${NDK_ROOT}/ndk-build"
+          echo "NDK_ROOT=${NDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_HOME=${NDK_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Clone and verify pinned meganz/sdk commit
+        run: |
+          set -euo pipefail
+          WORKDIR="${RUNNER_TEMP}/mega-build"
+          mkdir -p "${WORKDIR}"
+          git clone https://github.com/meganz/sdk.git "${WORKDIR}/sdk"
+          git -C "${WORKDIR}/sdk" checkout "${MEGA_SDK_COMMIT}"
+          actual_commit="$(git -C "${WORKDIR}/sdk" rev-parse HEAD)"
+          echo "Expected commit: ${MEGA_SDK_COMMIT}"
+          echo "Actual commit:   ${actual_commit}"
+          test "${actual_commit}" = "${MEGA_SDK_COMMIT}"
+          echo "SDK_DIR=${WORKDIR}/sdk" >> "${GITHUB_ENV}"
+          echo "WORKDIR=${WORKDIR}" >> "${GITHUB_ENV}"
+
+      - name: Verify appKey is ignored and FileWrapper falls back to POSIX
+        run: |
+          set -euo pipefail
+          grep -q "MegaApi::MegaApi(const char\* /\*appKey\*/" "${SDK_DIR}/src/megaapi.cpp"
+          grep -q "isFileWrapperActive" "${SDK_DIR}/src/megaapi_impl.cpp"
+          grep -q "LinuxFileSystemAccess" "${SDK_DIR}/src/megaapi_impl.cpp"
+
+      - name: Clone pinned vcpkg commit and bootstrap
+        run: |
+          set -euo pipefail
+          git clone https://github.com/microsoft/vcpkg.git "${WORKDIR}/vcpkg"
+          git -C "${WORKDIR}/vcpkg" checkout "${VCPKG_COMMIT}"
+          actual_vcpkg="$(git -C "${WORKDIR}/vcpkg" rev-parse HEAD)"
+          test "${actual_vcpkg}" = "${VCPKG_COMMIT}"
+          "${WORKDIR}/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=${WORKDIR}/vcpkg" >> "${GITHUB_ENV}"
+
+      - name: Build libmega.so and Java bindings (arm64-v8a and x86_64)
+        run: |
+          set -euo pipefail
+          JOBS="$(nproc)"
+          OUT_DIR="${WORKDIR}/out"
+          mkdir -p "${OUT_DIR}/jniLibs" "${OUT_DIR}/java"
+          STRIP_TOOL="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          READELF_TOOL="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+          for ABI in ${BUILD_ARCHS}; do
+            echo "=== Building ${ABI} ==="
+            BUILD_DIR="${WORKDIR}/build-${ABI}"
+            mkdir -p "${OUT_DIR}/jniLibs/${ABI}"
+
+            cmake -S "${SDK_DIR}" --preset mega-android \
+              -B "${BUILD_DIR}" \
+              -DVCPKG_ROOT="${VCPKG_ROOT}" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DANDROID_PLATFORM="${ANDROID_API_LEVEL}" \
+              -DANDROID_ABI="${ABI}" \
+              -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+              -DUSE_LIBUV=OFF \
+              -DENABLE_SYNC=ON \
+              -DENABLE_CHAT=OFF \
+              -DENABLE_JAVA_BINDINGS=ON \
+              -DENABLE_MEDIA_FILE_METADATA=OFF \
+              -DENABLE_SDKLIB_EXAMPLES=OFF \
+              -DENABLE_SDKLIB_TESTS=OFF \
+              -DENABLE_SDKLIB_WERROR=OFF
+
+            cmake --build "${BUILD_DIR}" -j "${JOBS}"
+
+            cp -fv "${BUILD_DIR}/bindings/java/libmega.so" "${OUT_DIR}/jniLibs/${ABI}/libmega.so"
+            "${STRIP_TOOL}" --strip-unneeded "${OUT_DIR}/jniLibs/${ABI}/libmega.so"
+
+            echo "=== Checking 16 KB page alignment for ${ABI} ==="
+            "${READELF_TOOL}" -l "${OUT_DIR}/jniLibs/${ABI}/libmega.so" | tee "${WORKDIR}/readelf-l-${ABI}.txt"
+            python3 .github/gate/mega_toolkit_checks.py align "${WORKDIR}/readelf-l-${ABI}.txt" "${ABI}"
+
+            echo "=== Checking NEEDED libraries for ${ABI} ==="
+            "${READELF_TOOL}" -d "${OUT_DIR}/jniLibs/${ABI}/libmega.so" | tee "${WORKDIR}/readelf-d-${ABI}.txt"
+            python3 .github/gate/mega_toolkit_checks.py needed "${WORKDIR}/readelf-d-${ABI}.txt" "${ABI}"
+
+            if [ ! -f "${OUT_DIR}/java/.copied" ]; then
+              cp -fv "${BUILD_DIR}/bindings/java/nz/mega/sdk/"*.java "${OUT_DIR}/java/"
+              touch "${OUT_DIR}/java/.copied"
+            fi
+          done
+
+          echo "OUT_DIR=${OUT_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Compile Java bindings into mega-sdk-java.jar
+        run: |
+          set -euo pipefail
+          CLASSES_DIR="${WORKDIR}/java-classes"
+          mkdir -p "${CLASSES_DIR}" "${OUT_DIR}/libs"
+          javac -source 17 -target 17 -d "${CLASSES_DIR}" "${OUT_DIR}/java/"*.java
+          jar cf "${OUT_DIR}/libs/mega-sdk-java.jar" -C "${CLASSES_DIR}" .
+
+      - name: Collect and verify licence texts (MEGA SDK, third_party, and target vcpkg libraries)
+        run: |
+          set -euo pipefail
+          LIC_OUT="${OUT_DIR}/LICENSES.txt"
+          {
+            echo "=== meganz/sdk ${MEGA_SDK_TAG} (${MEGA_SDK_COMMIT}) ==="
+            cat "${SDK_DIR}/LICENSE"
+            echo ""
+            if [ -d "${SDK_DIR}/third_party" ]; then
+              find "${SDK_DIR}/third_party" -type f \( \
+                -iname "LICENSE" -o -iname "LICENSE.*" -o -iname "LICENSE-*" \
+                -o -iname "COPYING" -o -iname "COPYING.*" \
+                -o -iname "NOTICE" -o -iname "NOTICE.*" \
+                -o -iname "COPYRIGHT" -o -iname "COPYRIGHT.*" \
+              \) | sort | while IFS= read -r lic; do
+                echo "=== sdk/${lic#${SDK_DIR}/} ==="
+                cat "${lic}"
+                echo ""
+              done
+            fi
+            find "${WORKDIR}" -path "*/vcpkg_installed/*/share/*/copyright" | sort | while IFS= read -r lic; do
+              echo "=== ${lic#${WORKDIR}/} ==="
+              cat "${lic}"
+              echo ""
+            done
+          } > "${LIC_OUT}"
+          test -s "${LIC_OUT}"
+          python3 .github/gate/mega_toolkit_checks.py licenses-dir "${LIC_OUT}" "${WORKDIR}" arm64-android-mega x64-android-mega
+          echo "Collected licence notices:"
+          grep "^=== " "${LIC_OUT}"
+
+      - name: Measure arm64-v8a raw stripped size and enforce 30 MB cap
+        run: |
+          set -euo pipefail
+          python3 - "${OUT_DIR}/jniLibs/arm64-v8a/libmega.so" "${OUT_DIR}/jniLibs/x86_64/libmega.so" "${MAX_ARM64_RAW_BYTES}" "${GITHUB_STEP_SUMMARY}" << 'PY'
+          import os, sys, zipfile
+          arm64_path, x86_64_path, max_bytes_s, summary_path = sys.argv[1:5]
+          max_bytes = int(max_bytes_s)
+          raw = os.path.getsize(arm64_path)
+          tmp_zip = arm64_path + ".sizecheck.zip"
+          try:
+              with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+                  zf.write(arm64_path, "lib/arm64-v8a/libmega.so")
+              with zipfile.ZipFile(tmp_zip, "r") as zf:
+                  comp = zf.getinfo("lib/arm64-v8a/libmega.so").compress_size
+          finally:
+              if os.path.exists(tmp_zip):
+                  os.remove(tmp_zip)
+          x86_raw = os.path.getsize(x86_64_path)
+          mb = 1024 * 1024
+          report = (
+              "## MEGA SDK Toolkit Size Report\n\n"
+              f"- `arm64-v8a/libmega.so` raw stripped (stored uncompressed in APK): {raw} bytes ({raw / mb:.2f} MB)\n"
+              f"- `arm64-v8a/libmega.so` deflated (info only, deflate level 6): {comp} bytes ({comp / mb:.2f} MB)\n"
+              f"- `x86_64/libmega.so` raw stripped: {x86_raw} bytes ({x86_raw / mb:.2f} MB)\n"
+              f"- Cap (applies to raw stripped arm64-v8a): {max_bytes} bytes ({max_bytes / mb:.2f} MB)\n"
+          )
+          print(report)
+          with open(summary_path, "a", encoding="utf-8") as sf:
+              sf.write(report)
+          if raw > max_bytes:
+              raise SystemExit(
+                  f"ERROR: arm64-v8a raw stripped size ({raw} bytes) exceeds 30 MB cap ({max_bytes} bytes)."
+              )
+          PY
+
+      - name: Package toolkit archive and SHA256SUMS.txt
+        id: package
+        run: |
+          set -euo pipefail
+          STAGE_DIR="${WORKDIR}/stage"
+          mkdir -p "${STAGE_DIR}/jniLibs" "${STAGE_DIR}/libs"
+          cp -r "${OUT_DIR}/jniLibs/arm64-v8a" "${STAGE_DIR}/jniLibs/"
+          cp -r "${OUT_DIR}/jniLibs/x86_64" "${STAGE_DIR}/jniLibs/"
+          cp "${OUT_DIR}/libs/mega-sdk-java.jar" "${STAGE_DIR}/libs/"
+          cp "${OUT_DIR}/LICENSES.txt" "${STAGE_DIR}/"
+          (cd "${STAGE_DIR}" && zip -r "${WORKDIR}/${ASSET_NAME}" jniLibs libs LICENSES.txt)
+          (
+            cd "${STAGE_DIR}"
+            sha256sum jniLibs/arm64-v8a/libmega.so jniLibs/x86_64/libmega.so libs/mega-sdk-java.jar LICENSES.txt
+          ) > "${WORKDIR}/SHA256SUMS.txt"
+          (cd "${WORKDIR}" && sha256sum "${ASSET_NAME}") >> "${WORKDIR}/SHA256SUMS.txt"
+          zip_sha="$(sha256sum "${WORKDIR}/${ASSET_NAME}" | awk '{print $1}')"
+          echo "zip_sha256=${zip_sha}" >> "${GITHUB_OUTPUT}"
+          cat "${WORKDIR}/SHA256SUMS.txt"
+          {
+            echo ""
+            echo "## SHA256SUMS.txt"
+            echo '```'
+            cat "${WORKDIR}/SHA256SUMS.txt"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload unchecked build outputs (7 days)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mega-toolkit-unchecked
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/mega-build/out/jniLibs
+            ${{ runner.temp }}/mega-build/out/libs/mega-sdk-java.jar
+            ${{ runner.temp }}/mega-build/out/LICENSES.txt
+
+      - name: Upload toolkit artifact (7 days)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.ASSET_NAME }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/mega-build/${{ env.ASSET_NAME }}
+            ${{ runner.temp }}/mega-build/SHA256SUMS.txt
+            ${{ runner.temp }}/mega-build/out/LICENSES.txt
+
+  publish:
+    needs: build
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check pre-release tag does not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "ERROR: Release tag ${RELEASE_TAG} already exists. Never overwrite an existing release." >&2
+            exit 1
+          fi
+
+      - name: Download built toolkit artifact
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: ${{ env.ASSET_NAME }}
+          path: ${{ runner.temp }}/mega-publish
+
+      - name: Verify downloaded zip matches build job SHA-256
+        env:
+          EXPECTED_SHA: ${{ needs.build.outputs.zip_sha256 }}
+        run: |
+          set -euo pipefail
+          actual_sha="$(sha256sum "${RUNNER_TEMP}/mega-publish/${ASSET_NAME}" | awk '{print $1}')"
+          echo "Expected zip SHA-256: ${EXPECTED_SHA}"
+          echo "Actual zip SHA-256:   ${actual_sha}"
+          test -n "${EXPECTED_SHA}"
+          test "${actual_sha}" = "${EXPECTED_SHA}"
+
+      - name: Publish GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${RELEASE_TAG}" \
+            "${RUNNER_TEMP}/mega-publish/${ASSET_NAME}" \
+            "${RUNNER_TEMP}/mega-publish/SHA256SUMS.txt" \
+            "${RUNNER_TEMP}/mega-publish/out/LICENSES.txt" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --prerelease \
+            --title "MEGA SDK ${MEGA_SDK_TAG} (${RELEASE_TAG#mega-toolkit-})" \
+            --notes "Prebuilt MEGA SDK ${MEGA_SDK_TAG} (${MEGA_SDK_COMMIT}) for arm64-v8a and x86_64. Built manually via GitHub Actions with USE_LIBUV=OFF, ENABLE_SYNC=ON, ENABLE_CHAT=OFF, 16 KB page alignment, stripped release binaries. Licence: 2-clause BSD (see LICENSES.txt)."

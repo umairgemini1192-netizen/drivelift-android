@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -94,7 +95,7 @@ fun IgSignInScreen(
     onSessionFound: (IgCookies) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var webOpen by remember { mutableStateOf(false) }
+    var webOpen by rememberSaveable { mutableStateOf(false) }
     if (!webOpen) {
         SignInIntro(IG_SIGN_IN_SITE, IG_SIGN_IN_EXPLANATION, signedIn, onOpen = { webOpen = true }, onCancel = onCancel)
     } else {

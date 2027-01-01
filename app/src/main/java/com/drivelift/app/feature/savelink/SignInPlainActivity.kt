@@ -168,7 +168,7 @@ class SignInPlainActivity : ComponentActivity() {
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
-                if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress) == SignInNavigation.ALLOW) return false
+                if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress, site.holdFrames) == SignInNavigation.ALLOW) return false
                 note("kept the page from leaving for ${signInShortAddress(url)}")
                 return true
             }
@@ -212,9 +212,11 @@ class SignInPlainActivity : ComponentActivity() {
         }
         root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // The screen reaches under the status and navigation bars (Android 15): keep clear of them.
+        // The screen reaches under the status bar, navigation bar, keyboard and cut-out: keep clear of all of them.
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout(),
+            )
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
@@ -344,6 +346,7 @@ class SignInPlainActivity : ComponentActivity() {
 
 /** The sign-in sites that can open on their own screen, with how to tell their session is there. */
 fun signInSiteForTag(tag: String?): Pair<SignInSite, (String?) -> Boolean>? = when (tag) {
+    X_SIGN_IN_SITE.tag -> X_SIGN_IN_SITE to { header: String? -> XSessionStore.fromCookieHeader(header) != null }
     IG_SIGN_IN_SITE.tag -> IG_SIGN_IN_SITE to { header: String? -> IgSessionStore.fromCookieHeader(header) != null }
     FB_SIGN_IN_SITE.tag -> FB_SIGN_IN_SITE to { header: String? -> FbSessionStore.fromCookieHeader(header) != null }
     else -> null
