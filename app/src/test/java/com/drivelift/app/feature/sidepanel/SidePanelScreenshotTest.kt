@@ -210,6 +210,7 @@ class SidePanelScreenshotTest {
                 }
                 canvas.drawRect(RectF(x.toFloat(), y.toFloat(), (x + cellW).toFloat(), (y + cellH).toFloat()), bg)
                 canvas.save()
+                canvas.clipRect(x, y, x + cellW, y + cellH)
                 canvas.translate(x.toFloat(), y.toFloat() + 18f)
                 drawPill(canvas, cellW.toFloat(), (cellH - 54).toFloat(), density = 1.95f, state = state, shader = null, useHardwareShader = false)
                 canvas.restore()

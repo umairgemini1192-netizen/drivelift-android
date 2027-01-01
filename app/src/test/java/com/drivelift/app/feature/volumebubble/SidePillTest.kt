@@ -653,7 +653,8 @@ class SidePillTest {
     @Test
     fun theSparkRunsOnceARoundFromTheSeamToTheEnd() {
         assertEquals(-0.05f, lineSparkAt(0f), 0.001f)
-        assertEquals(1.2f, lineSparkAt(0.416f), 0.01f)
+        assertEquals(1.2f, lineSparkAt(1f / 3f), 0.01f)
+        assertTrue("It runs on past the end, so its tail leaves too", lineSparkAt(0.416f) > 1.4f)
         assertEquals(NO_LINE_SPARK, lineSparkAt(0.42f), 0.001f)
         assertEquals(NO_LINE_SPARK, lineSparkAt(0.99f), 0.001f)
     }
