@@ -208,6 +208,8 @@ main (Phone) page header (testTag `phone-settings`) and from a button on the pho
 any tab; Transfers has no gear. Back returns to where Settings was opened.
 
 **Two-part edge pill (updated 31 December 2026):** replaces the old round bubble with a living glass edge pill (`PillShader.kt`, `PillDrawing.kt`) hosted by `VolumeBubbleWindow`. It rests tucked at the screen edge (`BubblePlacement.pillRestX`), slides fully out while touched (`pillShownX`), and tucks back `TUCK_DELAY_MS` after the last touch. Upper half shows the live media volume level, speaker/mute/vibrate sign, and red (or cyan+red when silent) rim from `bubbleRing()`. Lower half holds the glowing chevron that opens `SidePanelActivity`. In full-screen apps it defaults to a 2.3 dp edge line whose first touch brings the pill back.
+
+**One-page side panel (owner request, 1 January 2027: "can we put all tools first & then apps but not in tabs in scrolling"):** the Apps and Tools tabs, the saved first page and its row in More settings are gone. `SidePanelUi.kt` shows one `LazyColumn` (`side-panel-page`): Cockpit's four switches, the twelve tools, the recent apps when they are on, then the apps and folders with Add last; the search bar stays fixed under it. The panel opens at the tools, keeps its place behind Search, Add, Edit and Settings, and goes up by itself to show why a tool can't run. The opening chevrons now land in the first six tools. `SidePill.PanelHeight` went from 520 to 588 dp so that the first row of apps shows under the tools without scrolling.
 After preview.71 the owner asked for no new APK until he says so: merge on green, but build no release kit.
 
 ## Encrypted vault (owner request, 10 December 2026)

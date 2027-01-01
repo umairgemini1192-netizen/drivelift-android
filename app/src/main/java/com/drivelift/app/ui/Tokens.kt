@@ -419,8 +419,8 @@ object Tokens {
         const val SAVER_FPS = 6
 
         val PanelWidth = 320.dp
-        val PanelHeight = 520.dp
-        val PanelHeightLarge = 604.dp
+        val PanelHeight = 588.dp
+        val PanelHeightLarge = 664.dp
         val PanelRadius = 31.dp
         val PanelShape = RoundedCornerShape(PanelRadius)
         val PanelEdgeGap = 12.dp

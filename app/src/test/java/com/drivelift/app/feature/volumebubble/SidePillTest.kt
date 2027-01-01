@@ -971,7 +971,6 @@ class SidePillTest {
             prefs.showRecentApps = false
             prefs.panelColumns = 5
             prefs.showAppNames = false
-            prefs.firstPage = SidePanelPage.TOOLS
             prefs.excludedPackages = setOf("com.example.bank")
             shadowOf(Looper.getMainLooper()).idle()
 
@@ -985,7 +984,6 @@ class SidePillTest {
             assertFalse(reloaded.showRecentApps)
             assertEquals(5, reloaded.panelColumns)
             assertFalse(reloaded.showAppNames)
-            assertEquals(SidePanelPage.TOOLS, reloaded.firstPage)
             assertEquals(setOf("com.example.bank"), reloaded.excludedPackages)
 
             // Reaches live window: excluded app hides pill, size updates lp.

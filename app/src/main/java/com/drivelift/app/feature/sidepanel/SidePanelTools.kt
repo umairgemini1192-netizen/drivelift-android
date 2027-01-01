@@ -11,15 +11,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -40,12 +38,15 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -113,7 +114,7 @@ internal val VaultSafeIcon: ImageVector by lazy {
     }.build()
 }
 
-/** The 12 tool buttons shown below the 4 shared Cockpit LivingSwitches on the side panel Tools page. */
+/** The 12 tool buttons shown below the 4 shared Cockpit LivingSwitches on the side panel. */
 enum class SidePanelTool(
     val id: String,
     val label: String,
@@ -267,7 +268,7 @@ object SidePanelTools {
     }
 }
 
-/** Callback bundle for the 4 shared Cockpit LivingSwitches reused directly in the Tools page. */
+/** Callback bundle for the 4 shared Cockpit LivingSwitches reused directly in the side panel. */
 data class SidePanelSwitchActions(
     val onTapBluetooth: () -> Unit = {},
     val onCycleRingerMode: () -> Unit = {},
@@ -276,8 +277,14 @@ data class SidePanelSwitchActions(
     val onLongPressAndroidAuto: () -> Unit = {},
 )
 
-@Composable
-internal fun SidePanelToolsPage(
+/** How many items [sidePanelTools] puts on the page: the apps start right after them. */
+internal const val SIDE_PANEL_TOOL_ITEMS = 2
+
+/**
+ * The top of the side panel's page: Cockpit's four switches, then the twelve tools. The switches are an item of
+ * their own, so they stop moving as soon as they are scrolled out of sight.
+ */
+internal fun LazyListScope.sidePanelTools(
     quickControls: CockpitQuickControlsState,
     torchState: TorchUiState,
     clock: State<Long>,
@@ -289,84 +296,89 @@ internal fun SidePanelToolsPage(
     noticeText: String?,
     onOpenAccessibilitySettings: () -> Unit,
     onDismissNotice: () -> Unit,
-    modifier: Modifier = Modifier,
+    fade: () -> Float,
+    iconAlpha: (Int) -> Float,
+    onSlotPosition: (Int, Offset) -> Unit,
 ) {
-    val toolCols = cols.coerceIn(3, 4)
-    Column(
-        modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        SwitchDeck(
-            quickControls = quickControls,
-            torchState = torchState,
-            clock = clock,
-            opened = opened,
-            onTapBluetooth = switchActions.onTapBluetooth,
-            onCycleRingerMode = switchActions.onCycleRingerMode,
-            onToggleTorch = switchActions.onToggleTorch,
-            onTapAndroidAuto = switchActions.onTapAndroidAuto,
-            onLongPressAndroidAuto = switchActions.onLongPressAndroidAuto,
-            modifier = Modifier.fillMaxWidth().testTag("side-panel-switch-deck"),
-        )
-        LivingRuler(
-            Modifier.padding(vertical = Tokens.Small),
-            shown = { livingRamp(opened(), 0.2f, 0.5f) },
-        )
-        if (noticeText != null) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = Tokens.Small)
-                    .clip(Tokens.SidePill.PopupShape)
-                    .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
-                    .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
-                    .padding(Tokens.Small)
-                    .testTag("side-panel-tool-notice"),
-            ) {
-                Text(
-                    text = noticeText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = Tokens.Tiny),
-                    horizontalArrangement = Arrangement.End,
+    item(key = "switches") {
+        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = fade() }) {
+            SwitchDeck(
+                quickControls = quickControls,
+                torchState = torchState,
+                clock = clock,
+                opened = opened,
+                onTapBluetooth = switchActions.onTapBluetooth,
+                onCycleRingerMode = switchActions.onCycleRingerMode,
+                onToggleTorch = switchActions.onToggleTorch,
+                onTapAndroidAuto = switchActions.onTapAndroidAuto,
+                onLongPressAndroidAuto = switchActions.onLongPressAndroidAuto,
+                modifier = Modifier.fillMaxWidth().testTag("side-panel-switch-deck"),
+            )
+            LivingRuler(
+                Modifier.padding(vertical = Tokens.Small),
+                shown = { livingRamp(opened(), 0.2f, 0.5f) },
+            )
+        }
+    }
+    item(key = "tools") {
+        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = fade() }) {
+            if (noticeText != null) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = Tokens.Small)
+                        .clip(Tokens.SidePill.PopupShape)
+                        .background(PillPalette.MenuSurface, Tokens.SidePill.PopupShape)
+                        .border(Tokens.Hairline, PillPalette.HighlightEdge.copy(alpha = 0.55f), Tokens.SidePill.PopupShape)
+                        .padding(Tokens.Small)
+                        .testTag("side-panel-tool-notice"),
                 ) {
-                    Box(
-                        Modifier
-                            .heightIn(min = Tokens.TouchTarget)
-                            .clip(Tokens.PillShape)
-                            .clickable(role = Role.Button, onClick = onDismissNotice)
-                            .padding(horizontal = Tokens.Small),
-                        contentAlignment = Alignment.Center,
+                    Text(
+                        text = noticeText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = Tokens.Tiny),
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Text("Close", style = MaterialTheme.typography.labelMedium, color = LivingPalette.Quiet)
-                    }
-                    Box(
-                        Modifier
-                            .heightIn(min = Tokens.TouchTarget)
-                            .clip(Tokens.PillShape)
-                            .clickable(role = Role.Button, onClick = onOpenAccessibilitySettings)
-                            .padding(horizontal = Tokens.Small)
-                            .testTag("side-panel-tool-open-a11y"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "Open settings",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = GlassPalette.PrimaryCyan,
-                        )
+                        Box(
+                            Modifier
+                                .heightIn(min = Tokens.TouchTarget)
+                                .clip(Tokens.PillShape)
+                                .clickable(role = Role.Button, onClick = onDismissNotice)
+                                .padding(horizontal = Tokens.Small),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Close", style = MaterialTheme.typography.labelMedium, color = LivingPalette.Quiet)
+                        }
+                        Box(
+                            Modifier
+                                .heightIn(min = Tokens.TouchTarget)
+                                .clip(Tokens.PillShape)
+                                .clickable(role = Role.Button, onClick = onOpenAccessibilitySettings)
+                                .padding(horizontal = Tokens.Small)
+                                .testTag("side-panel-tool-open-a11y"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "Open settings",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = GlassPalette.PrimaryCyan,
+                            )
+                        }
                     }
                 }
             }
+            ToolGrid(
+                tools = SidePanelTool.entries,
+                cols = cols.coerceIn(3, 4),
+                accessibilityRunning = accessibilityRunning,
+                onTapTool = onTapTool,
+                iconAlpha = iconAlpha,
+                onSlotPosition = onSlotPosition,
+            )
         }
-        ToolGrid(
-            tools = SidePanelTool.entries,
-            cols = toolCols,
-            accessibilityRunning = accessibilityRunning,
-            onTapTool = onTapTool,
-        )
     }
 }
 
@@ -377,6 +389,8 @@ internal fun ToolGrid(
     accessibilityRunning: Boolean,
     onTapTool: (SidePanelTool) -> Unit,
     modifier: Modifier = Modifier,
+    iconAlpha: (Int) -> Float = { 1f },
+    onSlotPosition: (Int, Offset) -> Unit = { _, _ -> },
 ) {
     val rows = (tools.size + cols - 1) / cols
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
@@ -390,6 +404,8 @@ internal fun ToolGrid(
                             tool = tool,
                             enabled = !tool.requiresAccessibility || accessibilityRunning,
                             onClick = { onTapTool(tool) },
+                            iconAlpha = { iconAlpha(idx) },
+                            onCircleCenter = { onSlotPosition(idx, it) },
                             modifier = Modifier.weight(1f),
                         )
                     } else {
@@ -407,6 +423,8 @@ internal fun ToolCell(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconAlpha: () -> Float = { 1f },
+    onCircleCenter: (Offset) -> Unit = {},
 ) {
     val haptics = rememberAppHaptics()
     Column(
@@ -417,7 +435,7 @@ internal fun ToolCell(
                 haptics.tick()
                 onClick()
             }
-            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
+            .graphicsLayer { alpha = (if (enabled) 1f else 0.42f) * iconAlpha() }
             .semantics(mergeDescendants = true) {
                 contentDescription = if (enabled) tool.label else "${tool.label}, needs DriveLift Cockpit accessibility service"
             }
@@ -434,6 +452,9 @@ internal fun ToolCell(
         Box(
             Modifier
                 .size(Tokens.SidePill.ToolCircle)
+                .onGloballyPositioned {
+                    onCircleCenter(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                }
                 .clip(CircleShape)
                 .background(PillPalette.ChoiceTrack, CircleShape)
                 .background(ringColor.copy(alpha = if (enabled) 0.11f else 0.04f), CircleShape)

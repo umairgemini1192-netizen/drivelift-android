@@ -49,7 +49,6 @@ import com.drivelift.app.feature.volumebubble.FullScreenMode
 import com.drivelift.app.feature.volumebubble.PillCanvas
 import com.drivelift.app.feature.volumebubble.PillSize
 import com.drivelift.app.feature.volumebubble.PillVisualState
-import com.drivelift.app.feature.volumebubble.SidePanelPage
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LivingChoice
@@ -70,7 +69,6 @@ data class SidePanelSettingsState(
     val vibrateOnTouch: Boolean = true,
     val panelColumns: Int = 4,
     val showAppNames: Boolean = true,
-    val firstPage: SidePanelPage = SidePanelPage.APPS,
     val excludedPackages: Set<String> = emptySet(),
 )
 
@@ -84,7 +82,6 @@ data class SidePanelSettingsActions(
     val onVibrateChange: (Boolean) -> Unit = {},
     val onColumnsChange: (Int) -> Unit = {},
     val onShowNamesChange: (Boolean) -> Unit = {},
-    val onFirstPageChange: (SidePanelPage) -> Unit = {},
     val onToggleExcluded: (String) -> Unit = {},
     val onOpenMore: () -> Unit = {},
 )
@@ -324,14 +321,6 @@ internal fun SidePanelMoreSettingsPage(
                     checked = state.showAppNames,
                     onCheckedChange = actions.onShowNamesChange,
                     tag = "settings-show-names",
-                )
-                SettingsChoiceRow(
-                    label = "First page",
-                    options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
-                    selected = state.firstPage,
-                    onSelect = actions.onFirstPageChange,
-                    optionTag = { "settings-first-page-${it.name.lowercase()}" },
-                    isLargeText = isLargeText,
                 )
 
                 LivingRuler(Modifier.padding(vertical = Tokens.Tiny))
