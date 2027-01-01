@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="jarvis/" />
+    <exclude domain="root" path="no_backup/jarvis/" />
+    <exclude domain="sharedpref" path="jarvis_actions.xml" />
+    <exclude domain="database" path="jarvis_actions.db" />
+</full-backup-content>
