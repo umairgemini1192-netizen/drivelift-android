@@ -185,6 +185,10 @@ class SidePanelScreenshotTest {
             Triple("White page", true, PillVisualState(volumeFraction = 0.52f)),
             Triple("White, muted", true, PillVisualState(volumeFraction = 0f, muted = 1f)),
             Triple("White, thin line", true, PillVisualState(volumeFraction = 0.52f, thin = 1f)),
+            Triple("Line, muted", false, PillVisualState(volumeFraction = 0f, muted = 1f, thin = 1f)),
+            Triple("Line, silent", false, PillVisualState(volumeFraction = 0f, muted = 1f, silent = 1f, thin = 1f)),
+            Triple("Line, right edge", false, PillVisualState(volumeFraction = 0.9f, onRight = true, thin = 1f)),
+            Triple("White, line muted", true, PillVisualState(volumeFraction = 0f, muted = 1f, thin = 1f)),
         )
         for (variant in Variant.entries) {
             val cols = 4

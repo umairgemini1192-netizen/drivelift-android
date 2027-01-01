@@ -171,7 +171,7 @@ object BubblePlacement {
     fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
         clampY(y, (size.heightDp * density).roundToInt(), screenHeightPx)
 
-    /** Left x inside the window for the 2.3 dp full-screen thin line so it sits on the real screen edge. */
+    /** Left x inside the window for a line of [lineWidthPx] in full-screen apps so it sits on the real screen edge. */
     fun thinLineLeftPx(
         onRight: Boolean,
         windowLeftPx: Int,

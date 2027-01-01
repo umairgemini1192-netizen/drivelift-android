@@ -400,7 +400,9 @@ object Tokens {
         const val SHOWN_MARGIN_DP = 2f
         const val GLOW_PAD_DP = 12f
         const val MAX_EXCLUSION_DP = 200f
-        const val THIN_LINE_DP = 2.3f
+        /** The blade of glass a full-screen app leaves of the pill, and how far its light reaches over the page. */
+        const val THIN_LINE_DP = 3.2f
+        const val THIN_LIGHT_DP = 22f
         const val OLD_BUBBLE_DP = 48f
         const val TOUCH_SCALE = 1.022f
 

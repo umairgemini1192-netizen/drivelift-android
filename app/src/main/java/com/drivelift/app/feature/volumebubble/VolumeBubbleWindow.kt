@@ -689,6 +689,7 @@ private class PillOverlayView(
 ) : View(context), Choreographer.FrameCallback {
     private val choreographer = Choreographer.getInstance()
     private val shader: LiveShader? = createPillShader()
+    private val lineShader: LiveShader? = createEdgeLineShader()
     private val power = context.getSystemService(PowerManager::class.java)
 
     private var running = false
@@ -989,6 +990,12 @@ private class PillOverlayView(
 
     private fun isLiquidSettling(): Boolean = sloshElapsed < 2.2f
 
+    /** The line keeps its slow light in Battery Saver and on a warm phone; a spark at six pictures a second would jump. */
+    private fun lineSpark(): Float =
+        if (animationsOff() || motionLevel() == MotionLevel.CALM || cachedBatterySaver) NO_LINE_SPARK else lineSparkAt(sparkPhase)
+
+    private fun isLineSparkRunning(): Boolean = shownThin >= 0.99f && lineSpark() > NO_LINE_SPARK
+
     private fun isTouchHeld(): Boolean = targetUpper > 0f || targetLower > 0f
 
     private fun snapAllToTargets() {
@@ -1018,8 +1025,6 @@ private class PillOverlayView(
         if (!screenOn || animationsOff() || hiddenForMode) return false
         val pending = hasActiveMotion()
         if (panelCovered && !pending) return false
-        val settledThin = targetThin >= 0.99f && shownThin >= 0.99f
-        if (settledThin && !pending) return false
         return true
     }
 
@@ -1147,7 +1152,7 @@ private class PillOverlayView(
 
         val moving = hasActiveMotion()
         val settling = isLiquidSettling()
-        val held = isTouchHeld()
+        val held = isTouchHeld() || isLineSparkRunning()
         val tier = when {
             moving -> FrameRateTier.HIGH
             held || settling -> FrameRateTier.NORMAL
@@ -1197,13 +1202,12 @@ private class PillOverlayView(
         } else {
             0f
         }
-        val lineW = Tokens.SidePill.THIN_LINE_DP * density
-        val thinX = BubblePlacement.thinLineLeftPx(
+        val edgeX = BubblePlacement.thinLineLeftPx(
             onRight = onRight,
             windowLeftPx = windowLeftPx,
             windowWidthPx = width,
             screenWidthPx = screenWidthPx,
-            lineWidthPx = lineW,
+            lineWidthPx = 0f,
         )
         val state = PillVisualState(
             size = size,
@@ -1219,12 +1223,13 @@ private class PillOverlayView(
             see = see,
             thin = shownThin,
             timeSec = timeSec,
-            thinEdgeLocalX = thinX,
+            screenEdgeLocalX = edgeX,
             sparkPhase = sparkPhase,
             fastSparkPhase = fastSparkPhase,
             panelAlpha = shownPanelAlpha,
+            lineSpark = lineSpark(),
         )
-        drawPill(canvas, width.toFloat(), height.toFloat(), density, state, shader)
+        drawPill(canvas, width.toFloat(), height.toFloat(), density, state, shader, lineShader = lineShader)
     }
 
     override fun onDetachedFromWindow() {
