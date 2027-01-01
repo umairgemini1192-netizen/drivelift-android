@@ -26,7 +26,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     permissions:
       contents: read
     outputs:
@@ -35,6 +35,8 @@ jobs:
     steps:
       - name: Checkout repository for check scripts
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Check repository visibility is public
         env:
@@ -135,7 +137,7 @@ jobs:
               -DANDROID_ABI="${ABI}" \
               -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
               -DUSE_LIBUV=OFF \
-              -DENABLE_SYNC=OFF \
+              -DENABLE_SYNC=ON \
               -DENABLE_CHAT=OFF \
               -DENABLE_JAVA_BINDINGS=ON \
               -DENABLE_MEDIA_FILE_METADATA=OFF \
@@ -199,11 +201,7 @@ jobs:
             done
           } > "${LIC_OUT}"
           test -s "${LIC_OUT}"
-          mapfile -t vcpkg_pkgs < <(
-            find "${WORKDIR}" -path "*/vcpkg_installed/*/share/*" -maxdepth 5 -mindepth 5 -type d \
-              | awk -F/ '{print $NF}' | sort -u
-          )
-          python3 .github/gate/mega_toolkit_checks.py licenses "${LIC_OUT}" "${vcpkg_pkgs[@]}"
+          python3 .github/gate/mega_toolkit_checks.py licenses-dir "${LIC_OUT}" "${WORKDIR}" arm64-android x64-android
           echo "Collected licence notices:"
           grep "^=== " "${LIC_OUT}"
 
@@ -269,6 +267,18 @@ jobs:
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Upload unchecked build outputs (7 days)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mega-toolkit-unchecked
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/mega-build/out/jniLibs
+            ${{ runner.temp }}/mega-build/out/libs/mega-sdk-java.jar
+            ${{ runner.temp }}/mega-build/out/LICENSES.txt
+
       - name: Upload toolkit artifact (7 days)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -299,7 +309,7 @@ jobs:
           fi
 
       - name: Download built toolkit artifact
-        uses: actions/download-artifact@c7cfc3a2a3e0fec7e5cf2333b8a3b5a9341400bc # v4.2.1
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           name: ${{ env.ASSET_NAME }}
           path: ${{ runner.temp }}/mega-publish
@@ -327,4 +337,4 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --prerelease \
             --title "MEGA SDK ${MEGA_SDK_TAG} (${RELEASE_TAG#mega-toolkit-})" \
-            --notes "Prebuilt MEGA SDK ${MEGA_SDK_TAG} (${MEGA_SDK_COMMIT}) for arm64-v8a and x86_64. Built manually via GitHub Actions with USE_LIBUV=OFF, ENABLE_SYNC=OFF, ENABLE_CHAT=OFF, 16 KB page alignment, stripped release binaries. Licence: 2-clause BSD (see LICENSES.txt)."
+            --notes "Prebuilt MEGA SDK ${MEGA_SDK_TAG} (${MEGA_SDK_COMMIT}) for arm64-v8a and x86_64. Built manually via GitHub Actions with USE_LIBUV=OFF, ENABLE_SYNC=ON, ENABLE_CHAT=OFF, 16 KB page alignment, stripped release binaries. Licence: 2-clause BSD (see LICENSES.txt)."

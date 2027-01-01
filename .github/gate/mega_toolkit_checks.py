@@ -56,6 +56,39 @@ def check_needed_libs(readelf_d_output: str, abi: str) -> list[str]:
     return needed
 
 
+def find_target_vcpkg_packages(workdir: Path, target_triplets: tuple[str, ...] = ("arm64-android", "x64-android")) -> list[str]:
+    """Read installed package names from vcpkg_installed/vcpkg/info/<pkg>_<ver>_<triplet>.list.
+
+    Only considers the requested Android target triplets (ignoring host triplets and CMake-only
+    share folders such as unofficial-sodium and unofficial-sqlite3).
+    """
+    packages: set[str] = set()
+    for list_file in sorted(workdir.glob("**/vcpkg_installed/vcpkg/info/*.list")):
+        stem = list_file.stem
+        for triplet in target_triplets:
+            suffix = f"_{triplet}"
+            if stem.endswith(suffix):
+                name_and_ver = stem[: -len(suffix)]
+                if "_" in name_and_ver:
+                    pkg = name_and_ver.split("_", 1)[0]
+                    if pkg:
+                        packages.add(pkg)
+    return sorted(packages)
+
+
+def check_licenses_from_vcpkg_info(
+    licenses_text: str,
+    workdir: Path,
+    target_triplets: tuple[str, ...] = ("arm64-android", "x64-android"),
+) -> list[str]:
+    """Verify LICENSES.txt covers MEGA and every target package recorded by vcpkg."""
+    packages = find_target_vcpkg_packages(workdir, target_triplets)
+    if not packages:
+        raise ValueError(f"No vcpkg .list files found for target triplets: {list(target_triplets)}")
+    check_licenses_file(licenses_text, packages)
+    return packages
+
+
 def check_licenses_file(licenses_text: str, expected_vcpkg_packages: list[str]) -> None:
     """Verify LICENSES.txt includes MEGA and every vcpkg package installed for the target."""
     headers = [
@@ -77,7 +110,8 @@ def _main(argv: list[str]) -> int:
             "Usage:\n"
             "  mega_toolkit_checks.py align <readelf-l-file> <abi>\n"
             "  mega_toolkit_checks.py needed <readelf-d-file> <abi>\n"
-            "  mega_toolkit_checks.py licenses <licenses-file> <pkg1> [pkg2 ...]",
+            "  mega_toolkit_checks.py licenses <licenses-file> <pkg1> [pkg2 ...]\n"
+            "  mega_toolkit_checks.py licenses-dir <licenses-file> <workdir> [triplet1 ...]",
             file=sys.stderr,
         )
         return 2
@@ -99,6 +133,13 @@ def _main(argv: list[str]) -> int:
         pkgs = argv[3:]
         check_licenses_file(text, pkgs)
         print(f"LICENSES.txt covers meganz/sdk and {len(pkgs)} vcpkg package(s)")
+        return 0
+    if cmd == "licenses-dir":
+        text = Path(argv[2]).read_text(encoding="utf-8")
+        workdir = Path(argv[3])
+        triplets = tuple(argv[4:]) if len(argv) > 4 else ("arm64-android", "x64-android")
+        pkgs = check_licenses_from_vcpkg_info(text, workdir, triplets)
+        print(f"LICENSES.txt covers meganz/sdk and {len(pkgs)} vcpkg target package(s): {pkgs}")
         return 0
     print(f"Unknown command: {cmd}", file=sys.stderr)
     return 2

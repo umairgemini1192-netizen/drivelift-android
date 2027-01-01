@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,21 +54,30 @@ class MegaToolkitConfigTest(unittest.TestCase):
     def test_workflow_splits_build_and_publish_and_pins_versions(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("runs-on: ubuntu-24.04", text)
+        self.assertIn("timeout-minutes: 180", text)
+        self.assertIn("persist-credentials: false", text)
         self.assertIn(f"MEGA_SDK_TAG: {PINNED_TAG}", text)
         self.assertIn(f"MEGA_SDK_COMMIT: {PINNED_COMMIT}", text)
         self.assertIn("VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d", text)
         self.assertIn("autoconf-archive", text)
         self.assertIn("curl zip unzip", text)
+        self.assertIn("-DENABLE_SYNC=ON", text)
+        self.assertNotIn("-DENABLE_SYNC=OFF", text)
+        self.assertIn("ENABLE_SYNC=ON", text)
+        self.assertNotIn("ENABLE_SYNC=OFF", text)
         self.assertNotIn("CMAKE_SHARED_LINKER_FLAGS", text)
         self.assertNotIn("grep -qi \"zxcvbn\" \"${LIC_OUT}\" || true", text)
         self.assertIn("MAX_ARM64_RAW_BYTES: 31457280", text)
         self.assertIn("retention-days: 7", text)
+        self.assertIn("mega-toolkit-unchecked", text)
+        self.assertIn("if: always()", text)
         self.assertIn("if: ${{ inputs.publish }}", text)
         self.assertIn("contents: read", text)
         self.assertIn("contents: write", text)
         self.assertIn("mega_toolkit_checks.py align", text)
         self.assertIn("mega_toolkit_checks.py needed", text)
-        self.assertIn("mega_toolkit_checks.py licenses", text)
+        self.assertIn("mega_toolkit_checks.py licenses-dir", text)
+        self.assertIn("actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e", text)
         self.assertIn("gh release view", text)
         self.assertIn("--prerelease", text)
         self.assertNotIn("meganz/android", text)
@@ -109,6 +119,43 @@ class MegaToolkitConfigTest(unittest.TestCase):
             checks.check_licenses_file(ok, ["openssl", "curl"])
         with self.assertRaises(ValueError):
             checks.check_licenses_file("=== build/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n", ["openssl"])
+
+    def test_licenses_from_vcpkg_info_mock_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = root / "build-arm64-v8a" / "vcpkg_installed" / "vcpkg" / "info"
+            share = root / "build-arm64-v8a" / "vcpkg_installed" / "arm64-android" / "share"
+            info.mkdir(parents=True)
+            # CMake-only share folders with no copyright must be ignored.
+            (share / "unofficial-sodium").mkdir(parents=True)
+            (share / "unofficial-sqlite3").mkdir(parents=True)
+            # Host triplet package must be ignored.
+            (info / "hostpkg_1.0.0_x64-linux.list").write_text("", encoding="utf-8")
+            # Real Android target package.
+            (info / "openssl_3.3.0_arm64-android.list").write_text("", encoding="utf-8")
+            (info / "curl_8.9.0_x64-android.list").write_text("", encoding="utf-8")
+
+            good_lic = (
+                "=== meganz/sdk v10.24.0 (f9ca0dc74d922ce7925449bed3bc1941824c79c3) ===\nBSD\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n"
+                "=== build-x86_64/vcpkg_installed/x64-android/share/curl/copyright ===\ncurl\n"
+            )
+            found = checks.check_licenses_from_vcpkg_info(good_lic, root)
+            self.assertEqual(["curl", "openssl"], found)
+
+            missing_pkg_lic = (
+                "=== meganz/sdk v10.24.0 (f9ca0dc74d922ce7925449bed3bc1941824c79c3) ===\nBSD\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n"
+            )
+            with self.assertRaises(ValueError):
+                checks.check_licenses_from_vcpkg_info(missing_pkg_lic, root)
+
+        with tempfile.TemporaryDirectory() as empty_tmp:
+            with self.assertRaises(ValueError):
+                checks.check_licenses_from_vcpkg_info(
+                    "=== meganz/sdk v10.24.0 ===\nBSD\n",
+                    Path(empty_tmp),
+                )
 
     def test_properties_match_pinned_release(self):
         text = PROPS.read_text(encoding="utf-8")
