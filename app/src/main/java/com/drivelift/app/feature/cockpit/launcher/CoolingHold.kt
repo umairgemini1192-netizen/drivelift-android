@@ -1,0 +1,200 @@
+package com.drivelift.app.feature.cockpit.launcher
+
+import android.content.Context
+import android.provider.Settings
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.drivelift.app.Graph
+import com.drivelift.app.data.Prefs
+import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsReader
+import com.drivelift.app.feature.volumebubble.BrightnessCurve
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.TimeUnit
+
+/**
+ * Snapshot of the Shelf's cooling press state, sent to the launcher over [LauncherBallContract.MSG_FIGURES].
+ */
+data class CoolingState(
+    val cooling: Boolean,
+    val dimmed: Boolean,
+    val paused: Boolean,
+)
+
+/** Abstraction for reading and writing system brightness, so cooling rules are unit-testable. */
+interface CoolingBrightnessPort {
+    fun canWrite(): Boolean
+    fun isAuto(): Boolean
+    fun rawSetting(): Int?
+    fun writeSetting(setting: Int, auto: Boolean): Boolean
+}
+
+/** Real Android system brightness port using [Settings.System]. */
+class AndroidCoolingBrightnessPort(private val context: Context) : CoolingBrightnessPort {
+    private val resolver get() = context.contentResolver
+
+    override fun canWrite(): Boolean = Settings.System.canWrite(context)
+
+    override fun isAuto(): Boolean = runCatching {
+        Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE) ==
+            Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    }.getOrDefault(false)
+
+    override fun rawSetting(): Int? = runCatching {
+        Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
+    }.getOrNull()
+
+    override fun writeSetting(setting: Int, auto: Boolean): Boolean = canWrite() && runCatching {
+        val mode = if (auto) {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        } else {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        }
+        val wroteSetting = if (auto && setting < 0) true else {
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, setting.coerceIn(1, 255))
+        }
+        wroteSetting && Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+    }.getOrDefault(false)
+}
+
+/** Abstraction for scheduling the 15-minute cooling temperature check. */
+interface CoolingScheduler {
+    fun scheduleCheck()
+    fun cancelCheck()
+}
+
+class WorkManagerCoolingScheduler(private val context: Context) : CoolingScheduler {
+    override fun scheduleCheck() {
+        val request = OneTimeWorkRequestBuilder<CoolingCheckWorker>()
+            .setInitialDelay(CoolingHoldController.CHECK_INTERVAL_MINUTES, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(CoolingHoldController.WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    override fun cancelCheck() {
+        WorkManager.getInstance(context).cancelUniqueWork(CoolingHoldController.WORK_NAME)
+    }
+}
+
+/**
+ * Rule of 38 degrees for the Shelf's `cool_down` press:
+ * - `cool_down` sets the heat hold if an upload runs or waits, and dims to 50% only if the slider
+ *   stands above 50% and Modify system settings is granted. Pressing twice changes nothing more.
+ * - Below 38.0 C (< 380 tenths), both the heat hold and the dimming end, and brightness is
+ *   restored only if it still stands at the exact value `cool_down` wrote.
+ * - A one-off 15-minute WorkManager check runs only while cooling is in force so it cannot hang
+ *   if Android stops the app process.
+ */
+class CoolingHoldController(
+    private val prefs: Prefs,
+    private val brightness: CoolingBrightnessPort,
+    private val scheduler: CoolingScheduler,
+    private val setHeatHold: (Boolean) -> Unit,
+    private val hasUploadRunningOrWaiting: () -> Boolean,
+) {
+    fun isCooling(): Boolean = prefs.heatHold.value || prefs.coolingDimmed.value
+
+    fun currentState(): CoolingState = CoolingState(
+        cooling = isCooling(),
+        dimmed = prefs.coolingDimmed.value,
+        paused = prefs.heatHold.value,
+    )
+
+    fun observeState(): Flow<CoolingState> =
+        combine(prefs.heatHold, prefs.coolingDimmed) { paused, dimmed ->
+            CoolingState(cooling = paused || dimmed, dimmed = dimmed, paused = paused)
+        }.distinctUntilChanged()
+
+    /** Handles the launcher's `cool_down` press. Idempotent when already in force. */
+    @Synchronized
+    fun pressCoolDown(): Boolean {
+        if (isCooling()) return false
+        var changed = false
+        if (hasUploadRunningOrWaiting()) {
+            setHeatHold(true)
+            changed = true
+        }
+        if (brightness.canWrite()) {
+            val currentRaw = brightness.rawSetting()
+            if (currentRaw != null && BrightnessCurve.percentFor(currentRaw) > DIM_PERCENT) {
+                val targetRaw = BrightnessCurve.settingFor(DIM_PERCENT)
+                val oldAuto = brightness.isAuto()
+                if (brightness.writeSetting(targetRaw, auto = false)) {
+                    prefs.saveCoolingDim(
+                        dimmedSetting = targetRaw,
+                        oldSetting = currentRaw,
+                        oldAuto = oldAuto,
+                    )
+                    changed = true
+                }
+            }
+        }
+        if (changed) scheduler.scheduleCheck()
+        return changed
+    }
+
+    /**
+     * Checks a battery temperature reading in tenths of a degree C.
+     * Releases cooling only when strictly below 38.0 C (380 tenths).
+     */
+    @Synchronized
+    fun onTemperature(tempTenthsC: Int?) {
+        if (!isCooling()) return
+        if (tempTenthsC != null && tempTenthsC < RELEASE_TENTHS_C) {
+            release()
+        }
+    }
+
+    /** Restores brightness if untouched since `cool_down` dimmed it, then clears dim state. */
+    @Synchronized
+    fun restoreBrightnessIfUntouched() {
+        if (!prefs.coolingDimmed.value) return
+        val expected = prefs.coolingDimmedSetting
+        val oldSetting = prefs.coolingOldSetting
+        val oldAuto = prefs.coolingOldAuto
+        val current = brightness.rawSetting()
+        if (brightness.canWrite() && current != null && current == expected && oldSetting >= 0) {
+            brightness.writeSetting(oldSetting, auto = oldAuto)
+        }
+        prefs.clearCoolingDim()
+        if (!prefs.heatHold.value) scheduler.cancelCheck()
+    }
+
+    @Synchronized
+    private fun release() {
+        if (prefs.heatHold.value) {
+            setHeatHold(false)
+        }
+        restoreBrightnessIfUntouched()
+        scheduler.cancelCheck()
+    }
+
+    companion object {
+        const val RELEASE_TENTHS_C = 380
+        const val DIM_PERCENT = 50
+        const val CHECK_INTERVAL_MINUTES = 15L
+        const val WORK_NAME = "drivelift-cooling-check"
+    }
+}
+
+/** One-shot 15-minute check that runs only while cooling is in force. */
+class CoolingCheckWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val controller = Graph.get(applicationContext).cockpit.coolingHold
+        if (!controller.isCooling()) return Result.success()
+        val tempTenths = runCatching { BatteryDetailsReader.read(applicationContext).temperatureTenthsC }.getOrNull()
+        controller.onTemperature(tempTenths)
+        if (controller.isCooling()) {
+            WorkManagerCoolingScheduler(applicationContext).scheduleCheck()
+        }
+        return Result.success()
+    }
+}

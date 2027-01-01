@@ -73,8 +73,10 @@ fun TransfersScreen(vm: AppViewModel) {
     val counts by vm.counts.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()
     val paused by vm.prefs.paused.collectAsStateWithLifecycle()
+    val heatHold by vm.prefs.heatHold.collectAsStateWithLifecycle()
     // Read here only for the status line; the switch itself lives in Settings.
     val wifiOnly by vm.prefs.wifiOnly.collectAsStateWithLifecycle()
+    val mobileOnce by vm.prefs.mobileOnce.collectAsStateWithLifecycle()
     val autoRemove by vm.prefs.autoRemove.collectAsStateWithLifecycle()
     // When "Auto-remove verified files" is on, AutoRemoveRunner removes batches without this prompt.
     val autoRemoveVerified by vm.prefs.autoRemoveVerified.collectAsStateWithLifecycle()
@@ -255,9 +257,10 @@ fun TransfersScreen(vm: AppViewModel) {
             val seconds = ((live.retryAtMs - now) / 1000).coerceAtLeast(0)
             "${live.message ?: "Something went wrong"}. Trying again in ${seconds}s."
         }
-        paused && pending + uploaded > 0 -> "Paused. Nothing is lost; resume continues mid-file."
+        paused && pending + uploaded > 0 -> "Paused by you."
+        heatHold && pending + uploaded > 0 -> "Cooling down. It goes on below 38 °C."
         pending + uploaded > 0 && !online -> "Waiting for a connection. This resumes on its own."
-        pending + uploaded > 0 && wifiOnly -> "Waiting for Wi-Fi."
+        pending + uploaded > 0 && wifiOnly && !mobileOnce -> "Waiting for Wi-Fi."
         pending > 0 -> "Starting"
         uploaded > 0 -> "Waiting to verify"
         verified > 0 -> "All uploads verified. Safe to remove from this phone."
@@ -275,7 +278,8 @@ fun TransfersScreen(vm: AppViewModel) {
                 val heroStatus = when {
                     live.phase == LiveProgress.Phase.RETRY_WAIT -> LightFillStatus.WAITING
                     paused && pending + uploaded > 0 -> LightFillStatus.PAUSED
-                    pending + uploaded > 0 && (!online || wifiOnly) -> LightFillStatus.WAITING
+                    heatHold && pending + uploaded > 0 -> LightFillStatus.WAITING
+                    pending + uploaded > 0 && (!online || (wifiOnly && !mobileOnce)) -> LightFillStatus.WAITING
                     failed > 0 && pending + uploaded == 0 -> LightFillStatus.FAILED
                     idle -> LightFillStatus.DONE
                     else -> LightFillStatus.RUNNING
@@ -287,7 +291,7 @@ fun TransfersScreen(vm: AppViewModel) {
                     level = GlassLevel.Hero,
                     modifier = Modifier.testTag(if (fileFraction != null) "progress-gauge-split" else "progress-gauge"),
                     fileFraction = fileFraction,
-                    active = fileFraction != null && !paused && heroStatus == LightFillStatus.RUNNING,
+                    active = fileFraction != null && !paused && !heatHold && heroStatus == LightFillStatus.RUNNING,
                 )
                 Text(
                     status,
@@ -367,7 +371,7 @@ fun TransfersScreen(vm: AppViewModel) {
             Column(Modifier.padding(horizontal = Tokens.Edge).padding(top = Tokens.Gutter)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
                     if (pending + uploaded > 0) {
-                        if (paused) OutlinedButton(onClick = vm::resume) { Text("Resume") }
+                        if (paused || heatHold) OutlinedButton(onClick = vm::resume) { Text("Resume") }
                         else OutlinedButton(onClick = vm::pause) { Text("Pause") }
                     }
                     if (failed > 0) OutlinedButton(onClick = vm::retryFailed) { Text("Retry failed") }

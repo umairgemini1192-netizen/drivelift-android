@@ -233,6 +233,9 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         // Pick up anything a reboot, crash or force-stop left unfinished.
         graph.transfers.recover()
         graph.saveLinks.recover()
+        if (graph.prefs.heatHold.value || graph.prefs.coolingDimmed.value) {
+            runCatching { graph.cockpit.refreshLiveBattery(force = true) }
+        }
         // Turning the screen off ends the unlocked session (owner decision on issue 19) and
         // immediately pauses background widget, network speed, battery telemetry, and fallback
         // polling loops; waking resumes them cleanly without standby battery drain.

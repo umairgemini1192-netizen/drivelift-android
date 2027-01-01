@@ -17,6 +17,12 @@ object CockpitLauncherContract {
 
     /** Why an active transfer stands still. Not there while it runs. */
     const val EXTRA_STOP = "stop"
+    /** Optional phase extra: [PHASE_CHECKING] while Drive confirms the last files. */
+    const val EXTRA_PHASE = "phase"
+    const val PHASE_CHECKING = "checking"
+    /** Optional hold extra with [STOP_PAUSED]: [HOLD_HEAT] when heat hold is the only pause reason. */
+    const val EXTRA_HOLD = "hold"
+    const val HOLD_HEAT = "heat"
     /** The owner paused it, and it goes on when the owner says so. */
     const val STOP_PAUSED = "paused"
     /** It waits for a network or for its next try, and goes on by itself. */

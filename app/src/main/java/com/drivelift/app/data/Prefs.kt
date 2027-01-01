@@ -27,6 +27,19 @@ class Prefs(context: Context) : AccountPinStore {
     private val _paused = MutableStateFlow(sp.getBoolean(KEY_PAUSED, false))
     val paused: StateFlow<Boolean> = _paused
 
+    private val _heatHold = MutableStateFlow(sp.getBoolean(KEY_HEAT_HOLD, false))
+    val heatHold: StateFlow<Boolean> = _heatHold
+
+    private val _mobileOnce = MutableStateFlow(sp.getBoolean(KEY_MOBILE_ONCE, false))
+    val mobileOnce: StateFlow<Boolean> = _mobileOnce
+
+    private val _coolingDimmed = MutableStateFlow(sp.getBoolean(KEY_COOLING_DIMMED, false))
+    val coolingDimmed: StateFlow<Boolean> = _coolingDimmed
+
+    val coolingDimmedSetting: Int get() = sp.getInt(KEY_COOLING_DIMMED_SETTING, -1)
+    val coolingOldSetting: Int get() = sp.getInt(KEY_COOLING_OLD_SETTING, -1)
+    val coolingOldAuto: Boolean get() = sp.getBoolean(KEY_COOLING_OLD_AUTO, false)
+
     private val _gridDensity = MutableStateFlow(GridDensity.fromStored(sp.getString(KEY_GRID_DENSITY, null)))
     val gridDensity: StateFlow<GridDensity> = _gridDensity
 
@@ -125,8 +138,12 @@ class Prefs(context: Context) : AccountPinStore {
         }
 
     fun setWifiOnly(value: Boolean) {
-        sp.edit().putBoolean(KEY_WIFI, value).apply()
+        sp.edit()
+            .putBoolean(KEY_WIFI, value)
+            .putBoolean(KEY_MOBILE_ONCE, false)
+            .apply()
         _wifiOnly.value = value
+        _mobileOnce.value = false
     }
 
     fun setAutoRemove(value: Boolean) {
@@ -142,6 +159,36 @@ class Prefs(context: Context) : AccountPinStore {
     fun setPaused(value: Boolean) {
         sp.edit().putBoolean(KEY_PAUSED, value).apply()
         _paused.value = value
+    }
+
+    fun setHeatHold(value: Boolean) {
+        sp.edit().putBoolean(KEY_HEAT_HOLD, value).apply()
+        _heatHold.value = value
+    }
+
+    fun setMobileOnce(value: Boolean) {
+        sp.edit().putBoolean(KEY_MOBILE_ONCE, value).apply()
+        _mobileOnce.value = value
+    }
+
+    fun saveCoolingDim(dimmedSetting: Int, oldSetting: Int, oldAuto: Boolean) {
+        sp.edit()
+            .putBoolean(KEY_COOLING_DIMMED, true)
+            .putInt(KEY_COOLING_DIMMED_SETTING, dimmedSetting)
+            .putInt(KEY_COOLING_OLD_SETTING, oldSetting)
+            .putBoolean(KEY_COOLING_OLD_AUTO, oldAuto)
+            .apply()
+        _coolingDimmed.value = true
+    }
+
+    fun clearCoolingDim() {
+        sp.edit()
+            .putBoolean(KEY_COOLING_DIMMED, false)
+            .remove(KEY_COOLING_DIMMED_SETTING)
+            .remove(KEY_COOLING_OLD_SETTING)
+            .remove(KEY_COOLING_OLD_AUTO)
+            .apply()
+        _coolingDimmed.value = false
     }
 
     fun setGridDensity(value: GridDensity) {
@@ -163,6 +210,12 @@ class Prefs(context: Context) : AccountPinStore {
         private const val KEY_AUTO_REMOVE = "auto_remove"
         private const val KEY_AUTO_REMOVE_VERIFIED = "auto_remove_verified"
         private const val KEY_PAUSED = "paused"
+        private const val KEY_HEAT_HOLD = "heat_hold"
+        private const val KEY_MOBILE_ONCE = "mobile_once"
+        private const val KEY_COOLING_DIMMED = "cooling_dimmed"
+        private const val KEY_COOLING_DIMMED_SETTING = "cooling_dimmed_setting"
+        private const val KEY_COOLING_OLD_SETTING = "cooling_old_setting"
+        private const val KEY_COOLING_OLD_AUTO = "cooling_old_auto"
         private const val KEY_ACCOUNT = "account_email"
         private const val KEY_GRID_DENSITY = "grid_density"
         private const val KEY_PHONE_SORT = "phone_sort"

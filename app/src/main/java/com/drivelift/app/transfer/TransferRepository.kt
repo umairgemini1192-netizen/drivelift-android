@@ -48,9 +48,17 @@ class TransferRepository(
     private val dao get() = db.transfers()
     private val work get() = WorkManager.getInstance(context)
 
+    @Volatile
+    var onResumeCooling: () -> Unit = {}
+
     private fun constraints() = Constraints.Builder()
-        .setRequiredNetworkType(if (prefs.wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .setRequiredNetworkType(
+            if (prefs.wifiOnly.value && !prefs.mobileOnce.value) NetworkType.UNMETERED else NetworkType.CONNECTED,
+        )
         .build()
+
+    /** True when either the owner's own pause or the cooling heat hold stops uploads and checks. */
+    fun isHeld(): Boolean = prefs.paused.value || prefs.heatHold.value
 
     /**
      * Queues files and starts the pipeline. Returns how many were newly added. A file that is
@@ -80,12 +88,13 @@ class TransferRepository(
             added += dao.insertAll(chunk).count { it != -1L }
         }
         prefs.setPaused(false)
+        // New files queued on a hot phone do not clear the heat hold.
         kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
         added
     }
 
     fun kickUpload(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
-        if (prefs.paused.value) return
+        if (isHeld()) return
         work.enqueueUniqueWork(
             WORK_UPLOAD, policy,
             OneTimeWorkRequestBuilder<TransferWorker>().setConstraints(constraints()).build(),
@@ -93,7 +102,7 @@ class TransferRepository(
     }
 
     fun kickVerify(policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
-        if (prefs.paused.value) return
+        if (isHeld()) return
         work.enqueueUniqueWork(
             WORK_VERIFY, policy,
             OneTimeWorkRequestBuilder<VerifyWorker>().setConstraints(constraints()).build(),
@@ -120,15 +129,42 @@ class TransferRepository(
         work.cancelUniqueWork(WORK_VERIFY)
     }
 
+    fun setHeatHold(active: Boolean) {
+        prefs.setHeatHold(active)
+        if (active) {
+            work.cancelUniqueWork(WORK_UPLOAD)
+            work.cancelUniqueWork(WORK_VERIFY)
+        } else if (!prefs.paused.value) {
+            scope.launch {
+                if (dao.count(PENDING) > 0) kickUpload(ExistingWorkPolicy.REPLACE)
+                if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0) kickVerify(ExistingWorkPolicy.REPLACE)
+            }
+        }
+    }
+
+    fun allowMobileOnce() {
+        prefs.setMobileOnce(true)
+        applyNetworkRule()
+    }
+
+    fun clearMobileOnce() {
+        if (prefs.mobileOnce.value) prefs.setMobileOnce(false)
+    }
+
+    suspend fun hasPendingOrUploaded(): Boolean =
+        dao.count(PENDING) > 0 || dao.count(listOf(TransferStatus.UPLOADED.name)) > 0
+
     fun resume() {
         prefs.setPaused(false)
+        prefs.setHeatHold(false)
+        onResumeCooling()
         kickUpload(ExistingWorkPolicy.REPLACE)
         kickVerify(ExistingWorkPolicy.REPLACE)
     }
 
     /** Re-reads the network rule (Wi-Fi only or any network) by restarting the jobs. */
     fun applyNetworkRule() {
-        if (prefs.paused.value) return
+        if (isHeld()) return
         scope.launch {
             if (dao.count(PENDING) > 0) kickUpload(ExistingWorkPolicy.REPLACE)
             if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0) kickVerify(ExistingWorkPolicy.REPLACE)
@@ -142,6 +178,7 @@ class TransferRepository(
 
     suspend fun cancelAllPending() {
         dao.cancelAllPending()
+        prefs.setMobileOnce(false)
         LiveProgress.cancelItemId = LiveProgress.state.value.itemId
     }
 
