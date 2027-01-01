@@ -407,6 +407,7 @@ object Tokens {
         const val SLIDE_OUT_MS = 140L
         const val SLIDE_IN_MS = 300L
         const val THIN_MS = 500L
+        const val BARS_CHECK_MS = 1_000L
         const val MUTE_IN_MS = 220L
         const val MUTE_OUT_MS = 300L
         const val TOUCH_IN_MS = 100L

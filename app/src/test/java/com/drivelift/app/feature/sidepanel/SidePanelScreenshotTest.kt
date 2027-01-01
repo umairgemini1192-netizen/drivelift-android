@@ -222,7 +222,7 @@ class SidePanelScreenshotTest {
     }
 
     @Test
-    fun sidePanelAppsPageOnLeftEdge() = capturePanel("side-panel-apps", onRight = false, onWhite = false, useFolders = true, atApps = true) {
+    fun sidePanelAppsPageOnLeftEdge() = capturePanel("side-panel-apps", onRight = false, onWhite = false, useFolders = true, atApps = true, a11yRunning = true) {
         compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
         compose.onNodeWithText("8 apps, 3 folders").assertExists()
         compose.onNodeWithTag("side-panel-edit-btn").assertHeightIsAtLeast(Tokens.TouchTarget)

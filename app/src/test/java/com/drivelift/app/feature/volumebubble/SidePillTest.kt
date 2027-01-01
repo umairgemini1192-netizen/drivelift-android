@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -598,6 +599,46 @@ class SidePillTest {
         } finally {
             window.remove()
         }
+    }
+
+    /** Owner's Home and Battery page on preview.126: the thin line stood there although the status bar was on show. */
+    @Test
+    fun theAccessibilityPillKeepsItsShapeUntilAnAppReallyHidesTheStatusBar() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        var hidden = false
+        var asked = 0
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            asked++
+            hidden
+        }
+        val later = { ms: Long -> shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)) }
+        try {
+            window.show()
+            // What Android sends a window that stands above the status bar: no word of that bar.
+            window.pillViewForTest()!!.dispatchApplyWindowInsets(
+                WindowInsets.Builder().setVisible(WindowInsets.Type.statusBars(), false).build(),
+            )
+            later(50)
+            assertFalse("No word of the status bar is not a full-screen app", window.isThinTargetForTest())
+
+            // A video goes full screen inside its own app, so no new window tells of it.
+            hidden = true
+            later(1_100)
+            assertTrue("The line belongs to a full-screen app", window.isThinTargetForTest())
+
+            // Home comes back: the pill is there at once.
+            hidden = false
+            window.onForegroundPackageChanged("com.example.home")
+            assertFalse("The pill returns with the status bar", window.isThinTargetForTest())
+        } finally {
+            window.remove()
+        }
+        val before = asked
+        later(5_000)
+        assertEquals("A removed pill asks no more", before, asked)
     }
 
     @Test
