@@ -147,8 +147,17 @@ class CockpitAccessibilityService :
         // Observes foreground package transitions only; window content is read only by the cache clean.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString()
-            if (!pkg.isNullOrBlank() && pkg != applicationContext.packageName && pkg != "com.android.systemui") {
-                lastForegroundPackage = pkg
+            val keyboardPkg = HomeCover.keyboardPackage(
+                Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD),
+            )
+            val realPkg = com.drivelift.app.feature.volumebubble.BubblePlacement.foregroundPackageOrNull(
+                incoming = pkg,
+                selfPackage = applicationContext.packageName,
+                keyboardPackage = keyboardPkg,
+            )
+            if (realPkg != null) {
+                lastForegroundPackage = realPkg
+                volumeBubble?.onForegroundPackageChanged(realPkg)
             }
             val graph = Graph.get(applicationContext)
             graph.appLock.onForegroundWindowChanged(
@@ -161,9 +170,7 @@ class CockpitAccessibilityService :
                     before = monitor.isHomeCovered,
                     packageName = pkg,
                     className = event.className?.toString(),
-                    keyboardPackage = HomeCover.keyboardPackage(
-                        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD),
-                    ),
+                    keyboardPackage = keyboardPkg,
                     isLauncher = graph.appLock::isLauncher,
                     // The window of a screen carries the name of its activity, and that of a floating bubble a view's.
                     isScreen = { app, name ->
@@ -240,6 +247,10 @@ class CockpitAccessibilityService :
         if (runCatching { ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
             volumeChangeReceiver = receiver
         }
+    }
+
+    internal fun setVolumeBubbleForTest(window: VolumeBubbleWindow?) {
+        volumeBubble = window
     }
 
     /**

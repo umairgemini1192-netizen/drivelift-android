@@ -128,8 +128,10 @@ import com.drivelift.app.ui.liquidRuns
 import com.drivelift.app.ui.livingBody
 import com.drivelift.app.ui.livingBorderLight
 import com.drivelift.app.ui.livingFace
+import com.drivelift.app.ui.livingRamp
 import com.drivelift.app.ui.livingSign
 import com.drivelift.app.ui.livingSlab
+import com.drivelift.app.ui.livingSpringAt
 import com.drivelift.app.ui.rememberAppHaptics
 import com.drivelift.app.ui.rememberLiveShader
 import kotlinx.coroutines.delay
@@ -143,7 +145,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Volume and brightness, of one family with the open Cockpit (owner request, 31 December 2026:
@@ -200,7 +201,7 @@ fun VolumePanel(
     val settled by remember { derivedStateOf { !closing && time.value >= Tokens.Living.OPEN_SECONDS } }
     val report by rememberUpdatedState(onMorph)
     LaunchedEffect(Unit) {
-        snapshotFlow { if (closing) 1f - ramp(time.value, 0.10f, 0.42f) else if (flows) ramp(time.value, 0.02f, 0.42f) else 1f }.collect { report(it) }
+        snapshotFlow { if (closing) 1f - livingRamp(time.value, 0.10f, 0.42f) else if (flows) livingRamp(time.value, 0.02f, 0.42f) else 1f }.collect { report(it) }
     }
 
     val density = LocalDensity.current
@@ -228,11 +229,11 @@ fun VolumePanel(
         val wide: Float
         val tall: Float
         if (closing) {
-            wide = 1f - ramp(t, 0.06f, 0.50f)
-            tall = 1f - ramp(t, 0f, 0.46f)
+            wide = 1f - livingRamp(t, 0.06f, 0.50f)
+            tall = 1f - livingRamp(t, 0f, 0.46f)
         } else {
-            wide = springAt(t - 0.01f, Tokens.Living.SPREAD_WIDE_HZ, Tokens.Living.SPREAD_WIDE_DAMPING)
-            tall = springAt(t - 0.07f, Tokens.Living.SPREAD_TALL_HZ, Tokens.Living.SPREAD_TALL_DAMPING)
+            wide = livingSpringAt(t - 0.01f, Tokens.Living.SPREAD_WIDE_HZ, Tokens.Living.SPREAD_WIDE_DAMPING)
+            tall = livingSpringAt(t - 0.07f, Tokens.Living.SPREAD_TALL_HZ, Tokens.Living.SPREAD_TALL_DAMPING)
         }
         fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
         val box = from.box
@@ -249,9 +250,9 @@ fun VolumePanel(
     }
     fun clearAt(): Float = when {
         !flows || settled -> 1f
-        !liquid -> if (closing) 1f - ramp(time.value, 0.44f, 0.18f) else ramp(time.value, 0f, 0.08f)
-        closing -> 1f - ramp(time.value, 0f, 0.16f)
-        else -> ramp(time.value, 0.34f, 0.36f)
+        !liquid -> if (closing) 1f - livingRamp(time.value, 0.44f, 0.18f) else livingRamp(time.value, 0f, 0.08f)
+        closing -> 1f - livingRamp(time.value, 0f, 0.16f)
+        else -> livingRamp(time.value, 0.34f, 0.36f)
     }
 
     val outside = remember { MutableInteractionSource() }
@@ -261,7 +262,7 @@ fun VolumePanel(
             .fillMaxSize()
             .onGloballyPositioned { room = Rect(Offset.Zero, Size(it.size.width.toFloat(), it.size.height.toFloat())) }
             .drawWithContent {
-                val shown = if (closing) 1f - ramp(time.value, 0.10f, 0.42f) else if (flows) ramp(time.value, 0.02f, 0.42f) else 1f
+                val shown = if (closing) 1f - livingRamp(time.value, 0.10f, 0.42f) else if (flows) livingRamp(time.value, 0.02f, 0.42f) else 1f
                 drawRect(CockpitLivePalette.Oled, alpha = dim * shown)
                 drawContent()
             }
@@ -272,9 +273,9 @@ fun VolumePanel(
             LivingLiquid(Modifier.fillMaxSize(), clock) {
                 val t = time.value
                 val glass = clearAt()
-                val gone = if (closing) 1f - ramp(t, 0.50f, 0.14f) else 1f
-                val rough = if (closing) ramp(t, 0.02f, 0.14f) * (1f - ramp(t, 0.42f, 0.20f)) else (1f - ramp(t, 0.30f, 0.42f)) * ramp(t, 0f, 0.08f)
-                val left = if (closing) 0f else 1f - ramp(t, 0.12f, 0.30f)
+                val gone = if (closing) 1f - livingRamp(t, 0.50f, 0.14f) else 1f
+                val rough = if (closing) livingRamp(t, 0.02f, 0.14f) * (1f - livingRamp(t, 0.42f, 0.20f)) else (1f - livingRamp(t, 0.30f, 0.42f)) * livingRamp(t, 0f, 0.08f)
+                val left = if (closing) 0f else 1f - livingRamp(t, 0.12f, 0.30f)
                 if (rest == Rect.Zero) null else LiquidShape(
                     body = body(), corner = corner(), rough = rough, alpha = (1f - glass * glass) * gone,
                     drop = from.box.takeIf { left > 0.01f }?.let { Rect(it.center, min(it.width, it.height) / 2f * left) },
@@ -325,7 +326,7 @@ fun VolumePanel(
                             clipPath(Path().apply { addRoundRect(RoundRect(b, CornerRadius(corner()))) }) { this@drawWithContent.drawContent() }
                         }
                     }
-                    .graphicsLayer { alpha = if (closing) 1f - ramp(time.value, 0f, 0.17f) else 1f }
+                    .graphicsLayer { alpha = if (closing) 1f - livingRamp(time.value, 0f, 0.17f) else 1f }
                     .clip(Tokens.Living.PanelShape)
                     // Swallow taps on the sheet itself so they do not close the panel.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -345,20 +346,6 @@ fun VolumePanel(
             }
         }
     }
-}
-
-/** 0 to 1 while [t] goes from [begin] on for [length] seconds, soft at both ends. */
-private fun ramp(t: Float, begin: Float, length: Float): Float {
-    val u = ((t - begin) / length).coerceIn(0f, 1f)
-    return u * u * (3f - 2f * u)
-}
-
-/** Where a spring of [hz] and [damping] stands [t] seconds after it was let go, on its way from 0 to 1. */
-private fun springAt(t: Float, hz: Float, damping: Float): Float {
-    if (t <= 0f) return 0f
-    val w = 2f * PI.toFloat() * hz
-    val turn = w * sqrt(1f - damping * damping)
-    return 1f - exp(-damping * w * t) * (cos(turn * t) + damping * w / turn * sin(turn * t))
 }
 
 private val PanelStream.tone: Color

@@ -36,6 +36,37 @@ data class PanelStart(val box: Rect, val corner: Float) {
             return PanelStart(box, minOf(box.width, box.height) / 2f)
         }
 
+        /** For the volume keys and the notification: the pill's real resting box, or the keys' side when off. */
+        fun pillAtEdge(
+            prefs: VolumeBubblePrefs,
+            density: Float,
+            screenWidth: Float,
+            screenHeight: Float,
+        ): PanelStart {
+            if (!prefs.enabled) {
+                return atEdge(
+                    bubbleShown = false,
+                    onRight = prefs.onRight,
+                    bubbleTop = prefs.y,
+                    sizePx = 48f * density,
+                    screenWidth = screenWidth,
+                    screenHeight = screenHeight,
+                )
+            }
+            val size = prefs.pillSize
+            val w = size.widthDp * density
+            val h = size.heightDp * density
+            val left = BubblePlacement.pillRestX(
+                onRight = prefs.onRight,
+                pillWidthPx = w.toInt(),
+                restShownPx = (size.restShownDp * density).toInt(),
+                screenWidthPx = screenWidth.toInt(),
+            ).toFloat()
+            val rawTop = if (prefs.y >= 0) prefs.y else (screenHeight / 3f).toInt()
+            val top = BubblePlacement.clampPillY(rawTop, size, density, screenHeight.toInt()).toFloat()
+            return PanelStart(Rect(left, top, left + w, top + h), size.rDp * density)
+        }
+
         /** For the volume keys and the notification: the bubble's edge, or the side the keys are on. */
         fun atEdge(bubbleShown: Boolean, onRight: Boolean, bubbleTop: Int, sizePx: Float, screenWidth: Float, screenHeight: Float): PanelStart {
             val right = !bubbleShown || onRight

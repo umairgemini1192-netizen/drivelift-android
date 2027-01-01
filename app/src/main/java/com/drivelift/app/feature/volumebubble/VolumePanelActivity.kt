@@ -53,11 +53,13 @@ class VolumePanelActivity : ComponentActivity() {
         super.onResume()
         isOpen = true
         shown = this
+        VolumeBubbleWindow.notifyPanelChanged()
     }
 
     override fun onPause() {
         isOpen = false
         if (shown === this) shown = null
+        VolumeBubbleWindow.notifyPanelChanged()
         super.onPause()
     }
 
@@ -94,9 +96,11 @@ class VolumePanelActivity : ComponentActivity() {
     private fun edgeStart(): PanelStart {
         val prefs = VolumeBubblePrefs(this)
         val metrics = resources.displayMetrics
-        return PanelStart.atEdge(
-            bubbleShown = prefs.enabled, onRight = prefs.onRight, bubbleTop = prefs.y,
-            sizePx = Tokens.TouchTarget.value * metrics.density, screenWidth = metrics.widthPixels.toFloat(), screenHeight = metrics.heightPixels.toFloat(),
+        return PanelStart.pillAtEdge(
+            prefs = prefs,
+            density = metrics.density,
+            screenWidth = metrics.widthPixels.toFloat(),
+            screenHeight = metrics.heightPixels.toFloat(),
         )
     }
 

@@ -21,11 +21,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +66,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,12 +78,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /*
  * The living glass (owner's go, 31 December 2026, on the look test of the open Cockpit and the
@@ -783,6 +793,122 @@ private fun Modifier.composedLayer(arrived: () -> Float): Modifier = layout { me
             val v = arrived()
             alpha = v
             translationY = 11.dp.toPx() * (1f - v)
+        }
+    }
+}
+
+/** 0 to 1 while [t] goes from [begin] on for [length] seconds, soft at both ends. */
+internal fun livingRamp(t: Float, begin: Float, length: Float): Float {
+    val u = ((t - begin) / length).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
+/** Where a spring of [hz] and [damping] stands [t] seconds after release, from 0 to 1. */
+internal fun livingSpringAt(t: Float, hz: Float, damping: Float): Float {
+    if (t <= 0f) return 0f
+    val w = 2f * PI.toFloat() * hz
+    val turn = w * sqrt((1f - damping * damping).coerceAtLeast(0.0001f))
+    return 1f - exp(-damping * w * t) * (cos(turn * t) + damping * w / turn * sin(turn * t))
+}
+
+/**
+ * A pill-shaped choice row where one drop of light slides behind the selected option.
+ * Drawn at [trackHeight] inside a touch target at least [Tokens.TouchTarget] tall.
+ */
+@Composable
+internal fun <T> LivingChoice(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    trackHeight: Dp = Tokens.SidePill.ChoiceHeight,
+    optionTag: ((T) -> String)? = null,
+) {
+    if (options.isEmpty()) return
+    val haptics = rememberAppHaptics()
+    val count = options.size
+    val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val calm = LocalMotionLevel.current == MotionLevel.STILL || !MotionKit.playEntrances
+    val position by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (calm) androidx.compose.animation.core.snap() else AppMotion.spec(Tokens.Living.WORD_MS),
+        label = "living-choice",
+    )
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(maxOf(Tokens.TouchTarget, trackHeight)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val innerWidth = maxWidth
+        val slotWidth = innerWidth / count
+        val pad = 2.dp
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(Tokens.PillShape)
+                .background(PillPalette.ChoiceTrack, Tokens.PillShape)
+                .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape),
+        ) {
+            Box(
+                Modifier
+                    .padding(vertical = pad)
+                    .fillMaxHeight()
+                    .width((slotWidth - pad * 2).coerceAtLeast(0.dp))
+                    .offset {
+                        val xPx = (slotWidth * position + pad).toPx()
+                        IntOffset(xPx.roundToInt(), 0)
+                    }
+                    .clip(Tokens.PillShape)
+                    .background(
+                        Brush.horizontalGradient(listOf(PillPalette.ChoiceDrop, PillPalette.ChoiceDropEnd)),
+                        Tokens.PillShape,
+                    )
+                    .border(Tokens.Hairline, PillPalette.ChoiceDropEdge.copy(alpha = 0.55f), Tokens.PillShape),
+            )
+            Row(Modifier.fillMaxSize()) {
+                for ((idx, entry) in options.withIndex()) {
+                    val isSelected = idx == selectedIndex
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        LivingFitText(
+                            text = entry.second,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else LivingPalette.Quiet,
+                            modifier = Modifier.padding(horizontal = Tokens.Small),
+                            align = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+        // Full 48 dp touch layer over the 30 dp visual track.
+        Row(Modifier.fillMaxSize()) {
+            for ((value, label) in options) {
+                val isSelected = value == selected
+                val tag = optionTag?.invoke(value)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptics.tick()
+                                    onSelect(value)
+                                }
+                            },
+                        )
+                        .semantics { contentDescription = label },
+                )
+            }
         }
     }
 }

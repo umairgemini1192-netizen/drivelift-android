@@ -286,9 +286,9 @@ class CockpitOverlayService :
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(openIntent)
         if (volumeBubble?.isShown == true) {
-            builder.setContentText("Island and volume bubble are on")
+            builder.setContentText("Island and edge pill are on")
                 .addAction(0, "Volume panel", VolumeBubbleService.panelIntent(this))
-                .addAction(0, "Turn off bubble", VolumeBubbleService.stopIntent(this))
+                .addAction(0, "Turn off edge pill", VolumeBubbleService.stopIntent(this))
         }
         return builder.build()
     }
