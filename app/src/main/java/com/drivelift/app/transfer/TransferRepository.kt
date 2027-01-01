@@ -148,8 +148,11 @@ class TransferRepository(
     }
 
     fun allowMobileOnce() {
-        prefs.setMobileOnce(true)
-        applyNetworkRule()
+        scope.launch {
+            if (!hasPendingOrUploaded()) return@launch
+            prefs.setMobileOnce(true)
+            applyNetworkRule()
+        }
     }
 
     fun clearMobileOnce() {
@@ -157,7 +160,7 @@ class TransferRepository(
     }
 
     suspend fun hasPendingOrUploaded(): Boolean =
-        dao.count(PENDING) > 0 || dao.count(listOf(TransferStatus.UPLOADED.name)) > 0
+        dao.countWithoutPrefix(PENDING + TransferStatus.UPLOADED.name, DriveSaveToPhone.PREFIX) > 0
 
     fun resume() {
         prefs.setPaused(false)
@@ -193,6 +196,7 @@ class TransferRepository(
      * lock: a file a phone trash request is sending stays failed until Android has answered.
      */
     suspend fun retryFailed() {
+        if (!hasPendingOrUploaded()) clearMobileOnce()
         phoneFence.whileEnqueueing { blocked -> dao.retryFailedExcept(blocked.toList()) }
         kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
     }

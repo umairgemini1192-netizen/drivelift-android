@@ -134,6 +134,9 @@ interface TransferDao {
     @Query("SELECT COUNT(*) FROM transfers WHERE status IN (:statuses)")
     suspend fun count(statuses: List<String>): Int
 
+    @Query("SELECT COUNT(*) FROM transfers WHERE status IN (:statuses) AND substr(mediaUri, 1, length(:prefix)) != :prefix")
+    suspend fun countWithoutPrefix(statuses: List<String>, prefix: String): Int
+
     @Query("UPDATE transfers SET destFolderId = :folderId WHERE id = :id")
     suspend fun setDest(id: Long, folderId: String)
 

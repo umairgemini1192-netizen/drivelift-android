@@ -344,35 +344,53 @@ internal class LauncherPanels(private val context: Context) {
             return out to inferBlockHours(out)
         }
 
+        private const val BLOCK_ROUNDING_BYTES = 16L
+
+        /**
+         * Infers 1-hour or 2-hour NetworkStats buckets from the 25 clock-hour series.
+         * Excludes the final (in-progress) hour and any pair containing `-1L` (unknown).
+         * Tests BOTH possible alignments (starting at index 0 and starting at index 1);
+         * returns `2` if either alignment has equal halves (within rounding) for every pair
+         * that carries traffic, else `1`.
+         */
         internal fun inferBlockHours(hourBytes: LongArray): Int {
+            val completeEnd = (hourBytes.size - 1).coerceAtLeast(0)
+            if (matchesTwoHourAlignment(hourBytes, completeEnd, startOffset = 0) ||
+                matchesTwoHourAlignment(hourBytes, completeEnd, startOffset = 1)
+            ) {
+                return 2
+            }
+            return 1
+        }
+
+        private fun matchesTwoHourAlignment(hourBytes: LongArray, endExclusive: Int, startOffset: Int): Boolean {
             var sawTrafficPair = false
-            var i = 0
-            while (i + 1 < hourBytes.size) {
+            var i = startOffset
+            while (i + 1 < endExclusive) {
                 val a = hourBytes[i]
                 val b = hourBytes[i + 1]
-                if (a > 0L || b > 0L) {
+                if (a >= 0L && b >= 0L && (a > 0L || b > 0L)) {
                     sawTrafficPair = true
-                    if (a != b) return 1
+                    if (kotlin.math.abs(a - b) > BLOCK_ROUNDING_BYTES) return false
                 }
                 i += 2
             }
-            return if (sawTrafficPair) 2 else 1
+            return sawTrafficPair
         }
 
         @Suppress("DEPRECATION")
         private fun queryDeviceHourBytes(context: Context, startMs: Long, endMs: Long): Long? {
             val manager = context.getSystemService(NetworkStatsManager::class.java) ?: return null
             var total = 0L
-            var anySuccess = false
             for (networkType in listOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
                 val bucket = runCatching {
                     manager.querySummaryForDevice(networkType, null, startMs, endMs)
-                }.getOrNull() ?: continue
-                anySuccess = true
+                }.getOrNull() ?: return null
                 val bytes = bucket.rxBytes + bucket.txBytes
-                if (bytes >= 0L) total += bytes
+                if (bytes < 0L) return null
+                total += bytes
             }
-            return if (anySuccess) total else null
+            return total
         }
 
         internal fun Bundle.putDay(

@@ -10,11 +10,13 @@ import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.drivelift.app.Graph
 import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.MediaRepository
 import com.drivelift.app.data.Prefs
 import com.drivelift.app.data.TransferEntity
 import com.drivelift.app.data.TransferStatus
+import com.drivelift.app.transfer.DriveSaveToPhone
 import com.drivelift.app.feature.cockpit.hardware.AppForegroundSpan
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.feature.cockpit.hardware.ChargeSession
@@ -300,8 +302,130 @@ class ShelfPart1Test {
     }
 
     @Test
+    fun hasPendingOrUploadedExcludesDriveSaveDownloadsAndMobileOnceGuardsEmptyQueue() = runBlocking {
+        val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
+        val downloadRow = sampleRow("download.mp4").copy(mediaUri = "${DriveSaveToPhone.PREFIX}123")
+        db.transfers().insertAll(listOf(downloadRow))
+        assertFalse("downloads must not count as uploads", repo.hasPendingOrUploaded())
+
+        // allowMobileOnce with no upload waiting must do nothing.
+        prefs.setWifiOnly(true)
+        repo.allowMobileOnce()
+        Thread.sleep(150)
+        assertFalse(prefs.mobileOnce.value)
+
+        // retryFailed on empty upload queue clears mobile_once first.
+        prefs.setMobileOnce(true)
+        val failedRow = sampleRow("failed.jpg").copy(status = TransferStatus.FAILED.name)
+        db.transfers().insertAll(listOf(failedRow))
+        repo.retryFailed()
+        assertFalse("retryFailed on empty upload queue must clear mobile_once", prefs.mobileOnce.value)
+
+        // Normal photo row counts as upload waiting.
+        assertTrue(repo.hasPendingOrUploaded())
+    }
+
+    @Test
+    fun mobileOnceEndsOnCancelLastRecoverEmptyAndSecondQueue() = runBlocking {
+        val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
+        val row = sampleRow("only.jpg")
+        val ids = db.transfers().insertAll(listOf(row))
+        prefs.setWifiOnly(true)
+        prefs.setMobileOnce(true)
+
+        // Cancel the last remaining upload -> mobile_once clears.
+        repo.cancel(ids[0])
+        assertFalse(prefs.mobileOnce.value)
+
+        // recover() with nothing waiting -> mobile_once clears.
+        prefs.setMobileOnce(true)
+        repo.recover()
+        Thread.sleep(150)
+        assertFalse(prefs.mobileOnce.value)
+
+        // enqueueRows starting a fresh queue on an empty queue -> mobile_once clears.
+        prefs.setMobileOnce(true)
+        repo.enqueueRows(listOf(sampleRow("fresh.jpg")))
+        assertFalse(prefs.mobileOnce.value)
+    }
+
+    @Test
+    fun inferBlockHoursChecksBothAlignmentsSkipsUnknownAndLastHourAndAllowsRounding() {
+        // Offset 0 alignment with small rounding difference (<= 16 bytes) -> 2-hour block.
+        val evenAligned = LongArray(25) { 0L }.apply {
+            this[0] = 5_000L; this[1] = 5_008L
+            this[2] = -1L; this[3] = 9_999L // pair with -1 ignored
+            this[24] = 12_345L // last incomplete hour ignored
+        }
+        assertEquals(2, LauncherPanels.inferBlockHours(evenAligned))
+
+        // Offset 1 alignment (first hour is the second half of a 2-hour block) -> 2-hour block.
+        val oddAligned = LongArray(25) { 0L }.apply {
+            this[0] = 1_000L
+            this[1] = 4_000L; this[2] = 4_000L
+            this[3] = 6_000L; this[4] = 6_004L
+        }
+        assertEquals(2, LauncherPanels.inferBlockHours(oddAligned))
+
+        // Clear hourly variation -> 1-hour block.
+        val hourly = LongArray(25) { 0L }.apply {
+            this[0] = 1_000L; this[1] = 9_000L
+        }
+        assertEquals(1, LauncherPanels.inferBlockHours(hourly))
+    }
+
+    @Test
+    fun resumeThroughGraphRestoresCoolingCallbackWithoutTelemetryAdapter() {
+        val graph = Graph.get(context)
+        graph.prefs.setPaused(true)
+        graph.prefs.setHeatHold(true)
+        graph.transfers.resume()
+        assertFalse(graph.prefs.paused.value)
+        assertFalse(graph.prefs.heatHold.value)
+    }
+
+    @Test
+    fun transferRepositoryHandlesAllPausePairsAndRestart() = runBlocking {
+        val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
+        db.transfers().insertAll(listOf(sampleRow("r.jpg")))
+        prefs.setWifiOnly(true)
+
+        // All 3 reasons set -> persist across restart with fresh Prefs & TransferRepository.
+        prefs.setPaused(true)
+        prefs.setHeatHold(true)
+        val restartedPrefs = Prefs(context)
+        val restartedRepo = TransferRepository(context, db, restartedPrefs, MediaRepository(context), DriveCopyFence())
+        assertTrue(restartedPrefs.paused.value)
+        assertTrue(restartedPrefs.heatHold.value)
+        assertTrue(restartedPrefs.wifiOnly.value)
+        assertTrue(restartedRepo.isHeld())
+
+        // Release heat hold only -> user pause still wins.
+        restartedRepo.setHeatHold(false)
+        assertTrue(restartedRepo.isHeld())
+        restartedRepo.kickUpload()
+        val heldWork = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        assertTrue(heldWork.none { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
+
+        // Release user pause with Wi-Fi still required -> constraint is UNMETERED.
+        restartedPrefs.setPaused(false)
+        restartedRepo.kickUpload()
+        val wifiWork = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        val enqueued = wifiWork.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
+        assertTrue(enqueued != null)
+        assertEquals(NetworkType.UNMETERED, enqueued!!.constraints.requiredNetworkType)
+    }
+
+    @Test
     fun wrongCertificateGetsNothingAndMsgWatchResendsPausedUpload() {
         val service = org.robolectric.Robolectric.buildService(LauncherBridgeService::class.java).create().get()
+        val graphPrefs = Graph.get(context).prefs
+        graphPrefs.setMobileOnce(false)
+        graphPrefs.setHeatHold(false)
+
+        // Real LauncherCallerVerifier rejects an unknown UID/package.
+        assertFalse(LauncherCallerVerifier.isTrustedLauncher(context, callingUid = 99999))
+
         var watchCalled = 0
         val received = mutableListOf<android.os.Message>()
         val reply = android.os.Messenger(object : android.os.Handler(android.os.Looper.getMainLooper()) {
@@ -310,29 +434,28 @@ class ShelfPart1Test {
             }
         })
 
-        // Untrusted caller rejected for "day", "cool_down", and "mobile_once".
         val untrusted = LauncherBridgeService.IncomingHandler(
             context = service,
-            callerVerifier = { _, _ -> false },
+            callerVerifier = { ctx, uid -> LauncherCallerVerifier.isTrustedLauncher(ctx, uid) },
             onWatch = { watchCalled++ },
         )
         untrusted.handleMessage(android.os.Message.obtain(null, LauncherPanelContract.MSG_ASK).apply {
-            sendingUid = 9999
+            sendingUid = 99999
             replyTo = reply
             data = Bundle().apply { putString(LauncherPanelContract.KEY_PANEL, LauncherPanelContract.PANEL_DAY) }
         })
         untrusted.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
-            sendingUid = 9999
+            sendingUid = 99999
             data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_COOL_DOWN) }
         })
         untrusted.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
-            sendingUid = 9999
+            sendingUid = 99999
             data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_MOBILE_ONCE) }
         })
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(received.isEmpty())
-        assertFalse(prefs.mobileOnce.value)
-        assertFalse(prefs.heatHold.value)
+        assertFalse(graphPrefs.mobileOnce.value)
+        assertFalse(graphPrefs.heatHold.value)
 
         // Trusted MSG_WATCH calls onWatch so paused upload is re-broadcast.
         val trusted = LauncherBridgeService.IncomingHandler(
