@@ -136,24 +136,28 @@
         <!-- X sign-in page for Save to DriveLift: the user signs in on X's own page; only the session is kept. -->
         <activity
             android:name=".feature.savelink.XSignInActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:label="Sign in to X"
             android:theme="@style/Theme.DriveLift" />
         <!-- Instagram sign-in page for Save to DriveLift: the user signs in on Instagram's own page; only the session is kept. -->
         <activity
             android:name=".feature.savelink.IgSignInActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:label="Sign in to Instagram"
             android:theme="@style/Theme.DriveLift" />
         <!-- Facebook sign-in page for Save to DriveLift: the user signs in on Facebook's own page; only the session is kept. -->
         <activity
             android:name=".feature.savelink.FbSignInActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:label="Sign in to Facebook"
             android:theme="@style/Theme.DriveLift" />
-        <!-- Instagram or Facebook sign-in on a plain screen of its own, outside the app's drawing (second way after Retry). -->
+        <!-- X, Instagram or Facebook sign-in on a plain screen of its own, outside the app's drawing (second way after Retry). -->
         <activity
             android:name=".feature.savelink.SignInPlainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:label="Sign in"
             android:theme="@style/Theme.DriveLift" />

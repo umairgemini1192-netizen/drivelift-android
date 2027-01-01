@@ -29,6 +29,7 @@ Umair: "if we already created a better option why its not across the board, why 
 | Audio playback | `AudioPlayerView` in `ui/SharedAudioPlayer.kt` |
 | Photo zoom, turn and tools | `ZoomableImage`, `ImageTransformState`, `ImageToolsBar` |
 | PDF and text | `PdfDocumentView` and `TextDocumentView` in `ui/InAppFileViewer.kt` |
+| A site's own sign-in page in the app | `SignInIntro` and `SignInWebView` in `feature/savelink/SocialSignIn.kt` |
 | Uploading to Drive | The Transfers queue: `TransferRepository.enqueue` or `enqueueRows`, uploaded by `TransferWorker`, checked by `VerifyWorker`, then removed |
 | Choosing where files go | `UnifiedMoveSheet` in `ui/MoveDestinationSheet.kt` and `DriveBrowser(pickMode = true)` |
 | Acting on selected files | `SelectionActionBar` (count, size, Clear, trash, Move to Drive) |

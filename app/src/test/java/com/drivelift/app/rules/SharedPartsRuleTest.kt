@@ -66,6 +66,20 @@ class SharedPartsRuleTest {
     }
 
     @Test
+    fun webViewsAreBuiltOnlyInTheSharedSignInAndPageReaderFiles() {
+        assertEquals(
+            "Build sign-in web views only through SignInWebView / SignInPlainActivity; off-screen readers live in IgPageReader / FbPageReader",
+            setOf(
+                "com/drivelift/app/feature/savelink/SocialSignIn.kt",
+                "com/drivelift/app/feature/savelink/SignInPlainActivity.kt",
+                "com/drivelift/app/feature/savelink/IgPageReader.kt",
+                "com/drivelift/app/feature/savelink/FbPageReader.kt",
+            ),
+            filesUsing(Regex("""\bWebView\s*\(""")),
+        )
+    }
+
+    @Test
     fun onlyTheSharedMoveSheetExists() {
         val legacyFiles = listOf(
             File(root, "com/drivelift/app/ui/DestinationSheet.kt"),

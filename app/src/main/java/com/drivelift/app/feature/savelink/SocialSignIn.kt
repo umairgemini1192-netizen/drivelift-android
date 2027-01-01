@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -24,6 +25,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,12 +33,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +89,11 @@ class SignInSite(
      * site does not remember an account from an earlier try (see [FB_SIGN_IN_SITE]).
      */
     val startClean: Boolean = false,
+    /**
+     * When true, frames inside the page are held to [isOwnAddress] just like the top page. X uses
+     * this to match its original rule; Instagram and Facebook keep https frames allowed.
+     */
+    val holdFrames: Boolean = false,
 ) {
     /** The browser name for this attempt's page, or null for the render mode's own. */
     fun identity(attempt: Int): SignInIdentity? = identityFor(entryUrl(attempt))
@@ -97,9 +110,14 @@ enum class SignInNavigation { ALLOW, BLOCK }
  * check, `about:blank`) are left alone: blocking them is what left preview.68's Instagram page
  * white on a Pixel 8 Pro. Other schemes (an `intent://` hand-off to the site's app) are refused.
  */
-fun signInNavigation(url: String?, isMainFrame: Boolean, isOwnAddress: (String?) -> Boolean): SignInNavigation {
+fun signInNavigation(
+    url: String?,
+    isMainFrame: Boolean,
+    isOwnAddress: (String?) -> Boolean,
+    holdFrames: Boolean = false,
+): SignInNavigation {
     val raw = url.orEmpty()
-    if (isMainFrame) return if (isOwnAddress(raw)) SignInNavigation.ALLOW else SignInNavigation.BLOCK
+    if (isMainFrame || holdFrames) return if (isOwnAddress(raw)) SignInNavigation.ALLOW else SignInNavigation.BLOCK
     val scheme = runCatching { URI(raw).scheme?.lowercase() }.getOrNull()
     return if (scheme == "https" || raw == "about:blank" || raw == "about:srcdoc") SignInNavigation.ALLOW else SignInNavigation.BLOCK
 }
@@ -433,7 +451,7 @@ fun signInHost(url: String?): String? = runCatching { URI(url.orEmpty()).host }.
 @Composable
 fun SignInIntro(site: SignInSite, explanation: String, signedIn: Boolean, onOpen: () -> Unit, onCancel: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(Tokens.Edge).testTag("${site.tag}-sign-in-screen"),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(Tokens.Edge).testTag("${site.tag}-sign-in-screen"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
     ) {
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -582,6 +600,11 @@ fun <T : Any> SignInWebView(
     val webViewVersion = remember { signInWebViewVersion() }
     val context = LocalContext.current
 
+    BackHandler {
+        val page = web
+        if (page != null && page.canGoBack()) page.goBack() else onClose()
+    }
+
     fun note(what: String) {
         step = what
         Log.i(SIGN_IN_LOG_TAG, "${site.tag} attempt $attempt: $what (${host ?: "-"}, ${viewSize.first}x${viewSize.second}, ${screen.label})")
@@ -674,7 +697,12 @@ fun <T : Any> SignInWebView(
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).statusBarsPadding().testTag("${site.tag}-sign-in-bar")) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .testTag("${site.tag}-sign-in-bar"),
+        ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Tokens.Gutter),
                 verticalAlignment = Alignment.CenterVertically,
@@ -725,7 +753,9 @@ fun <T : Any> SignInWebView(
         } else if (!rendererGone && !mode.ownPage) {
             key(attempt) {
                 AndroidView(
-                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().testTag("${site.tag}-sign-in-web")
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .testTag("${site.tag}-sign-in-web")
                         .onSizeChanged { viewSize = it.width to it.height },
                     factory = { context: Context ->
                         // The activity itself (no changed configuration) with a plain light theme, so the
@@ -766,7 +796,7 @@ fun <T : Any> SignInWebView(
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val url = request.url.toString()
-                                    if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress) == SignInNavigation.ALLOW) return false
+                                    if (signInNavigation(url, request.isForMainFrame, site.isOwnAddress, site.holdFrames) == SignInNavigation.ALLOW) return false
                                     refused = signInShortAddress(url)
                                     note("kept the page from leaving for ${refused}")
                                     return true
@@ -962,6 +992,13 @@ internal const val SIGN_IN_PAGE_HELPERS =
 internal var lastSignInUserAgent: String? = null
 
 internal fun configureSignInWebView(web: WebView, mode: SignInRenderMode, identity: SignInIdentity? = null) {
+    // Must be MATCH_PARENT, never WRAP_CONTENT: Compose's AndroidView calls addView(view) with no
+    // layoutParams, which defaults to WRAP_CONTENT, and Chromium's AwLayoutSizer.updateLayoutSettings
+    // calls setForceZeroLayoutHeight(true) for WRAP_CONTENT, collapsing the page to a thin strip.
+    web.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
     if (mode.software) web.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
     web.setBackgroundColor(SIGN_IN_BACKGROUND)
     val settings = web.settings

@@ -37,6 +37,9 @@ class SignInBlankScreenTest {
     val compose = createEmptyComposeRule()
 
     @Test
+    fun aBlankXSignInShowsTheFailureBarThenRetriesAnotherWay() = blankSignInShowsTheBar(X_SIGN_IN_SITE)
+
+    @Test
     fun aBlankFacebookSignInShowsTheFailureBarThenRetriesAnotherWay() = blankSignInShowsTheBar(FB_SIGN_IN_SITE)
 
     @Test
