@@ -25,11 +25,16 @@ fun computeSha256Hex(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-fun verifyFileSha256(file: File, expectedHex: String) {
+fun validateSha256Format(expectedHex: String): String {
     val normalizedExpected = expectedHex.trim().lowercase()
     if (!normalizedExpected.matches(Regex("^[0-9a-f]{64}$"))) {
         throw GradleException("MEGA toolkit assetSha256 is invalid: '$expectedHex'")
     }
+    return normalizedExpected
+}
+
+fun verifyFileSha256(file: File, expectedHex: String) {
+    val normalizedExpected = validateSha256Format(expectedHex)
     val actual = computeSha256Hex(file)
     if (actual != normalizedExpected) {
         file.delete()
@@ -60,15 +65,21 @@ val verifyMegaToolkit = tasks.register("verifyMegaToolkit") {
         val outDir = megaToolkitOutputDir.get().asFile
         outDir.mkdirs()
 
+        val archiveFile = File(outDir, assetName)
+        val unpackedDir = File(outDir, "unpacked")
+
         if (expectedSha256.isEmpty()) {
-            logger.lifecycle("MEGA toolkit assetSha256 is empty; skipping download until the pre-release is published and pinned.")
+            archiveFile.delete()
+            unpackedDir.deleteRecursively()
+            logger.lifecycle("MEGA toolkit assetSha256 is empty; cleaned old artifacts and skipped download until pinned.")
             return@doLast
         }
 
-        val archiveFile = File(outDir, assetName)
+        val normalizedExpected = validateSha256Format(expectedSha256)
+
         if (archiveFile.isFile) {
             val existing = computeSha256Hex(archiveFile)
-            if (existing != expectedSha256.lowercase()) {
+            if (existing != normalizedExpected) {
                 archiveFile.delete()
             }
         }
@@ -76,20 +87,26 @@ val verifyMegaToolkit = tasks.register("verifyMegaToolkit") {
         if (!archiveFile.isFile) {
             val tempFile = File(outDir, "$assetName.part")
             tempFile.delete()
-            logger.lifecycle("Downloading MEGA toolkit from $assetUrl")
-            URI.create(assetUrl).toURL().openStream().use { input ->
-                tempFile.outputStream().use { output -> input.copyTo(output) }
-            }
-            verifyFileSha256(tempFile, expectedSha256)
-            if (!tempFile.renameTo(archiveFile)) {
-                tempFile.delete()
-                throw GradleException("Could not move verified MEGA toolkit archive into place: ${archiveFile.absolutePath}")
+            var moved = false
+            try {
+                logger.lifecycle("Downloading MEGA toolkit from $assetUrl")
+                URI.create(assetUrl).toURL().openStream().use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                verifyFileSha256(tempFile, normalizedExpected)
+                if (!tempFile.renameTo(archiveFile)) {
+                    throw GradleException("Could not move verified MEGA toolkit archive into place: ${archiveFile.absolutePath}")
+                }
+                moved = true
+            } finally {
+                if (!moved) {
+                    tempFile.delete()
+                }
             }
         } else {
-            verifyFileSha256(archiveFile, expectedSha256)
+            verifyFileSha256(archiveFile, normalizedExpected)
         }
 
-        val unpackedDir = File(outDir, "unpacked")
         unpackedDir.deleteRecursively()
         unpackedDir.mkdirs()
         ZipFile(archiveFile).use { zip ->
@@ -111,6 +128,6 @@ val verifyMegaToolkit = tasks.register("verifyMegaToolkit") {
                 }
             }
         }
-        logger.lifecycle("Verified MEGA toolkit archive ($assetName) SHA-256=$expectedSha256")
+        logger.lifecycle("Verified MEGA toolkit archive ($assetName) SHA-256=$normalizedExpected")
     }
 }

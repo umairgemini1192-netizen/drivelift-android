@@ -140,6 +140,11 @@ jobs:
             cp app/build/outputs/screenshots/*.png /tmp/out/screenshots/ 2>/dev/null || true
             grep -ho '<testsuite name="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml \
               | sed 's/.*name="//; s/"$//' | sort -u > "/tmp/out/ran-classes/machine-$CIRCLE_NODE_INDEX.txt"
+      - run:
+          name: Verify real verifyMegaToolkit Gradle task (machine 0, offline)
+          command: |
+            if [ "$CIRCLE_NODE_INDEX" != "0" ]; then exit 0; fi
+            python3 .github/gate/verify_mega_toolkit_task.py
       - save_cache:
           key: gradle-build-cache-v1-{{ .Branch }}-{{ .Environment.CIRCLE_NODE_INDEX }}-{{ .Revision }}
           paths:

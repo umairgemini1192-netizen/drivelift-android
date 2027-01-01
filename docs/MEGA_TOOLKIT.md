@@ -5,6 +5,7 @@
 - Repository: `https://github.com/meganz/sdk` (2-clause BSD licence)
 - Tag: `v10.24.0`
 - Full commit: `f9ca0dc74d922ce7925449bed3bc1941824c79c3`
+- vcpkg commit: `9e593bb18ea69cc5095e012465dcd675a822ed0d` (MEGA's builtin-baseline)
 - No code is copied from `github.com/meganz/android` (its licence does not permit copying into DriveLift).
 - Owner approval: 29 December 2026 (recorded in `docs/AI_CONTEXT.md`). DriveLift contacts MEGA only after the user signs in to MEGA.
 
@@ -27,20 +28,36 @@ Conclusion: plain POSIX file paths under app-private storage (`noBackupFilesDir`
 
 ## Manual GitHub Actions build
 
-The workflow `.github/workflows/build-mega-toolkit.yml` runs only on `workflow_dispatch` (never on `push` or `pull_request`):
+The workflow `.github/workflows/build-mega-toolkit.yml` runs only on `workflow_dispatch` (never on `push` or `pull_request`), with a boolean `publish` input defaulting to `false`:
 
-- Verifies the repository is `PUBLIC` before running.
-- Verifies the pre-release tag `mega-toolkit-f9ca0dc74d92` does not already exist.
-- Installs Android NDK `27.1.12297006`, SWIG 4, CMake, Ninja, and bootstraps vcpkg on the CI runner.
-- Builds only `arm64-v8a` and `x86_64` from `--preset mega-android` with `CMAKE_BUILD_TYPE=Release`, `USE_LIBUV=OFF`, `ENABLE_SYNC=OFF`, `ENABLE_CHAT=OFF`, `ENABLE_JAVA_BINDINGS=ON`, `ENABLE_MEDIA_FILE_METADATA=OFF`, `ANDROID_PLATFORM=30`, `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`, and `-Wl,-z,max-page-size=16384`.
+- Split into two jobs: `build` runs with `contents: read` on `ubuntu-24.04`, and `publish` runs with `contents: write` only when `publish` is `true`. Downloaded and built code never shares a job with write permission.
+- Every GitHub Action is pinned to a full 40-character commit SHA.
+- Verifies the repository is `PUBLIC` before building.
+- Installs Android NDK `27.1.12297006`, SWIG 4, CMake, Ninja, `autoconf-archive`, `curl`, `zip`, `unzip`, and bootstraps vcpkg pinned at `9e593bb18ea69cc5095e012465dcd675a822ed0d`.
+- Builds `arm64-v8a` and `x86_64` from `--preset mega-android` with `CMAKE_BUILD_TYPE=Release`, `USE_LIBUV=OFF`, `ENABLE_SYNC=OFF`, `ENABLE_CHAT=OFF`, `ENABLE_JAVA_BINDINGS=ON`, `ENABLE_MEDIA_FILE_METADATA=OFF`, `ANDROID_PLATFORM=30`, and `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`.
 - Strips symbols with `llvm-strip --strip-unneeded`.
-- Checks every `LOAD` segment alignment is at least `0x4000` (16 KB) via `llvm-readelf -l`.
-- Measures raw and APK-compressed (deflate level 6) size of `arm64-v8a/libmega.so`, failing if compressed size exceeds 30 MB (31,457,280 bytes).
-- Packages `jniLibs/`, `libs/mega-sdk-java.jar`, and `LICENSES.txt` (MEGA 2-clause BSD, vendored SDK `third_party/` notices including `zxcvbn-c`, and all vcpkg `copyright` files) into `mega-toolkit-f9ca0dc74d92.zip` with `SHA256SUMS.txt`.
-- Publishes a GitHub pre-release named `mega-toolkit-f9ca0dc74d92`.
+- Checks every `LOAD` segment alignment alone is at least `0x4000` (16 KB) via `.github/gate/mega_toolkit_checks.py align`.
+- Checks `NEEDED` libraries via `.github/gate/mega_toolkit_checks.py needed` so `libmega.so` depends only on Android's own libraries (`libc.so`, `libm.so`, `libdl.so`, `liblog.so`, `libz.so`, `libandroid.so`, `libjnigraphics.so`) and never `libc++_shared.so`.
+- Measures raw stripped `arm64-v8a/libmega.so` (DriveLift's APK stores native libraries uncompressed), prints the size report including the deflated size for information only, and enforces the 30 MB (31,457,280 bytes) cap on the raw stripped `arm64-v8a` size.
+- Verifies `LICENSES.txt` includes `meganz/sdk` and every vcpkg package installed for the target via `.github/gate/mega_toolkit_checks.py licenses`.
+- Uploads `mega-toolkit-f9ca0dc74d92.zip`, `SHA256SUMS.txt`, and `LICENSES.txt` as a workflow artifact retained for 7 days.
+- When `publish` is `true`, the `publish` job checks that tag `mega-toolkit-f9ca0dc74d92` does not already exist, verifies the downloaded zip matches the `zip_sha256` output from `build`, and creates the pre-release.
 
-Note: GitHub Actions only allows triggering a `workflow_dispatch` workflow once `.github/workflows/build-mega-toolkit.yml` exists on the default branch (`main`). After PR M1 is reviewed and merged to `main`, trigger the workflow manually from the Actions tab (or `gh workflow run build-mega-toolkit.yml`), inspect the size report, and paste the published `mega-toolkit-f9ca0dc74d92.zip` SHA-256 into `gradle/mega-toolkit.properties`.
+Note: Run the first workflow dispatch with `publish` set to `false` so the owner can review the size report before publishing. After this file is on `main`, a corrected copy on another branch can be started from that branch, so a failed first build needs no extra merge.
 
 ## Gradle verification
 
-`gradle/mega-toolkit.gradle.kts` reads `gradle/mega-toolkit.properties` and registers `verifyMegaToolkit`. When `assetSha256` is populated, it downloads the pre-release archive, verifies its SHA-256 strictly, deletes any mismatched file, and refuses to proceed with a `GradleException` on mismatch. Until the first manual workflow run publishes the pre-release and `assetSha256` is filled in, normal app builds remain unchanged.
+`gradle/mega-toolkit.gradle.kts` reads `gradle/mega-toolkit.properties` and registers `verifyMegaToolkit`:
+
+- When `assetSha256` is empty, it deletes any previously downloaded zip and the `unpacked` folder, then skips downloading.
+- It validates the 64-character hex SHA-256 format before downloading anything.
+- It deletes the `.part` file on every failure.
+- It rejects any zip entry that escapes `unpacked/` (zip-slip protection).
+
+## Notes for M3
+
+- With sync and the web server off, MEGA's hand-written Java helpers (`MegaApiJava` and others) do not compile. M3 uses the generated classes in the jar directly, and keeps a strong reference to every listener until its call has finished.
+- The generated `megaJNI` class ends the whole app (`System.exit`) when `libmega.so` is missing. M3 must first call `System.loadLibrary("mega")` itself inside a `try`, and hide MEGA when that fails, before touching any `nz.mega.sdk` class.
+- Without `FileWrapper` only plain file paths work, not `content://` addresses. Save to phone downloads into the app's own cache first, then the existing save code moves it to the phone's storage.
+- From the moment M3 uses the toolkit, an empty `assetSha256` must fail the build, not skip.
+- After this file is on `main`, a corrected copy on another branch can be started from that branch, so a failed first build needs no extra merge.
