@@ -19,8 +19,12 @@ import androidx.compose.ui.graphics.toArgb
 import com.drivelift.app.ui.LiveShader
 import com.drivelift.app.ui.PillPalette
 import com.drivelift.app.ui.Tokens
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Complete visual state of the two-part edge pill for one drawn frame. */
@@ -39,10 +43,13 @@ data class PillVisualState(
     val thin: Float = 0f,
     val timeSec: Float = 0f,
     val pillCenterXOffsetPx: Float = 0f,
-    val thinEdgeLocalX: Float? = null,
+    /** The screen's edge inside the window, where the thin line stands. */
+    val screenEdgeLocalX: Float? = null,
     val sparkPhase: Float? = null,
     val fastSparkPhase: Float? = null,
     val panelAlpha: Float = 1f,
+    /** The spark on the thin line, from [lineSparkAt]. */
+    val lineSpark: Float = lineSparkAt(sparkPhase ?: 0.2f),
 )
 
 /** One vertex of the continuous chevron line, in R units from the pill's middle (x toward screen). */
@@ -144,6 +151,7 @@ internal fun drawPill(
     state: PillVisualState,
     shader: LiveShader? = null,
     useHardwareShader: Boolean = canvas.isHardwareAccelerated,
+    lineShader: LiveShader? = null,
 ) {
     val r = state.size.rDp * density
     val cx = width / 2f + state.pillCenterXOffsetPx
@@ -162,20 +170,21 @@ internal fun drawPill(
     val sparkPhase = state.sparkPhase ?: ((state.timeSec / 4.5f) % 1f)
     val fastSparkPhase = state.fastSparkPhase ?: ((state.timeSec / 1.6f) % 1f)
 
-    if (thin >= 0.98f) {
-        drawThinEdgeLine(canvas, width, height, density, state, r, panelAlpha)
+    // The glass goes flat against the screen's edge while its light gathers in the line.
+    val edgeX = state.screenEdgeLocalX ?: if (state.onRight) width else 0f
+    val lineAlpha = foldPart(thin, 0.28f, 0.45f) * panelAlpha
+    val pillAlpha = 1f - foldPart(thin, 0.45f, 0.35f)
+    val lineProgram = lineShader.takeIf { useHardwareShader }
+    if (pillAlpha <= 0.004f) {
+        drawThinEdgeLine(canvas, width, height, density, state, edgeX, thin, lineProgram, lineAlpha)
         return
     }
 
-    val pillAlpha = (1f - thin).coerceIn(0f, 1f)
     val touchScale = 1f + (Tokens.SidePill.TOUCH_SCALE - 1f) * max(up, dp)
 
     canvas.save()
     canvas.scale(touchScale, touchScale, cx, cy)
-    if (thin > 0.01f) {
-        val sx = 1f - 0.85f * thin
-        canvas.scale(sx, 1f, if (state.onRight) cx + r else cx - r, cy)
-    }
+    if (thin > 0.01f) canvas.scale(1f - 0.84f * foldPart(thin, 0f, 1f), 1f, edgeX, cy)
 
     val bodyHalfW = r
     val bodyHalfH = Tokens.SidePill.HALF_HEIGHT_R * r
@@ -219,52 +228,165 @@ internal fun drawPill(
     drawChevron(canvas, cx, cy, r, side, density, state.size, dp, sparkPhase, fastSparkPhase, see * pillAlpha)
 
     canvas.restore()
-
-    if (thin > 0.01f) {
-        canvas.saveLayerAlpha(0f, 0f, width, height, (thin * panelAlpha * 255f).toInt().coerceIn(0, 255))
-        drawThinEdgeLine(canvas, width, height, density, state, r, 1f)
-        canvas.restore()
-    }
+    if (lineAlpha > 0.004f) drawThinEdgeLine(canvas, width, height, density, state, edgeX, thin, lineProgram, lineAlpha)
 }
 
+/** Smooth 0..1 over [len] from [start], for the parts of the fold. */
+private fun foldPart(k: Float, start: Float, len: Float): Float {
+    val u = ((k - start) / len).coerceIn(0f, 1f)
+    return u * u * (3f - 2f * u)
+}
+
+/** The pill folded thin: [fold] 0 is the pill, 1 the settled line. It arrives wide and bright, then draws itself in. */
 private fun drawThinEdgeLine(
     canvas: Canvas,
     width: Float,
     height: Float,
     density: Float,
     state: PillVisualState,
-    r: Float,
+    edgeX: Float,
+    fold: Float,
+    shader: LiveShader?,
     alphaFactor: Float,
 ) {
-    val lineW = Tokens.SidePill.THIN_LINE_DP * density
+    val r = state.size.rDp * density
+    val side = if (state.onRight) -1f else 1f
+    val mid = height / 2f
     val halfH = Tokens.SidePill.HALF_HEIGHT_R * r
-    val top = (height / 2f - halfH).coerceAtLeast(0f)
-    val bottom = (height / 2f + halfH).coerceAtMost(height)
-    val seam = height / 2f + Tokens.SidePill.SEAM_R * r
-    val left = state.thinEdgeLocalX ?: if (state.onRight) width - lineW else 0f
-    val right = left + lineW
-    val rad = lineW / 2f
+    val muted = state.muted.coerceIn(0f, 1f)
+    val lvl = state.volumeFraction.coerceIn(0f, 1f) * (1f - muted)
+    val lineW = Tokens.SidePill.THIN_LINE_DP * density * (1f + 1.67f * (1f - foldPart(fold, 0.35f, 0.65f)))
+    val open = 0.9f * (1f - foldPart(fold, 0.45f, 0.55f))
+    val time = wrapPillTime(state.timeSec)
+    val spark = state.lineSpark
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    val cyan = withAlpha(PillPalette.CyanRim.toArgb(), alphaFactor)
-    val red = withAlpha(PillPalette.RedMuted.toArgb(), alphaFactor)
-    val violet = withAlpha(PillPalette.ChevronViolet.toArgb(), alphaFactor)
-
-    // Upper half: cyan, red when muted, or split cyan/red when silent and muted.
-    if (state.muted > 0.5f && state.silent > 0.5f) {
-        val mid = (top + seam) / 2f
-        paint.color = cyan
-        canvas.drawRoundRect(RectF(left, top, right, mid + rad), rad, rad, paint)
-        paint.color = red
-        canvas.drawRoundRect(RectF(left, mid - rad, right, seam), rad, rad, paint)
+    if (shader != null) {
+        val unit = density / 3f
+        shader.set("edge", edgeX)
+        shader.set("side", side)
+        shader.set("mid", mid)
+        shader.set("unit", unit)
+        shader.set("R", state.size.rDp * 3f)
+        shader.set("w0", lineW / unit)
+        shader.set("time", time)
+        shader.set("lvl", lvl)
+        shader.set("slosh", state.slosh)
+        shader.set("mute", muted)
+        shader.set("sil", state.silent.coerceIn(0f, 1f))
+        shader.set("spark", spark)
+        shader.set("open", open)
+        shader.set("a", alphaFactor)
+        val reach = edgeX + side * Tokens.SidePill.THIN_LIGHT_DP * density
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader.androidShader }
+        canvas.drawRect(min(edgeX, reach), max(0f, mid - halfH), max(edgeX, reach), min(height, mid + halfH), paint)
     } else {
-        paint.color = if (state.muted > 0.5f) red else cyan
-        canvas.drawRoundRect(RectF(left, top, right, seam), rad, rad, paint)
+        drawPlainEdgeLine(canvas, state, r, mid, halfH, edgeX, side, lineW * (1f + 0.5f * open), density, lvl, muted, time, spark, alphaFactor)
+    }
+}
+
+/** The line without a shader (below Android 13, or drawn in software): the same blade, liquid, ember and spark. */
+private fun drawPlainEdgeLine(
+    canvas: Canvas,
+    state: PillVisualState,
+    r: Float,
+    mid: Float,
+    halfH: Float,
+    edgeX: Float,
+    side: Float,
+    lineW: Float,
+    density: Float,
+    lvl: Float,
+    muted: Float,
+    time: Float,
+    spark: Float,
+    alphaFactor: Float,
+) {
+    val seam = mid + Tokens.SidePill.SEAM_R * r
+    val top = mid - halfH
+    val bottom = mid + halfH
+    val teal = PillPalette.Teal.toArgb()
+    val red = PillPalette.RedMuted.toArgb()
+    val violet = PillPalette.ChevronViolet.toArgb()
+    val white = PillPalette.SpecularWhite.toArgb()
+    val clear = Color.TRANSPARENT
+
+    // The blade: pointed at both ends, pinched at the seam.
+    val blade = Path().apply {
+        moveTo(edgeX, top)
+        val steps = 48
+        for (i in 0..steps) {
+            val v = -1f + 2f * i / steps
+            val y = mid + v * halfH
+            val point = (1f - v * v * v * v * abs(v)).coerceAtLeast(0f).pow(0.55f)
+            val pinch = exp(-((y - seam) / (1.67f * density)).let { it * it })
+            lineTo(edgeX + side * lineW * point * (1f - 0.62f * pinch), y)
+        }
+        close()
     }
 
-    // Lower half: violet.
-    paint.color = violet
-    canvas.drawRoundRect(RectF(left, seam + density, right, bottom), rad, rad, paint)
+    // The same liquid height as in the pill, so the light does not jump when the one becomes the other.
+    val over = ((lvl - 0.84f) / 0.16f).coerceIn(0f, 1f)
+    val surface = (mid + r * (0.60f - 3.32f * lvl - over * over * (3f - 2f * over))).coerceIn(top, seam)
+    val swell = 0.5f + 0.5f * sin(time * 0.8f)
+    val breath = 0.5f + 0.5f * sin(time * 1.15f)
+    val silentTip = muted * state.silent.coerceIn(0f, 1f)
+    val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun bands(y0: Float, y1: Float, colors: IntArray, stops: FloatArray, alpha: Float) {
+        if (y1 - y0 < 0.5f || alpha <= 0.004f) return
+        lightPaint.shader = LinearGradient(0f, y0, 0f, y1, IntArray(colors.size) { withAlpha(colors[it], alpha) }, stops, Shader.TileMode.CLAMP)
+        canvas.drawRect(min(edgeX, edgeX + side * r), y0, max(edgeX, edgeX + side * r), y1, lightPaint)
+    }
+
+    // Light that spills onto the page.
+    val outside = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f * density
+        maskFilter = BlurMaskFilter(3f * density, BlurMaskFilter.Blur.NORMAL)
+        shader = LinearGradient(
+            0f, top, 0f, bottom,
+            intArrayOf(
+                clear,
+                if (muted > 0.5f) withAlpha(red, 0.5f) else clear,
+                if (muted > 0.5f) withAlpha(red, 0.5f) else withAlpha(teal, if (lvl > 0.02f) 0.5f else 0f),
+                withAlpha(violet, 0.4f),
+                clear,
+            ).let { c -> IntArray(c.size) { withAlpha(c[it], alphaFactor) } },
+            floatArrayOf(
+                0.02f,
+                if (muted > 0.5f) 0.3f else ((surface - top) / (bottom - top)).coerceIn(0.03f, 0.55f),
+                0.56f,
+                0.68f,
+                0.98f,
+            ),
+            Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawPath(blade, outside)
+
+    // Dark glass, then the light in it.
+    canvas.drawPath(blade, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(PillPalette.BodyWall.toArgb(), alphaFactor) })
+    canvas.save()
+    canvas.clipPath(blade)
+    val strength = 0.92f * alphaFactor
+    if (lvl > 0.02f) {
+        val hot = blendColor(teal, white, 0.6f)
+        val dim = withAlpha(teal, 0.5f)
+        bands(
+            surface, seam,
+            intArrayOf(hot, teal, dim, teal, dim),
+            floatArrayOf(0f, 0.06f, 0.25f + 0.2f * swell, 0.55f + 0.2f * swell, 1f),
+            strength * (1f - muted),
+        )
+    }
+    bands(top, seam, intArrayOf(clear, withAlpha(red, 0.25f), red, withAlpha(red, 0.25f)), floatArrayOf(0f, 0.2f, 0.55f, 1f), strength * muted * (0.72f + 0.28f * breath))
+    bands(top, top + (seam - top) * 0.34f, intArrayOf(teal, teal, clear), floatArrayOf(0f, 0.6f, 1f), strength * silentTip * (0.75f + 0.25f * breath))
+    bands(seam, bottom, intArrayOf(withAlpha(violet, 0.5f), violet), floatArrayOf(0f, 1f), strength)
+    if (spark > NO_LINE_SPARK) {
+        val at = seam + (bottom - seam) * spark
+        val reach = (bottom - seam) * 0.12f
+        bands(max(seam, at - reach * 2f), min(bottom, at + reach), intArrayOf(clear, white, clear), floatArrayOf(0f, 0.67f, 1f), strength)
+    }
+    canvas.restore()
 }
 
 private fun drawPillShadow(canvas: Canvas, bodyRect: RectF, r: Float, alphaFactor: Float) {

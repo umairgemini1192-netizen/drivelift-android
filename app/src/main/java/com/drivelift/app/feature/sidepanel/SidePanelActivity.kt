@@ -199,10 +199,6 @@ class SidePanelActivity : ComponentActivity() {
                             prefs.showAppNames = show
                             settingsState = readSettings(prefs)
                         },
-                        onFirstPageChange = { first ->
-                            prefs.firstPage = first
-                            settingsState = readSettings(prefs)
-                        },
                         onToggleExcluded = { pkg ->
                             val next = prefs.excludedPackages.toMutableSet()
                             if (!next.add(pkg)) next.remove(pkg)
@@ -301,7 +297,6 @@ class SidePanelActivity : ComponentActivity() {
         vibrateOnTouch = prefs.vibrateOnTouch,
         panelColumns = prefs.panelColumns,
         showAppNames = prefs.showAppNames,
-        firstPage = prefs.firstPage,
         excludedPackages = prefs.excludedPackages,
     )
 

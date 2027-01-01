@@ -64,16 +64,6 @@ enum class FullScreenMode(val label: String) {
     }
 }
 
-/** First page shown when the side panel opens. */
-enum class SidePanelPage(val label: String) {
-    APPS("Apps"),
-    TOOLS("Tools");
-
-    companion object {
-        fun fromStored(name: String?): SidePanelPage = entries.firstOrNull { it.name == name } ?: APPS
-    }
-}
-
 /** What a burst of taps on the pill means. */
 enum class BubbleGesture { OPEN_PANEL, TOGGLE_MEDIA_MUTE, TOGGLE_VIBRATE, OPEN_SIDE_PANEL }
 
@@ -181,7 +171,7 @@ object BubblePlacement {
     fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
         clampY(y, (size.heightDp * density).roundToInt(), screenHeightPx)
 
-    /** Left x inside the window for the 2.3 dp full-screen thin line so it sits on the real screen edge. */
+    /** Left x inside the window for a line of [lineWidthPx] in full-screen apps so it sits on the real screen edge. */
     fun thinLineLeftPx(
         onRight: Boolean,
         windowLeftPx: Int,
@@ -403,11 +393,6 @@ class VolumeBubblePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SHOW_APP_NAMES, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_APP_NAMES, value).apply()
 
-    /** First page shown when the side panel opens. */
-    var firstPage: SidePanelPage
-        get() = SidePanelPage.fromStored(prefs.getString(KEY_FIRST_PAGE, null))
-        set(value) = prefs.edit().putString(KEY_FIRST_PAGE, value.name).apply()
-
     companion object {
         const val PREFS = "drivelift-volume-bubble"
         const val KEY_ENABLED = "enabled"
@@ -425,7 +410,6 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
         const val KEY_PANEL_COLUMNS = "panel_columns"
         const val KEY_SHOW_APP_NAMES = "show_app_names"
-        const val KEY_FIRST_PAGE = "first_page"
     }
 }
 

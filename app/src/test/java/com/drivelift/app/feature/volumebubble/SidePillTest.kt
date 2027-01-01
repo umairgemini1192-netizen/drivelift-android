@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -264,7 +265,7 @@ class SidePillTest {
     fun thinLineSitsAtRealScreenEdgeOnBothSidesAndAllSizes() {
         val density = 2.625f
         val screenW = 1080
-        val lineW = 2.3f * density
+        val lineW = com.drivelift.app.ui.Tokens.SidePill.THIN_LINE_DP * density
         for (size in PillSize.entries) {
             val pillW = (size.widthDp * density).roundToInt()
             val restPx = (size.restShownDp * density).roundToInt()
@@ -565,7 +566,7 @@ class SidePillTest {
     }
 
     @Test
-    fun mutingWhileThinLineIsSettledUpdatesDrawnStateThenStopsClock() = withEntrancesEnabled {
+    fun theSettledThinLineKeepsMovingAndShowsMuteAtOnce() = withEntrancesEnabled {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val prefs = VolumeBubblePrefs(context)
         prefs.enabled = true
@@ -584,20 +585,158 @@ class SidePillTest {
             window.setSystemBarsHiddenForTest(true)
             stepFrames(60, 16L)
             assertTrue("Thin line should settle at 1f", window.shownThinForTest() >= 0.99f)
-            assertFalse("Clock should stop once thin line is settled", window.isClockRunningForTest())
+            assertTrue("The light in the line keeps moving", window.isClockRunningForTest())
 
-            // Mute media while the thin line is settled and the clock is stopped.
+            // Mute media while the thin line is settled.
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             window.refreshSoundForTest()
-            assertTrue("Clock must wake to animate mute on thin line", window.isClockRunningForTest())
-
             stepFrames(40, 16L)
             assertTrue("Expected shownMuted to reach 1f, was ${window.shownMutedForTest()}", window.shownMutedForTest() >= 0.99f)
-            assertFalse("Clock must stop again after mute animation completes", window.isClockRunningForTest())
+            assertTrue("The red glow breathes", window.isClockRunningForTest())
+
+            // Nobody sees it with the screen off.
+            context.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
+            stepFrames(5, 16L)
+            assertFalse("No picture is drawn with the screen off", window.isClockRunningForTest())
         } finally {
             window.remove()
         }
+    }
+
+    /** Calm at rest, quicker only while the spark runs, and slow without any spark in Battery Saver. */
+    @Test
+    fun theThinLineDrawsFewPicturesAtRestAndMoreOnlyForItsSpark() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        power.setIsPowerSaveMode(false)
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        fun gapsMs(steps: Int): List<Double> {
+            val at = mutableListOf<Long>()
+            window.onVisualFrameForTest = { frameNs, _, _, _ -> at.add(frameNs) }
+            stepFrames(steps, 16L)
+            window.onVisualFrameForTest = null
+            return at.zipWithNext { a, b -> (b - a) / 1_000_000.0 }
+        }
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+            window.setSystemBarsHiddenForTest(true)
+            stepFrames(200, 16L)
+            assertTrue(window.shownThinForTest() >= 0.99f)
+
+            // A little more than two rounds of the spark.
+            val gaps = gapsMs(600)
+            val quick = gaps.count { it < 60.0 }
+            val calm = gaps.count { it >= 60.0 }
+            assertTrue("The spark runs near 30 pictures a second, got $quick quick ones", quick >= 60)
+            assertTrue("The rest stays near 12, got $calm calm ones", calm >= 40)
+            assertTrue("Far fewer than the display's own 600, got ${gaps.size}", gaps.size <= 300)
+
+            power.setIsPowerSaveMode(true)
+            window.refreshPowerSaveForTest()
+            stepFrames(20, 16L)
+            val saver = gapsMs(400)
+            assertTrue("Battery Saver draws 6 a second without the spark, got ${saver.min()} ms", saver.min() >= 110.0)
+        } finally {
+            window.onVisualFrameForTest = null
+            power.setIsPowerSaveMode(false)
+            window.remove()
+        }
+    }
+
+    @Test
+    fun theSparkRunsOnceARoundFromTheSeamToTheEnd() {
+        assertEquals(-0.05f, lineSparkAt(0f), 0.001f)
+        assertEquals(1.2f, lineSparkAt(1f / 3f), 0.01f)
+        assertTrue("It runs on past the end, so its tail leaves too", lineSparkAt(0.416f) > 1.4f)
+        assertEquals(NO_LINE_SPARK, lineSparkAt(0.42f), 0.001f)
+        assertEquals(NO_LINE_SPARK, lineSparkAt(0.99f), 0.001f)
+    }
+
+    @Test
+    fun edgeLineShaderDeclaresEveryUniformItIsGiven() {
+        val given = listOf("edge", "side", "mid", "unit", "R", "w0", "time", "lvl", "slosh", "mute", "sil", "spark", "open", "a")
+        val declared = Regex("""uniform\s+float\s+(\w+)\s*;""").findAll(EDGE_LINE_AGSL).map { it.groupValues[1] }.toList()
+        assertEquals(given, declared)
+        assertEquals(EDGE_LINE_AGSL.count { it == '(' }, EDGE_LINE_AGSL.count { it == ')' })
+        assertEquals(EDGE_LINE_AGSL.count { it == '{' }, EDGE_LINE_AGSL.count { it == '}' })
+    }
+
+    /** Drawn in software, so this is the plain drawing: volume as height, red when muted, violet below, on both edges. */
+    @Test
+    fun theThinLineShowsTheVolumeMuteAndItsPanelHalfOnBothEdges() {
+        val w = 120
+        val h = 300
+        fun draw(volume: Float, muted: Float, onRight: Boolean): Bitmap {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val state = PillVisualState(
+                volumeFraction = volume, muted = muted, onRight = onRight, thin = 1f, lineSpark = NO_LINE_SPARK,
+            )
+            drawPill(Canvas(bmp), w.toFloat(), h.toFloat(), density = 2f, state = state)
+            return bmp
+        }
+        for (onRight in listOf(false, true)) {
+            fun Bitmap.at(y: Int) = getPixel(if (onRight) w - 2 else 1, y)
+            fun isTeal(c: Int) = android.graphics.Color.green(c) > 90 && android.graphics.Color.red(c) < 60
+            val half = draw(0.5f, 0f, onRight)
+            val full = draw(1f, 0f, onRight)
+            // Medium pill at density 2: the line is 291 px tall, its seam stands at 180.
+            assertTrue("Teal below the surface", isTeal(half.at(165)))
+            assertFalse("Dark glass above half volume", isTeal(half.at(60)))
+            assertTrue("Full volume reaches up", isTeal(full.at(60)))
+            val muted = draw(0f, 1f, onRight).at(95)
+            assertTrue("Red when muted", android.graphics.Color.red(muted) > 120 && android.graphics.Color.green(muted) < 90)
+            val lower = half.at(250)
+            assertTrue("Violet below", android.graphics.Color.blue(lower) > 120 && android.graphics.Color.green(lower) < android.graphics.Color.blue(lower))
+            val page = half.getPixel(w / 2, h / 2)
+            assertEquals("Nothing is drawn over the page", 0, android.graphics.Color.alpha(page))
+        }
+    }
+
+    /** Owner's Home and Battery page on preview.126: the thin line stood there although the status bar was on show. */
+    @Test
+    fun theAccessibilityPillKeepsItsShapeUntilAnAppReallyHidesTheStatusBar() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        var hidden = false
+        var asked = 0
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            asked++
+            hidden
+        }
+        val later = { ms: Long -> shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)) }
+        try {
+            window.show()
+            // What Android sends a window that stands above the status bar: no word of that bar.
+            window.pillViewForTest()!!.dispatchApplyWindowInsets(
+                WindowInsets.Builder().setVisible(WindowInsets.Type.statusBars(), false).build(),
+            )
+            later(50)
+            assertFalse("No word of the status bar is not a full-screen app", window.isThinTargetForTest())
+
+            // A video goes full screen inside its own app, so no new window tells of it.
+            hidden = true
+            later(1_100)
+            assertTrue("The line belongs to a full-screen app", window.isThinTargetForTest())
+
+            // Home comes back: the pill is there at once.
+            hidden = false
+            window.onForegroundPackageChanged("com.example.home")
+            assertFalse("The pill returns with the status bar", window.isThinTargetForTest())
+        } finally {
+            window.remove()
+        }
+        val before = asked
+        later(5_000)
+        assertEquals("A removed pill asks no more", before, asked)
     }
 
     @Test
@@ -620,7 +759,7 @@ class SidePillTest {
             window.setSystemBarsHiddenForTest(true)
             stepFrames(60, 16L)
             assertTrue(window.shownThinForTest() >= 0.99f)
-            assertFalse(window.isClockRunningForTest())
+            assertTrue(window.isClockRunningForTest())
 
             // Enter excluded bank app while still full screen.
             window.onForegroundPackageChanged("com.example.bank")
@@ -635,7 +774,7 @@ class SidePillTest {
             stepFrames(25, 16L)
             assertTrue("Expected shownPanelAlpha >= 0.99f, was ${window.shownPanelAlphaForTest()}", window.shownPanelAlphaForTest() >= 0.99f)
             assertTrue(window.shownThinForTest() >= 0.99f)
-            assertFalse("Clock should stop again once faded back in", window.isClockRunningForTest())
+            assertTrue("The line lives again once faded back in", window.isClockRunningForTest())
 
             val bmp = Bitmap.createBitmap(lp.width, lp.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bmp))
@@ -687,7 +826,7 @@ class SidePillTest {
 
             stepFrames(60, 16L)
             assertTrue("Expected thin line to settle after rotation, was ${window.shownThinForTest()}", window.shownThinForTest() >= 0.99f)
-            assertFalse(window.isClockRunningForTest())
+            assertTrue(window.isClockRunningForTest())
         } finally {
             window.remove()
         }
@@ -971,7 +1110,6 @@ class SidePillTest {
             prefs.showRecentApps = false
             prefs.panelColumns = 5
             prefs.showAppNames = false
-            prefs.firstPage = SidePanelPage.TOOLS
             prefs.excludedPackages = setOf("com.example.bank")
             shadowOf(Looper.getMainLooper()).idle()
 
@@ -985,7 +1123,6 @@ class SidePillTest {
             assertFalse(reloaded.showRecentApps)
             assertEquals(5, reloaded.panelColumns)
             assertFalse(reloaded.showAppNames)
-            assertEquals(SidePanelPage.TOOLS, reloaded.firstPage)
             assertEquals(setOf("com.example.bank"), reloaded.excludedPackages)
 
             // Reaches live window: excluded app hides pill, size updates lp.
