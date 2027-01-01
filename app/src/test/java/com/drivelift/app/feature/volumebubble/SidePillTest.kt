@@ -15,6 +15,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
+import com.drivelift.app.feature.sidepanel.SidePanelActivity
+import com.drivelift.app.feature.sidepanel.SidePanelTools
 import com.drivelift.app.ui.MotionKit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -390,29 +392,23 @@ class SidePillTest {
     }
 
     @Test
-    fun nextForegroundPackageIgnoresKeyboardAndSystemOverlays() {
-        assertEquals(
-            "com.example.bank",
-            BubblePlacement.nextForegroundPackage(
-                current = "com.example.bank",
+    fun foregroundPackageOrNullIgnoresKeyboardAndSystemOverlays() {
+        assertNull(
+            BubblePlacement.foregroundPackageOrNull(
                 incoming = "com.google.android.inputmethod.latin",
                 selfPackage = "com.drivelift.app",
                 keyboardPackage = "com.google.android.inputmethod.latin",
             ),
         )
-        assertEquals(
-            "com.example.bank",
-            BubblePlacement.nextForegroundPackage(
-                current = "com.example.bank",
+        assertNull(
+            BubblePlacement.foregroundPackageOrNull(
                 incoming = "com.android.systemui",
                 selfPackage = "com.drivelift.app",
                 keyboardPackage = "com.google.android.inputmethod.latin",
             ),
         )
-        assertEquals(
-            "com.example.bank",
-            BubblePlacement.nextForegroundPackage(
-                current = "com.example.bank",
+        assertNull(
+            BubblePlacement.foregroundPackageOrNull(
                 incoming = "com.drivelift.app",
                 selfPackage = "com.drivelift.app",
                 keyboardPackage = "com.google.android.inputmethod.latin",
@@ -420,8 +416,7 @@ class SidePillTest {
         )
         assertEquals(
             "com.example.maps",
-            BubblePlacement.nextForegroundPackage(
-                current = "com.example.bank",
+            BubblePlacement.foregroundPackageOrNull(
                 incoming = "com.example.maps",
                 selfPackage = "com.drivelift.app",
                 keyboardPackage = "com.google.android.inputmethod.latin",
@@ -815,6 +810,214 @@ class SidePillTest {
             service.setVolumeBubbleForTest(null)
             window1.remove()
             window2.remove()
+        }
+    }
+
+    @Test
+    fun shortMovementsFromRestShowMultipleIntermediateFrames() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.STAY
+        val power = context.getSystemService(PowerManager::class.java)
+        val audio = context.getSystemService(AudioManager::class.java)
+
+        for (batterySaver in listOf(false, true)) {
+            shadowOf(power).setIsPowerSaveMode(batterySaver)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0)
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            VolumePanelActivity.setOpenForTest(false)
+
+            val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            try {
+                window.show()
+                window.refreshPowerSaveForTest()
+                val view = window.pillViewForTest()!!
+                val lp = view.layoutParams as WindowManager.LayoutParams
+                view.layout(0, 0, lp.width, lp.height)
+
+                // Let initial animations settle so a delayed rest callback is queued.
+                stepFrames(200, 16L)
+
+                val volValues = mutableListOf<Float>()
+                val touchValues = mutableListOf<Float>()
+                val alphaValues = mutableListOf<Float>()
+                window.onVisualFrameForTest = { _, vol, upper, panelAlpha ->
+                    volValues.add(vol)
+                    touchValues.add(upper)
+                    alphaValues.add(panelAlpha)
+                }
+
+                // (a) Volume step from rest.
+                val startVol = window.shownVolumeForTest()
+                val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
+                window.refreshSoundForTest()
+                volValues.clear()
+                stepFrames(15, 16L)
+                val midVol = volValues.filter { it > startVol + 0.01f && it < 0.99f }.toSet()
+                assertTrue("batterySaver=$batterySaver volume step needs >=3 intermediate values, got $midVol (all=$volValues)", midVol.size >= 3)
+
+                // Settle back at rest before touch light test.
+                stepFrames(200, 16L)
+                touchValues.clear()
+
+                // (b) Touch light from rest.
+                val now = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lp.width / 2f, lp.height / 2f - 10f, 0)
+                assertTrue(view.dispatchTouchEvent(down))
+                down.recycle()
+                stepFrames(15, 16L)
+                val midTouch = touchValues.filter { it > 0.01f && it < 0.99f }.toSet()
+                assertTrue("batterySaver=$batterySaver touch light needs >=3 intermediate values, got $midTouch n=${touchValues.size}", midTouch.size >= 3)
+                val up = MotionEvent.obtain(now, now + 200, MotionEvent.ACTION_UP, lp.width / 2f, lp.height / 2f - 10f, 0)
+                view.dispatchTouchEvent(up)
+                up.recycle()
+
+                // Settle back at rest before panel fade test.
+                stepFrames(200, 16L)
+                alphaValues.clear()
+
+                // (c) Panel fade from rest.
+                VolumePanelActivity.setOpenForTest(true)
+                VolumeBubbleWindow.notifyPanelChanged()
+                stepFrames(20, 16L)
+                val midAlpha = alphaValues.filter { it > 0.01f && it < 0.99f }.toSet()
+                assertTrue("batterySaver=$batterySaver panel fade needs >=3 intermediate values, got $midAlpha (all=$alphaValues)", midAlpha.size >= 3)
+            } finally {
+                VolumePanelActivity.setOpenForTest(false)
+                window.onVisualFrameForTest = null
+                window.remove()
+            }
+        }
+        shadowOf(power).setIsPowerSaveMode(false)
+    }
+
+    @Test
+    fun heldTouchRunsAtActiveFps() = withEntrancesEnabled {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.fullScreenMode = FullScreenMode.STAY
+        val power = context.getSystemService(PowerManager::class.java)
+        shadowOf(power).setIsPowerSaveMode(false)
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+            stepFrames(200, 16L)
+
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lp.width / 2f, lp.height / 2f - 10f, 0)
+            assertTrue(view.dispatchTouchEvent(down))
+            down.recycle()
+
+            // Let slide and touch glow settle while finger stays held down.
+            stepFrames(160, 16L)
+            assertTrue("Touch should remain held at 1f, was ${window.shownUpperForTest()}", window.shownUpperForTest() >= 0.99f)
+
+            val timestampsNs = mutableListOf<Long>()
+            window.onVisualFrameForTest = { frameNs, _, _, _ -> timestampsNs.add(frameNs) }
+            stepFrames(35, 16L) // ~560 ms
+            window.onVisualFrameForTest = null
+
+            val gapsMs = timestampsNs.zipWithNext { a, b -> (b - a) / 1_000_000.0 }
+            assertTrue("Expected multiple frames while touch held, got ${timestampsNs.size}", gapsMs.size >= 8)
+            val avgGapMs = gapsMs.average()
+            assertTrue("Expected held touch near 30 fps (avg <= 45 ms), got $avgGapMs ms", avgGapMs <= 45.0)
+        } finally {
+            window.onVisualFrameForTest = null
+            window.remove()
+        }
+    }
+
+    @Test
+    fun everyNewSettingSurvivesRestartAndReachesPillWindow() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            prefs.onRight = false
+            prefs.pillSize = PillSize.LARGE
+            prefs.fullScreenMode = FullScreenMode.HIDE
+            prefs.seeThroughPercent = 40
+            prefs.vibrateOnTouch = false
+            prefs.showRecentApps = false
+            prefs.panelColumns = 5
+            prefs.showAppNames = false
+            prefs.firstPage = SidePanelPage.TOOLS
+            prefs.excludedPackages = setOf("com.example.bank")
+            shadowOf(Looper.getMainLooper()).idle()
+
+            // Fresh instance simulates app restart.
+            val reloaded = VolumeBubblePrefs(context)
+            assertFalse(reloaded.onRight)
+            assertEquals(PillSize.LARGE, reloaded.pillSize)
+            assertEquals(FullScreenMode.HIDE, reloaded.fullScreenMode)
+            assertEquals(40, reloaded.seeThroughPercent)
+            assertFalse(reloaded.vibrateOnTouch)
+            assertFalse(reloaded.showRecentApps)
+            assertEquals(5, reloaded.panelColumns)
+            assertFalse(reloaded.showAppNames)
+            assertEquals(SidePanelPage.TOOLS, reloaded.firstPage)
+            assertEquals(setOf("com.example.bank"), reloaded.excludedPackages)
+
+            // Reaches live window: excluded app hides pill, size updates lp.
+            val lp = window.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            val density = context.resources.displayMetrics.density
+            assertEquals((PillSize.LARGE.heightDp * density).roundToInt() + (12f * density).roundToInt() * 2, lp.height)
+            window.onForegroundPackageChanged("com.example.bank")
+            assertEquals(0f, lp.alpha, 0.001f)
+        } finally {
+            window.remove()
+        }
+    }
+
+    @Test
+    fun toolGlobalActionRequiresServiceAndWaitsForPanelClose() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        try {
+            window.show()
+            // Without service running, performGlobalToolAction returns false.
+            CockpitAccessibilityService.isRunningOverrideForTest = false
+            CockpitAccessibilityService.globalActionRunnerForTest = null
+            assertFalse(CockpitAccessibilityService.performGlobalToolAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT))
+
+            // With service running, waits until SidePanelActivity.isOpen is false and hides pill immediately.
+            var calledWith: Int? = null
+            CockpitAccessibilityService.isRunningOverrideForTest = true
+            CockpitAccessibilityService.globalActionRunnerForTest = { action ->
+                assertFalse("Panel must be closed before global action fires", SidePanelActivity.isOpen)
+                calledWith = action
+                true
+            }
+            SidePanelActivity.setOpenForTest(true)
+            SidePanelTools.scheduleGlobalActionAfterClose(
+                action = android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,
+                delayMs = 50L,
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(80L, TimeUnit.MILLISECONDS)
+            assertNull("Action must not fire while panel is still open", calledWith)
+            val lp = window.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            assertEquals("Pill must be hidden before global action", 0f, lp.alpha, 0.001f)
+
+            SidePanelActivity.setOpenForTest(false)
+            shadowOf(Looper.getMainLooper()).idleFor(100L, TimeUnit.MILLISECONDS)
+            assertEquals(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, calledWith)
+        } finally {
+            SidePanelActivity.setOpenForTest(false)
+            CockpitAccessibilityService.isRunningOverrideForTest = null
+            CockpitAccessibilityService.globalActionRunnerForTest = null
+            window.remove()
         }
     }
 }

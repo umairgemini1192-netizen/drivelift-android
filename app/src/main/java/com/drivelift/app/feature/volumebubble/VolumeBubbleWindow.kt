@@ -76,6 +76,11 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
     private var lastForegroundPkg: String? = null
     private var systemBarsHidden = false
     private var fullScreenWoken = false
+    private var suppressedForTool = false
+    private val clearToolSuppression = Runnable {
+        suppressedForTool = false
+        applyVisibilityAndState()
+    }
 
     val isShown: Boolean get() = pillView != null
 
@@ -90,6 +95,8 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
     internal fun isClockRunningForTest(): Boolean = pillView?.isClockRunning() == true
     internal fun isSlideRunningForTest(): Boolean = pillView?.isSlideRunning() == true
     internal fun shownMutedForTest(): Float = pillView?.shownMutedForTest() ?: 0f
+    internal fun shownVolumeForTest(): Float = pillView?.shownVolumeForTest() ?: 0f
+    internal fun shownUpperForTest(): Float = pillView?.shownUpperForTest() ?: 0f
     internal fun shownThinForTest(): Float = pillView?.shownThinForTest() ?: 0f
     internal fun shownPanelAlphaForTest(): Float = pillView?.shownPanelAlphaForTest() ?: 0f
     internal fun refreshSoundForTest() { refreshSoundState() }
@@ -98,6 +105,9 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
     internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)?
         get() = pillView?.onFrameForTest
         set(value) { pillView?.onFrameForTest = value }
+    internal var onVisualFrameForTest: ((frameTimeNanos: Long, volume: Float, upper: Float, panelAlpha: Float) -> Unit)?
+        get() = pillView?.onVisualFrameForTest
+        set(value) { pillView?.onVisualFrameForTest = value }
 
     /** Puts the pill on screen if it is not there yet. */
     fun show() {
@@ -376,7 +386,7 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         val prefs = VolumeBubblePrefs(context)
         val excluded = lastForegroundPkg != null && lastForegroundPkg in prefs.excludedPackages
         val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE && !fullScreenWoken
-        val hidden = !prefs.enabled || excluded || hideForFullScreen
+        val hidden = !prefs.enabled || excluded || hideForFullScreen || suppressedForTool
         val panelCovered = VolumePanelActivity.isOpen || SidePanelActivity.isOpen
         val untouchable = hidden || panelCovered
 
@@ -605,6 +615,18 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
             }
         }
 
+        /** Temporarily hides the pill (for example during a Screenshot global action). */
+        fun suppressForGlobalAction(durationMs: Long = Tokens.SidePill.TOOL_SUPPRESS_MS) {
+            for (window in activeWindows) {
+                window.handler.post {
+                    window.suppressedForTool = true
+                    window.applyVisibilityAndState()
+                    window.handler.removeCallbacks(window.clearToolSuppression)
+                    window.handler.postDelayed(window.clearToolSuppression, durationMs)
+                }
+            }
+        }
+
         const val ACTION_OPEN_VOLUME = 1001
         const val ACTION_OPEN_SIDE_PANEL = 1002
         const val ACTION_TOGGLE_MUTE = 1003
@@ -637,6 +659,7 @@ private class PillOverlayView(
     internal var lastTouchRectForTest: Rect? = null
         private set
     internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)? = null
+    internal var onVisualFrameForTest: ((frameTimeNanos: Long, volume: Float, upper: Float, panelAlpha: Float) -> Unit)? = null
     private var timeSec = 0f
     private var sparkPhase = 0f
     private var fastSparkPhase = 0f
@@ -748,6 +771,8 @@ private class PillOverlayView(
     fun isClockRunning(): Boolean = running
     fun isSlideRunning(): Boolean = slideLp != null
     fun shownMutedForTest(): Float = shownMuted
+    fun shownVolumeForTest(): Float = shownVolume
+    fun shownUpperForTest(): Float = shownUpper
     fun shownThinForTest(): Float = shownThin
     fun shownPanelAlphaForTest(): Float = shownPanelAlpha
 
@@ -926,6 +951,8 @@ private class PillOverlayView(
 
     private fun isLiquidSettling(): Boolean = sloshElapsed < 2.2f
 
+    private fun isTouchHeld(): Boolean = targetUpper > 0f || targetLower > 0f
+
     private fun snapAllToTargets() {
         shownVolume = targetVolume
         volAnimFrom = targetVolume
@@ -990,7 +1017,9 @@ private class PillOverlayView(
             choreographer.postFrameCallback(this)
         } else if (want && running && pendingDelayed && hasActiveMotion()) {
             // Promote immediately from a delayed rest callback to the very next display frame.
+            // Reset lastFrameNs so the first moving frame uses one 16 ms step instead of a rest gap.
             pendingDelayed = false
+            lastFrameNs = 0L
             choreographer.removeFrameCallback(this)
             choreographer.postFrameCallback(this)
         } else if (!want && running) {
@@ -1072,6 +1101,7 @@ private class PillOverlayView(
 
         invalidate()
         onFrameForTest?.invoke(frameTimeNanos, currentX, slideLp != null)
+        onVisualFrameForTest?.invoke(frameTimeNanos, shownVolume, shownUpper, shownPanelAlpha)
 
         // Decide in ONE place whether the clock keeps running, then schedule only if still running.
         syncClock()
@@ -1079,9 +1109,10 @@ private class PillOverlayView(
 
         val moving = hasActiveMotion()
         val settling = isLiquidSettling()
+        val held = isTouchHeld()
         val tier = when {
             moving -> FrameRateTier.HIGH
-            settling -> FrameRateTier.NORMAL
+            held || settling -> FrameRateTier.NORMAL
             else -> FrameRateTier.LOW
         }
         applyFrameRateHint(tier)
@@ -1094,7 +1125,7 @@ private class PillOverlayView(
             val level = motionLevel()
             val fps = when {
                 level == MotionLevel.CALM || cachedBatterySaver -> Tokens.SidePill.SAVER_FPS
-                settling -> Tokens.SidePill.ACTIVE_FPS
+                held || settling -> Tokens.SidePill.ACTIVE_FPS
                 else -> Tokens.SidePill.REST_FPS
             }
             val realNowNs = System.nanoTime()

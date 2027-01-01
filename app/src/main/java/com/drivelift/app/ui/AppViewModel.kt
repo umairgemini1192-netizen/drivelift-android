@@ -72,6 +72,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The screen Home asked for, until the unlocked app shows it. */
     val homeRoute = MutableStateFlow<HomeRoute?>(null)
 
+    /** Pending request from the side panel Tools page to open Storage Cleaner behind LockGate. */
+    val openCleanerPending = MutableStateFlow(false)
+
     /** Persists lazy list and grid scroll offsets per route and folder path across tab switches and Back. */
     val scrollPositions = ScrollPositionStore()
 
