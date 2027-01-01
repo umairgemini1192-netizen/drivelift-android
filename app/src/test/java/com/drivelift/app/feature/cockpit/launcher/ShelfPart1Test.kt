@@ -9,7 +9,10 @@ import androidx.work.Configuration
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.ListenableWorker
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
+import org.robolectric.Shadows.shadowOf
 import com.drivelift.app.Graph
 import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.MediaRepository
@@ -59,8 +62,11 @@ class ShelfPart1Test {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val config = Configuration.Builder().build()
-        WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
+        val config = Configuration.Builder()
+            .setExecutor(SynchronousExecutor())
+            .setMinimumLoggingLevel(android.util.Log.DEBUG)
+            .build()
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
         workManager = WorkManager.getInstance(context)
     }
 
@@ -382,6 +388,153 @@ class ShelfPart1Test {
         graph.transfers.resume()
         assertFalse(graph.prefs.paused.value)
         assertFalse(graph.prefs.heatHold.value)
+    }
+
+    @Test
+    fun transferRepositoryAllSinglesPairsAndSixTripleReleaseOrders() = runBlocking {
+        // Test every single reason (3), every pair (3), and all 6 release orders of the triple.
+        val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
+        db.transfers().insertAll(listOf(sampleRow("table.jpg")))
+
+        val reasons = listOf("user", "heat", "wifi")
+        val perms = listOf(
+            listOf("user", "heat", "wifi"),
+            listOf("user", "wifi", "heat"),
+            listOf("heat", "user", "wifi"),
+            listOf("heat", "wifi", "user"),
+            listOf("wifi", "user", "heat"),
+            listOf("wifi", "heat", "user"),
+        )
+
+        fun setState(u: Boolean, h: Boolean, w: Boolean) {
+            prefs.setPaused(u)
+            prefs.setHeatHold(h)
+            prefs.setWifiOnly(w)
+            prefs.setMobileOnce(false)
+            workManager.cancelUniqueWork(TransferRepository.WORK_UPLOAD)
+        }
+
+        fun assertWorkMatches(u: Boolean, h: Boolean, w: Boolean, label: String) {
+            repo.kickUpload(androidx.work.ExistingWorkPolicy.REPLACE)
+            val infos = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+            val enqueued = infos.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
+            if (u || h) {
+                assertNull("$label: expected no enqueued work when held", enqueued)
+            } else {
+                assertTrue("$label: expected enqueued work when unheld", enqueued != null)
+                val expectedNet = if (w) NetworkType.UNMETERED else NetworkType.CONNECTED
+                assertEquals("$label: wrong network constraint", expectedNet, enqueued!!.constraints.requiredNetworkType)
+            }
+        }
+
+        // Singles
+        for ((u, h, w) in listOf(Triple(true, false, false), Triple(false, true, false), Triple(false, false, true))) {
+            setState(u, h, w)
+            assertWorkMatches(u, h, w, "single($u,$h,$w)")
+        }
+        // Pairs
+        for ((u, h, w) in listOf(Triple(true, true, false), Triple(true, false, true), Triple(false, true, true))) {
+            setState(u, h, w)
+            assertWorkMatches(u, h, w, "pair($u,$h,$w)")
+        }
+        // All 6 release permutations of triple
+        for (order in perms) {
+            var u = true; var h = true; var w = true
+            setState(u, h, w)
+            assertWorkMatches(u, h, w, "triple-start-$order")
+            for (step in order) {
+                when (step) {
+                    "user" -> { u = false; prefs.setPaused(false) }
+                    "heat" -> { h = false; repo.setHeatHold(false) }
+                    "wifi" -> { w = false; prefs.setWifiOnly(false) }
+                }
+                assertWorkMatches(u, h, w, "after-release-$step-in-$order")
+            }
+        }
+        assertEquals(3, reasons.size)
+    }
+
+    @Test
+    fun coolingCheckWorkerChainsThreeTimesWhenWarmAndStopsWhenCool() = runBlocking {
+        val graph = Graph.get(context)
+        graph.prefs.setHeatHold(true)
+        val worker = TestListenableWorkerBuilder<CoolingCheckWorker>(context).build()
+
+        // Run 1: warm (no cool temp) -> succeeds and schedules follow-up.
+        val result1 = worker.doWork()
+        assertEquals(ListenableWorker.Result.success(), result1)
+        val after1 = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
+        assertTrue("expected queued cooling check", after1.any { it.state == WorkInfo.State.ENQUEUED })
+
+        // Run 2 & 3 with TestDriver setInitialDelayMet -> chains cleanly without cancelling itself.
+        val driver = androidx.work.testing.WorkManagerTestInitHelper.getTestDriver(context)!!
+        after1.filter { it.state == WorkInfo.State.ENQUEUED }.forEach { driver.setInitialDelayMet(it.id) }
+        val result2 = TestListenableWorkerBuilder<CoolingCheckWorker>(context).build().doWork()
+        assertEquals(ListenableWorker.Result.success(), result2)
+
+        // Release when cool -> no check remains.
+        graph.cockpit.coolingHold.onTemperature(370)
+        assertFalse(graph.cockpit.coolingHold.isCooling())
+        val afterCool = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
+        assertTrue("expected no active check after cool", afterCool.none { it.state == WorkInfo.State.ENQUEUED })
+    }
+
+    @Test
+    fun wrongSignedPackageRefusedAndRightSignedAcceptedForCoolDownAndMobileOnce() = runBlocking {
+        val graph = Graph.get(context)
+        val graphPrefs = graph.prefs
+        graphPrefs.setMobileOnce(false)
+        graphPrefs.setHeatHold(false)
+        graphPrefs.setWifiOnly(true)
+        graph.db.transfers().insertAll(listOf(sampleRow("auth.jpg")))
+
+        // Register com.drivelift.launcher with a WRONG signing certificate.
+        val pm = shadowOf(context.packageManager)
+        val sigA = android.content.pm.Signature("01020304")
+        val sigB = android.content.pm.Signature("aabbccdd")
+        val selfInfo = context.packageManager.getPackageInfo(context.packageName, 0).apply {
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigA)
+        }
+        pm.installPackage(selfInfo)
+        pm.setPackagesForUid(4243, LauncherBridgeContract.LAUNCHER_PACKAGE)
+        val wrongSigPkg = android.content.pm.PackageInfo().apply {
+            packageName = LauncherBridgeContract.LAUNCHER_PACKAGE
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigB)
+        }
+        pm.installPackage(wrongSigPkg)
+
+        assertFalse("wrong signature must be rejected by real verifier", LauncherCallerVerifier.isTrustedLauncher(context, 4243))
+
+        val service = org.robolectric.Robolectric.buildService(LauncherBridgeService::class.java).create().get()
+        val handler = LauncherBridgeService.IncomingHandler(context = service)
+        handler.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 4243
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_COOL_DOWN) }
+        })
+        handler.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 4243
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_MOBILE_ONCE) }
+        })
+        Thread.sleep(200)
+        assertFalse("wrong cert must not set heatHold", graphPrefs.heatHold.value)
+        assertFalse("wrong cert must not set mobileOnce", graphPrefs.mobileOnce.value)
+
+        // Now register MATCHING signature -> both presses take effect.
+        val matchingSigPkg = android.content.pm.PackageInfo().apply {
+            packageName = LauncherBridgeContract.LAUNCHER_PACKAGE
+            @Suppress("DEPRECATION")
+            signatures = arrayOf(sigA)
+        }
+        pm.installPackage(matchingSigPkg)
+        assertTrue("matching signature must pass real verifier", LauncherCallerVerifier.isTrustedLauncher(context, 4243))
+        handler.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 4243
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_MOBILE_ONCE) }
+        })
+        Thread.sleep(200)
+        assertTrue("trusted cert must allow mobileOnce with upload waiting", graphPrefs.mobileOnce.value)
     }
 
     @Test

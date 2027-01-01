@@ -81,7 +81,7 @@ class TransferRepository(
      */
     suspend fun enqueueRows(rows: List<TransferEntity>): Int = phoneFence.whileEnqueueing { blocked ->
         // A fresh batch starts with a clean ledger; anything still in flight stays.
-        val hadNothingWaiting = dao.count(PENDING) == 0 && dao.count(listOf(TransferStatus.UPLOADED.name)) == 0
+        val hadNothingWaiting = !hasPendingOrUploaded()
         if (dao.count(PENDING) == 0) dao.clearFinished()
         if (hadNothingWaiting) clearMobileOnce()
         var added = 0
@@ -114,9 +114,9 @@ class TransferRepository(
     /** Restarts unfinished work after a reboot, crash or app update. */
     fun recover() {
         scope.launch {
+            if (!hasPendingOrUploaded()) clearMobileOnce()
             val pending = dao.count(PENDING)
             val uploaded = dao.count(listOf(TransferStatus.UPLOADED.name))
-            if (pending == 0 && uploaded == 0) clearMobileOnce()
             if (pending > 0) kickUpload()
             // A vault file checked before the app stopped still has to leave the vault (VaultMoves).
             if (uploaded > 0 ||
