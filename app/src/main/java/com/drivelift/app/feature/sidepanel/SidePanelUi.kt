@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -89,7 +90,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -1041,9 +1044,11 @@ fun SidePanel(
                                         LazyColumn(
                                             state = mainList,
                                             userScrollEnabled = !holdOverlayOpen && openFolderId == null,
+                                            contentPadding = PaddingValues(vertical = Tokens.Small),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth()
+                                                .softEnds()
                                                 .testTag("side-panel-page"),
                                         ) {
                                             sidePanelTools(
@@ -1068,7 +1073,7 @@ fun SidePanel(
                                                     onOpenAccessibilitySettings()
                                                 },
                                                 onDismissNotice = { toolNotice = null },
-                                                fade = ::baseFade,
+                                                fade = { baseFade() },
                                                 iconAlpha = { index ->
                                                     if (!bursts || index >= Tokens.SidePill.BURST_COUNT) {
                                                         1f
@@ -2053,6 +2058,20 @@ private fun DrawScope.drawBurstChevrons(
         }
     }
 }
+
+/** The page melts away at its top and bottom, so neither a row nor the torch's glow ends in a hard line. */
+private fun Modifier.softEnds(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val soft = (Tokens.Small.toPx() / size.height).coerceIn(0f, 0.5f)
+        val shown = CockpitLivePalette.White
+        val gone = shown.copy(alpha = 0f)
+        drawRect(
+            Brush.verticalGradient(0f to gone, soft to shown, 1f - soft to shown, 1f to gone),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /** The apps and folders, with the Add cell after the last one, set out in rows of [cols]. */
 private fun entryRowCount(entryCount: Int, cols: Int): Int = (entryCount + 1 + cols - 1) / cols

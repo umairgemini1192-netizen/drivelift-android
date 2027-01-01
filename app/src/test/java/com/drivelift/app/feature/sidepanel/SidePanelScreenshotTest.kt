@@ -627,7 +627,7 @@ class SidePanelScreenshotTest {
     /** One slow finger on the page: up for a minus, down for a plus. It rests before it lifts, so nothing is flung. */
     private fun dragPage(byDp: Float) {
         val px = byDp * RuntimeEnvironment.getApplication().resources.displayMetrics.density
-        compose.onNodeWithTag("side-panel-page").performTouchInput {
+        compose.onNodeWithTag("side-panel-page", useUnmergedTree = true).performTouchInput {
             down(Offset(width / 2f, height * if (byDp < 0f) 0.8f else 0.2f))
             repeat(6) { moveBy(Offset(0f, px / 6f), delayMillis = 16L) }
             moveBy(Offset.Zero, delayMillis = 120L)
@@ -638,7 +638,7 @@ class SidePanelScreenshotTest {
 
     private fun wholeOnPage(tag: String): Boolean {
         if (compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) return false
-        val page = compose.onNodeWithTag("side-panel-page").getUnclippedBoundsInRoot()
+        val page = compose.onNodeWithTag("side-panel-page", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val node = compose.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
         return node.top >= page.top - 1.dp && node.bottom <= page.bottom + 1.dp
     }
