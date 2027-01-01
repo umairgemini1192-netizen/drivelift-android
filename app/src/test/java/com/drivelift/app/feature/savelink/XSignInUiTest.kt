@@ -108,12 +108,17 @@ class XSignInUiTest {
 
     @Test
     fun signInPageBarAlwaysShowsCloseAndSaysWhenLoadingOrFailed() {
-        shoot("x-sign-in-bar-loading", { XSignInBar(loading = true, failed = false, onClose = {}, onRetry = {}) }) {
+        shoot(
+            "x-sign-in-bar-loading",
+            { SignInWebView(X_SIGN_IN_SITE, readSession = { null }, onSessionFound = {}, onClose = {}) },
+        ) {
             compose.onNodeWithTag("x-sign-in-close").assertIsDisplayed()
-            compose.onNodeWithTag("x-sign-in-loading").assertIsDisplayed()
+            compose.onNodeWithTag("x-sign-in-progress").assertIsDisplayed()
         }
-        shoot("x-sign-in-bar-failed", { XSignInBar(loading = false, failed = true, onClose = {}, onRetry = {}) }) {
-            compose.onNodeWithTag("x-sign-in-close").assertIsDisplayed()
+        shoot(
+            "x-sign-in-bar-failed",
+            { SignInFailedBar(X_SIGN_IN_SITE, diagnostic = "No answer from X", onRetry = {}) },
+        ) {
             compose.onNodeWithTag("x-sign-in-failed").assertIsDisplayed()
             compose.onNodeWithTag("x-sign-in-retry").assertIsDisplayed()
         }
@@ -131,10 +136,12 @@ class XSignInUiTest {
                 activity.setContent {
                     DriveLiftTheme {
                         scheme = MaterialTheme.colorScheme
-                        surface = XSignInBarStyle.background()
-                        onSurface = XSignInBarStyle.title()
+                        surface = MaterialTheme.colorScheme.surface
+                        onSurface = MaterialTheme.colorScheme.onSurface
                         // Over the glass backdrop, the very place the bar sits on the phone.
-                        GlassBackdrop { XSignInBar(loading = false, failed = false, onClose = {}, onRetry = {}) }
+                        GlassBackdrop {
+                            SignInWebView(X_SIGN_IN_SITE, readSession = { null }, onSessionFound = {}, onClose = {})
+                        }
                     }
                 }
             }

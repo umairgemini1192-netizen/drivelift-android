@@ -177,6 +177,12 @@ answers only public posts. Both sit behind one interface (`XPostSource`) so anot
 added later. A post that needs a sign-in, when the user is not signed in, says so and offers "Sign in
 to X". A session that X refuses says so and asks the user to sign in again. Shared links to one post
 are stored under one address, so the same post added twice is "already in the list".
+All three sign-in pages (X, Instagram, Facebook) share `SignInIntro`, `SignInWebView`, and
+`SignInPlainActivity` (`configureSignInWebView` sets `MATCH_PARENT` layout params so Chromium does
+not collapse the page to a thin strip with `setForceZeroLayoutHeight(true)` on `WRAP_CONTENT`). It
+is likely, though not proven on those older builds, that the white Instagram and Facebook pages of
+preview.70 to preview.72 had the same cause. X sets `holdFrames = true` so frames stay on X's own
+domains too.
 
 **Owner requests, 12 and 13 December 2026 (Instagram and Facebook savers).** Instagram posts, reels
 and videos (`IgModel`, `IgSource`, `IgSessionStore`) and Facebook posts, reels, videos and photo posts
