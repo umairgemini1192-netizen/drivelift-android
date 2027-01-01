@@ -71,7 +71,7 @@ class SignInPageTest {
     fun ownScreenKnowsInstagramAndFacebookAndThePageHelperFillsOnlyWhatIsMissing() {
         assertEquals(IG_SIGN_IN_SITE, signInSiteForTag("ig")?.first)
         assertEquals(FB_SIGN_IN_SITE, signInSiteForTag("fb")?.first)
-        assertNull(signInSiteForTag("x"))
+        assertEquals(X_SIGN_IN_SITE, signInSiteForTag("x")?.first)
         assertNull(signInSiteForTag(null))
         assertFalse(signInSiteForTag("fb")!!.second(null))
         assertTrue(SIGN_IN_PAGE_HELPERS.contains("if(!n.credentials)"))
