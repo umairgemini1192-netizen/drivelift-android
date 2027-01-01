@@ -5,9 +5,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.ViewGroup
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -127,8 +135,8 @@ class XSignInUiTest {
     @Test
     fun barIsAnOpaqueSurfaceAndItsTitleUsesOnSurfaceWithReadableContrast() {
         var scheme = androidx.compose.material3.darkColorScheme()
-        var surface = Color.Unspecified
-        var onSurface = Color.Unspecified
+        var drawnPixel = 0
+        val loudBackground = Color(0xFFFF00FF)
         RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
         compose.mainClock.autoAdvance = false
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
@@ -136,22 +144,42 @@ class XSignInUiTest {
                 activity.setContent {
                     DriveLiftTheme {
                         scheme = MaterialTheme.colorScheme
-                        surface = MaterialTheme.colorScheme.surface
-                        onSurface = MaterialTheme.colorScheme.onSurface
-                        // Over the glass backdrop, the very place the bar sits on the phone.
-                        GlassBackdrop {
+                        // Over a loud magenta background so any missing/translucent bar fill fails plainly.
+                        Box(Modifier.fillMaxSize().background(loudBackground)) {
                             SignInWebView(X_SIGN_IN_SITE, readSession = { null }, onSessionFound = {}, onClose = {})
                         }
                     }
                 }
             }
             pump(8)
-            compose.onNodeWithTag("x-sign-in-bar").assertIsDisplayed()
+            val barBounds = compose.onNodeWithTag("x-sign-in-bar").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                val bmp = Bitmap.createBitmap(content.width.coerceAtLeast(1), content.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                content.draw(canvas)
+                // Empty space near the right end of the Close/title row, away from button and text.
+                val px = (barBounds.right - 8f).toInt().coerceIn(0, bmp.width - 1)
+                val py = (barBounds.top + 24f).toInt().coerceIn(0, bmp.height - 1)
+                drawnPixel = bmp.getPixel(px, py)
+                bmp.recycle()
+            }
         }
-        assertEquals("bar background is fully opaque", 1f, surface.alpha, 0.001f)
-        assertEquals("bar background is the theme surface", scheme.surface, surface)
-        assertEquals("title is the theme onSurface", scheme.onSurface, onSurface)
-        // Measured here with the WCAG relative-luminance formula: the title colour on the bar background.
+        val expectedArgb = scheme.surface.toArgb()
+        assertEquals(
+            "bar drawn pixel alpha must be fully opaque",
+            255,
+            android.graphics.Color.alpha(drawnPixel),
+        )
+        assertTrue(
+            "bar drawn pixel #${"%08X".format(drawnPixel)} must match scheme.surface #${"%08X".format(expectedArgb)} (not loud #FFFF00FF)",
+            kotlin.math.abs(android.graphics.Color.red(drawnPixel) - android.graphics.Color.red(expectedArgb)) <= 2 &&
+                kotlin.math.abs(android.graphics.Color.green(drawnPixel) - android.graphics.Color.green(expectedArgb)) <= 2 &&
+                kotlin.math.abs(android.graphics.Color.blue(drawnPixel) - android.graphics.Color.blue(expectedArgb)) <= 2,
+        )
+        val surface = Color(drawnPixel)
+        val onSurface = scheme.onSurface
+        // Measured here with the WCAG relative-luminance formula: the title colour on the drawn bar background.
         fun channel(c: Float) = if (c <= 0.03928f) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
         fun luminance(c: Color) = 0.2126 * channel(c.red) + 0.7152 * channel(c.green) + 0.0722 * channel(c.blue)
         val hi = maxOf(luminance(surface), luminance(onSurface))

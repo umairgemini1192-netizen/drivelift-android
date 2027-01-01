@@ -3,15 +3,18 @@ package com.drivelift.app.feature.savelink
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -383,11 +386,129 @@ class SignInWindowLayoutTest {
         }
     }
 
+    private fun frameRequest(url: String): WebResourceRequest = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame(): Boolean = false
+        override fun isRedirect(): Boolean = false
+        override fun hasGesture(): Boolean = false
+        override fun getMethod(): String = "GET"
+        override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+    }
+
+    @Test
+    fun holdFramesIsEnforcedByBothRealScreens() {
+        val otherFrame = frameRequest("https://other.example/frame")
+        val xFrame = frameRequest("https://x.com/")
+
+        // 1. In-app sign-in activities (SignInWebView)
+        val activities = listOf(
+            Triple(XSignInActivity::class.java, "x", true),
+            Triple(IgSignInActivity::class.java, "ig", false),
+            Triple(FbSignInActivity::class.java, "fb", false),
+        )
+        for ((cls, tag, shouldBlockOther) in activities) {
+            ActivityScenario.launch(cls).use { scenario ->
+                pump()
+                compose.onNodeWithTag("$tag-sign-in-open").performClick()
+                pump()
+                scenario.onActivity { activity ->
+                    val web = findWebView(activity.window.decorView)!!
+                    val client = shadowOf(web).webViewClient
+                    assertEquals(
+                        "$tag SignInWebView other-site frame block mismatch",
+                        shouldBlockOther,
+                        client.shouldOverrideUrlLoading(web, otherFrame),
+                    )
+                    if (tag == "x") {
+                        assertFalse(
+                            "X SignInWebView must allow https://x.com/ in a frame",
+                            client.shouldOverrideUrlLoading(web, xFrame),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Plain screen (SignInPlainActivity)
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sites = listOf(
+            X_SIGN_IN_SITE to true,
+            IG_SIGN_IN_SITE to false,
+            FB_SIGN_IN_SITE to false,
+        )
+        for ((site, shouldBlockOther) in sites) {
+            val intent = signInPlainIntent(context, site, 0)
+            Robolectric.buildActivity(SignInPlainActivity::class.java, intent).setup().use { controller ->
+                val activity = controller.get()
+                shadowOf(Looper.getMainLooper()).idle()
+                val web = findWebView(activity.window.decorView)!!
+                val client = shadowOf(web).webViewClient
+                assertEquals(
+                    "${site.tag} SignInPlainActivity other-site frame block mismatch",
+                    shouldBlockOther,
+                    client.shouldOverrideUrlLoading(web, otherFrame),
+                )
+                if (site == X_SIGN_IN_SITE) {
+                    assertFalse(
+                        "X SignInPlainActivity must allow https://x.com/ in a frame",
+                        client.shouldOverrideUrlLoading(web, xFrame),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun xSuccessAfterPlainScreenRunsOnSessionFoundOnceWithBothCookies() {
+        CookieManager.getInstance().removeAllCookies(null)
+        val received = mutableListOf<XCookies>()
+        compose.mainClock.autoAdvance = false
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            var host: ComponentActivity? = null
+            scenario.onActivity { activity ->
+                host = activity
+                activity.setContent {
+                    com.drivelift.app.ui.DriveLiftTheme {
+                        SignInWebView(
+                            X_SIGN_IN_SITE,
+                            readSession = { XSessionStore.fromCookieHeader(it) },
+                            onSessionFound = { received.add(it) },
+                            onClose = {},
+                        )
+                    }
+                }
+            }
+            pump()
+            // Let the blank watchdog expire so Retry appears.
+            var elapsed = 0L
+            val step = 500L
+            while (elapsed <= SIGN_IN_SHOW_TIMEOUT_MS + 2_000) {
+                compose.mainClock.advanceTimeBy(step)
+                shadowOf(Looper.getMainLooper()).idle()
+                elapsed += step
+            }
+            compose.onNodeWithTag("x-sign-in-retry").assertIsDisplayed().performClick()
+            pump()
+            val started = shadowOf(host!!).peekNextStartedActivityForResult()
+            assertEquals(SignInPlainActivity::class.java.name, started.intent.component?.className)
+            assertEquals("x", started.intent.getStringExtra(SignInPlainActivity.EXTRA_SITE))
+
+            CookieManager.getInstance().setCookie("https://x.com", "auth_token=synthetic_plain_auth")
+            CookieManager.getInstance().setCookie("https://x.com", "ct0=synthetic_plain_csrf")
+            scenario.onActivity { activity ->
+                shadowOf(activity).receiveResult(started.intent, Activity.RESULT_OK, null)
+            }
+            pump()
+            assertEquals(listOf(XCookies("synthetic_plain_auth", "synthetic_plain_csrf")), received)
+            assertEquals(1, received.size)
+            assertEquals(0, compose.onAllNodesWithTag("x-sign-in-failed").fetchSemanticsNodes().size)
+        }
+    }
+
     @Test
     fun xManifestActivitiesKeepConfigChanges() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val pm = context.packageManager
-        val expectedMask = Configuration.ORIENTATION_PORTRAIT // unused
         val required = android.content.pm.ActivityInfo.CONFIG_ORIENTATION or
             android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE or
             android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
