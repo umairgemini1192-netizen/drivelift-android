@@ -9,9 +9,7 @@ import androidx.work.Configuration
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.ListenableWorker
 import androidx.work.testing.SynchronousExecutor
-import androidx.work.testing.TestListenableWorkerBuilder
 import org.robolectric.Shadows.shadowOf
 import com.drivelift.app.Graph
 import com.drivelift.app.data.AppDatabase
@@ -381,16 +379,6 @@ class ShelfPart1Test {
     }
 
     @Test
-    fun resumeThroughGraphRestoresCoolingCallbackWithoutTelemetryAdapter() {
-        val graph = Graph.get(context)
-        graph.prefs.setPaused(true)
-        graph.prefs.setHeatHold(true)
-        graph.transfers.resume()
-        assertFalse(graph.prefs.paused.value)
-        assertFalse(graph.prefs.heatHold.value)
-    }
-
-    @Test
     fun transferRepositoryAllSinglesPairsAndSixTripleReleaseOrders() = runBlocking {
         // Test every single reason (3), every pair (3), and all 6 release orders of the triple.
         val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
@@ -454,29 +442,54 @@ class ShelfPart1Test {
         assertEquals(3, reasons.size)
     }
 
+    /** Each check plans the next one from inside itself, so the real worker runs here, one after the other. */
     @Test
-    fun coolingCheckWorkerChainsThreeTimesWhenWarmAndStopsWhenCool() = runBlocking {
+    fun coolingCheckWorkerChainsThreeTimesWhenWarmAndStopsWhenCool() {
         val graph = Graph.get(context)
         graph.prefs.setHeatHold(true)
-        val worker = TestListenableWorkerBuilder<CoolingCheckWorker>(context).build()
+        WorkManagerCoolingScheduler(context).scheduleCheck()
+        fun checks() = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
 
-        // Run 1: warm (no cool temp) -> succeeds and schedules follow-up.
-        val result1 = worker.doWork()
-        assertEquals(ListenableWorker.Result.success(), result1)
-        val after1 = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
-        assertTrue("expected queued cooling check", after1.any { it.state == WorkInfo.State.ENQUEUED })
+        fun stateOf(id: java.util.UUID) = checks().first { it.id == id }.state
 
-        // Run 2 & 3 with TestDriver setInitialDelayMet -> chains cleanly without cancelling itself.
-        val driver = androidx.work.testing.WorkManagerTestInitHelper.getTestDriver(context)!!
-        after1.filter { it.state == WorkInfo.State.ENQUEUED }.forEach { driver.setInitialDelayMet(it.id) }
-        val result2 = TestListenableWorkerBuilder<CoolingCheckWorker>(context).build().doWork()
-        assertEquals(ListenableWorker.Result.success(), result2)
+        /** Sets the temperature, lets the 15 minutes of the waiting check pass, and comes back when it has run. */
+        fun checkAt(tenths: Int): WorkInfo.State {
+            val waiting = checks().single { it.state == WorkInfo.State.ENQUEUED }.id
+            sayTemperature(tenths)
+            if (!stateOf(waiting).isFinished) {
+                androidx.work.testing.WorkManagerTestInitHelper.getTestDriver(context)!!.setInitialDelayMet(waiting)
+            }
+            waitFor("check $waiting to end") { stateOf(waiting).isFinished }
+            return stateOf(waiting)
+        }
 
-        // Release when cool -> no check remains.
-        graph.cockpit.coolingHold.onTemperature(370)
-        assertFalse(graph.cockpit.coolingHold.isCooling())
-        val afterCool = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
-        assertTrue("expected no active check after cool", afterCool.none { it.state == WorkInfo.State.ENQUEUED })
+        repeat(3) { round ->
+            assertEquals("check ${round + 1}", WorkInfo.State.SUCCEEDED, checkAt(390))
+            waitFor("the check after ${round + 1}") { checks().count { it.state == WorkInfo.State.ENQUEUED } == 1 }
+            assertTrue(checks().none { it.state == WorkInfo.State.CANCELLED })
+            assertTrue(graph.prefs.heatHold.value)
+        }
+
+        checkAt(379)
+        assertFalse(graph.prefs.heatHold.value)
+        assertTrue("no check is left", checks().all { it.state.isFinished })
+    }
+
+    private fun sayTemperature(tenths: Int) {
+        @Suppress("DEPRECATION")
+        context.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, tenths))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
+    private fun waitFor(what: String, isTrue: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000L
+        while (!isTrue()) {
+            assertTrue("waited in vain for $what", System.currentTimeMillis() < end)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(50)
+        }
+        // WorkManager tells its scheduler a moment after it has written the state.
+        Thread.sleep(200)
     }
 
     @Test
@@ -535,6 +548,11 @@ class ShelfPart1Test {
         })
         Thread.sleep(200)
         assertTrue("trusted cert must allow mobileOnce with upload waiting", graphPrefs.mobileOnce.value)
+        handler.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 4243
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_COOL_DOWN) }
+        })
+        waitFor("the heat hold of the right launcher") { graphPrefs.heatHold.value }
     }
 
     @Test

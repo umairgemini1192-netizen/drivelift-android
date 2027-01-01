@@ -32,7 +32,8 @@ class Graph(app: Application) {
         .build()
     val prefs = Prefs(app)
     val media = MediaRepository(app)
-    val drive = DriveClient(app, prefs)
+    /** Replaced in tests, which have no Google sign-in. */
+    var drive = DriveClient(app, prefs)
     /** Replaced in tests; production browses `/storage/emulated/0` with All-Files Access. */
     var localExplorer: com.drivelift.app.data.LocalFileExplorerSource =
         com.drivelift.app.data.FileSystemLocalExplorerSource()

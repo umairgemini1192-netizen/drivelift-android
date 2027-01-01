@@ -53,7 +53,7 @@ class TransferRepository(
 
     private fun constraints() = Constraints.Builder()
         .setRequiredNetworkType(
-            if (prefs.wifiOnly.value && !prefs.mobileOnce.value) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            if (prefs.isWifiNeeded) NetworkType.UNMETERED else NetworkType.CONNECTED,
         )
         .build()
 

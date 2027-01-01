@@ -215,7 +215,7 @@ class CockpitModule(
             clock = graph.clock,
             onTransferProgress = transferBroadcaster::publish,
             paused = graph.prefs.paused,
-            isWifiOnly = { graph.prefs.wifiOnly.value && !graph.prefs.mobileOnce.value },
+            isWifiOnly = { graph.prefs.isWifiNeeded },
             heatHold = graph.prefs.heatHold,
         )
     }

@@ -33,6 +33,9 @@ class Prefs(context: Context) : AccountPinStore {
     private val _mobileOnce = MutableStateFlow(sp.getBoolean(KEY_MOBILE_ONCE, false))
     val mobileOnce: StateFlow<Boolean> = _mobileOnce
 
+    /** Whether uploads may use Wi-Fi only right now. "Use mobile data for this upload" lifts that until the queue is done. */
+    val isWifiNeeded: Boolean get() = wifiOnly.value && !mobileOnce.value
+
     private val _coolingDimmed = MutableStateFlow(sp.getBoolean(KEY_COOLING_DIMMED, false))
     val coolingDimmed: StateFlow<Boolean> = _coolingDimmed
 
