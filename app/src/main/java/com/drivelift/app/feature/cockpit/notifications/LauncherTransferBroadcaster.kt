@@ -27,6 +27,10 @@ data class TransferSignal(
     val bytesLeft: Long = -1L,
     val bytesTotal: Long = -1L,
     val secondsTaken: Long = -1L,
+    /** Optional phase extra, e.g. [CockpitLauncherContract.PHASE_CHECKING]. */
+    val phase: String? = null,
+    /** Optional hold extra with [CockpitLauncherContract.STOP_PAUSED], e.g. [CockpitLauncherContract.HOLD_HEAT]. */
+    val hold: String? = null,
 ) {
     companion object {
         val IDLE = TransferSignal(CockpitLauncherContract.STATE_IDLE, -1)
@@ -50,9 +54,12 @@ class LauncherTransferBroadcaster(
     private var lastState: String? = null
     private var lastPercent: Int? = null
     private var lastStop: String? = null
+    private var lastPhase: String? = null
+    private var lastHold: String? = null
     private var hadSpeed = false
     private var lastReads = ""
     private var lastSentAtMs = 0L
+    private var lastPublishedSignal: TransferSignal? = null
 
     fun publish(state: String, percent: Int, bytesPerSecond: Long = 0L, isUpload: Boolean = false) =
         publish(TransferSignal(state, percent, bytesPerSecond, isUpload))
@@ -63,7 +70,16 @@ class LauncherTransferBroadcaster(
      * not with the screen off, because nobody can see it then.
      */
     @Synchronized
-    fun publish(signal: TransferSignal) {
+    fun publish(signal: TransferSignal) = publishInternal(signal, forceResend = false)
+
+    /** Re-sends the current signal without dropping repeats (used when launcher sends MSG_WATCH). */
+    @Synchronized
+    fun resendLast() {
+        lastPublishedSignal?.let { publishInternal(it, forceResend = true) }
+    }
+
+    private fun publishInternal(signal: TransferSignal, forceResend: Boolean) {
+        lastPublishedSignal = signal
         if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         val state = signal.state
         val isActive = state == CockpitLauncherContract.STATE_ACTIVE
@@ -75,6 +91,8 @@ class LauncherTransferBroadcaster(
             else -> return
         }
         val stop = signal.stop.takeIf { isActive }
+        val phase = signal.phase.takeIf { isActive }
+        val hold = signal.hold.takeIf { isActive && stop == CockpitLauncherContract.STOP_PAUSED }
         val runs = isActive && stop == null
         val rate = if (runs) signal.bytesPerSecond.coerceAtLeast(0L) else 0L
         val figures = buildMap {
@@ -92,12 +110,21 @@ class LauncherTransferBroadcaster(
         val now = clock()
         val hasEnded = hadSpeed && rate <= 0L
         val stands = stop?.let { "$it ${signal.isForWifi} ${signal.filesFailed}" }
-        if (state == lastState && normalizedPercent == lastPercent && stands == lastStop && !hasEnded) {
+        if (!forceResend &&
+            state == lastState &&
+            normalizedPercent == lastPercent &&
+            stands == lastStop &&
+            phase == lastPhase &&
+            hold == lastHold &&
+            !hasEnded
+        ) {
             if (reads == lastReads || now - lastSentAtMs < SPEED_EVERY_MS || !isScreenOn()) return
         }
         lastState = state
         lastPercent = normalizedPercent
         lastStop = stands
+        lastPhase = phase
+        lastHold = hold
         hadSpeed = rate > 0L
         lastReads = reads
         lastSentAtMs = now
@@ -107,9 +134,11 @@ class LauncherTransferBroadcaster(
             .putExtra(CockpitLauncherContract.EXTRA_PERCENT, normalizedPercent)
         figures.forEach { (name, figure) -> intent.putExtra(name, figure) }
         stop?.let { intent.putExtra(CockpitLauncherContract.EXTRA_STOP, it) }
+        phase?.let { intent.putExtra(CockpitLauncherContract.EXTRA_PHASE, it) }
+        hold?.let { intent.putExtra(CockpitLauncherContract.EXTRA_HOLD, it) }
         if (stop == CockpitLauncherContract.STOP_FAILED && signal.filesFailed > 0) intent.putExtra(CockpitLauncherContract.EXTRA_FILES_FAILED, signal.filesFailed)
         if (stop == CockpitLauncherContract.STOP_WAITING && signal.isForWifi) intent.putExtra(CockpitLauncherContract.EXTRA_FOR_WIFI, true)
-        if (figures.isNotEmpty() || stop != null) intent.putExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, signal.isUpload)
+        if (figures.isNotEmpty() || stop != null || phase != null) intent.putExtra(CockpitLauncherContract.EXTRA_IS_UPLOAD, signal.isUpload)
         runCatching { sender(intent, createShareIdentityOptions().toBundle()) }
     }
 

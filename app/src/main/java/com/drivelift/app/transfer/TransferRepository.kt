@@ -6,6 +6,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.MediaAccess
 import com.drivelift.app.data.MediaVisibility
@@ -48,9 +49,17 @@ class TransferRepository(
     private val dao get() = db.transfers()
     private val work get() = WorkManager.getInstance(context)
 
-    private fun constraints() = Constraints.Builder()
-        .setRequiredNetworkType(if (prefs.wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    @Volatile
+    var onResumeCooling: () -> Unit = {}
+
+    private fun constraints(needsWifi: Boolean = prefs.isWifiNeeded) = Constraints.Builder()
+        .setRequiredNetworkType(
+            if (needsWifi) NetworkType.UNMETERED else NetworkType.CONNECTED,
+        )
         .build()
+
+    /** True when either the owner's own pause or the cooling heat hold stops uploads and checks. */
+    fun isHeld(): Boolean = prefs.paused.value || prefs.heatHold.value
 
     /**
      * Queues files and starts the pipeline. Returns how many were newly added. A file that is
@@ -73,27 +82,37 @@ class TransferRepository(
      */
     suspend fun enqueueRows(rows: List<TransferEntity>): Int = phoneFence.whileEnqueueing { blocked ->
         // A fresh batch starts with a clean ledger; anything still in flight stays.
+        val hadNothingWaiting = !hasPendingOrUploaded()
         if (dao.count(PENDING) == 0) dao.clearFinished()
+        if (hadNothingWaiting) clearMobileOnce()
         var added = 0
         rows.filter { it.mediaUri !in blocked }.chunked(400).forEach { chunk ->
             dao.purgeFinished(chunk.map { it.mediaUri })
             added += dao.insertAll(chunk).count { it != -1L }
         }
         prefs.setPaused(false)
+        // New files queued on a hot phone do not clear the heat hold.
         kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
         added
     }
 
-    fun kickUpload(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
-        if (prefs.paused.value) return
+    /**
+     * @param needsWifi true for what is left when mobile data was allowed for uploads only. The
+     *   request carries its network with it, because the worker can outlive the permission.
+     */
+    fun kickUpload(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP, needsWifi: Boolean = prefs.isWifiNeeded) {
+        if (isHeld()) return
         work.enqueueUniqueWork(
             WORK_UPLOAD, policy,
-            OneTimeWorkRequestBuilder<TransferWorker>().setConstraints(constraints()).build(),
+            OneTimeWorkRequestBuilder<TransferWorker>()
+                .setConstraints(constraints(needsWifi))
+                .setInputData(workDataOf(TransferWorker.KEY_ANY_NETWORK to !needsWifi))
+                .build(),
         )
     }
 
     fun kickVerify(policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
-        if (prefs.paused.value) return
+        if (isHeld()) return
         work.enqueueUniqueWork(
             WORK_VERIFY, policy,
             OneTimeWorkRequestBuilder<VerifyWorker>().setConstraints(constraints()).build(),
@@ -103,9 +122,12 @@ class TransferRepository(
     /** Restarts unfinished work after a reboot, crash or app update. */
     fun recover() {
         scope.launch {
-            if (dao.count(PENDING) > 0) kickUpload()
+            if (!hasPendingOrUploaded()) clearMobileOnce()
+            val pending = dao.count(PENDING)
+            val uploaded = dao.count(listOf(TransferStatus.UPLOADED.name))
+            if (pending > 0) kickUpload()
             // A vault file checked before the app stopped still has to leave the vault (VaultMoves).
-            if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0 ||
+            if (uploaded > 0 ||
                 VaultMoves.verifiedRows(dao).isNotEmpty() ||
                 VaultMoves.hasLegacyBadCopies(com.drivelift.app.feature.vault.VaultModule.store(context))
             ) {
@@ -120,15 +142,45 @@ class TransferRepository(
         work.cancelUniqueWork(WORK_VERIFY)
     }
 
+    fun setHeatHold(active: Boolean) {
+        prefs.setHeatHold(active)
+        if (active) {
+            work.cancelUniqueWork(WORK_UPLOAD)
+            work.cancelUniqueWork(WORK_VERIFY)
+        } else if (!prefs.paused.value) {
+            scope.launch {
+                if (dao.count(PENDING) > 0) kickUpload(ExistingWorkPolicy.REPLACE)
+                if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0) kickVerify(ExistingWorkPolicy.REPLACE)
+            }
+        }
+    }
+
+    fun allowMobileOnce() {
+        scope.launch {
+            if (!hasPendingOrUploaded()) return@launch
+            prefs.setMobileOnce(true)
+            applyNetworkRule()
+        }
+    }
+
+    fun clearMobileOnce() {
+        if (prefs.mobileOnce.value) prefs.setMobileOnce(false)
+    }
+
+    suspend fun hasPendingOrUploaded(): Boolean =
+        dao.countWithoutPrefix(PENDING + TransferStatus.UPLOADED.name, DriveSaveToPhone.PREFIX) > 0
+
     fun resume() {
         prefs.setPaused(false)
+        prefs.setHeatHold(false)
+        onResumeCooling()
         kickUpload(ExistingWorkPolicy.REPLACE)
         kickVerify(ExistingWorkPolicy.REPLACE)
     }
 
     /** Re-reads the network rule (Wi-Fi only or any network) by restarting the jobs. */
     fun applyNetworkRule() {
-        if (prefs.paused.value) return
+        if (isHeld()) return
         scope.launch {
             if (dao.count(PENDING) > 0) kickUpload(ExistingWorkPolicy.REPLACE)
             if (dao.count(listOf(TransferStatus.UPLOADED.name)) > 0) kickVerify(ExistingWorkPolicy.REPLACE)
@@ -137,11 +189,13 @@ class TransferRepository(
 
     suspend fun cancel(id: Long) {
         dao.cancel(id)
+        if (!hasPendingOrUploaded()) clearMobileOnce()
         if (LiveProgress.state.value.itemId == id) LiveProgress.cancelItemId = id
     }
 
     suspend fun cancelAllPending() {
         dao.cancelAllPending()
+        prefs.setMobileOnce(false)
         LiveProgress.cancelItemId = LiveProgress.state.value.itemId
     }
 
@@ -150,6 +204,7 @@ class TransferRepository(
      * lock: a file a phone trash request is sending stays failed until Android has answered.
      */
     suspend fun retryFailed() {
+        if (!hasPendingOrUploaded()) clearMobileOnce()
         phoneFence.whileEnqueueing { blocked -> dao.retryFailedExcept(blocked.toList()) }
         kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE)
     }

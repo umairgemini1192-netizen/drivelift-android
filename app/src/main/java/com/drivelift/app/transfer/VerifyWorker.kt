@@ -82,6 +82,8 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         // A vault file checked but not yet out of the vault (Drive out of reach, the vault list not
         // writable): the work is retried with WorkManager's backoff until it is finished.
+        // The uploads themselves are over by then, so "use mobile data for this upload" ends here too.
+        if (!graph.transfers.hasPendingOrUploaded()) graph.transfers.clearMobileOnce()
         if (vaultLater) return Result.retry()
         if (!requeued) {
             val verified = dao.count(listOf(TransferStatus.VERIFIED.name))

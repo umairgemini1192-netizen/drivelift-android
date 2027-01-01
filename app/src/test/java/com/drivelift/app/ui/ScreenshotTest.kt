@@ -2099,6 +2099,72 @@ class ScreenshotTest {
         }
     }
 
+    @Test
+    fun transfersPausedByYou() {
+        grantMedia()
+        val prefs = Graph.get(app).prefs
+        seedTransfers(
+            row(1, "IMG_0001.jpg", TransferStatus.VERIFIED),
+            row(2, "IMG_0002.jpg", TransferStatus.QUEUED, size = 8_000_000),
+            row(3, "IMG_0003.jpg", TransferStatus.QUEUED, size = 4_000_000),
+        )
+        LiveProgress.state.value = LiveProgress.State()
+        prefs.setPaused(true)
+        prefs.setHeatHold(false)
+        prefs.setWifiOnly(false)
+        try {
+            eachVariant("transfers-paused-by-you", expect = "Paused by you.", tab = AppViewModel.TAB_TRANSFERS) { vm ->
+                AppRoot(vm)
+            }
+        } finally {
+            prefs.setPaused(false)
+        }
+    }
+
+    @Test
+    fun transfersCoolingDown() {
+        grantMedia()
+        val prefs = Graph.get(app).prefs
+        seedTransfers(
+            row(1, "IMG_0001.jpg", TransferStatus.VERIFIED),
+            row(2, "IMG_0002.jpg", TransferStatus.QUEUED, size = 8_000_000),
+            row(3, "IMG_0003.jpg", TransferStatus.QUEUED, size = 4_000_000),
+        )
+        LiveProgress.state.value = LiveProgress.State()
+        prefs.setPaused(false)
+        prefs.setHeatHold(true)
+        prefs.setWifiOnly(false)
+        try {
+            eachVariant("transfers-cooling-down", expect = "Cooling down. It goes on below 38 °C.", tab = AppViewModel.TAB_TRANSFERS) { vm ->
+                AppRoot(vm)
+            }
+        } finally {
+            prefs.setHeatHold(false)
+        }
+    }
+
+    @Test
+    fun transfersWaitingForWifi() {
+        grantMedia()
+        val prefs = Graph.get(app).prefs
+        seedTransfers(
+            row(1, "IMG_0001.jpg", TransferStatus.VERIFIED),
+            row(2, "IMG_0002.jpg", TransferStatus.QUEUED, size = 8_000_000),
+            row(3, "IMG_0003.jpg", TransferStatus.QUEUED, size = 4_000_000),
+        )
+        LiveProgress.state.value = LiveProgress.State()
+        prefs.setPaused(false)
+        prefs.setHeatHold(false)
+        prefs.setWifiOnly(true)
+        try {
+            eachVariant("transfers-waiting-wifi", expect = "Waiting for Wi-Fi.", tab = AppViewModel.TAB_TRANSFERS) { vm ->
+                AppRoot(vm)
+            }
+        } finally {
+            prefs.setWifiOnly(false)
+        }
+    }
+
     /**
      * Issue 24: with Media management granted, Remove opens DriveLift's text-only confirmation
      * (names and sizes, no pictures) instead of Android's preview dialog; Cancel removes nothing.
@@ -4580,7 +4646,7 @@ class ScreenshotTest {
     fun buildIdentifierIsVisibleInSettings() {
         grantMedia()
         eachVariant(
-            "build-id", expect = "DriveLift 1.0.0-preview.126 (build 118)",
+            "build-id", expect = "DriveLift 1.0.0-preview.127 (build 119)",
             capture = false,
             act = {
                 openSettingsFromMain()

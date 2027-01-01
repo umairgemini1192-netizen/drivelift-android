@@ -62,9 +62,17 @@ object LauncherBallContract {
     const val BUTTON_NEXT = "next"
     /** The same as Resume and Retry on DriveLift's own Transfers screen. */
     const val BUTTON_RESUME = "resume"
+    const val BUTTON_COOL_DOWN = "cool_down"
+    const val BUTTON_MOBILE_ONCE = "mobile_once"
     const val BUTTON_TRY_AGAIN = "try_again"
     /** The same as Scan on DriveLift's own Storage intelligence screen. */
     const val BUTTON_SCAN_AGAIN = "scan_again"
+
+    const val KEY_SHELF_VERSION = "shelf_version"
+    const val SHELF_VERSION = 1
+    const val KEY_COOLING = "cooling"
+    const val KEY_COOLING_DIMMED = "cooling_dimmed"
+    const val KEY_COOLING_PAUSED = "cooling_paused"
 
     const val KEY_TORCH_ON = "torch_on"
     const val KEY_TORCH_AVAILABLE = "torch_available"
@@ -120,6 +128,7 @@ internal class LauncherBall(private val context: Context) {
         CockpitMediaIsland.reads,
         graph.driveSpace.state,
         graph.driveTime.state.map { it.figures }.distinctUntilChanged(),
+        graph.cockpit.coolingHold.observeState(),
     ) { it.toList() }
 
     fun read(nowMs: Long = System.currentTimeMillis()): Bundle = Bundle().apply {
@@ -130,6 +139,11 @@ internal class LauncherBall(private val context: Context) {
         val drop = graph.desktopDrop.controller.snapshot.value.status
         putBoolean(LauncherBallContract.KEY_DROP_ON, drop == ServerStatus.RUNNING || drop == ServerStatus.STARTING)
         putBoolean(LauncherBallContract.KEY_ISLAND_ON, cockpit.prefsRepo.isMasterEnabledMirrored())
+        val cooling = cockpit.coolingHold.currentState()
+        putInt(LauncherBallContract.KEY_SHELF_VERSION, LauncherBallContract.SHELF_VERSION)
+        putBoolean(LauncherBallContract.KEY_COOLING, cooling.cooling)
+        putBoolean(LauncherBallContract.KEY_COOLING_DIMMED, cooling.dimmed)
+        putBoolean(LauncherBallContract.KEY_COOLING_PAUSED, cooling.paused)
         runCatching { putSignal(CockpitSignalReader.read(context), cockpit.wifiNameIfKnown().orEmpty()) }
         runCatching { putMusic() }
         runCatching {
@@ -169,6 +183,14 @@ internal class LauncherBall(private val context: Context) {
     fun press(button: String?) {
         when (button) {
             LauncherBallContract.BUTTON_RESUME -> return graph.transfers.resume()
+            LauncherBallContract.BUTTON_COOL_DOWN -> {
+                presses.launch { graph.cockpit.coolingHold.pressCoolDown() }
+                return
+            }
+            LauncherBallContract.BUTTON_MOBILE_ONCE -> {
+                graph.transfers.allowMobileOnce()
+                return
+            }
             LauncherBallContract.BUTTON_TRY_AGAIN -> {
                 presses.launch { graph.transfers.retryFailed() }
                 return

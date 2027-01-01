@@ -400,13 +400,16 @@ object Tokens {
         const val SHOWN_MARGIN_DP = 2f
         const val GLOW_PAD_DP = 12f
         const val MAX_EXCLUSION_DP = 200f
-        const val THIN_LINE_DP = 2.3f
+        /** The blade of glass a full-screen app leaves of the pill, and how far its light reaches over the page. */
+        const val THIN_LINE_DP = 3.2f
+        const val THIN_LIGHT_DP = 22f
         const val OLD_BUBBLE_DP = 48f
         const val TOUCH_SCALE = 1.022f
 
         const val SLIDE_OUT_MS = 140L
         const val SLIDE_IN_MS = 300L
         const val THIN_MS = 500L
+        const val BARS_CHECK_MS = 1_000L
         const val MUTE_IN_MS = 220L
         const val MUTE_OUT_MS = 300L
         const val TOUCH_IN_MS = 100L
@@ -419,8 +422,8 @@ object Tokens {
         const val SAVER_FPS = 6
 
         val PanelWidth = 320.dp
-        val PanelHeight = 520.dp
-        val PanelHeightLarge = 604.dp
+        val PanelHeight = 588.dp
+        val PanelHeightLarge = 664.dp
         val PanelRadius = 31.dp
         val PanelShape = RoundedCornerShape(PanelRadius)
         val PanelEdgeGap = 12.dp

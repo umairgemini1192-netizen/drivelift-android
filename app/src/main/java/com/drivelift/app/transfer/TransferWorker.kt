@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.drivelift.app.Graph
@@ -51,7 +52,9 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
         runBytes = 0L
         try {
             while (true) {
-                val item = dao.nextPending() ?: break
+                // This run may use any network, but the permission for it has ended: what waits goes on over Wi-Fi.
+                if (mayUseAnyNetwork && graph.prefs.isWifiNeeded) break
+                val item = (if (isForUploadsOnly()) dao.nextPendingWithoutPrefix(DriveSaveToPhone.PREFIX) else dao.nextPending()) ?: break
                 try {
                     if (DriveSaveToPhone.isSave(item.mediaUri)) {
                         downloadToPhone(item)
@@ -86,8 +89,17 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             LiveProgress.state.value = LiveProgress.State()
         }
         graph.transfers.kickVerify()
+        if (!graph.transfers.hasPendingOrUploaded()) graph.transfers.clearMobileOnce()
+        if (mayUseAnyNetwork && graph.prefs.wifiOnly.value && dao.nextPending() != null) {
+            graph.transfers.kickUpload(ExistingWorkPolicy.APPEND_OR_REPLACE, needsWifi = true)
+        }
         return Result.success()
     }
+
+    private val mayUseAnyNetwork: Boolean get() = inputData.getBoolean(KEY_ANY_NETWORK, false)
+
+    /** "Use mobile data for this upload" is about uploads. A file that Drive sends to the phone waits for Wi-Fi. */
+    private fun isForUploadsOnly(): Boolean = mayUseAnyNetwork && graph.prefs.wifiOnly.value
 
     private suspend fun destinationFor(item: TransferEntity): String {
         item.destFolderId?.let { return it }
@@ -337,8 +349,11 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private companion object {
-        val DONE = listOf(
+    companion object {
+        /** The request was made for any network, so the run asks whether that still holds. */
+        const val KEY_ANY_NETWORK = "any_network"
+
+        private val DONE = listOf(
             TransferStatus.UPLOADED.name, TransferStatus.VERIFIED.name,
             TransferStatus.REMOVED.name, TransferStatus.SAVED.name,
         )

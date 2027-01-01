@@ -189,16 +189,35 @@ class CockpitModule(
         CockpitMediaIsland.onScreenOn(app)
     }
 
+    val transferBroadcaster: com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcaster by lazy {
+        com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcaster(app)
+    }
+
+    val coolingHold: com.drivelift.app.feature.cockpit.launcher.CoolingHoldController by lazy {
+        com.drivelift.app.feature.cockpit.launcher.CoolingHoldController(
+            prefs = graph.prefs,
+            brightness = com.drivelift.app.feature.cockpit.launcher.AndroidCoolingBrightnessPort(app),
+            scheduler = com.drivelift.app.feature.cockpit.launcher.WorkManagerCoolingScheduler(app),
+            setHeatHold = { active -> graph.transfers.setHeatHold(active) },
+            hasUploadRunningOrWaiting = {
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    graph.transfers.hasPendingOrUploaded()
+                }
+            },
+        )
+    }
+
     val telemetryAdapter: DriveLiftTelemetryAdapter by lazy {
-        val broadcaster = com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcaster(app)
         DriveLiftTelemetryAdapter(
             desktopDropController = graph.desktopDrop.controller,
             transferDao = graph.db.transfers(),
             coordinator = coordinator,
             clock = graph.clock,
-            onTransferProgress = broadcaster::publish,
+            onTransferProgress = transferBroadcaster::publish,
             paused = graph.prefs.paused,
-            isWifiOnly = { graph.prefs.wifiOnly.value },
+            isWifiOnly = { graph.prefs.isWifiNeeded },
+            heatHold = graph.prefs.heatHold,
+            mobileOnce = graph.prefs.mobileOnce,
         )
     }
 
@@ -265,6 +284,7 @@ class CockpitModule(
         runCatching {
             heatLog.record(now, read.temperatureTenthsC) { currentHeatEstimateInputs(read, now) }
         }
+        runCatching { coolingHold.onTemperature(read.temperatureTenthsC) }
         read
     }
 

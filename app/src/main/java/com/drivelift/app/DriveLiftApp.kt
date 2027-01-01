@@ -21,6 +21,9 @@ import com.drivelift.app.transfer.TransferRepository
 import com.drivelift.app.ui.AppLock
 import com.drivelift.app.ui.Authenticator
 import com.drivelift.app.ui.BiometricAuthenticator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Process-wide singletons. Small enough that a DI framework would be overhead. */
 class Graph(app: Application) {
@@ -32,7 +35,8 @@ class Graph(app: Application) {
         .build()
     val prefs = Prefs(app)
     val media = MediaRepository(app)
-    val drive = DriveClient(app, prefs)
+    /** Replaced in tests, which have no Google sign-in. */
+    var drive = DriveClient(app, prefs)
     /** Replaced in tests; production browses `/storage/emulated/0` with All-Files Access. */
     var localExplorer: com.drivelift.app.data.LocalFileExplorerSource =
         com.drivelift.app.data.FileSystemLocalExplorerSource()
@@ -51,6 +55,8 @@ class Graph(app: Application) {
             remote = { id -> drive.getFile(id) },
             readLocal = { row -> com.drivelift.app.transfer.readLocalCopy(app, row.mediaUri) },
         )
+        // Wired here (not inside lazy telemetryAdapter) so Resume restores brightness even if island/widget are off.
+        it.onResumeCooling = { cockpit.coolingHold.restoreBrightnessIfUntouched() }
     }
     /** Pictures and videos saved from links and the share sheet; separate from Drive transfers. */
     val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)
@@ -233,6 +239,11 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         // Pick up anything a reboot, crash or force-stop left unfinished.
         graph.transfers.recover()
         graph.saveLinks.recover()
+        if (graph.prefs.heatHold.value || graph.prefs.coolingDimmed.value) {
+            CoroutineScope(Dispatchers.Default).launch {
+                runCatching { graph.cockpit.refreshLiveBattery(force = true) }
+            }
+        }
         // Turning the screen off ends the unlocked session (owner decision on issue 19) and
         // immediately pauses background widget, network speed, battery telemetry, and fallback
         // polling loops; waking resumes them cleanly without standby battery drain.

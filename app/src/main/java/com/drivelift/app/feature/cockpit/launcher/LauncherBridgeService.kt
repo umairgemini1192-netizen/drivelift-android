@@ -64,6 +64,7 @@ class LauncherBridgeService : Service() {
         private val ball: LauncherBall = LauncherBall(context),
         private val panels: LauncherPanels = LauncherPanels(context),
         private val keepDriveTime: suspend (Context) -> Unit = { ctx -> runCatching { Graph.get(ctx).driveTime }.getOrNull()?.keepFresh() },
+        private val onWatch: () -> Unit = { runCatching { Graph.get(context).cockpit.transferBroadcaster.resendLast() } },
     ) : Handler(Looper.getMainLooper()) {
         private val scope = MainScope()
         private var telling: Job? = null
@@ -76,6 +77,7 @@ class LauncherBridgeService : Service() {
         /** The figures now, and again each time one of them changes. A burst of changes is one answer. */
         private fun keepTelling(asker: Messenger) {
             telling?.cancel()
+            onWatch()
             runCatching { Graph.get(context).driveSpace.renew() }
             telling = scope.launch {
                 // Ends with the telling, so nobody looks at the traffic once Home is gone.

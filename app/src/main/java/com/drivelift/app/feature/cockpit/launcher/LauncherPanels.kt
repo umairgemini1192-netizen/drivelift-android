@@ -1,12 +1,17 @@
 package com.drivelift.app.feature.cockpit.launcher
 
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import com.drivelift.app.Graph
 import com.drivelift.app.data.StorageBreakdown
 import com.drivelift.app.data.storageBreakdown
 import com.drivelift.app.feature.cockpit.hardware.AppBatteryEstimate
+import com.drivelift.app.feature.cockpit.hardware.AppForegroundSpan
 import com.drivelift.app.feature.cockpit.hardware.AppUsageReader
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetails
 import com.drivelift.app.feature.cockpit.hardware.BatteryDetailsModel
@@ -20,6 +25,7 @@ import com.drivelift.app.feature.cockpit.hardware.HeatEstimateInputs
 import com.drivelift.app.feature.cockpit.hardware.HeatRiseLogState
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
 import com.drivelift.app.feature.storageintelligence.data.LastScanFigures
+import com.drivelift.app.feature.volumebubble.BrightnessCurve
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
@@ -38,6 +44,29 @@ object LauncherPanelContract {
     const val PANEL_BATTERY = "battery"
     const val PANEL_HEAT = "heat"
     const val PANEL_STORAGE = "storage"
+    const val PANEL_DAY = "day"
+
+    // 24-hour Shelf timeline ("day" panel)
+    const val KEY_NOW_MS = "now_ms"
+    const val KEY_HOUR_START_MS = "hour_start_ms"
+    const val KEY_DAY_DRAIN = "day_drain"
+    const val KEY_DAY_CHARGE = "day_charge"
+    /** Total mobile + Wi-Fi bytes per clock hour bucket, -1 where unknown. Omitted without Usage access. */
+    const val KEY_DAY_BYTES = "day_bytes"
+    /** 1 or 2, determined from Android's returned NetworkStats bucket spans. Omitted without Usage access. */
+    const val KEY_DAY_BLOCK_HOURS = "day_block_hours"
+    /** 49 battery levels, half an hour apart, the newest last. -1 where unknown. */
+    const val KEY_DAY_LEVELS = "day_levels"
+    const val KEY_DAY_APPS = "day_apps"
+    const val KEY_DAY_APP_FROM_MS = "day_app_from_ms"
+    const val KEY_DAY_APP_TO_MS = "day_app_to_ms"
+    const val KEY_CHARGED_FROM_MS = "charged_from_ms"
+    const val KEY_CHARGED_TO_MS = "charged_to_ms"
+    const val KEY_PEAK_TENTHS = "peak_tenths"
+    const val KEY_PEAK_AT_MS = "peak_at_ms"
+    const val KEY_BRIGHTNESS_PERCENT = "brightness_percent"
+    const val KEY_CAN_DIM = "can_dim"
+    const val KEY_HAS_USAGE_ACCESS = "has_usage_access"
 
     /** 25 levels, one for each full hour back from now, the newest last. -1 where nothing is known. */
     const val KEY_HOUR_LEVELS = "hour_levels"
@@ -128,6 +157,29 @@ internal class LauncherPanels(private val context: Context) {
                 val scans = graph.storageIntelligence.repository
                 into.putBoolean(LauncherPanelContract.KEY_IS_SCANNING, scans.scanProgress.value.isRunning)
                 runCatching { scans.lastScan() }.getOrNull()?.let { into.putScan(it) }
+            }
+            LauncherPanelContract.PANEL_DAY -> {
+                val history = graph.cockpit.batteryHistory.state.value
+                val hasUsage = AppUsageReader.hasUsageAccess(context)
+                val canDim = Settings.System.canWrite(context)
+                val brightnessPercent = runCatching {
+                    BrightnessCurve.percentFor(
+                        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS),
+                    )
+                }.getOrNull()
+                into.putDay(
+                    history = history,
+                    nowMs = nowMs,
+                    zone = zone,
+                    hasUsageAccess = hasUsage,
+                    canDim = canDim,
+                    brightnessPercent = brightnessPercent,
+                    appSpans = if (hasUsage) runCatching { AppUsageReader.spans(context, nowMs - BatteryTimelineModel.DAY_MS, nowMs) }.getOrNull().orEmpty() else emptyList(),
+                    hourBytesProvider = if (hasUsage) {
+                        { startMs, endMs -> queryDeviceHourBytes(context, startMs, endMs) }
+                    } else null,
+                    heatLog = graph.cockpit.heatLog.state.value,
+                )
             }
             else -> return null
         }
@@ -243,6 +295,188 @@ internal class LauncherPanels(private val context: Context) {
         internal fun Bundle.putMedia(media: StorageBreakdown) {
             putLong(LauncherPanelContract.KEY_PHOTO_BYTES, media.photoBytes)
             putLong(LauncherPanelContract.KEY_VIDEO_BYTES, media.videoBytes)
+        }
+
+        private const val DAY_HOURS = 25
+        private const val APP_JOIN_GAP_MS = 60_000L
+        private const val APP_MIN_SPAN_MS = 30_000L
+        private const val MAX_DAY_APPS = 200
+
+        /** Joins same-app spans separated by < 60 s, drops spans < 30 s, keeps at most 200. */
+        internal fun mergeAppSpans(raw: List<AppForegroundSpan>): List<AppForegroundSpan> {
+            if (raw.isEmpty()) return emptyList()
+            val sorted = raw.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+            val merged = ArrayList<AppForegroundSpan>(sorted.size)
+            for (span in sorted) {
+                val last = merged.lastOrNull()
+                if (last != null && last.packageName == span.packageName && span.startMs - last.endMs < APP_JOIN_GAP_MS) {
+                    merged[merged.lastIndex] = last.copy(endMs = maxOf(last.endMs, span.endMs))
+                } else {
+                    merged.add(span)
+                }
+            }
+            return merged.filter { it.endMs - it.startMs >= APP_MIN_SPAN_MS }.takeLast(MAX_DAY_APPS)
+        }
+
+        /**
+         * Queries Wi-Fi + mobile totals for each of the 25 clock hours using
+         * `NetworkStatsManager.querySummaryForDevice` (last hour ends at [nowMs]).
+         * A failed hour is `-1L`, never `0L`.
+         * Android spreads a 2-hour block evenly across the hours asked: if every pair of
+         * hours with traffic has equal halves, reports `day_block_hours = 2`, else `1`.
+         */
+        internal fun queryDayBytes(
+            hourStarts: LongArray,
+            nowMs: Long,
+            queryHour: (startMs: Long, endMs: Long) -> Long?,
+        ): Pair<LongArray, Int> {
+            val out = LongArray(hourStarts.size) { -1L }
+            if (hourStarts.isEmpty()) return out to 1
+            for (i in hourStarts.indices) {
+                val start = hourStarts[i]
+                val end = if (i < hourStarts.lastIndex) hourStarts[i + 1] else nowMs
+                if (end <= start) {
+                    out[i] = -1L
+                    continue
+                }
+                val bytes = runCatching { queryHour(start, end) }.getOrNull()
+                out[i] = if (bytes != null && bytes >= 0L) bytes else -1L
+            }
+            return out to inferBlockHours(out)
+        }
+
+        private const val BLOCK_ROUNDING_BYTES = 16L
+
+        /**
+         * Infers 1-hour or 2-hour NetworkStats buckets from the 25 clock-hour series.
+         * Excludes the final (in-progress) hour and any pair containing `-1L` (unknown).
+         * Tests BOTH possible alignments (starting at index 0 and starting at index 1);
+         * returns `2` if either alignment has equal halves (within rounding) for every pair
+         * that carries traffic, else `1`.
+         */
+        internal fun inferBlockHours(hourBytes: LongArray): Int {
+            val completeEnd = (hourBytes.size - 1).coerceAtLeast(0)
+            if (matchesTwoHourAlignment(hourBytes, completeEnd, startOffset = 0) ||
+                matchesTwoHourAlignment(hourBytes, completeEnd, startOffset = 1)
+            ) {
+                return 2
+            }
+            return 1
+        }
+
+        private fun matchesTwoHourAlignment(hourBytes: LongArray, endExclusive: Int, startOffset: Int): Boolean {
+            var sawTrafficPair = false
+            var i = startOffset
+            while (i + 1 < endExclusive) {
+                val a = hourBytes[i]
+                val b = hourBytes[i + 1]
+                if (a >= 0L && b >= 0L && (a > 0L || b > 0L)) {
+                    sawTrafficPair = true
+                    if (kotlin.math.abs(a - b) > BLOCK_ROUNDING_BYTES) return false
+                }
+                i += 2
+            }
+            return sawTrafficPair
+        }
+
+        @Suppress("DEPRECATION")
+        private fun queryDeviceHourBytes(context: Context, startMs: Long, endMs: Long): Long? {
+            val manager = context.getSystemService(NetworkStatsManager::class.java) ?: return null
+            var total = 0L
+            for (networkType in listOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
+                val bucket = runCatching {
+                    manager.querySummaryForDevice(networkType, null, startMs, endMs)
+                }.getOrNull() ?: return null
+                val bytes = bucket.rxBytes + bucket.txBytes
+                if (bytes < 0L) return null
+                total += bytes
+            }
+            return total
+        }
+
+        internal fun Bundle.putDay(
+            history: BatteryHistoryState,
+            nowMs: Long,
+            zone: ZoneId,
+            hasUsageAccess: Boolean,
+            canDim: Boolean,
+            brightnessPercent: Int?,
+            appSpans: List<AppForegroundSpan>,
+            hourBytesProvider: ((startMs: Long, endMs: Long) -> Long?)? = null,
+            heatLog: HeatRiseLogState = HeatRiseLogState(),
+        ) {
+            putLong(LauncherPanelContract.KEY_NOW_MS, nowMs)
+            putBoolean(LauncherPanelContract.KEY_HAS_USAGE_ACCESS, hasUsageAccess)
+            putBoolean(LauncherPanelContract.KEY_CAN_DIM, canDim)
+            brightnessPercent?.let { putInt(LauncherPanelContract.KEY_BRIGHTNESS_PERCENT, it) }
+
+            val levels = history.levels
+            val hours = BatteryTimelineModel.hourly(levels, nowMs, zone, DAY_HOURS)
+            val hourStarts = LongArray(hours.size) { hours[it].startMs }
+            putLongArray(LauncherPanelContract.KEY_HOUR_START_MS, hourStarts)
+            putIntArray(LauncherPanelContract.KEY_DAY_DRAIN, IntArray(hours.size) { hours[it].drainedPercent })
+            putIntArray(LauncherPanelContract.KEY_DAY_CHARGE, IntArray(hours.size) { hours[it].chargedPercent })
+
+            putHeatDay(levels, nowMs)
+            putIntArray(
+                LauncherPanelContract.KEY_DAY_LEVELS,
+                IntArray(HALF_HOURS + 1) { i ->
+                    BatteryTimelineModel.levelAt(levels, nowMs - (HALF_HOURS - i) * HALF_HOUR_MS) ?: -1
+                },
+            )
+
+            val windowStart = nowMs - BatteryTimelineModel.DAY_MS
+            val measured = levels
+                .filter { it.timeMs in windowStart..nowMs && it.temperatureTenthsC != null }
+                .maxByOrNull { it.temperatureTenthsC!! }
+                ?.let { it.temperatureTenthsC!! to it.timeMs }
+            // The levels are written down when something changes, so a short rise can be missing there. The heat log has its peak.
+            val logged = (heatLog.episodes + listOfNotNull(heatLog.active))
+                .filter { it.startedAtMs in windowStart..nowMs }
+                .maxByOrNull { it.peakTenthsC }
+                ?.let { it.peakTenthsC to it.startedAtMs }
+            val peak = listOfNotNull(measured, logged).maxByOrNull { it.first }
+            if (peak != null) {
+                putInt(LauncherPanelContract.KEY_PEAK_TENTHS, peak.first)
+                putLong(LauncherPanelContract.KEY_PEAK_AT_MS, peak.second)
+            }
+
+            val chargedFrom = ArrayList<Long>()
+            val chargedTo = ArrayList<Long>()
+            history.sessions
+                .filter { it.endMs >= windowStart && it.startMs <= nowMs }
+                .sortedBy { it.startMs }
+                .forEach { session ->
+                    chargedFrom.add(maxOf(session.startMs, windowStart))
+                    chargedTo.add(minOf(session.endMs, nowMs))
+                }
+            history.open?.let { open ->
+                if (open.startMs <= nowMs) {
+                    chargedFrom.add(maxOf(open.startMs, windowStart))
+                    chargedTo.add(nowMs)
+                }
+            }
+            if (chargedFrom.isNotEmpty()) {
+                putLongArray(LauncherPanelContract.KEY_CHARGED_FROM_MS, chargedFrom.toLongArray())
+                putLongArray(LauncherPanelContract.KEY_CHARGED_TO_MS, chargedTo.toLongArray())
+            }
+
+            if (hasUsageAccess) {
+                val (dayBytes, blockHours) = if (hourBytesProvider != null) {
+                    queryDayBytes(hourStarts, nowMs, hourBytesProvider)
+                } else {
+                    LongArray(hourStarts.size) { -1L } to 1
+                }
+                putLongArray(LauncherPanelContract.KEY_DAY_BYTES, dayBytes)
+                putInt(LauncherPanelContract.KEY_DAY_BLOCK_HOURS, blockHours)
+
+                val merged = mergeAppSpans(appSpans)
+                if (merged.isNotEmpty()) {
+                    putStringArray(LauncherPanelContract.KEY_DAY_APPS, Array(merged.size) { merged[it].packageName })
+                    putLongArray(LauncherPanelContract.KEY_DAY_APP_FROM_MS, LongArray(merged.size) { merged[it].startMs })
+                    putLongArray(LauncherPanelContract.KEY_DAY_APP_TO_MS, LongArray(merged.size) { merged[it].endMs })
+                }
+            }
         }
 
         internal fun Bundle.putScan(scan: LastScanFigures) {

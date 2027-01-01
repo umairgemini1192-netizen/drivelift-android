@@ -52,8 +52,6 @@ class SidePanelActivityLeaveTest {
             }
             ActivityScenario.launch(SidePanelActivity::class.java).use { scenario ->
                 pump(6)
-                compose.onNodeWithTag("side-panel-tab-tools").performClick()
-                pump(4)
                 compose.onNodeWithTag("side-panel-tool-screenshot").performClick()
                 pump(2)
                 scenario.onActivity { activity ->

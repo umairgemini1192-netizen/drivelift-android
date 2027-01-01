@@ -58,6 +58,10 @@ class DriveLiftTelemetryAdapter(
     /** Whether the owner has paused the uploads. */
     private val paused: StateFlow<Boolean> = MutableStateFlow(false),
     private val isWifiOnly: () -> Boolean = { false },
+    /** Whether the cooling heat hold is active. */
+    private val heatHold: StateFlow<Boolean> = MutableStateFlow(false),
+    /** Whether mobile data is allowed for this upload. */
+    private val mobileOnce: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
@@ -92,12 +96,13 @@ class DriveLiftTelemetryAdapter(
 
     init {
         scope.launch {
+            val pauseState = combine(paused, heatHold, mobileOnce) { p, h, m -> Triple(p, h, m) }
             combine(
                 desktopDropController.snapshot,
                 LiveProgress.state,
                 transferDao.observeLedger(),
                 SaveProgress.state,
-                paused,
+                pauseState,
             ) { dropSnap, liveState, counts, saveState, _ ->
                 val countsByStatus = counts.associateBy { it.status }
                 val queued = (countsByStatus[TransferStatus.QUEUED.name]?.count ?: 0) +
@@ -279,10 +284,16 @@ class DriveLiftTelemetryAdapter(
                     emitCombinedTransferProgress()
                 }
             }
-            runs && uploadTracker.isOpen -> uploadSignal = last.copy(
-                stop = if (paused.value) CockpitLauncherContract.STOP_PAUSED else CockpitLauncherContract.STOP_WAITING,
-                isForWifi = isWifiOnly(),
-            )
+            runs && uploadTracker.isOpen -> {
+                val userPaused = paused.value
+                val holdOnly = !userPaused && heatHold.value
+                uploadSignal = last.copy(
+                    stop = if (userPaused || holdOnly) CockpitLauncherContract.STOP_PAUSED else CockpitLauncherContract.STOP_WAITING,
+                    hold = if (holdOnly) CockpitLauncherContract.HOLD_HEAT else null,
+                    isForWifi = isWifiOnly(),
+                    phase = null,
+                )
+            }
             else -> {
                 uploadSignal = TransferSignal.IDLE
                 uploadBeganAtMs = null
@@ -369,7 +380,7 @@ class DriveLiftTelemetryAdapter(
             } else {
                 active.copy(bytesPerSecond = figures.bytesPerSecond, secondsLeft = figures.secondsLeft)
             }
-            CockpitLiveActivity.TransferState.CHECKING -> active
+            CockpitLiveActivity.TransferState.CHECKING -> active.copy(phase = CockpitLauncherContract.PHASE_CHECKING)
             // Of a batch that goes on, one file that failed is not the end. When it is over, the ball stays where the batch
             // came to. One of which nothing was seen before has no place on the ball.
             CockpitLiveActivity.TransferState.FAILED -> when {

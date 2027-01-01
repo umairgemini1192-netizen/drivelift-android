@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,10 +39,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +90,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -106,6 +112,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -125,15 +132,12 @@ import com.drivelift.app.feature.volumebubble.PanelStart
 import com.drivelift.app.feature.volumebubble.PillCanvas
 import com.drivelift.app.feature.volumebubble.PillSize
 import com.drivelift.app.feature.volumebubble.PillVisualState
-import com.drivelift.app.feature.volumebubble.SidePanelPage
 import com.drivelift.app.ui.CockpitLivePalette
 import com.drivelift.app.ui.GlassPalette
 import com.drivelift.app.ui.LiquidShape
-import com.drivelift.app.ui.LivingChoice
 import com.drivelift.app.ui.LivingFitText
 import com.drivelift.app.ui.LivingLiquid
 import com.drivelift.app.ui.LivingPalette
-import com.drivelift.app.ui.LivingRuler
 import com.drivelift.app.ui.LocalMotionLevel
 import com.drivelift.app.ui.MotionKit
 import com.drivelift.app.ui.MotionLevel
@@ -187,9 +191,9 @@ internal fun formatPanelSubtitle(appCount: Int, folderCount: Int): String {
 }
 
 /**
- * Full side panel (PR B): Apps with folders, 0.5 s ball-to-sheet folder morph, beside-cell hold
+ * Full side panel: one page to scroll, every tool first and the apps with folders under them, 0.5 s ball-to-sheet folder morph, beside-cell hold
  * menu (including folder hold menu), Edit mode with real wave drag + tray + full slideable letter
- * strip, Tools page reusing Cockpit's 4 LivingSwitches + 12 tools, and live Settings / More settings.
+ * strip, tools reusing Cockpit's 4 LivingSwitches + 12 tools, and live Settings / More settings.
  */
 @Composable
 fun SidePanel(
@@ -226,7 +230,7 @@ fun SidePanel(
     onOpenAccessibilitySettings: () -> Unit = {},
     settingsState: SidePanelSettingsState = SidePanelSettingsState(onRight = onRightEdge),
     settingsActions: SidePanelSettingsActions = SidePanelSettingsActions(),
-    initialPage: SidePanelPage = settingsState.firstPage,
+    initialAtApps: Boolean = false,
     initialSearchQuery: String = "",
     initialHeldPackage: String? = null,
     initialAdding: Boolean = false,
@@ -342,7 +346,8 @@ fun SidePanel(
         }
     }
 
-    var page by remember { mutableStateOf(initialPage) }
+    // Kept here so that Search, Add, Edit and Settings come back to the same place on the page.
+    val mainList = rememberLazyListState(initialFirstVisibleItemIndex = if (initialAtApps) SIDE_PANEL_TOOL_ITEMS else 0)
     var searchQuery by remember { mutableStateOf(initialSearchQuery) }
     var searching by remember { mutableStateOf(initialSearchQuery.isNotEmpty()) }
     var heldTarget by remember {
@@ -378,6 +383,13 @@ fun SidePanel(
     var confirmRemoveFolder by remember { mutableStateOf<SidePanelEntry.Folder?>(null) }
     var settingsPage by remember { mutableStateOf(initialSettingsPage) }
     var toolNotice by remember { mutableStateOf<String?>(null) }
+    var noticeAsks by remember { mutableIntStateOf(0) }
+
+    /** Says why a tool can't run yet. The words stand above the tools, so the page goes up to show them. */
+    fun explainTool(tool: SidePanelTool) {
+        toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
+        noticeAsks++
+    }
 
     val renderedFolder = remember(entries, renderedFolderId) {
         renderedFolderId?.let { id -> entries.filterIsInstance<SidePanelEntry.Folder>().firstOrNull { it.id == id } }
@@ -591,7 +603,7 @@ fun SidePanel(
             }
             val panelMaxHeight = minOf(targetPanelHeight, maxHeight)
             val opened = { if (closing) Tokens.Living.OPEN_SECONDS else time.value }
-            val gridSlotPositions = remember { mutableMapOf<Int, Offset>() }
+            val toolSlotPositions = remember { mutableMapOf<Int, Offset>() }
 
             // Outer side-panel Box: THE single coordinate space for slotBoundsInPanel & HoldMenu.
             Box(
@@ -1005,9 +1017,8 @@ fun SidePanel(
                                                             accessibilityRunning = accessibilityRunning,
                                                             onTapTool = { tool ->
                                                                 if (tool.requiresAccessibility && !accessibilityRunning) {
-                                                                    toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
+                                                                    explainTool(tool)
                                                                     searching = false
-                                                                    page = SidePanelPage.TOOLS
                                                                 } else {
                                                                     onTapTool(tool)
                                                                 }
@@ -1021,211 +1032,207 @@ fun SidePanel(
                                     }
                                 }
                                 PanelBodyMode.MAIN -> {
+                                    // One page to scroll: every tool first, the apps and folders under them.
+                                    LaunchedEffect(noticeAsks) {
+                                        if (noticeAsks > 0 && toolNotice != null) {
+                                            if (flows) mainList.animateScrollToItem(0) else mainList.scrollToItem(0)
+                                        }
+                                    }
+                                    // The chevrons fly into the first tools, and only while those stand in their places.
+                                    val bursts = flows && !settled && !mainList.canScrollBackward
                                     Column(Modifier.fillMaxSize()) {
-                                        LivingChoice(
-                                            options = listOf(SidePanelPage.APPS to "Apps", SidePanelPage.TOOLS to "Tools"),
-                                            selected = page,
-                                            onSelect = { page = it },
-                                            optionTag = { "side-panel-tab-${it.name.lowercase()}" },
+                                        LazyColumn(
+                                            state = mainList,
+                                            userScrollEnabled = !holdOverlayOpen && openFolderId == null,
+                                            contentPadding = PaddingValues(vertical = Tokens.Small),
                                             modifier = Modifier
-                                                .graphicsLayer { alpha = baseFade() }
-                                                .arrives(0.5f, opened),
-                                        )
-                                        Spacer(Modifier.height(Tokens.Tiny))
-                                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                                            AnimatedContent(
-                                                targetState = page,
-                                                transitionSpec = {
-                                                    if (!flows) {
-                                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .softEnds()
+                                                .testTag("side-panel-page"),
+                                        ) {
+                                            sidePanelTools(
+                                                quickControls = quickControls,
+                                                torchState = torchState,
+                                                clock = clock,
+                                                opened = opened,
+                                                cols = if (isLargeText) 3 else 4,
+                                                accessibilityRunning = accessibilityRunning,
+                                                switchActions = switchActions,
+                                                onTapTool = { tool ->
+                                                    if (tool.requiresAccessibility && !accessibilityRunning) {
+                                                        explainTool(tool)
                                                     } else {
-                                                        val forward = targetState == SidePanelPage.TOOLS
-                                                        val dir = if (forward) 1 else -1
-                                                        (slideInHorizontally(tween(Tokens.Living.SWITCH_MS)) { dir * it / 5 } + fadeIn(tween(Tokens.Living.SWITCH_MS))) togetherWith
-                                                            (slideOutHorizontally(tween(Tokens.Living.SWITCH_MS)) { -dir * it / 5 } + fadeOut(tween(Tokens.Living.WORD_MS)))
+                                                        toolNotice = null
+                                                        onTapTool(tool)
                                                     }
                                                 },
-                                                label = "side-panel-page",
-                                                modifier = Modifier.fillMaxSize(),
-                                            ) { currentPage ->
-                                                when (currentPage) {
-                                                    SidePanelPage.APPS -> {
-                                                        Column(Modifier.fillMaxSize()) {
-                                                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                                                                if (settingsState.showRecentApps && recentApps.isNotEmpty()) {
-                                                                    Text(
-                                                                        text = "Recent",
-                                                                        style = MaterialTheme.typography.labelSmall,
-                                                                        color = LivingPalette.Quiet,
-                                                                        modifier = Modifier
-                                                                            .padding(bottom = Tokens.Tiny)
-                                                                            .graphicsLayer { alpha = baseFade() }
-                                                                            .arrives(1f, opened),
-                                                                    )
-                                                                    Row(
-                                                                        Modifier
-                                                                            .fillMaxWidth()
-                                                                            .arrives(1.5f, opened),
-                                                                        horizontalArrangement = Arrangement.SpaceEvenly,
-                                                                    ) {
-                                                                        for (recent in recentApps.take(cols)) {
-                                                                            val isHeldRecent = heldTarget?.source == HeldSource.RECENT &&
-                                                                                heldTarget?.isFolder == false &&
-                                                                                heldTarget?.packageName == recent.packageName
-                                                                            var cellBounds by remember { mutableStateOf(Rect.Zero) }
-                                                                            AppCell(
-                                                                                app = recent,
-                                                                                held = isHeldRecent,
-                                                                                highlighted = false,
-                                                                                showLabel = settingsState.showAppNames,
-                                                                                onTap = { onLaunchApp(recent.packageName) },
-                                                                                onLongPress = {
-                                                                                    holdSubmenu = false
-                                                                                    heldTarget = HeldTarget(
-                                                                                        packageName = recent.packageName,
-                                                                                        source = HeldSource.RECENT,
-                                                                                        slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
-                                                                                    )
-                                                                                },
-                                                                                iconAlpha = { cellFade(isHeldRecent) },
-                                                                                tagPrefix = "side-panel-recent",
-                                                                                modifier = Modifier
-                                                                                    .weight(1f)
-                                                                                    .onGloballyPositioned { coords ->
-                                                                                        cellBounds = Rect(
-                                                                                            coords.positionInRoot(),
-                                                                                            Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                                                        )
-                                                                                        if (isHeldRecent && rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
-                                                                                            heldTarget = heldTarget?.copy(slotBoundsInPanel = cellBounds.translate(-rest.topLeft))
-                                                                                        }
-                                                                                    },
+                                                noticeText = toolNotice,
+                                                onOpenAccessibilitySettings = {
+                                                    toolNotice = null
+                                                    onOpenAccessibilitySettings()
+                                                },
+                                                onDismissNotice = { toolNotice = null },
+                                                fade = { baseFade() },
+                                                iconAlpha = { index ->
+                                                    if (!bursts || index >= Tokens.SidePill.BURST_COUNT) {
+                                                        1f
+                                                    } else {
+                                                        val startS = index * (Tokens.SidePill.BURST_STEP_MS / 1_000f)
+                                                        val durS = Tokens.SidePill.BURST_MS / 1_000f
+                                                        if (closing) {
+                                                            val closeDur = durS / Tokens.SidePill.BURST_CLOSE_FACTOR
+                                                            1f - livingRamp(time.value, 0f, closeDur * 0.45f)
+                                                        } else {
+                                                            livingRamp(time.value, startS + durS * 0.75f, durS * 0.25f)
+                                                        }
+                                                    }
+                                                },
+                                                onSlotPosition = { idx, pos ->
+                                                    if (idx < Tokens.SidePill.BURST_COUNT) toolSlotPositions[idx] = pos
+                                                },
+                                            )
+                                            if (settingsState.showRecentApps && recentApps.isNotEmpty()) {
+                                                item(key = "recent") {
+                                                    Column(Modifier.fillMaxWidth()) {
+                                                        PanelHeading(
+                                                            text = "Recent apps",
+                                                            tag = "side-panel-recent-heading",
+                                                            modifier = Modifier
+                                                                .graphicsLayer { alpha = baseFade() }
+                                                                .arrives(2f, opened),
+                                                        )
+                                                        Row(
+                                                            Modifier
+                                                                .fillMaxWidth()
+                                                                .arrives(2.5f, opened),
+                                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                                        ) {
+                                                            for (recent in recentApps.take(cols)) {
+                                                                val isHeldRecent = heldTarget?.source == HeldSource.RECENT &&
+                                                                    heldTarget?.isFolder == false &&
+                                                                    heldTarget?.packageName == recent.packageName
+                                                                var cellBounds by remember { mutableStateOf(Rect.Zero) }
+                                                                AppCell(
+                                                                    app = recent,
+                                                                    held = isHeldRecent,
+                                                                    highlighted = false,
+                                                                    showLabel = settingsState.showAppNames,
+                                                                    onTap = { onLaunchApp(recent.packageName) },
+                                                                    onLongPress = {
+                                                                        holdSubmenu = false
+                                                                        heldTarget = HeldTarget(
+                                                                            packageName = recent.packageName,
+                                                                            source = HeldSource.RECENT,
+                                                                            slotBoundsInPanel = cellBounds.translate(-rest.topLeft),
+                                                                        )
+                                                                    },
+                                                                    iconAlpha = { cellFade(isHeldRecent) },
+                                                                    tagPrefix = "side-panel-recent",
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .onGloballyPositioned { coords ->
+                                                                            cellBounds = Rect(
+                                                                                coords.positionInRoot(),
+                                                                                Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
                                                                             )
-                                                                        }
-                                                                    }
-                                                                    LivingRuler(
-                                                                        Modifier
-                                                                            .padding(vertical = Tokens.Small)
-                                                                            .graphicsLayer { alpha = baseFade() },
-                                                                        shown = { livingRamp(opened(), 0.25f, 0.50f) },
-                                                                    )
-                                                                }
-                                                                EntryGrid(
-                                                                    entries = entries,
-                                                                    byPkg = byPkg,
-                                                                    cols = cols,
-                                                                    showAdd = true,
-                                                                    showLabels = settingsState.showAppNames,
-                                                                    heldTarget = heldTarget,
-                                                                    hiddenFolderId = renderedFolderId.takeIf { folderShows },
-                                                                    onTapApp = onLaunchApp,
-                                                                    onTapFolder = { folder ->
-                                                                        openFolderId = folder.id
-                                                                        renamingFolder = false
-                                                                        addingToFolder = false
-                                                                    },
-                                                                    onLongPressApp = { pkg, rootIdx, bounds ->
-                                                                        holdSubmenu = false
-                                                                        heldTarget = HeldTarget(
-                                                                            packageName = pkg,
-                                                                            isFolder = false,
-                                                                            source = HeldSource.GRID,
-                                                                            rootIndex = rootIdx,
-                                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
-                                                                        )
-                                                                    },
-                                                                    onLongPressFolder = { folder, rootIdx, bounds ->
-                                                                        holdSubmenu = false
-                                                                        heldTarget = HeldTarget(
-                                                                            isFolder = true,
-                                                                            source = HeldSource.GRID,
-                                                                            folderId = folder.id,
-                                                                            rootIndex = rootIdx,
-                                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
-                                                                        )
-                                                                    },
-                                                                    onFillHeldBounds = { bounds ->
-                                                                        if (rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
-                                                                            heldTarget = heldTarget?.copy(slotBoundsInPanel = bounds.translate(-rest.topLeft))
-                                                                        }
-                                                                    },
-                                                                    onAdd = { adding = true },
-                                                                    iconAlpha = { index, isHeldCell, hiddenForMorph ->
-                                                                        val arrival = if (!flows || settled || index >= Tokens.SidePill.BURST_COUNT) {
-                                                                            1f
-                                                                        } else {
-                                                                            val startS = index * (Tokens.SidePill.BURST_STEP_MS / 1_000f)
-                                                                            val durS = Tokens.SidePill.BURST_MS / 1_000f
-                                                                            if (closing) {
-                                                                                val closeDur = durS / Tokens.SidePill.BURST_CLOSE_FACTOR
-                                                                                1f - livingRamp(time.value, 0f, closeDur * 0.45f)
-                                                                            } else {
-                                                                                livingRamp(time.value, startS + durS * 0.75f, durS * 0.25f)
+                                                                            if (isHeldRecent && rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                                                heldTarget = heldTarget?.copy(slotBoundsInPanel = cellBounds.translate(-rest.topLeft))
                                                                             }
-                                                                        }
-                                                                        arrival * cellFade(isHeldCell, hiddenForMorph)
-                                                                    },
-                                                                    onSlotPosition = { idx, pos ->
-                                                                        if (idx < Tokens.SidePill.BURST_COUNT) gridSlotPositions[idx] = pos
-                                                                    },
-                                                                    onFolderBallBounds = { id, bounds -> folderBallBounds[id] = bounds },
+                                                                        },
                                                                 )
-                                                            }
-                                                            Spacer(Modifier.height(Tokens.Tiny))
-                                                            // "Search all apps" bar: 34 dp drawn inside a 48 dp touch target.
-                                                            Box(
-                                                                Modifier
-                                                                    .fillMaxWidth()
-                                                                    .height(Tokens.SidePill.SearchTouchHeight)
-                                                                    .graphicsLayer { alpha = baseFade() }
-                                                                    .clickable(role = Role.Button) { searching = true }
-                                                                    .testTag("side-panel-search-bar")
-                                                                    .arrives(3f, opened),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                Row(
-                                                                    Modifier
-                                                                        .fillMaxWidth()
-                                                                        .height(Tokens.SidePill.SearchDrawnHeight)
-                                                                        .clip(Tokens.PillShape)
-                                                                        .background(PillPalette.SearchFill, Tokens.PillShape)
-                                                                        .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape)
-                                                                        .padding(horizontal = Tokens.Medium),
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                                                                ) {
-                                                                    Icon(Icons.Outlined.Search, null, tint = LivingPalette.Quiet, modifier = Modifier.size(Tokens.IconSmall))
-                                                                    Text("Search all apps", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet, maxLines = 1)
-                                                                }
                                                             }
                                                         }
                                                     }
-                                                    SidePanelPage.TOOLS -> {
-                                                        SidePanelToolsPage(
-                                                            quickControls = quickControls,
-                                                            torchState = torchState,
-                                                            clock = clock,
-                                                            opened = opened,
-                                                            cols = if (isLargeText) 3 else 4,
-                                                            accessibilityRunning = accessibilityRunning,
-                                                            switchActions = switchActions,
-                                                            onTapTool = { tool ->
-                                                                if (tool.requiresAccessibility && !accessibilityRunning) {
-                                                                    toolNotice = "Turn on DriveLift Cockpit in Android's accessibility settings to use ${tool.label}."
-                                                                } else {
-                                                                    toolNotice = null
-                                                                    onTapTool(tool)
-                                                                }
-                                                            },
-                                                            noticeText = toolNotice,
-                                                            onOpenAccessibilitySettings = {
-                                                                toolNotice = null
-                                                                onOpenAccessibilitySettings()
-                                                            },
-                                                            onDismissNotice = { toolNotice = null },
-                                                        )
-                                                    }
                                                 }
+                                            }
+                                            item(key = "apps-heading") {
+                                                PanelHeading(
+                                                    text = "Apps",
+                                                    tag = "side-panel-apps-heading",
+                                                    modifier = Modifier
+                                                        .graphicsLayer { alpha = baseFade() }
+                                                        .arrives(2.5f, opened),
+                                                )
+                                            }
+                                            items(
+                                                count = entryRowCount(entries.size, cols),
+                                                key = { row -> "apps-row-$row" },
+                                                contentType = { "apps-row" },
+                                            ) { row ->
+                                                EntryRow(
+                                                    row = row,
+                                                    entries = entries,
+                                                    byPkg = byPkg,
+                                                    cols = cols,
+                                                    showLabels = settingsState.showAppNames,
+                                                    heldTarget = heldTarget,
+                                                    hiddenFolderId = renderedFolderId.takeIf { folderShows },
+                                                    onTapApp = onLaunchApp,
+                                                    onTapFolder = { folder ->
+                                                        openFolderId = folder.id
+                                                        renamingFolder = false
+                                                        addingToFolder = false
+                                                    },
+                                                    onLongPressApp = { pkg, rootIdx, bounds ->
+                                                        holdSubmenu = false
+                                                        heldTarget = HeldTarget(
+                                                            packageName = pkg,
+                                                            isFolder = false,
+                                                            source = HeldSource.GRID,
+                                                            rootIndex = rootIdx,
+                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
+                                                        )
+                                                    },
+                                                    onLongPressFolder = { folder, rootIdx, bounds ->
+                                                        holdSubmenu = false
+                                                        heldTarget = HeldTarget(
+                                                            isFolder = true,
+                                                            source = HeldSource.GRID,
+                                                            folderId = folder.id,
+                                                            rootIndex = rootIdx,
+                                                            slotBoundsInPanel = bounds.translate(-rest.topLeft),
+                                                        )
+                                                    },
+                                                    onFillHeldBounds = { bounds ->
+                                                        if (rest != Rect.Zero && heldTarget?.slotBoundsInPanel == Rect.Zero) {
+                                                            heldTarget = heldTarget?.copy(slotBoundsInPanel = bounds.translate(-rest.topLeft))
+                                                        }
+                                                    },
+                                                    onAdd = { adding = true },
+                                                    iconAlpha = { isHeldCell, hiddenForMorph -> cellFade(isHeldCell, hiddenForMorph) },
+                                                    onFolderBallBounds = { id, bounds -> folderBallBounds[id] = bounds },
+                                                    modifier = Modifier
+                                                        .padding(bottom = Tokens.Tiny)
+                                                        .arrives((3f + row).coerceAtMost(5f), opened),
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(Tokens.Tiny))
+                                        // "Search all apps" bar: 34 dp drawn inside a 48 dp touch target.
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(Tokens.SidePill.SearchTouchHeight)
+                                                .graphicsLayer { alpha = baseFade() }
+                                                .clickable(role = Role.Button) { searching = true }
+                                                .testTag("side-panel-search-bar")
+                                                .arrives(3f, opened),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .height(Tokens.SidePill.SearchDrawnHeight)
+                                                    .clip(Tokens.PillShape)
+                                                    .background(PillPalette.SearchFill, Tokens.PillShape)
+                                                    .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PillShape)
+                                                    .padding(horizontal = Tokens.Medium),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                                            ) {
+                                                Icon(Icons.Outlined.Search, null, tint = LivingPalette.Quiet, modifier = Modifier.size(Tokens.IconSmall))
+                                                Text("Search all apps", style = MaterialTheme.typography.bodySmall, color = LivingPalette.Quiet, maxLines = 1)
                                             }
                                         }
                                     }
@@ -1814,7 +1821,7 @@ fun SidePanel(
                 }
 
                 // Six flying chevrons leaving the pill's chevron (1.92 R below its middle) and closing into circles.
-                if (flows && !settled && gridSlotPositions.isNotEmpty() && rest != Rect.Zero && page == SidePanelPage.APPS && bodyMode == PanelBodyMode.MAIN) {
+                if (flows && !settled && toolSlotPositions.isNotEmpty() && rest != Rect.Zero && !mainList.canScrollBackward && bodyMode == PanelBodyMode.MAIN) {
                     Canvas(Modifier.fillMaxSize()) {
                         drawBurstChevrons(
                             timeSec = time.value,
@@ -1823,7 +1830,7 @@ fun SidePanel(
                                 x = if (onRightEdge) size.width else 0f,
                                 y = (from.box.center.y + 1.92f * from.corner - rest.top).coerceIn(0f, size.height),
                             ),
-                            slots = gridSlotPositions,
+                            slots = toolSlotPositions,
                             restTopLeft = rest.topLeft,
                             onRightEdge = onRightEdge,
                         )
@@ -2052,12 +2059,43 @@ private fun DrawScope.drawBurstChevrons(
     }
 }
 
+/** The page melts away at its top and bottom, so neither a row nor the torch's glow ends in a hard line. */
+private fun Modifier.softEnds(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val soft = (Tokens.Small.toPx() / size.height).coerceIn(0f, 0.5f)
+        val shown = CockpitLivePalette.White
+        val gone = shown.copy(alpha = 0f)
+        drawRect(
+            Brush.verticalGradient(0f to gone, soft to shown, 1f - soft to shown, 1f to gone),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** The apps and folders, with the Add cell after the last one, set out in rows of [cols]. */
+private fun entryRowCount(entryCount: Int, cols: Int): Int = (entryCount + 1 + cols - 1) / cols
+
 @Composable
-private fun EntryGrid(
+private fun PanelHeading(text: String, tag: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = LivingPalette.Quiet,
+        modifier = modifier
+            .padding(top = Tokens.Small, bottom = Tokens.Tiny)
+            .semantics { heading() }
+            .testTag(tag),
+    )
+}
+
+/** One row of the apps and folders on the side panel's page, so that only the rows in sight are composed. */
+@Composable
+private fun EntryRow(
+    row: Int,
     entries: List<SidePanelEntry>,
     byPkg: Map<String, PinnedAppInfo>,
     cols: Int,
-    showAdd: Boolean,
     showLabels: Boolean,
     heldTarget: HeldTarget?,
     hiddenFolderId: String?,
@@ -2067,96 +2105,76 @@ private fun EntryGrid(
     onLongPressFolder: (folder: SidePanelEntry.Folder, rootIndex: Int, boundsInRoot: Rect) -> Unit,
     onFillHeldBounds: (Rect) -> Unit,
     onAdd: () -> Unit,
-    iconAlpha: (index: Int, isHeldCell: Boolean, hiddenForMorph: Boolean) -> Float,
-    onSlotPosition: (Int, Offset) -> Unit,
+    iconAlpha: (isHeldCell: Boolean, hiddenForMorph: Boolean) -> Float,
     onFolderBallBounds: (String, Rect) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val totalCount = entries.size + if (showAdd) 1 else 0
-    val rows = (totalCount + cols - 1) / cols
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
-        for (r in 0 until rows) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                for (c in 0 until cols) {
-                    val idx = r * cols + c
-                    when {
-                        idx < entries.size -> {
-                            when (val entry = entries[idx]) {
-                                is SidePanelEntry.App -> {
-                                    val app = byPkg[entry.packageName]
-                                    if (app != null) {
-                                        var bounds by remember { mutableStateOf(Rect.Zero) }
-                                        val isHeld = heldTarget?.source == HeldSource.GRID &&
-                                            heldTarget.isFolder.not() &&
-                                            heldTarget.packageName == app.packageName
-                                        AppCell(
-                                            app = app,
-                                            held = isHeld,
-                                            highlighted = false,
-                                            showLabel = showLabels,
-                                            onTap = { onTapApp(app.packageName) },
-                                            onLongPress = { onLongPressApp(app.packageName, idx, bounds) },
-                                            iconAlpha = { iconAlpha(idx, isHeld, false) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .onGloballyPositioned { coords ->
-                                                    val topLeft = coords.positionInRoot()
-                                                    bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
-                                                    if (isHeld) onFillHeldBounds(bounds)
-                                                    onSlotPosition(
-                                                        idx,
-                                                        Offset(
-                                                            topLeft.x + coords.size.width / 2f,
-                                                            topLeft.y + coords.size.height * 0.36f,
-                                                        ),
-                                                    )
-                                                },
-                                        )
-                                    } else {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                                is SidePanelEntry.Folder -> {
-                                    var bounds by remember { mutableStateOf(Rect.Zero) }
-                                    val isHeld = heldTarget?.source == HeldSource.GRID &&
-                                        heldTarget.isFolder &&
-                                        heldTarget.folderId == entry.id
-                                    val hideForMorph = hiddenFolderId == entry.id
-                                    FolderCell(
-                                        folder = entry,
-                                        byPkg = byPkg,
-                                        held = isHeld,
-                                        highlighted = false,
-                                        showLabel = showLabels,
-                                        onTap = { onTapFolder(entry) },
-                                        onLongPress = { onLongPressFolder(entry, idx, bounds) },
-                                        iconAlpha = { iconAlpha(idx, isHeld, hideForMorph) },
-                                        onBallBounds = { ball -> onFolderBallBounds(entry.id, ball) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .onGloballyPositioned { coords ->
-                                                val topLeft = coords.positionInRoot()
-                                                bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
-                                                if (isHeld) onFillHeldBounds(bounds)
-                                                onSlotPosition(
-                                                    idx,
-                                                    Offset(
-                                                        topLeft.x + coords.size.width / 2f,
-                                                        topLeft.y + coords.size.height * 0.36f,
-                                                    ),
-                                                )
-                                            },
-                                    )
-                                }
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        for (c in 0 until cols) {
+            val idx = row * cols + c
+            when {
+                idx < entries.size -> {
+                    when (val entry = entries[idx]) {
+                        is SidePanelEntry.App -> {
+                            val app = byPkg[entry.packageName]
+                            if (app != null) {
+                                var bounds by remember { mutableStateOf(Rect.Zero) }
+                                val isHeld = heldTarget?.source == HeldSource.GRID &&
+                                    heldTarget.isFolder.not() &&
+                                    heldTarget.packageName == app.packageName
+                                AppCell(
+                                    app = app,
+                                    held = isHeld,
+                                    highlighted = false,
+                                    showLabel = showLabels,
+                                    onTap = { onTapApp(app.packageName) },
+                                    onLongPress = { onLongPressApp(app.packageName, idx, bounds) },
+                                    iconAlpha = { iconAlpha(isHeld, false) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onGloballyPositioned { coords ->
+                                            val topLeft = coords.positionInRoot()
+                                            bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                            if (isHeld) onFillHeldBounds(bounds)
+                                        },
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
-                        idx == entries.size && showAdd -> {
-                            Box(Modifier.weight(1f).graphicsLayer { alpha = iconAlpha(idx, false, false) }) {
-                                AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.fillMaxWidth())
-                            }
+                        is SidePanelEntry.Folder -> {
+                            var bounds by remember { mutableStateOf(Rect.Zero) }
+                            val isHeld = heldTarget?.source == HeldSource.GRID &&
+                                heldTarget.isFolder &&
+                                heldTarget.folderId == entry.id
+                            val hideForMorph = hiddenFolderId == entry.id
+                            FolderCell(
+                                folder = entry,
+                                byPkg = byPkg,
+                                held = isHeld,
+                                highlighted = false,
+                                showLabel = showLabels,
+                                onTap = { onTapFolder(entry) },
+                                onLongPress = { onLongPressFolder(entry, idx, bounds) },
+                                iconAlpha = { iconAlpha(isHeld, hideForMorph) },
+                                onBallBounds = { ball -> onFolderBallBounds(entry.id, ball) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { coords ->
+                                        val topLeft = coords.positionInRoot()
+                                        bounds = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                        if (isHeld) onFillHeldBounds(bounds)
+                                    },
+                            )
                         }
-                        else -> Spacer(Modifier.weight(1f))
                     }
                 }
+                idx == entries.size -> {
+                    Box(Modifier.weight(1f).graphicsLayer { alpha = iconAlpha(false, false) }) {
+                        AddCell(onAdd = onAdd, showLabel = showLabels, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                else -> Spacer(Modifier.weight(1f))
             }
         }
     }
