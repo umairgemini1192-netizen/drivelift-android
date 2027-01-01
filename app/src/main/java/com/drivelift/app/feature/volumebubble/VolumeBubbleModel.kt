@@ -53,7 +53,7 @@ enum class PillSize(
     }
 }
 
-/** How the pill behaves when another app hides the system bars (full screen). */
+/** What the pill does when another app hides the system bars (full screen). [STAY] keeps its look from normal screens. */
 enum class FullScreenMode(val label: String) {
     HIDE("Hide"),
     THIN_LINE("Thin line"),
@@ -171,7 +171,7 @@ object BubblePlacement {
     fun clampPillY(y: Int, size: PillSize, density: Float, screenHeightPx: Int): Int =
         clampY(y, (size.heightDp * density).roundToInt(), screenHeightPx)
 
-    /** Left x inside the window for a line of [lineWidthPx] in full-screen apps so it sits on the real screen edge. */
+    /** Left x inside the window for a line of [lineWidthPx] so it sits on the real screen edge. */
     fun thinLineLeftPx(
         onRight: Boolean,
         windowLeftPx: Int,
@@ -186,6 +186,7 @@ object BubblePlacement {
     /**
      * Exact touchable rectangle in window-local coordinates. Reaches at least 48 dp inward from the
      * screen edge at every size and excludes the extra glow/shadow margin so touches there pass through.
+     * The pill folded to its line takes only [Tokens.SidePill.THIN_TOUCH_DP], as it rests on every screen.
      */
     fun pillTouchRectInWindow(
         onRight: Boolean,
@@ -196,7 +197,14 @@ object BubblePlacement {
         windowHeightPx: Int,
         pillTopInWindowPx: Int,
         screenWidthPx: Int,
+        foldedToLine: Boolean = false,
     ): Pair<Int, Int> {
+        if (foldedToLine) {
+            val reach = (Tokens.SidePill.THIN_TOUCH_DP * density).roundToInt()
+            val edge = (if (onRight) screenWidthPx - reach else 0) - windowLeftPx
+            val from = edge.coerceIn(0, windowWidthPx)
+            return from to (edge + reach).coerceIn(from, windowWidthPx)
+        }
         val minTouchW = (pillTouchWidthDp(size) * density).roundToInt()
         val rawLeft = if (onRight) {
             min(screenWidthPx - minTouchW, screenWidthPx - (size.restShownDp * density).roundToInt()) - windowLeftPx
@@ -365,6 +373,20 @@ class VolumeBubblePrefs(context: Context) {
         get() = FullScreenMode.fromStored(prefs.getString(KEY_FULL_SCREEN, null))
         set(value) = prefs.edit().putString(KEY_FULL_SCREEN, value.name).apply()
 
+    /**
+     * Whether the pill rests as the thin line on normal screens too (owner, 2 January 2027: "Thin line means thin line
+     * everywhere", "behavior should follow the settings"). Until this choice is made, a [fullScreenMode] of Thin line
+     * stands for both.
+     */
+    var restsAsLine: Boolean
+        get() = prefs.getBoolean(KEY_RESTS_AS_LINE, fullScreenMode == FullScreenMode.THIN_LINE)
+        set(value) = prefs.edit().putBoolean(KEY_RESTS_AS_LINE, value).apply()
+
+    /** Sets what full-screen apps do and leaves the look on normal screens as it is. */
+    fun chooseFullScreenMode(mode: FullScreenMode) {
+        prefs.edit().putBoolean(KEY_RESTS_AS_LINE, restsAsLine).putString(KEY_FULL_SCREEN, mode.name).apply()
+    }
+
     /** 0 (solid) to 60 (60% see-through). */
     var seeThroughPercent: Int
         get() = prefs.getInt(KEY_SEE_THROUGH, 0).coerceIn(0, 60)
@@ -404,6 +426,7 @@ class VolumeBubblePrefs(context: Context) {
         const val KEY_LAST_KEY_VERDICT = "last_volume_key_verdict"
         const val KEY_SIZE = "pill_size"
         const val KEY_FULL_SCREEN = "full_screen_mode"
+        const val KEY_RESTS_AS_LINE = "rests_as_line"
         const val KEY_SEE_THROUGH = "see_through_percent"
         const val KEY_VIBRATE_ON_TOUCH = "vibrate_on_touch"
         const val KEY_SHOW_RECENT = "show_recent_apps"

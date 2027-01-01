@@ -66,7 +66,8 @@ class VolumeBubbleWindow(
     private val taps = BubbleTaps()
     private val quiet = Runnable { taps.onQuiet()?.let(::perform) }
     private val tuck = Runnable {
-        if (fullScreenWoken) {
+        // Under an open panel the pill keeps its shape, so the panel closes into it; the line follows after that.
+        if (fullScreenWoken && !panelOpen()) {
             fullScreenWoken = false
             applyVisibilityAndState()
         }
@@ -80,6 +81,7 @@ class VolumeBubbleWindow(
     private var lastForegroundPkg: String? = null
     private var systemBarsHidden = false
     private var fullScreenWoken = false
+    private var wasPanelOpen = false
     private var suppressedForTool = false
     private val clearToolSuppression = Runnable {
         suppressedForTool = false
@@ -106,9 +108,11 @@ class VolumeBubbleWindow(
     private fun onBarsHidden(hidden: Boolean) {
         if (hidden == systemBarsHidden) return
         systemBarsHidden = hidden
-        if (!hidden) fullScreenWoken = false
+        if (!hidden && !VolumeBubblePrefs(context).restsAsLine) fullScreenWoken = false
         applyVisibilityAndState()
     }
+
+    private fun panelOpen(): Boolean = VolumePanelActivity.isOpen || SidePanelActivity.isOpen
 
     val isShown: Boolean get() = pillView != null
 
@@ -237,6 +241,7 @@ class VolumeBubbleWindow(
                         windowHeightPx = curWinH,
                         pillTopInWindowPx = pillTop.roundToInt(),
                         screenWidthPx = sW,
+                        foldedToLine = view.isThinNow(),
                     )
                     val insideX = event.x in tLeft.toFloat()..tRight.toFloat()
                     val insideY = event.y in (pillTop - 4f * density)..(pillTop + curPillH + 4f * density)
@@ -250,16 +255,19 @@ class VolumeBubbleWindow(
                     wokeFromThinOnThisTouch = false
                     handler.removeCallbacks(tuck)
 
-                    // First touch on the full-screen thin line only brings the pill back.
-                    // Keep fullScreenWoken true until tuck fires so it re-thins after 2.5 s;
-                    // clear wokeFromThinOnThisTouch on UP so the second touch acts normally.
+                    // A touch unfolds the line, and fullScreenWoken holds the pill until tuck fires 2.5 s later.
+                    // The same touch already taps or drags. Only over a full-screen app, where a hand on a film
+                    // or a game lands there by chance, does the first touch just bring the pill back.
                     if (view.isThinNow()) {
-                        wokeFromThinOnThisTouch = true
                         fullScreenWoken = true
                         view.setThinTarget(false)
-                        slideTo(out = true)
-                        handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
-                        return@setOnTouchListener true
+                        if (systemBarsHidden) {
+                            wokeFromThinOnThisTouch = true
+                            if (curPrefs.vibrateOnTouch) v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            slideTo(out = true)
+                            handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
+                            return@setOnTouchListener true
+                        }
                     }
 
                     touchedHalf = BubblePlacement.pillHitHalf(event.y, pillTop, curSize, density)
@@ -409,7 +417,12 @@ class VolumeBubbleWindow(
         val excluded = lastForegroundPkg != null && lastForegroundPkg in prefs.excludedPackages
         val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE && !fullScreenWoken
         val hidden = !prefs.enabled || excluded || hideForFullScreen || suppressedForTool
-        val panelCovered = VolumePanelActivity.isOpen || SidePanelActivity.isOpen
+        val panelCovered = panelOpen()
+        if (wasPanelOpen && !panelCovered && fullScreenWoken) {
+            handler.removeCallbacks(tuck)
+            handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
+        }
+        wasPanelOpen = panelCovered
         val untouchable = hidden || panelCovered
 
         val flags = if (untouchable) {
@@ -430,7 +443,9 @@ class VolumeBubbleWindow(
         view.visibility = View.VISIBLE
         view.setHiddenForMode(hidden)
         view.setPanelCovered(panelCovered)
-        val thin = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.THIN_LINE && !fullScreenWoken
+        // Each row of the settings speaks for its own screens; Stay keeps what normal screens have.
+        val lineHere = prefs.restsAsLine || (systemBarsHidden && prefs.fullScreenMode == FullScreenMode.THIN_LINE)
+        val thin = lineHere && !fullScreenWoken
         view.setThinTarget(thin)
         view.syncPrefs(prefs)
         view.updateRegions(prefs.pillSize, prefs.onRight, lp.x, context.resources.displayMetrics.widthPixels)
@@ -531,6 +546,7 @@ class VolumeBubbleWindow(
                     VolumeBubblePrefs.KEY_RIGHT,
                     -> applySizeAndPosition()
                     VolumeBubblePrefs.KEY_FULL_SCREEN,
+                    VolumeBubblePrefs.KEY_RESTS_AS_LINE,
                     VolumeBubblePrefs.KEY_SEE_THROUGH,
                     VolumeBubblePrefs.KEY_EXCLUDED_PACKAGES,
                     VolumeBubblePrefs.KEY_VIBRATE_ON_TOUCH,
@@ -965,6 +981,7 @@ private class PillOverlayView(
             windowHeightPx = h,
             pillTopInWindowPx = top,
             screenWidthPx = screenW,
+            foldedToLine = isThinNow(),
         )
         val touchRect = Rect(tLeft, top, tRight, bottom)
         lastTouchRectForTest = Rect(touchRect)
@@ -1120,7 +1137,8 @@ private class PillOverlayView(
             targetLower,
             dt / ((if (targetLower > shownLower) Tokens.SidePill.TOUCH_IN_MS else Tokens.SidePill.TOUCH_OUT_MS) / 1000f),
         )
-        shownThin = approach(shownThin, targetThin, dt / (Tokens.SidePill.THIN_MS / 1000f))
+        val thinMs = if (targetThin > shownThin) Tokens.SidePill.THIN_MS else Tokens.SidePill.THIN_OPEN_MS
+        shownThin = approach(shownThin, targetThin, dt / (thinMs / 1000f))
         val panelFadeDur = if (targetPanelAlpha < shownPanelAlpha) 0.13f else 0.12f
         shownPanelAlpha = approach(shownPanelAlpha, targetPanelAlpha, dt / panelFadeDur)
 

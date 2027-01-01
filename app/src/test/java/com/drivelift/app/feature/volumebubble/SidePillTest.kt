@@ -207,6 +207,155 @@ class SidePillTest {
         assertTrue(again.yMigrated)
     }
 
+    /** Before preview.128 there was one choice; a saved Thin line stands for every screen, the other two leave the pill. */
+    @Test
+    fun theSavedFullScreenChoiceDecidesNormalScreensUntilThatRowIsUsed() {
+        val prefs = VolumeBubblePrefs(ApplicationProvider.getApplicationContext())
+        assertTrue("A new install rests as the line", prefs.restsAsLine)
+        prefs.fullScreenMode = FullScreenMode.HIDE
+        assertFalse(prefs.restsAsLine)
+        prefs.fullScreenMode = FullScreenMode.STAY
+        assertFalse(prefs.restsAsLine)
+        prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        assertTrue(prefs.restsAsLine)
+
+        // From here each row changes only itself.
+        prefs.chooseFullScreenMode(FullScreenMode.HIDE)
+        assertEquals(FullScreenMode.HIDE, prefs.fullScreenMode)
+        assertTrue("Normal screens keep the line", prefs.restsAsLine)
+        prefs.restsAsLine = false
+        assertEquals(FullScreenMode.HIDE, prefs.fullScreenMode)
+        prefs.chooseFullScreenMode(FullScreenMode.THIN_LINE)
+        assertFalse("Normal screens keep the pill", prefs.restsAsLine)
+    }
+
+    /** Owner, 2 January 2027: "behavior should follow the settings". Both rows, every choice, on the real window. */
+    @Test
+    fun everyPairOfChoicesDoesWhatTheSettingsSay() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            val lp = window.pillViewForTest()!!.layoutParams as WindowManager.LayoutParams
+            fun look() = when {
+                lp.alpha < 0.5f -> "hidden"
+                window.isThinTargetForTest() -> "line"
+                else -> "pill"
+            }
+            for (normalLine in listOf(false, true)) {
+                for (mode in FullScreenMode.entries) {
+                    prefs.restsAsLine = normalLine
+                    prefs.chooseFullScreenMode(mode)
+                    shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+                    val normal = if (normalLine) "line" else "pill"
+                    val full = when (mode) {
+                        FullScreenMode.HIDE -> "hidden"
+                        FullScreenMode.THIN_LINE -> "line"
+                        FullScreenMode.STAY -> normal
+                    }
+                    window.setSystemBarsHiddenForTest(false)
+                    assertEquals("normal screens, line=$normalLine $mode", normal, look())
+                    window.setSystemBarsHiddenForTest(true)
+                    assertEquals("full-screen app, line=$normalLine $mode", full, look())
+                    window.setSystemBarsHiddenForTest(false)
+                    assertEquals("back again, line=$normalLine $mode", normal, look())
+                }
+            }
+        } finally {
+            window.remove()
+        }
+    }
+
+    /** On Home the line is no extra step: the touch that unfolds it also opens, and it folds again when left alone. */
+    @Test
+    fun oneTapOnTheRestingLineOpensThePanelAndTheLineComesBack() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.restsAsLine = true
+        prefs.setPosition(onRight = false, y = 200, yMigrated = true)
+        val density = context.resources.displayMetrics.density
+        val app = shadowOf(context as android.app.Application)
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            window.setSystemBarsHiddenForTest(false)
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            fun tap(screenXDp: Float, lower: Boolean): Boolean {
+                shadowOf(Looper.getMainLooper()).idleFor(BubblePlacement.TUCK_DELAY_MS + 600, TimeUnit.MILLISECONDS)
+                view.layout(0, 0, lp.width, lp.height)
+                assertTrue("The line rests here", window.isThinTargetForTest())
+                while (app.nextStartedActivity != null) Unit
+                val x = screenXDp * density - lp.x
+                val y = lp.height / 2f + (if (lower) 50f else -30f) * density
+                val now = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+                val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
+                val taken = view.dispatchTouchEvent(down)
+                if (taken) {
+                    assertFalse("The touch unfolds the pill", window.isThinTargetForTest())
+                    view.dispatchTouchEvent(up)
+                }
+                down.recycle()
+                up.recycle()
+                shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
+                return taken
+            }
+            assertTrue(tap(6f, lower = true))
+            assertEquals(SidePanelActivity::class.java.name, app.nextStartedActivity.component!!.className)
+            assertTrue(tap(6f, lower = false))
+            assertEquals(VolumePanelActivity::class.java.name, app.nextStartedActivity.component!!.className)
+            assertFalse("The page beside the line keeps its touches", tap(34f, lower = true))
+            assertNull(app.nextStartedActivity)
+        } finally {
+            window.remove()
+        }
+    }
+
+    /** The panel closes into the pill it came from, and only then the line returns. */
+    @Test
+    fun thePillWaitsUnderAnOpenPanelAndFoldsAfterIt() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.restsAsLine = true
+        prefs.setPosition(onRight = false, y = 200, yMigrated = true)
+        val density = context.resources.displayMetrics.density
+        val later = { ms: Long -> shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS) }
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            window.setSystemBarsHiddenForTest(false)
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            view.layout(0, 0, lp.width, lp.height)
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 6f * density - lp.x, lp.height / 2f, 0)
+            val cancel = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_CANCEL, 6f * density - lp.x, lp.height / 2f, 0)
+            assertTrue(view.dispatchTouchEvent(down))
+            view.dispatchTouchEvent(cancel)
+            down.recycle()
+            cancel.recycle()
+
+            VolumePanelActivity.setOpenForTest(true)
+            VolumeBubbleWindow.notifyPanelChanged()
+            later(BubblePlacement.TUCK_DELAY_MS * 2)
+            assertFalse("The pill waits under the panel", window.isThinTargetForTest())
+            VolumePanelActivity.setOpenForTest(false)
+            VolumeBubbleWindow.notifyPanelChanged()
+            later(100)
+            assertFalse("The panel closes into the pill", window.isThinTargetForTest())
+            later(BubblePlacement.TUCK_DELAY_MS + 100)
+            assertTrue("The line comes back", window.isThinTargetForTest())
+        } finally {
+            VolumePanelActivity.setOpenForTest(false)
+            window.remove()
+        }
+    }
+
     @Test
     fun dragToOtherEdgeKeepsNewHeightUsingRealWindow() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -706,6 +855,7 @@ class SidePillTest {
         val prefs = VolumeBubblePrefs(context)
         prefs.enabled = true
         prefs.fullScreenMode = FullScreenMode.THIN_LINE
+        prefs.restsAsLine = false
         var hidden = false
         var asked = 0
         val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
@@ -838,6 +988,7 @@ class SidePillTest {
         val prefs = VolumeBubblePrefs(context)
         prefs.enabled = true
         prefs.pillSize = PillSize.SMALL
+        prefs.restsAsLine = false
         val density = context.resources.displayMetrics.density
 
         // Untrusted TYPE_APPLICATION_OVERLAY omits glow margin at every Android version.
@@ -1104,7 +1255,8 @@ class SidePillTest {
             window.show()
             prefs.onRight = false
             prefs.pillSize = PillSize.LARGE
-            prefs.fullScreenMode = FullScreenMode.HIDE
+            prefs.chooseFullScreenMode(FullScreenMode.HIDE)
+            prefs.restsAsLine = false
             prefs.seeThroughPercent = 40
             prefs.vibrateOnTouch = false
             prefs.showRecentApps = false
@@ -1118,6 +1270,7 @@ class SidePillTest {
             assertFalse(reloaded.onRight)
             assertEquals(PillSize.LARGE, reloaded.pillSize)
             assertEquals(FullScreenMode.HIDE, reloaded.fullScreenMode)
+            assertFalse(reloaded.restsAsLine)
             assertEquals(40, reloaded.seeThroughPercent)
             assertFalse(reloaded.vibrateOnTouch)
             assertFalse(reloaded.showRecentApps)

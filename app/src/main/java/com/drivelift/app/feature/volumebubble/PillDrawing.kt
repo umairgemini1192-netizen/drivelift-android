@@ -172,7 +172,7 @@ internal fun drawPill(
 
     // The glass goes flat against the screen's edge while its light gathers in the line.
     val edgeX = state.screenEdgeLocalX ?: if (state.onRight) width else 0f
-    val lineAlpha = foldPart(thin, 0.28f, 0.45f) * panelAlpha
+    val lineAlpha = foldPart(thin, 0.28f, 0.45f) * see
     val pillAlpha = 1f - foldPart(thin, 0.45f, 0.35f)
     val lineProgram = lineShader.takeIf { useHardwareShader }
     if (pillAlpha <= 0.004f) {
@@ -922,6 +922,7 @@ internal fun PillCanvas(
     fitToBounds: Boolean = false,
 ) {
     val shader = remember { createPillShader() }
+    val lineShader = remember { createEdgeLineShader() }
     ComposeCanvas(modifier) {
         val canvas = drawContext.canvas.nativeCanvas
         if (fitToBounds) {
@@ -932,10 +933,10 @@ internal fun PillCanvas(
             canvas.translate(size.width / 2f, size.height / 2f)
             canvas.scale(k, k)
             canvas.translate(-pillW / 2f, -pillH / 2f)
-            drawPill(canvas = canvas, width = pillW, height = pillH, density = density, state = state, shader = shader)
+            drawPill(canvas = canvas, width = pillW, height = pillH, density = density, state = state, shader = shader, lineShader = lineShader)
             canvas.restore()
         } else {
-            drawPill(canvas = canvas, width = size.width, height = size.height, density = density, state = state, shader = shader)
+            drawPill(canvas = canvas, width = size.width, height = size.height, density = density, state = state, shader = shader, lineShader = lineShader)
         }
     }
 }

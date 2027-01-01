@@ -174,8 +174,12 @@ class SidePanelActivity : ComponentActivity() {
                             prefs.pillSize = size
                             settingsState = readSettings(prefs)
                         },
+                        onRestChange = { line ->
+                            prefs.restsAsLine = line
+                            settingsState = readSettings(prefs)
+                        },
                         onFullScreenChange = { mode ->
-                            prefs.fullScreenMode = mode
+                            prefs.chooseFullScreenMode(mode)
                             settingsState = readSettings(prefs)
                         },
                         onSeeThroughChange = { pct ->
@@ -291,6 +295,7 @@ class SidePanelActivity : ComponentActivity() {
     private fun readSettings(prefs: VolumeBubblePrefs) = SidePanelSettingsState(
         onRight = prefs.onRight,
         pillSize = prefs.pillSize,
+        restsAsLine = prefs.restsAsLine,
         fullScreenMode = prefs.fullScreenMode,
         seeThroughPercent = prefs.seeThroughPercent,
         showRecentApps = prefs.showRecentApps,
