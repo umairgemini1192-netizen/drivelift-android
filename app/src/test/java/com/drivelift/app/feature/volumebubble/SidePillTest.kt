@@ -16,13 +16,16 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
 import com.drivelift.app.feature.cockpit.overlay.CockpitAccessibilityService
 import com.drivelift.app.feature.sidepanel.SidePanelActivity
+import com.drivelift.app.feature.sidepanel.SidePanelAppCache
 import com.drivelift.app.feature.sidepanel.SidePanelTools
 import com.drivelift.app.ui.MotionKit
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -39,6 +43,22 @@ import kotlin.math.roundToInt
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class SidePillTest {
+    /**
+     * Showing the pill reads the installed apps on a background thread. In a test that thread can
+     * outlive its test and load an Android class (AppOpsManager) while Robolectric clears up. The
+     * class then stays broken for this whole test process and every test after it fails. No test
+     * here looks at that list, so the warm-up counts as already under way.
+     */
+    @Before
+    fun noAppListWarmUp() {
+        ReflectionHelpers.setField(SidePanelAppCache, "warming", true)
+    }
+
+    @After
+    fun appListWarmUpAgain() {
+        ReflectionHelpers.setField(SidePanelAppCache, "warming", false)
+    }
+
     @Test
     fun hitHalfFollowsTheSeamAtAllThreeSizesAndBothEdges() {
         val density = 2.625f
