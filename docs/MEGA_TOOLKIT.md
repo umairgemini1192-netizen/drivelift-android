@@ -39,7 +39,7 @@ The workflow `.github/workflows/build-mega-toolkit.yml` runs only on `workflow_d
 - Checks every `LOAD` segment alignment alone is at least `0x4000` (16 KB) via `.github/gate/mega_toolkit_checks.py align`.
 - Checks `NEEDED` libraries via `.github/gate/mega_toolkit_checks.py needed` so `libmega.so` depends only on Android's own libraries (`libc.so`, `libm.so`, `libdl.so`, `liblog.so`, `libz.so`, `libandroid.so`, `libjnigraphics.so`) and never `libc++_shared.so`.
 - Measures raw stripped `arm64-v8a/libmega.so` (DriveLift's APK stores native libraries uncompressed), prints the size report including the deflated size for information only, and enforces the 30 MB (31,457,280 bytes) cap on the raw stripped `arm64-v8a` size.
-- Verifies `LICENSES.txt` includes `meganz/sdk` and every target vcpkg package recorded in `vcpkg_installed/vcpkg/info/*.list` for `arm64-android` and `x64-android` via `.github/gate/mega_toolkit_checks.py licenses-dir` (ignoring host triplets and CMake-only share folders like `unofficial-sodium` and `unofficial-sqlite3`).
+- Verifies `LICENSES.txt` includes `meganz/sdk` and every target vcpkg package recorded in `vcpkg_installed/vcpkg/info/*.list` for `arm64-android-mega` and `x64-android-mega` via `.github/gate/mega_toolkit_checks.py licenses-dir` (ignoring host triplets and CMake-only share folders like `unofficial-sodium` and `unofficial-sqlite3`).
 - Uploads `mega-toolkit-f9ca0dc74d92.zip`, `SHA256SUMS.txt`, and `LICENSES.txt` as a workflow artifact retained for 7 days.
 - When `publish` is `true`, the `publish` job checks that tag `mega-toolkit-f9ca0dc74d92` does not already exist, verifies the downloaded zip matches the `zip_sha256` output from `build`, and creates the pre-release.
 

@@ -76,7 +76,7 @@ class MegaToolkitConfigTest(unittest.TestCase):
         self.assertIn("contents: write", text)
         self.assertIn("mega_toolkit_checks.py align", text)
         self.assertIn("mega_toolkit_checks.py needed", text)
-        self.assertIn("mega_toolkit_checks.py licenses-dir", text)
+        self.assertIn('mega_toolkit_checks.py licenses-dir "${LIC_OUT}" "${WORKDIR}" arm64-android-mega x64-android-mega', text)
         self.assertIn("actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e", text)
         self.assertIn("gh release view", text)
         self.assertIn("--prerelease", text)
@@ -124,31 +124,59 @@ class MegaToolkitConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             info = root / "build-arm64-v8a" / "vcpkg_installed" / "vcpkg" / "info"
-            share = root / "build-arm64-v8a" / "vcpkg_installed" / "arm64-android" / "share"
+            share = root / "build-arm64-v8a" / "vcpkg_installed" / "arm64-android-mega" / "share"
             info.mkdir(parents=True)
             # CMake-only share folders with no copyright must be ignored.
             (share / "unofficial-sodium").mkdir(parents=True)
             (share / "unofficial-sqlite3").mkdir(parents=True)
             # Host triplet package must be ignored.
             (info / "hostpkg_1.0.0_x64-linux.list").write_text("", encoding="utf-8")
-            # Real Android target package.
-            (info / "openssl_3.3.0_arm64-android.list").write_text("", encoding="utf-8")
-            (info / "curl_8.9.0_x64-android.list").write_text("", encoding="utf-8")
+            # Real Android target packages using MEGA's overlay triplets.
+            (info / "openssl_3.3.0_arm64-android-mega.list").write_text("", encoding="utf-8")
+            (info / "curl_8.9.0_x64-android-mega.list").write_text("", encoding="utf-8")
 
             good_lic = (
                 "=== meganz/sdk v10.24.0 (f9ca0dc74d922ce7925449bed3bc1941824c79c3) ===\nBSD\n"
-                "=== build-arm64-v8a/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n"
-                "=== build-x86_64/vcpkg_installed/x64-android/share/curl/copyright ===\ncurl\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android-mega/share/openssl/copyright ===\nApache\n"
+                "=== build-x86_64/vcpkg_installed/x64-android-mega/share/curl/copyright ===\ncurl\n"
             )
             found = checks.check_licenses_from_vcpkg_info(good_lic, root)
             self.assertEqual(["curl", "openssl"], found)
 
             missing_pkg_lic = (
                 "=== meganz/sdk v10.24.0 (f9ca0dc74d922ce7925449bed3bc1941824c79c3) ===\nBSD\n"
-                "=== build-arm64-v8a/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android-mega/share/openssl/copyright ===\nApache\n"
             )
             with self.assertRaises(ValueError):
                 checks.check_licenses_from_vcpkg_info(missing_pkg_lic, root)
+
+        # Stock triplets (without -mega) must fail.
+        with tempfile.TemporaryDirectory() as stock_tmp:
+            sroot = Path(stock_tmp)
+            sinfo = sroot / "build-arm64-v8a" / "vcpkg_installed" / "vcpkg" / "info"
+            sinfo.mkdir(parents=True)
+            (sinfo / "openssl_3.3.0_arm64-android.list").write_text("", encoding="utf-8")
+            (sinfo / "curl_8.9.0_x64-android.list").write_text("", encoding="utf-8")
+            lic = (
+                "=== meganz/sdk v10.24.0 ===\nBSD\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android/share/openssl/copyright ===\nApache\n"
+                "=== build-x86_64/vcpkg_installed/x64-android/share/curl/copyright ===\ncurl\n"
+            )
+            with self.assertRaisesRegex(ValueError, "arm64-android-mega"):
+                checks.check_licenses_from_vcpkg_info(lic, sroot)
+
+        # Only one of the two -mega triplets must fail and name the missing one.
+        with tempfile.TemporaryDirectory() as one_tmp:
+            oroot = Path(one_tmp)
+            oinfo = oroot / "build-arm64-v8a" / "vcpkg_installed" / "vcpkg" / "info"
+            oinfo.mkdir(parents=True)
+            (oinfo / "openssl_3.3.0_arm64-android-mega.list").write_text("", encoding="utf-8")
+            lic = (
+                "=== meganz/sdk v10.24.0 ===\nBSD\n"
+                "=== build-arm64-v8a/vcpkg_installed/arm64-android-mega/share/openssl/copyright ===\nApache\n"
+            )
+            with self.assertRaisesRegex(ValueError, "x64-android-mega"):
+                checks.check_licenses_from_vcpkg_info(lic, oroot)
 
         with tempfile.TemporaryDirectory() as empty_tmp:
             with self.assertRaises(ValueError):

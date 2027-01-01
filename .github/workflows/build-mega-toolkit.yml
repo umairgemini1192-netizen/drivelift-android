@@ -201,7 +201,7 @@ jobs:
             done
           } > "${LIC_OUT}"
           test -s "${LIC_OUT}"
-          python3 .github/gate/mega_toolkit_checks.py licenses-dir "${LIC_OUT}" "${WORKDIR}" arm64-android x64-android
+          python3 .github/gate/mega_toolkit_checks.py licenses-dir "${LIC_OUT}" "${WORKDIR}" arm64-android-mega x64-android-mega
           echo "Collected licence notices:"
           grep "^=== " "${LIC_OUT}"
 

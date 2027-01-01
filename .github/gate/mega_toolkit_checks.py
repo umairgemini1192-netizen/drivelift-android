@@ -56,13 +56,21 @@ def check_needed_libs(readelf_d_output: str, abi: str) -> list[str]:
     return needed
 
 
-def find_target_vcpkg_packages(workdir: Path, target_triplets: tuple[str, ...] = ("arm64-android", "x64-android")) -> list[str]:
+DEFAULT_TARGET_TRIPLETS = ("arm64-android-mega", "x64-android-mega")
+
+
+def find_target_vcpkg_packages(
+    workdir: Path,
+    target_triplets: tuple[str, ...] = DEFAULT_TARGET_TRIPLETS,
+) -> list[str]:
     """Read installed package names from vcpkg_installed/vcpkg/info/<pkg>_<ver>_<triplet>.list.
 
     Only considers the requested Android target triplets (ignoring host triplets and CMake-only
-    share folders such as unofficial-sodium and unofficial-sqlite3).
+    share folders such as unofficial-sodium and unofficial-sqlite3). Fails if any requested
+    triplet has no .list files.
     """
     packages: set[str] = set()
+    found_triplets: set[str] = set()
     for list_file in sorted(workdir.glob("**/vcpkg_installed/vcpkg/info/*.list")):
         stem = list_file.stem
         for triplet in target_triplets:
@@ -73,18 +81,20 @@ def find_target_vcpkg_packages(workdir: Path, target_triplets: tuple[str, ...] =
                     pkg = name_and_ver.split("_", 1)[0]
                     if pkg:
                         packages.add(pkg)
+                        found_triplets.add(triplet)
+    missing = [t for t in target_triplets if t not in found_triplets]
+    if missing:
+        raise ValueError(f"No vcpkg .list files found for target triplet(s): {missing}")
     return sorted(packages)
 
 
 def check_licenses_from_vcpkg_info(
     licenses_text: str,
     workdir: Path,
-    target_triplets: tuple[str, ...] = ("arm64-android", "x64-android"),
+    target_triplets: tuple[str, ...] = DEFAULT_TARGET_TRIPLETS,
 ) -> list[str]:
     """Verify LICENSES.txt covers MEGA and every target package recorded by vcpkg."""
     packages = find_target_vcpkg_packages(workdir, target_triplets)
-    if not packages:
-        raise ValueError(f"No vcpkg .list files found for target triplets: {list(target_triplets)}")
     check_licenses_file(licenses_text, packages)
     return packages
 
@@ -137,7 +147,7 @@ def _main(argv: list[str]) -> int:
     if cmd == "licenses-dir":
         text = Path(argv[2]).read_text(encoding="utf-8")
         workdir = Path(argv[3])
-        triplets = tuple(argv[4:]) if len(argv) > 4 else ("arm64-android", "x64-android")
+        triplets = tuple(argv[4:]) if len(argv) > 4 else DEFAULT_TARGET_TRIPLETS
         pkgs = check_licenses_from_vcpkg_info(text, workdir, triplets)
         print(f"LICENSES.txt covers meganz/sdk and {len(pkgs)} vcpkg target package(s): {pkgs}")
         return 0
