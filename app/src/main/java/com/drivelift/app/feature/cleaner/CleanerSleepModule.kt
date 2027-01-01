@@ -43,6 +43,7 @@ import com.drivelift.app.feature.cleaner.engine.DuplicateFileFinder
 import com.drivelift.app.feature.cleaner.engine.DuplicateGroup
 import com.drivelift.app.feature.cleaner.engine.SafeStorageCleanupExecutor
 import com.drivelift.app.feature.cleaner.ui.CleanerDashboardUiState
+import com.drivelift.app.feature.cleaner.ui.CleanerScanStep
 import com.drivelift.app.feature.cleaner.ui.DeepCleanCardSummary
 import com.drivelift.app.feature.cleaner.ui.DeepCleanDestination
 import com.drivelift.app.feature.hibernation.engine.AppDrainCandidate
@@ -61,6 +62,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +131,9 @@ class CleanerSleepModule(
     private var cachedDuplicateGroups: List<DuplicateGroup> = emptyList()
     private var initialScanTriggered = false
     private var activeAutoCleanJob: Job? = null
+
+    /** Counts the cleans, so one that was replaced never takes the "cleaning" state from the next. */
+    private val cleanRuns = java.util.concurrent.atomic.AtomicInteger(0)
     private var activeAutoSleepJob: Job? = null
     private var pairingDiscoveryJob: Job? = null
 
@@ -192,6 +197,8 @@ class CleanerSleepModule(
             _cleanerState.update {
                 it.copy(
                     isLoading = !keepCelebration,
+                    scannedFileCount = 0,
+                    scanStep = CleanerScanStep.FILES,
                     errorMessage = null,
                     needsUsageAccess = !hasUsage,
                     autoModeStatus = status,
@@ -202,8 +209,12 @@ class CleanerSleepModule(
 
             runCatching {
                 val roots = defaultScanRoots()
-                val junkResult = junkScanner.scan(roots)
+                val junkResult = junkScanner.scan(roots) { count ->
+                    _cleanerState.update { it.copy(scannedFileCount = count) }
+                }
+                _cleanerState.update { it.copy(scannedFileCount = junkResult.scannedFileCount, scanStep = CleanerScanStep.APPS) }
                 val appGroups = if (hasUsage) appAggregator.aggregate() else emptyList()
+                _cleanerState.update { it.copy(scanStep = CleanerScanStep.DUPLICATES) }
                 val dupGroups = duplicateFinder.findDuplicates(roots)
                 cachedDuplicateGroups = dupGroups
 
@@ -301,10 +312,15 @@ class CleanerSleepModule(
 
     fun executeSelectedCleanup() {
         activeAutoCleanJob?.cancel()
+        val run = cleanRuns.incrementAndGet()
         activeAutoCleanJob = scope.launch {
+            coroutineContext.job.invokeOnCompletion {
+                if (cleanRuns.get() == run) _cleanerState.update { it.copy(cleaningCount = null) }
+            }
             val state = _cleanerState.value
             val selectedItems = state.groups.flatMap { it.items }.filter { it.id in state.selectedItemIds }
             if (selectedItems.isEmpty()) return@launch
+            _cleanerState.update { it.copy(cleaningCount = selectedItems.size) }
 
             val cacheItems = selectedItems.filter {
                 it.category == CleanerCategory.HIDDEN_CACHE || it.category == CleanerCategory.VISIBLE_CACHE
@@ -461,6 +477,7 @@ class CleanerSleepModule(
                 )
                 _cleanerState.update {
                     it.copy(
+                        cleaningCount = null,
                         guidedPill = pill,
                         autoModeStatus = refreshedStatus,
                         autoProgressMessage = null,
@@ -469,6 +486,7 @@ class CleanerSleepModule(
             } else {
                 _cleanerState.update {
                     it.copy(
+                        cleaningCount = null,
                         celebrationReclaimedBytes = totalReclaimed,
                         celebrationDeletedCount = cleanedCount,
                         celebrationWirelessDebuggingTurnedOff = wirelessDebuggingTurnedOff,

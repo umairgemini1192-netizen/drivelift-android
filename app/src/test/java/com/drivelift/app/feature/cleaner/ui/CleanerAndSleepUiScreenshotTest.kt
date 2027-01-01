@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -32,6 +33,7 @@ import com.drivelift.app.feature.automode.AutoModeStatusSnapshot
 import com.drivelift.app.feature.automode.AutoModeWizardState
 import com.drivelift.app.feature.automode.AutoModeWizardStep
 import com.drivelift.app.feature.automode.ui.AutoModeSetupContent
+import com.drivelift.app.feature.cleaner.cache.AutoClearProgress
 import com.drivelift.app.feature.cleaner.cache.GuidedPillMode
 import com.drivelift.app.feature.cleaner.cache.GuidedPillState
 import com.drivelift.app.feature.cleaner.engine.CleanerCategory
@@ -201,9 +203,10 @@ class CleanerAndSleepUiScreenshotTest {
     private fun launchAndCaptureV3(
         name: String,
         content: @androidx.compose.runtime.Composable () -> Unit,
+        folder: String = "build/outputs/screenshots/v3",
         verify: (Variant) -> Unit,
     ) {
-        if (record) java.io.File("build/outputs/screenshots/v3").mkdirs()
+        if (record) java.io.File(folder).mkdirs()
         for (variant in Variant.entries) {
             RuntimeEnvironment.setQualifiers(variant.qualifiers)
             RuntimeEnvironment.setFontScale(variant.fontScale)
@@ -225,7 +228,7 @@ class CleanerAndSleepUiScreenshotTest {
                 verify(variant)
                 if (record) {
                     compose.onRoot().captureRoboImage(
-                        "build/outputs/screenshots/v3/$name-${variant.name.lowercase()}.png",
+                        "$folder/$name-${variant.name.lowercase()}.png",
                     )
                 }
             }
@@ -271,17 +274,22 @@ class CleanerAndSleepUiScreenshotTest {
                 )
             },
             verify = { variant ->
-                compose.onNodeWithTag("cleaner-mood-hero").assertIsDisplayed()
-                compose.onNodeWithTag("cleaner-odometer-counter").assertIsDisplayed()
-                compose.onNodeWithTag("cleaner-segmented-capacity-bar").assertIsDisplayed()
+                compose.onNodeWithTag("cleaner-state-hero").assertIsDisplayed()
+                compose.onNodeWithTag("cleaner-state-shape").assertIsDisplayed()
+                compose.onNodeWithTag("cleaner-segmented-capacity-bar").assertExists()
                 compose.onNodeWithTag("cleaner-execute-button").assertHeightIsAtLeast(Tokens.TouchTarget)
                 if (variant == Variant.STANDARD) {
+                    // The bars start below the first screen now that the hero carries the state shape.
+                    compose.onNodeWithTag("cleaner-dashboard-list").performScrollToKey("categories-bars")
+                    pump(4)
                     compose.onNodeWithTag("cleaner-categories-bars").assertExists()
                     // The bars name the Cleaner's own categories (owner's redesign, 22 December 2026).
                     compose.onNode(
                         androidx.compose.ui.test.hasText("Hidden app caches") and
                             androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("cleaner-categories-bars")),
                     ).assertExists()
+                    compose.onNodeWithTag("cleaner-dashboard-list").performScrollToKey("automode-status-banner")
+                    pump(4)
                 }
             },
         )
@@ -329,7 +337,7 @@ class CleanerAndSleepUiScreenshotTest {
                 )
             },
             verify = { variant ->
-                compose.onNodeWithTag("cleaner-mood-hero").assertIsDisplayed()
+                compose.onNodeWithTag("cleaner-state-hero").assertIsDisplayed()
                 if (variant == Variant.STANDARD) {
                     compose.onNodeWithTag("cleaner-celebration-panel").assertIsDisplayed()
                     compose.onNodeWithText("Cleanup complete").assertIsDisplayed()
@@ -338,6 +346,100 @@ class CleanerAndSleepUiScreenshotTest {
             },
         )
     }
+
+    /** Every state of the shape on the real screen, on the evidence sheets (the main folder). */
+    private fun captureState(name: String, state: CleanerDashboardUiState, spoken: String) = launchAndCaptureV3(
+        name = "cleaner-state-$name",
+        folder = "build/outputs/screenshots",
+        content = {
+            CleanerDashboardContent(
+                state = state,
+                onBack = {},
+                onRescan = {},
+                onGrantUsageAccess = {},
+                onToggleCategoryExpand = {},
+                onToggleCategorySelection = {},
+                onToggleItemSelection = {},
+                onExecuteClean = {},
+                onDismissCelebration = {},
+                onOpenDeepClean = {},
+                onOpenGuidedAppInfo = {},
+                onConfirmGuidedStep = {},
+                onSkipGuidedStep = {},
+                onCancelGuidedSession = {},
+            )
+        },
+        verify = {
+            // Banners and pills may stand above the hero on a small screen; the picture is of the shape.
+            compose.onNodeWithTag("cleaner-dashboard-list").performScrollToKey("hero")
+            pump(4)
+            compose.onNodeWithTag("cleaner-state-shape").assertIsDisplayed()
+            compose.onNodeWithTag("cleaner-state-shape").assertContentDescriptionEquals(spoken)
+        },
+    )
+
+    private val foundState = CleanerDashboardUiState(
+        groups = listOf(sampleSafeGroup, sampleReviewGroup),
+        selectedItemIds = setOf("HIDDEN_CACHE:com.example.browser", "HIDDEN_CACHE:com.example.maps"),
+        breakdown = sampleBreakdown,
+        deepCleanCards = sampleDeepCards,
+    )
+
+    @Test
+    fun stateShapeScanning() = captureState(
+        "scanning",
+        CleanerDashboardUiState(isLoading = true, scannedFileCount = 4_120, scanStep = CleanerScanStep.DUPLICATES),
+        "Scanning",
+    )
+
+    @Test
+    fun stateShapeCleaning() = captureState(
+        "cleaning",
+        foundState.copy(
+            cleaningCount = 24,
+            autoClear = AutoClearProgress(
+                done = 15, total = 24, currentAppLabel = "City Maps", cleared = 15, skipped = 0,
+                freedBytes = 612L * 1024L * 1024L,
+            ),
+        ),
+        "Cleaning",
+    )
+
+    @Test
+    fun stateShapeGuided() = captureState(
+        "guided",
+        foundState.copy(
+            guidedPill = GuidedPillState(
+                mode = GuidedPillMode.GUIDED_CLEAN,
+                isActive = true,
+                currentIndex = 1,
+                totalCount = 4,
+                currentAppLabel = "Web Browser",
+                currentPackageName = "com.example.browser",
+                instruction = "Open App Info, tap Storage, then Clear cache.",
+                completedCount = 1,
+                skippedCount = 0,
+                reclaimedBytes = 290L * 1024L * 1024L,
+            ),
+        ),
+        "Your taps finish it, app 2 of 4",
+    )
+
+    @Test
+    fun stateShapeFailed() = captureState(
+        "failed",
+        CleanerDashboardUiState(errorMessage = "Unable to complete storage scan."),
+        "Scan stopped",
+    )
+
+    @Test
+    fun stateShapeNothingToClean() = captureState(
+        "clean",
+        CleanerDashboardUiState(
+            breakdown = sampleBreakdown.copy(safeUnneededBytes = 0L, hiddenCacheBytes = 0L, filesToReviewBytes = 0L),
+        ),
+        "Storage is clean",
+    )
 
     @Test
     fun cleanerDashboardPermissionErrorAndEmptyState() {

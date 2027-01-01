@@ -283,6 +283,194 @@ object Tokens {
         const val VIDEO_COMPARE_SYNC = 500
     }
 
+    /**
+     * The living glass (owner's go, 31 December 2026): the open Cockpit and the Volume panel. The
+     * panel is as wide as the decks on the launcher's Home; everything round on it is a part of
+     * [DesignWidth] and gets smaller with a narrower panel, down to [MIN_SCALE].
+     */
+    object Living {
+        val PanelWidth = 416.dp
+        val PanelRadius = 32.dp
+        val PanelShape = RoundedCornerShape(PanelRadius)
+        val DesignWidth = 384.dp
+        const val MIN_SCALE = 0.62f
+
+        val SwitchBall = 62.dp
+        val NetworkBall = 125.dp
+        val NetworkBallSmall = 50.dp
+        val LevelBall = 150.dp
+        val LevelBallSmall = 58.dp
+
+        /** The narrowest a switch's column may be, for each step of text size, before two rows. */
+        val SwitchColumnMin = 66.dp
+        val Rim = 1.2.dp
+        val Hair = 0.75.dp
+        val BarHeight = 48.dp
+        val SlabShape = RoundedCornerShape(20.dp)
+        val StripShape = RoundedCornerShape(24.dp)
+        val PinnedIcon = 44.dp
+
+        /** A speed with its unit, the speed chart, and the header with title and buttons on one line. */
+        val SpeedWidth = 74.dp
+        val ChartMin = 40.dp
+        val OneLineHeader = 300.dp
+        const val SMALLEST_TEXT = 0.72f
+
+        /** Under the glass: with Android's blur behind it, and without. */
+        const val COVER = 0.10f
+        const val COVER_NO_BLUR = 0.82f
+        const val VOLUME_COVER = 0.45f
+
+        const val VOLUME_COVER_NO_BLUR = 0.94f
+
+        /** The ring of steps round the big level, and the two springs that spread a panel from a small shape. */
+        val LevelRing = 24.dp
+        const val SPREAD_WIDE_HZ = 1.60f
+        const val SPREAD_WIDE_DAMPING = 0.80f
+        const val SPREAD_TALL_HZ = 1.45f
+        const val SPREAD_TALL_DAMPING = 0.76f
+        const val GATHER_MS = 640
+        const val NOTICE_MS = 1_500L
+
+        /** Behind a panel, with Android's blur and without: how much of the screen's light is taken away. */
+        const val DIM_BLUR = 0.30f
+        const val DIM_NO_BLUR = 0.60f
+        const val BLUR_STEPS = 6
+
+        /** Opening: the glass comes to rest in about 0.8 s and the last part at about 1.2 s. */
+        const val OPEN_DAMPING = 0.78f
+        const val OPEN_STIFFNESS = 90f
+        const val OPEN_SECONDS = 1.4f
+        const val OPEN_MS = 1_400
+        const val CLOSE_MS = 560
+        const val CALM_MS = 250
+        const val ARRIVE_AFTER_S = 0.25f
+        const val ARRIVE_STEP_S = 0.034f
+        const val ARRIVE_S = 0.42f
+        const val BORDER_LIGHT_S = 1.0f
+
+        /** Changes: a switch, the two networks or two levels trading places, a bar, a word. */
+        const val SWITCH_MS = 420
+        const val SWAP_MS = 700
+        const val BAR_MS = 220
+        const val STEP_MS = 90
+        const val WORD_MS = 260
+        const val BLOOM_MS = 480
+        const val RING_MS = 420
+
+        /** Frames a second while a panel is used, and from [REST_AFTER_MS] after the last touch. */
+        const val LIVE_FPS = 30
+        const val REST_FPS = 12
+        const val REST_AFTER_MS = 10_000L
+
+        /** The speed chart: how far back it goes and the least it is scaled to, in bytes a second. */
+        const val CHART_SECONDS = 60
+        const val CHART_FLOOR = 250_000f
+    }
+
+    /** Two-part edge pill and side panel dimensions, motion timings, and refresh rates. */
+    object SidePill {
+        const val SMALL_R_DP = 16.8f
+        const val MEDIUM_R_DP = 20f
+        const val LARGE_R_DP = 24f
+
+        const val SMALL_WIDTH_DP = 34f
+        const val MEDIUM_WIDTH_DP = 40f
+        const val LARGE_WIDTH_DP = 48f
+
+        const val SMALL_HEIGHT_DP = 123f
+        const val MEDIUM_HEIGHT_DP = 146f
+        const val LARGE_HEIGHT_DP = 175f
+
+        const val SMALL_UPPER_DP = 74f
+        const val MEDIUM_UPPER_DP = 88f
+        const val LARGE_UPPER_DP = 105f
+
+        const val SMALL_LOWER_DP = 49f
+        const val MEDIUM_LOWER_DP = 58f
+        const val LARGE_LOWER_DP = 69f
+
+        const val SMALL_REST_SHOWN_DP = 23.5f
+        const val MEDIUM_REST_SHOWN_DP = 28f
+        const val LARGE_REST_SHOWN_DP = 33.6f
+
+        const val SEAM_R = 0.75f
+        const val HALF_HEIGHT_R = 3.64f
+        const val SEAM_BAND_DP = 4f
+        const val SHOWN_MARGIN_DP = 2f
+        const val GLOW_PAD_DP = 12f
+        const val MAX_EXCLUSION_DP = 200f
+        const val THIN_LINE_DP = 2.3f
+        const val OLD_BUBBLE_DP = 48f
+        const val TOUCH_SCALE = 1.022f
+
+        const val SLIDE_OUT_MS = 140L
+        const val SLIDE_IN_MS = 300L
+        const val THIN_MS = 500L
+        const val MUTE_IN_MS = 220L
+        const val MUTE_OUT_MS = 300L
+        const val TOUCH_IN_MS = 100L
+        const val TOUCH_OUT_MS = 250L
+        const val VOLUME_STEP_MS = 90L
+        const val VIBRATE_SHAKE_MS = 400L
+
+        const val REST_FPS = 12
+        const val ACTIVE_FPS = 30
+        const val SAVER_FPS = 6
+
+        val PanelWidth = 320.dp
+        val PanelHeight = 520.dp
+        val PanelHeightLarge = 604.dp
+        val PanelRadius = 31.dp
+        val PanelShape = RoundedCornerShape(PanelRadius)
+        val PanelEdgeGap = 12.dp
+        val HeaderPillBadge = 32.dp
+        val ChoiceHeight = 30.dp
+        val GridCellHeight = 74.dp
+        val GridIcon = 42.dp
+        val SearchDrawnHeight = 34.dp
+        val SearchTouchHeight = 48.dp
+        val PopupWidth = 176.dp
+        val HoldPopupMaxWidth = 252.dp
+        val PopupRadius = 18.dp
+        val PopupShape = RoundedCornerShape(PopupRadius)
+        val HeaderActionSize = 48.dp
+        val HeaderActionIcon = 18.dp
+        val FolderMiniIcon = 14.dp
+        val FolderRadius = 22.dp
+        val FolderShape = RoundedCornerShape(FolderRadius)
+        val FolderSheetMaxHeight = 256.dp
+        val MinusBadge = 18.dp
+        val MinusReachIn = 11.dp
+        val MinusReachOut = 26.dp
+        val ToolCircle = 42.dp
+        val TrayHeight = 146.dp
+        val TrayMinGridHeight = 76.dp
+        val TrayDefaultGridHeight = 148.dp
+        val LetterStripHeight = 20.dp
+        val EditDragEdge = 36.dp
+        val SettingsChoiceCompactWidth = 148.dp
+        val SettingsChoiceWideWidth = 176.dp
+        const val FOLDER_OPEN_MS = 500
+        const val FOLDER_HOVER_MS = 300L
+        const val MOVE_HOVER_MS = 220L
+        const val DRAG_GLIDE_MS = 180
+        const val WAVE_STEP_MS = 22
+        const val WAVE_MOVE_MS = 190
+        const val WAVE_MAX_DELAY_MS = 110
+        const val DRAG_LIFT = 0.14f
+        const val TOOL_ACTION_DELAY_MS = 220L
+        const val TOOL_SUPPRESS_MS = 1_200L
+
+        const val BURST_COUNT = 6
+        const val BURST_MS = 460
+        const val BURST_STEP_MS = 24
+        const val BURST_CLOSE_FACTOR = 1.3f
+        val BurstStartSize = 10.dp
+        val BurstEndSize = 21.dp
+        val BurstStroke = 1.2.dp
+    }
+
     /** Consolidated tokens for Cockpit Dynamic Island overlay and Home Screen Master Widget. */
     object Cockpit {
         val PillHeight = 36.dp
@@ -583,14 +771,12 @@ object Tokens {
         val LegendDotSize = 10.dp
         val StatusDotSize = 8.dp
         val PillProgressHeight = 6.dp
-        val HeroMinHeight = 196.dp
         val DeepCleanCardMinWidth = 148.dp
         val ScoreBadgeMinWidth = 44.dp
         const val CompactStackWidthDp = COMPACT_WIDTH_DP
 
         const val ODOMETER_SPRING_DAMPING = 0.86f
         const val ODOMETER_SPRING_STIFFNESS = 180f
-        const val MOOD_TRANSITION_MS = 450
         const val ACCORDION_EXPAND_MS = 220
     }
 
@@ -682,6 +868,50 @@ object Tokens {
         const val EDGE_MID_ALPHA = 0.50f
         const val EDGE_CORE_ALPHA = 0.90f
         const val INDETERMINATE_BAND = 0.28f
+    }
+
+    /** The state shape (`ui/StateShape.kt`): sizes, and the times of the look the owner approved on 30 December 2026. */
+    object StateShape {
+        val Radius = 104.dp
+        val Sign = 30.dp
+
+        /** The widest a figure and the word under it may be; the diamond is narrower under its middle. */
+        val FigureWidth = 132.dp
+        val WordWidth = 104.dp
+        val DiamondWordWidth = 86.dp
+
+        /** The glow and the light may reach this many radii from the middle. */
+        const val REACH = 1.5f
+        const val TICKS = 96
+
+        /** Words inside the shape stop growing here, because the outline does not grow. */
+        const val MAX_FONT_SCALE = 1.2f
+
+        /** A change of shape, its colour, and the two lights that race down with it (seconds). */
+        const val CHANGE_S = 0.42f
+        const val COLOR_S = 0.26f
+        const val RACE_S = 0.75f
+
+        /** The fade between two finished shapes in Battery Saver or on a warm phone. */
+        const val CALM_CHANGE_S = 0.15f
+
+        /** A square asks with two soft beats that start here, then rests. */
+        val BEATS_S = floatArrayOf(0.75f, 1.75f)
+
+        /** After this nothing but steady work moves, so no frame is asked for. */
+        const val SETTLED_S = 2.6f
+
+        /** One round of the light while the app works. */
+        const val LAP_S = 1.9f
+
+        /** Steady work is drawn at most this often; the mist, half as often. */
+        const val STEADY_STEP_S = 0.012f
+        const val MIST_STEP_S = 0.030f
+
+        const val TICK_DELAY_S = 0.10f
+        const val TICK_DRAW_S = 0.38f
+        const val WORDS_OUT_MS = 70
+        const val WORDS_IN_MS = 280
     }
 
     /**

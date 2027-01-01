@@ -74,8 +74,8 @@ class VolumeBubbleService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26 && manager?.getNotificationChannel(CHANNEL) == null) {
             manager?.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Volume bubble", NotificationManager.IMPORTANCE_MIN).apply {
-                    description = "Keeps the floating volume bubble on screen."
+                NotificationChannel(CHANNEL, "Edge pill", NotificationManager.IMPORTANCE_MIN).apply {
+                    description = "Keeps the floating edge pill on screen."
                     setShowBadge(false)
                 },
             )
@@ -84,7 +84,7 @@ class VolumeBubbleService : Service() {
         val panel = panelIntent(this)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_volume_bubble)
-            .setContentTitle("Volume bubble is on")
+            .setContentTitle("Edge pill is on")
             .setContentText("Tap for the volume panel.")
             .setContentIntent(panel)
             .addAction(0, "Turn off", stop)
@@ -137,7 +137,8 @@ class VolumeBubbleService : Service() {
 
         /** The action that opens the volume panel, for any DriveLift notification. */
         fun panelIntent(context: Context): PendingIntent = PendingIntent.getActivity(
-            context, 1, Intent(context, VolumePanelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, 1, Intent(context, VolumePanelActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }

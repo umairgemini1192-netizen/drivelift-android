@@ -5,224 +5,571 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.database.ContentObserver
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.Region
 import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.ImageView
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.core.content.ContextCompat
-import com.drivelift.app.R
+import com.drivelift.app.feature.sidepanel.SidePanelActivity
+import com.drivelift.app.feature.sidepanel.SidePanelAppCache
+import com.drivelift.app.ui.LiveShader
+import com.drivelift.app.ui.MotionKit
+import com.drivelift.app.ui.MotionLevel
+import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.motionLevelOf
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * The floating volume bubble's window: a small speaker circle that drags anywhere, snaps to the
- * nearest edge and tucks half behind it. One tap opens the volume panel, two taps mute or unmute
- * media, three switch the ringer between vibrate and ring.
+ * The two-part floating edge pill window.
  *
- * Owner request, 19 December 2026: one DriveLift notification instead of two. The window is hosted
- * by whichever DriveLift service already runs: Cockpit's accessibility service first, as an
- * accessibility overlay that needs no notification of its own and no "displaying over other apps"
- * notice; the island's overlay service next, inside its notification; and [VolumeBubbleService]
- * only when neither runs.
+ * Upper half: today's volume bubble (one tap after 260 ms opens [VolumePanelActivity], two mute
+ * or unmute media, three switch vibrate and ring). Lower half: one immediate tap opens
+ * [SidePanelActivity]. Drag either half anywhere and it snaps to the nearest edge.
+ *
+ * Hosted by whichever DriveLift service already runs (accessibility first, then island overlay,
+ * then [VolumeBubbleService]).
  */
 class VolumeBubbleWindow(private val context: Context, private val windowType: Int) {
     private val handler = Handler(Looper.getMainLooper())
-    private var bubble: View? = null
+    private var pillView: PillOverlayView? = null
     private var params: WindowManager.LayoutParams? = null
     private val taps = BubbleTaps()
     private val quiet = Runnable { taps.onQuiet()?.let(::perform) }
-    private var ringDrawable: BubbleRingDrawable? = null
-    private var bubbleSize = 0
-    private val tuck = Runnable { tuckIn() }
-    private val refresh = Runnable { refreshRing() }
+    private val tuck = Runnable {
+        if (fullScreenWoken) {
+            fullScreenWoken = false
+            applyVisibilityAndState()
+        }
+        slideTo(out = false)
+    }
+    private val refresh = Runnable { refreshSoundState() }
     private var soundReceiver: BroadcastReceiver? = null
+    private var screenReceiver: BroadcastReceiver? = null
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var writingOwnPosition = false
+    private var lastForegroundPkg: String? = null
+    private var systemBarsHidden = false
+    private var fullScreenWoken = false
+    private var suppressedForTool = false
+    private val clearToolSuppression = Runnable {
+        suppressedForTool = false
+        applyVisibilityAndState()
+    }
 
-    val isShown: Boolean get() = bubble != null
+    val isShown: Boolean get() = pillView != null
 
-    /** Puts the bubble on screen if it is not there yet. */
+    internal fun pillViewForTest(): View? = pillView
+    internal fun isFullScreenWokenForTest(): Boolean = fullScreenWoken
+    internal fun setSystemBarsHiddenForTest(hidden: Boolean) {
+        systemBarsHidden = hidden
+        if (!hidden) fullScreenWoken = false
+        applyVisibilityAndState()
+    }
+    internal fun isThinTargetForTest(): Boolean = pillView?.isThinNow() == true
+    internal fun isClockRunningForTest(): Boolean = pillView?.isClockRunning() == true
+    internal fun isSlideRunningForTest(): Boolean = pillView?.isSlideRunning() == true
+    internal fun shownMutedForTest(): Float = pillView?.shownMutedForTest() ?: 0f
+    internal fun shownVolumeForTest(): Float = pillView?.shownVolumeForTest() ?: 0f
+    internal fun shownUpperForTest(): Float = pillView?.shownUpperForTest() ?: 0f
+    internal fun shownThinForTest(): Float = pillView?.shownThinForTest() ?: 0f
+    internal fun shownPanelAlphaForTest(): Float = pillView?.shownPanelAlphaForTest() ?: 0f
+    internal fun refreshSoundForTest() { refreshSoundState() }
+    internal fun refreshPowerSaveForTest() { pillView?.refreshPowerSave() }
+    internal fun lastTouchRectForTest(): Rect? = pillView?.lastTouchRectForTest
+    internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)?
+        get() = pillView?.onFrameForTest
+        set(value) { pillView?.onFrameForTest = value }
+    internal var onVisualFrameForTest: ((frameTimeNanos: Long, volume: Float, upper: Float, panelAlpha: Float) -> Unit)?
+        get() = pillView?.onVisualFrameForTest
+        set(value) { pillView?.onVisualFrameForTest = value }
+
+    /** Puts the pill on screen if it is not there yet. */
     fun show() {
-        if (bubble == null) addBubble(VolumeBubblePrefs(context))
+        SidePanelAppCache.warmAsync(context)
+        if (pillView == null) addPill(VolumeBubblePrefs(context))
+    }
+
+    /** Hides the pill when the foreground app is on the owner's excluded list. */
+    fun onForegroundPackageChanged(packageName: String?) {
+        lastForegroundPkg = packageName
+        applyVisibilityAndState()
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun addBubble(prefs: VolumeBubblePrefs) {
+    private fun addPill(prefs: VolumeBubblePrefs) {
         val wm = context.getSystemService(WindowManager::class.java) ?: return
         val density = context.resources.displayMetrics.density
-        val size = (BUBBLE_DP * density).roundToInt()
-        bubbleSize = size
+        val size = prefs.pillSize
+        val pillW = (size.widthDp * density).roundToInt()
+        val pillH = (size.heightDp * density).roundToInt()
+        val (winW, winH) = windowSizeFor(size, density)
+
         val screenW = context.resources.displayMetrics.widthPixels
         val screenH = context.resources.displayMetrics.heightPixels
+
+        // Migrate a stored top-y from the old 48 dp round bubble once, preserving its vertical centre.
+        val startPillY = if (prefs.y >= 0 && !prefs.yMigrated) {
+            val migrated = BubblePlacement.migrateOldBubbleY(
+                storedY = prefs.y,
+                oldBubbleHeightPx = (Tokens.SidePill.OLD_BUBBLE_DP * density).roundToInt(),
+                newPillHeightPx = pillH,
+                screenHeightPx = screenH,
+            )
+            writePositionAtomically(prefs, prefs.onRight, migrated)
+            migrated
+        } else {
+            val rawY = if (prefs.y >= 0) prefs.y else screenH / 3
+            BubblePlacement.clampPillY(rawY, size, density, screenH)
+        }
+
+        val restPillX = BubblePlacement.pillRestX(
+            onRight = prefs.onRight,
+            pillWidthPx = pillW,
+            restShownPx = (size.restShownDp * density).roundToInt(),
+            screenWidthPx = screenW,
+        )
         val lp = WindowManager.LayoutParams(
-            size, size,
+            winW,
+            winH,
             windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = BubblePlacement.dockedX(prefs.onRight, size, screenW)
-            y = BubblePlacement.clampY(if (prefs.y >= 0) prefs.y else screenH / 3, size, screenH)
+            alpha = 1f
+            x = restPillX - (winW - pillW) / 2
+            y = startPillY - (winH - pillH) / 2
         }
-        val icon = ImageView(context).apply {
-            setImageResource(R.drawable.ic_volume_bubble)
-            val pad = (size * 0.26f).roundToInt()
-            setPadding(pad, pad, pad, pad)
+
+        val view = PillOverlayView(context, density, prefs, onAccessibilityAction = ::perform).apply {
+            contentDescription = PILL_DESCRIPTION
         }
-        val ringBackground = BubbleRingDrawable(
-            fill = ContextCompat.getColor(context, R.color.volume_bubble_fill),
-            edge = ContextCompat.getColor(context, R.color.volume_bubble_edge),
-            cyan = ContextCompat.getColor(context, R.color.volume_bubble_silent),
-            red = ContextCompat.getColor(context, R.color.volume_bubble_muted),
-            thinPx = 1f * density,
-            ringPx = RING_DP * density,
-        )
-        ringDrawable = ringBackground
-        val view = FrameLayout(context).apply {
-            background = ringBackground
-            addView(icon, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            contentDescription = BUBBLE_DESCRIPTION
-            alpha = IDLE_ALPHA
+
+        view.setOnApplyWindowInsetsListener { _, insets ->
+            val hidden = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                !insets.isVisible(WindowInsets.Type.statusBars())
+            } else {
+                false
+            }
+            if (hidden != systemBarsHidden) {
+                systemBarsHidden = hidden
+                if (!hidden) fullScreenWoken = false
+                applyVisibilityAndState()
+            }
+            insets
         }
+
         val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
+        var downRawX = 0f
+        var downRawY = 0f
+        var startWinX = 0
+        var startWinY = 0
         var dragging = false
+        var wokeFromThinOnThisTouch = false
+        var touchedHalf = PillHalf.UPPER
+
         view.setOnTouchListener { v, event ->
+            val curPrefs = VolumeBubblePrefs(context)
+            val curSize = curPrefs.pillSize
+            val curPillH = (curSize.heightDp * density).roundToInt()
+            val curPillW = (curSize.widthDp * density).roundToInt()
+            val curWinW = lp.width
+            val curWinH = lp.height
+            val pillTop = (curWinH - curPillH) / 2f
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    handler.removeCallbacks(tuck)
-                    // Slide fully out from behind the edge while touched.
-                    lp.x = BubblePlacement.shownX(prefs.onRight, size, context.resources.displayMetrics.widthPixels)
-                    runCatching { wm.updateViewLayout(v, lp) }
-                    startX = lp.x
-                    startY = lp.y
+                    if (view.isHiddenOrCovered()) return@setOnTouchListener false
+                    val sW = context.resources.displayMetrics.widthPixels
+                    val (tLeft, tRight) = BubblePlacement.pillTouchRectInWindow(
+                        onRight = curPrefs.onRight,
+                        size = curSize,
+                        density = density,
+                        windowLeftPx = lp.x,
+                        windowWidthPx = curWinW,
+                        windowHeightPx = curWinH,
+                        pillTopInWindowPx = pillTop.roundToInt(),
+                        screenWidthPx = sW,
+                    )
+                    val insideX = event.x in tLeft.toFloat()..tRight.toFloat()
+                    val insideY = event.y in (pillTop - 4f * density)..(pillTop + curPillH + 4f * density)
+                    if (!insideX || !insideY) return@setOnTouchListener false
+
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startWinX = lp.x
+                    startWinY = lp.y
                     dragging = false
-                    v.alpha = 1f
-                    refreshRing()
+                    wokeFromThinOnThisTouch = false
+                    handler.removeCallbacks(tuck)
+
+                    // First touch on the full-screen thin line only brings the pill back.
+                    // Keep fullScreenWoken true until tuck fires so it re-thins after 2.5 s;
+                    // clear wokeFromThinOnThisTouch on UP so the second touch acts normally.
+                    if (view.isThinNow()) {
+                        wokeFromThinOnThisTouch = true
+                        fullScreenWoken = true
+                        view.setThinTarget(false)
+                        slideTo(out = true)
+                        handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
+                        return@setOnTouchListener true
+                    }
+
+                    touchedHalf = BubblePlacement.pillHitHalf(event.y, pillTop, curSize, density)
+                    view.setTouchTarget(
+                        upper = if (touchedHalf == PillHalf.UPPER) 1f else 0f,
+                        lower = if (touchedHalf == PillHalf.LOWER) 1f else 0f,
+                    )
+                    slideTo(out = true)
+                    refreshSoundState()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
+                    if (wokeFromThinOnThisTouch) return@setOnTouchListener true
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
                     if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
                         dragging = true
+                        view.cancelSlide()
                         taps.cancel()
                         handler.removeCallbacks(quiet)
                     }
                     if (dragging) {
-                        lp.x = (startX + dx).roundToInt()
-                        lp.y = BubblePlacement.clampY((startY + dy).roundToInt(), size, context.resources.displayMetrics.heightPixels)
+                        val sH = context.resources.displayMetrics.heightPixels
+                        val targetPillY = BubblePlacement.clampPillY(
+                            (startWinY + (curWinH - curPillH) / 2f + dy).roundToInt(),
+                            curSize,
+                            density,
+                            sH,
+                        )
+                        lp.x = (startWinX + dx).roundToInt()
+                        lp.y = targetPillY - (curWinH - curPillH) / 2
                         runCatching { wm.updateViewLayout(v, lp) }
+                        view.updateRegions(curSize, curPrefs.onRight, lp.x, context.resources.displayMetrics.widthPixels)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.alpha = IDLE_ALPHA
+                    view.setTouchTarget(upper = 0f, lower = 0f)
                     if (dragging) {
-                        val width = context.resources.displayMetrics.widthPixels
-                        val onRight = BubblePlacement.isOnRight(lp.x, size, width)
-                        lp.x = BubblePlacement.shownX(onRight, size, width)
-                        runCatching { wm.updateViewLayout(v, lp) }
-                        prefs.onRight = onRight
-                        prefs.y = lp.y
+                        val sW = context.resources.displayMetrics.widthPixels
+                        val sH = context.resources.displayMetrics.heightPixels
+                        val pillX = lp.x + (curWinW - curPillW) / 2
+                        val newOnRight = BubblePlacement.isOnRight(pillX, curPillW, sW)
+                        val newPillY = BubblePlacement.clampPillY(
+                            lp.y + (curWinH - curPillH) / 2,
+                            curSize,
+                            density,
+                            sH,
+                        )
+                        writePositionAtomically(curPrefs, newOnRight, newPillY)
+                        view.syncPrefs(curPrefs)
+                        slideTo(out = true)
                     }
                     handler.removeCallbacks(tuck)
                     handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
-                    // A drag already cancelled the taps before it; only a plain touch counts as a tap.
-                    if (!dragging && event.actionMasked == MotionEvent.ACTION_UP) {
+
+                    if (!dragging && event.actionMasked == MotionEvent.ACTION_UP && !wokeFromThinOnThisTouch) {
                         handler.removeCallbacks(quiet)
-                        val now = taps.onTap()
-                        if (now != null) perform(now) else handler.postDelayed(quiet, taps.windowMs)
+                        val outcome = taps.onTap(touchedHalf)
+                        outcome.flushed?.let(::perform)
+                        if (outcome.immediate != null) {
+                            perform(outcome.immediate)
+                        } else {
+                            handler.postDelayed(quiet, taps.windowMs)
+                        }
                     }
+                    wokeFromThinOnThisTouch = false
                     true
                 }
                 else -> false
             }
         }
+
         if (runCatching { wm.addView(view, lp) }.isSuccess) {
-            bubble = view
+            pillView = view
             params = lp
-            listenForSoundChanges()
-            refreshRing()
+            activeWindows.add(this)
+            view.setWindowPosition(lp.x, screenW)
+            view.updateRegions(size, prefs.onRight, lp.x, screenW)
+            listenForChanges()
+            refreshSoundState()
+            applyVisibilityAndState()
         }
     }
 
-    /** Puts the bubble back half behind its edge. */
-    private fun tuckIn() {
-        val view = bubble ?: return
+    private fun writePositionAtomically(prefs: VolumeBubblePrefs, onRight: Boolean, y: Int) {
+        writingOwnPosition = true
+        try {
+            prefs.setPosition(onRight = onRight, y = y, yMigrated = true)
+        } finally {
+            writingOwnPosition = false
+        }
+    }
+
+    private fun windowSizeFor(size: PillSize, density: Float): Pair<Int, Int> {
+        // Untrusted TYPE_APPLICATION_OVERLAY cannot safely hold a glow margin (Android 12+ drops
+        // pass-through touches while window alpha is high). Only the accessibility overlay keeps it.
+        val trustedOverlay = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        val includeGlow = trustedOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val (baseW, baseH) = BubblePlacement.pillWindowSizePx(size, density, includeGlowMargin = includeGlow)
+        if (!includeGlow) return baseW to baseH
+        // Ensure at rest the window itself reaches at least 48 dp inward from the screen edge.
+        val pillW = (size.widthDp * density).roundToInt()
+        val restShown = (size.restShownDp * density).roundToInt()
+        val minTouchW = (BubblePlacement.pillTouchWidthDp(size) * density).roundToInt()
+        val neededInward = max(0, minTouchW - restShown)
+        val glowPad = (Tokens.SidePill.GLOW_PAD_DP * density).roundToInt()
+        val extraEachSide = max(glowPad, neededInward)
+        return max(baseW, pillW + extraEachSide * 2) to baseH
+    }
+
+    private fun slideTo(out: Boolean) {
+        val view = pillView ?: return
         val lp = params ?: return
+        val wm = context.getSystemService(WindowManager::class.java) ?: return
         val prefs = VolumeBubblePrefs(context)
-        lp.x = BubblePlacement.dockedX(prefs.onRight, bubbleSize, context.resources.displayMetrics.widthPixels)
-        runCatching { context.getSystemService(WindowManager::class.java)?.updateViewLayout(view, lp) }
+        val density = context.resources.displayMetrics.density
+        val size = prefs.pillSize
+        val pillW = (size.widthDp * density).roundToInt()
+        val sW = context.resources.displayMetrics.widthPixels
+        val targetPillX = if (out) {
+            BubblePlacement.pillShownX(
+                onRight = prefs.onRight,
+                pillWidthPx = pillW,
+                marginPx = (Tokens.SidePill.SHOWN_MARGIN_DP * density).roundToInt(),
+                screenWidthPx = sW,
+            )
+        } else {
+            BubblePlacement.pillRestX(
+                onRight = prefs.onRight,
+                pillWidthPx = pillW,
+                restShownPx = (size.restShownDp * density).roundToInt(),
+                screenWidthPx = sW,
+            )
+        }
+        val targetWinX = targetPillX - (lp.width - pillW) / 2
+        val duration = if (out) Tokens.SidePill.SLIDE_OUT_MS else Tokens.SidePill.SLIDE_IN_MS
+        view.animateWindowX(lp, targetWinX, duration, wm, sW)
     }
 
-    /** Reads media mute and the ringer, and colours the ring to match. */
-    private fun refreshRing() {
+    private fun applyVisibilityAndState() {
+        val view = pillView ?: return
+        val lp = params ?: return
+        val wm = context.getSystemService(WindowManager::class.java)
+        val prefs = VolumeBubblePrefs(context)
+        val excluded = lastForegroundPkg != null && lastForegroundPkg in prefs.excludedPackages
+        val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE && !fullScreenWoken
+        val hidden = !prefs.enabled || excluded || hideForFullScreen || suppressedForTool
+        val panelCovered = VolumePanelActivity.isOpen || SidePanelActivity.isOpen
+        val untouchable = hidden || panelCovered
+
+        val flags = if (untouchable) {
+            lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        // On Android 12+ an untrusted overlay blocks touches beneath it while LayoutParams.alpha is
+        // high even if View.alpha is 0. Drop window alpha to 0 when hidden while keeping it attached.
+        val wantedAlpha = if (hidden) 0f else 1f
+        if (flags != lp.flags || lp.alpha != wantedAlpha) {
+            lp.flags = flags
+            lp.alpha = wantedAlpha
+            runCatching { wm?.updateViewLayout(view, lp) }
+        }
+
+        // Keep the window attached and VISIBLE even when hidden, so WindowInsets still arrive when bars return.
+        view.visibility = View.VISIBLE
+        view.setHiddenForMode(hidden)
+        view.setPanelCovered(panelCovered)
+        val thin = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.THIN_LINE && !fullScreenWoken
+        view.setThinTarget(thin)
+        view.syncPrefs(prefs)
+        view.updateRegions(prefs.pillSize, prefs.onRight, lp.x, context.resources.displayMetrics.widthPixels)
+        view.syncClock()
+    }
+
+    private fun applySizeAndPosition() {
+        val view = pillView ?: return
+        val lp = params ?: return
+        val wm = context.getSystemService(WindowManager::class.java) ?: return
+        val prefs = VolumeBubblePrefs(context)
+        val density = context.resources.displayMetrics.density
+        val size = prefs.pillSize
+        val pillW = (size.widthDp * density).roundToInt()
+        val pillH = (size.heightDp * density).roundToInt()
+        val (winW, winH) = windowSizeFor(size, density)
+        val screenW = context.resources.displayMetrics.widthPixels
+        val screenH = context.resources.displayMetrics.heightPixels
+
+        val rawY = if (prefs.y >= 0) prefs.y else screenH / 3
+        val pillY = BubblePlacement.clampPillY(rawY, size, density, screenH)
+        val pillX = BubblePlacement.pillRestX(prefs.onRight, pillW, (size.restShownDp * density).roundToInt(), screenW)
+        lp.width = winW
+        lp.height = winH
+        lp.x = pillX - (winW - pillW) / 2
+        lp.y = pillY - (winH - pillH) / 2
+        // Sync size/side before updateViewLayout so any synchronous onSizeChanged uses the new PillSize.
+        view.setWindowPosition(lp.x, screenW)
+        view.syncPrefs(prefs)
+        runCatching { wm.updateViewLayout(view, lp) }
+        view.updateRegions(size, prefs.onRight, lp.x, screenW)
+    }
+
+    private fun refreshSoundState() {
         val audio = context.getSystemService(AudioManager::class.java) ?: return
-        val view = bubble ?: return
-        val muted = runCatching {
-            audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
-        }.getOrDefault(false)
-        val ring = bubbleRing(muted, audio.ringerMode)
-        ringDrawable?.ring = ring
-        view.contentDescription = BUBBLE_DESCRIPTION + bubbleRingDescription(ring)
+        val view = pillView ?: return
+        val maxVol = max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+        val vol = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+        val muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) || vol == 0 }.getOrDefault(false)
+        val ringer = audio.ringerMode
+        val ring = bubbleRing(muted, ringer)
+        view.updateSound(
+            fraction = if (muted) 0f else vol.toFloat() / maxVol.toFloat(),
+            muted = muted,
+            silent = ringer == AudioManager.RINGER_MODE_SILENT,
+            vibrate = ringer == AudioManager.RINGER_MODE_VIBRATE,
+        )
+        view.contentDescription = PILL_DESCRIPTION + bubbleRingDescription(ring)
     }
 
-    /** Recolours the ring whenever volume, mute or the ringer changes, from the bubble or anywhere else. */
-    private fun listenForSoundChanges() {
-        if (soundReceiver != null) return
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                handler.removeCallbacks(refresh)
-                handler.postDelayed(refresh, 50)
+    private fun listenForChanges() {
+        if (soundReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    handler.removeCallbacks(refresh)
+                    handler.postDelayed(refresh, 40)
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(VOLUME_CHANGED_ACTION)
+                addAction(STREAM_MUTE_CHANGED_ACTION)
+            }
+            if (runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
+                soundReceiver = receiver
             }
         }
-        val filter = IntentFilter().apply {
-            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-            addAction(VOLUME_CHANGED_ACTION)
-            addAction(STREAM_MUTE_CHANGED_ACTION)
+        if (screenReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_SCREEN_OFF -> pillView?.setScreenOn(false)
+                        Intent.ACTION_SCREEN_ON -> pillView?.setScreenOn(true)
+                        PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> pillView?.refreshPowerSave()
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            if (runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }.isSuccess) {
+                screenReceiver = receiver
+            }
         }
-        if (runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED) }.isSuccess) {
-            soundReceiver = receiver
+        if (prefsListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (writingOwnPosition) return@OnSharedPreferenceChangeListener
+                when (key) {
+                    VolumeBubblePrefs.KEY_SIZE,
+                    VolumeBubblePrefs.KEY_RIGHT,
+                    -> applySizeAndPosition()
+                    VolumeBubblePrefs.KEY_FULL_SCREEN,
+                    VolumeBubblePrefs.KEY_SEE_THROUGH,
+                    VolumeBubblePrefs.KEY_EXCLUDED_PACKAGES,
+                    VolumeBubblePrefs.KEY_VIBRATE_ON_TOUCH,
+                    -> applyVisibilityAndState()
+                }
+            }
+            context.applicationContext
+                .getSharedPreferences(VolumeBubblePrefs.PREFS, Context.MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(listener)
+            prefsListener = listener
         }
     }
 
-    /** The screen width changed (rotation): keep the bubble tucked at its edge. */
+    /** Screen dimensions changed (rotation): cancel any slide, reset wake, clamp and re-evaluate thin line. */
     fun onConfigurationChanged() {
         handler.removeCallbacks(tuck)
-        handler.post(tuck)
+        handler.post {
+            pillView?.cancelSlide()
+            fullScreenWoken = false
+            applySizeAndPosition()
+            applyVisibilityAndState()
+        }
     }
 
-    /** Takes the bubble off the screen and stops listening for sound changes. */
+    /** Removes the pill from the screen and stops all listeners and clocks. */
     fun remove() {
+        activeWindows.remove(this)
         handler.removeCallbacksAndMessages(null)
         soundReceiver?.let { runCatching { context.unregisterReceiver(it) } }
         soundReceiver = null
-        val view = bubble ?: return
+        screenReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        screenReceiver = null
+        prefsListener?.let {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(VolumeBubblePrefs.PREFS, Context.MODE_PRIVATE)
+                    .unregisterOnSharedPreferenceChangeListener(it)
+            }
+        }
+        prefsListener = null
+        val view = pillView ?: return
+        view.stop()
         runCatching { context.getSystemService(WindowManager::class.java)?.removeView(view) }
-        bubble = null
+        pillView = null
         params = null
     }
 
     private fun perform(gesture: BubbleGesture) {
+        val prefs = VolumeBubblePrefs(context)
         val audio = context.getSystemService(AudioManager::class.java) ?: return
         handler.postDelayed(refresh, 150)
-        bubble?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        if (prefs.vibrateOnTouch) {
+            pillView?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        }
+        val start = pillScreenStart(prefs)
         when (gesture) {
             BubbleGesture.OPEN_PANEL -> runCatching {
-                context.startActivity(Intent(context, VolumePanelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val panel = Intent(context, VolumePanelActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                start?.writeTo(panel)
+                context.startActivity(panel)
+            }
+            BubbleGesture.OPEN_SIDE_PANEL -> runCatching {
+                val panel = Intent(context, SidePanelActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                start?.writeTo(panel)
+                context.startActivity(panel)
             }
             BubbleGesture.TOGGLE_MEDIA_MUTE -> {
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
@@ -231,6 +578,9 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
             BubbleGesture.TOGGLE_VIBRATE -> {
                 val changed = runCatching { audio.ringerMode = nextRingerMode(audio.ringerMode) }.isSuccess
                 if (changed) {
+                    if (audio.ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+                        pillView?.triggerVibrateShake()
+                    }
                     toast(gestureToast(gesture, audio.isStreamMute(AudioManager.STREAM_MUSIC), audio.ringerMode))
                 } else {
                     toast("Android did not let DriveLift change the ringer while Do Not Disturb is on.")
@@ -239,18 +589,625 @@ class VolumeBubbleWindow(private val context: Context, private val windowType: I
         }
     }
 
+    private fun pillScreenStart(prefs: VolumeBubblePrefs): PanelStart? {
+        val view = pillView ?: return null
+        val density = context.resources.displayMetrics.density
+        val size = prefs.pillSize
+        val pillW = size.widthDp * density
+        val pillH = size.heightDp * density
+        val at = IntArray(2).also(view::getLocationOnScreen)
+        val left = at[0] + (view.width - pillW) / 2f
+        val top = at[1] + (view.height - pillH) / 2f
+        return PanelStart(ComposeRect(left, top, left + pillW, top + pillH), size.rDp * density)
+    }
+
     private fun toast(text: String) {
         if (text.isNotBlank()) Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
-    private companion object {
-        const val BUBBLE_DP = 48
-        const val IDLE_ALPHA = 0.85f
-        const val RING_DP = 2.5f
-        const val BUBBLE_DESCRIPTION =
-            "DriveLift volume. Tap for the volume panel, double tap to mute media, triple tap for vibrate."
-        // Sent by Android when a stream's volume or mute changes; not in the public SDK constants.
-        const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
-        const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
+    companion object {
+        private val activeWindows = CopyOnWriteArraySet<VolumeBubbleWindow>()
+
+        /** Fades the pill out/in and pauses/resumes its clock when either panel opens or closes. */
+        fun notifyPanelChanged() {
+            for (window in activeWindows) {
+                window.handler.post { window.applyVisibilityAndState() }
+            }
+        }
+
+        /** Temporarily hides the pill (for example during a Screenshot global action). */
+        fun suppressForGlobalAction(durationMs: Long = Tokens.SidePill.TOOL_SUPPRESS_MS) {
+            for (window in activeWindows) {
+                window.handler.post {
+                    window.suppressedForTool = true
+                    window.applyVisibilityAndState()
+                    window.handler.removeCallbacks(window.clearToolSuppression)
+                    window.handler.postDelayed(window.clearToolSuppression, durationMs)
+                }
+            }
+        }
+
+        const val ACTION_OPEN_VOLUME = 1001
+        const val ACTION_OPEN_SIDE_PANEL = 1002
+        const val ACTION_TOGGLE_MUTE = 1003
+        const val ACTION_TOGGLE_VIBRATE = 1004
+
+        private const val PILL_DESCRIPTION =
+            "DriveLift pill. Upper half: tap for volume, double tap to mute media, triple tap for vibrate. Lower half: tap for side panel."
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val STREAM_MUTE_CHANGED_ACTION = "android.media.STREAM_MUTE_CHANGED_ACTION"
     }
+}
+
+/**
+ * Custom overlay view owning the single [Choreographer] clock (scheduled at target interval),
+ * cached motion state, [LiveShader] instance, TalkBack actions, gesture exclusion, and touchable region.
+ */
+private class PillOverlayView(
+    context: Context,
+    private val density: Float,
+    prefs: VolumeBubblePrefs,
+    private val onAccessibilityAction: (BubbleGesture) -> Unit,
+) : View(context), Choreographer.FrameCallback {
+    private val choreographer = Choreographer.getInstance()
+    private val shader: LiveShader? = createPillShader()
+    private val power = context.getSystemService(PowerManager::class.java)
+
+    private var running = false
+    private var pendingDelayed = false
+    private var lastFrameNs = 0L
+    internal var lastTouchRectForTest: Rect? = null
+        private set
+    internal var onFrameForTest: ((frameTimeNanos: Long, windowX: Int, sliding: Boolean) -> Unit)? = null
+    internal var onVisualFrameForTest: ((frameTimeNanos: Long, volume: Float, upper: Float, panelAlpha: Float) -> Unit)? = null
+    private var timeSec = 0f
+    private var sparkPhase = 0f
+    private var fastSparkPhase = 0f
+    private var screenOn = power?.isInteractive != false
+    private var hiddenForMode = false
+    private var panelCovered = false
+
+    // Cached motion settings updated only by listeners, never polled per frame.
+    private var cachedReducedMotion = readReducedMotion()
+    private var cachedBatterySaver = power?.isPowerSaveMode == true
+    private var cachedThermal = runCatching { power?.currentThermalStatus }.getOrNull() ?: 0
+    private val animatorObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            cachedReducedMotion = readReducedMotion()
+            syncClock()
+        }
+    }
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        cachedThermal = status
+        syncClock()
+    }
+
+    private var size: PillSize = prefs.pillSize
+    private var onRight: Boolean = prefs.onRight
+    private var see: Float = 1f - prefs.seeThroughPercent / 100f
+    private var windowLeftPx = 0
+    private var screenWidthPx = context.resources.displayMetrics.widthPixels
+
+    private var targetVolume = 0.5f
+    private var shownVolume = 0.5f
+    private var volAnimFrom = 0.5f
+    private var volAnimElapsed = 1f
+    private var sloshElapsed = 10f
+
+    private var targetMuted = 0f
+    private var shownMuted = 0f
+    private var targetSilent = 0f
+    private var shownSilent = 0f
+    private var vibrate = false
+    private var shakeElapsed = 10f
+
+    private var targetUpper = 0f
+    private var shownUpper = 0f
+    private var targetLower = 0f
+    private var shownLower = 0f
+
+    private var targetThin = 0f
+    private var shownThin = 0f
+
+    private var targetPanelAlpha = 1f
+    private var shownPanelAlpha = 1f
+
+    private var slideFromX = 0
+    private var slideToX = 0
+    private var slideStartNs = -1L
+    private var slideDurationMs = 0L
+    private var slideLp: WindowManager.LayoutParams? = null
+    private var slideWm: WindowManager? = null
+    private var slideScreenW = screenWidthPx
+
+    init {
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                animatorObserver,
+            )
+        }
+        runCatching {
+            power?.addThermalStatusListener(context.mainExecutor, thermalListener)
+        }
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(VolumeBubbleWindow.ACTION_OPEN_VOLUME, "Open volume"))
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(VolumeBubbleWindow.ACTION_OPEN_SIDE_PANEL, "Open side panel"))
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(VolumeBubbleWindow.ACTION_TOGGLE_MUTE, "Mute or unmute media"))
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(VolumeBubbleWindow.ACTION_TOGGLE_VIBRATE, "Vibrate or ring"))
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                val gesture = when (action) {
+                    VolumeBubbleWindow.ACTION_OPEN_VOLUME -> BubbleGesture.OPEN_PANEL
+                    VolumeBubbleWindow.ACTION_OPEN_SIDE_PANEL -> BubbleGesture.OPEN_SIDE_PANEL
+                    VolumeBubbleWindow.ACTION_TOGGLE_MUTE -> BubbleGesture.TOGGLE_MEDIA_MUTE
+                    VolumeBubbleWindow.ACTION_TOGGLE_VIBRATE -> BubbleGesture.TOGGLE_VIBRATE
+                    else -> return super.performAccessibilityAction(host, action, args)
+                }
+                onAccessibilityAction(gesture)
+                return true
+            }
+        }
+    }
+
+    private fun readReducedMotion(): Boolean = Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f,
+    ) == 0f
+
+    private fun motionLevel(): MotionLevel = motionLevelOf(
+        reducedMotion = cachedReducedMotion,
+        batterySaver = cachedBatterySaver,
+        thermalStatus = cachedThermal,
+    )
+
+    private fun animationsOff(): Boolean = motionLevel() == MotionLevel.STILL || !MotionKit.playEntrances
+
+    fun isClockRunning(): Boolean = running
+    fun isSlideRunning(): Boolean = slideLp != null
+    fun shownMutedForTest(): Float = shownMuted
+    fun shownVolumeForTest(): Float = shownVolume
+    fun shownUpperForTest(): Float = shownUpper
+    fun shownThinForTest(): Float = shownThin
+    fun shownPanelAlphaForTest(): Float = shownPanelAlpha
+
+    fun refreshPowerSave() {
+        cachedBatterySaver = power?.isPowerSaveMode == true
+        syncClock()
+    }
+
+    fun isHiddenOrCovered(): Boolean = hiddenForMode || panelCovered
+
+    fun setHiddenForMode(hidden: Boolean) {
+        if (hiddenForMode == hidden) return
+        hiddenForMode = hidden
+        alpha = if (hidden) 0f else 1f
+        if (hidden) {
+            shownPanelAlpha = 0f
+        } else if (animationsOff()) {
+            shownPanelAlpha = targetPanelAlpha
+        }
+        invalidate()
+        syncClock()
+    }
+
+    fun setPanelCovered(covered: Boolean) {
+        if (panelCovered == covered) return
+        panelCovered = covered
+        targetPanelAlpha = if (covered) 0f else 1f
+        if (animationsOff()) {
+            shownPanelAlpha = targetPanelAlpha
+        }
+        invalidate()
+        syncClock()
+    }
+
+    fun setWindowPosition(leftPx: Int, screenW: Int) {
+        windowLeftPx = leftPx
+        screenWidthPx = screenW
+    }
+
+    fun syncPrefs(prefs: VolumeBubblePrefs) {
+        size = prefs.pillSize
+        onRight = prefs.onRight
+        see = (1f - prefs.seeThroughPercent / 100f).coerceIn(0.4f, 1f)
+        invalidate()
+    }
+
+    fun setScreenOn(on: Boolean) {
+        screenOn = on
+        syncClock()
+    }
+
+    fun isThinNow(): Boolean = targetThin > 0.5f
+
+    fun setThinTarget(thin: Boolean) {
+        targetThin = if (thin) 1f else 0f
+        if (animationsOff()) {
+            shownThin = targetThin
+        }
+        invalidate()
+        syncClock()
+    }
+
+    fun setTouchTarget(upper: Float, lower: Float) {
+        targetUpper = upper
+        targetLower = lower
+        if (animationsOff()) {
+            shownUpper = upper
+            shownLower = lower
+        }
+        syncClock()
+    }
+
+    fun triggerVibrateShake() {
+        shakeElapsed = 0f
+        syncClock()
+    }
+
+    fun updateSound(fraction: Float, muted: Boolean, silent: Boolean, vibrate: Boolean) {
+        val nextVol = fraction.coerceIn(0f, 1f)
+        if (abs(nextVol - targetVolume) > 0.005f) {
+            volAnimFrom = shownVolume
+            volAnimElapsed = 0f
+            if (!muted) sloshElapsed = 0f
+        }
+        targetVolume = nextVol
+        targetMuted = if (muted) 1f else 0f
+        targetSilent = if (silent) 1f else 0f
+        this.vibrate = vibrate
+        if (animationsOff()) {
+            shownVolume = targetVolume
+            shownMuted = targetMuted
+            shownSilent = targetSilent
+            volAnimElapsed = 1f
+        }
+        invalidate()
+        syncClock()
+    }
+
+    fun cancelSlide() {
+        slideStartNs = -1L
+        slideLp = null
+        slideWm = null
+    }
+
+    fun animateWindowX(lp: WindowManager.LayoutParams, toX: Int, durationMs: Long, wm: WindowManager, screenW: Int) {
+        if (animationsOff() || durationMs <= 0L) {
+            lp.x = toX
+            setWindowPosition(toX, screenW)
+            slideLp = null
+            slideWm = null
+            runCatching { wm.updateViewLayout(this, lp) }
+            updateRegions(size, onRight, toX, screenW)
+            return
+        }
+        slideFromX = lp.x
+        slideToX = toX
+        slideStartNs = -1L
+        slideDurationMs = durationMs
+        slideLp = lp
+        slideWm = wm
+        slideScreenW = screenW
+        syncClock()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            updateRegions(size, onRight, windowLeftPx, screenWidthPx)
+        }
+    }
+
+    fun updateRegions(pillSize: PillSize, onRight: Boolean, windowLeft: Int, screenW: Int) {
+        windowLeftPx = windowLeft
+        screenWidthPx = screenW
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) {
+            // Do not post a stale pillSize snapshot; onSizeChanged will call updateRegions with current prefs.
+            return
+        }
+        val maxH = (Tokens.SidePill.MAX_EXCLUSION_DP * density).roundToInt()
+        val pillH = min(maxH, (pillSize.heightDp * density).roundToInt())
+        val top = ((h - pillH) / 2).coerceAtLeast(0)
+        val bottom = (top + pillH).coerceAtMost(h)
+        val (tLeft, tRight) = BubblePlacement.pillTouchRectInWindow(
+            onRight = onRight,
+            size = pillSize,
+            density = density,
+            windowLeftPx = windowLeft,
+            windowWidthPx = w,
+            windowHeightPx = h,
+            pillTopInWindowPx = top,
+            screenWidthPx = screenW,
+        )
+        val touchRect = Rect(tLeft, top, tRight, bottom)
+        lastTouchRectForTest = Rect(touchRect)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            systemGestureExclusionRects = if (hiddenForMode || panelCovered) emptyList() else listOf(touchRect)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val region = if (hiddenForMode || panelCovered) Region() else Region(touchRect)
+            runCatching { rootSurfaceControl?.setTouchableRegion(region) }
+        }
+    }
+
+    private fun hasActiveMotion(): Boolean = slideLp != null ||
+        abs(shownUpper - targetUpper) > 0.01f ||
+        abs(shownLower - targetLower) > 0.01f ||
+        abs(shownVolume - targetVolume) > 0.005f ||
+        volAnimElapsed < Tokens.SidePill.VOLUME_STEP_MS / 1000f ||
+        abs(shownMuted - targetMuted) > 0.01f ||
+        abs(shownSilent - targetSilent) > 0.01f ||
+        abs(shownThin - targetThin) > 0.01f ||
+        abs(shownPanelAlpha - targetPanelAlpha) > 0.01f ||
+        shakeElapsed < Tokens.SidePill.VIBRATE_SHAKE_MS / 1000f
+
+    private fun isLiquidSettling(): Boolean = sloshElapsed < 2.2f
+
+    private fun isTouchHeld(): Boolean = targetUpper > 0f || targetLower > 0f
+
+    private fun snapAllToTargets() {
+        shownVolume = targetVolume
+        volAnimFrom = targetVolume
+        volAnimElapsed = 1f
+        shownMuted = targetMuted
+        shownSilent = targetSilent
+        shownUpper = targetUpper
+        shownLower = targetLower
+        shownThin = targetThin
+        shownPanelAlpha = if (hiddenForMode) 0f else targetPanelAlpha
+        shakeElapsed = 10f
+        sloshElapsed = 10f
+        slideLp?.let { lp ->
+            lp.x = slideToX
+            setWindowPosition(slideToX, slideScreenW)
+            slideWm?.let { wm -> runCatching { wm.updateViewLayout(this, lp) } }
+            updateRegions(size, onRight, slideToX, slideScreenW)
+            slideStartNs = -1L
+            slideLp = null
+            slideWm = null
+        }
+    }
+
+    private fun shouldClockRun(): Boolean {
+        if (!screenOn || animationsOff() || hiddenForMode) return false
+        val pending = hasActiveMotion()
+        if (panelCovered && !pending) return false
+        val settledThin = targetThin >= 0.99f && shownThin >= 0.99f
+        if (settledThin && !pending) return false
+        return true
+    }
+
+    private enum class FrameRateTier { HIGH, NORMAL, LOW }
+
+    private fun applyFrameRateHint(tier: FrameRateTier) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            requestedFrameRate = when (tier) {
+                FrameRateTier.HIGH -> View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                FrameRateTier.NORMAL -> View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+                FrameRateTier.LOW -> View.REQUESTED_FRAME_RATE_CATEGORY_LOW
+            }
+        }
+    }
+
+    fun syncClock() {
+        if (animationsOff()) {
+            snapAllToTargets()
+            if (running) {
+                running = false
+                pendingDelayed = false
+                choreographer.removeFrameCallback(this)
+                applyFrameRateHint(FrameRateTier.LOW)
+            }
+            invalidate()
+            return
+        }
+        val want = shouldClockRun()
+        if (want && !running) {
+            running = true
+            pendingDelayed = false
+            lastFrameNs = 0L
+            choreographer.postFrameCallback(this)
+        } else if (want && running && pendingDelayed && hasActiveMotion()) {
+            // Promote immediately from a delayed rest callback to the very next display frame.
+            // Reset lastFrameNs so the first moving frame uses one 16 ms step instead of a rest gap.
+            pendingDelayed = false
+            lastFrameNs = 0L
+            choreographer.removeFrameCallback(this)
+            choreographer.postFrameCallback(this)
+        } else if (!want && running) {
+            running = false
+            pendingDelayed = false
+            choreographer.removeFrameCallback(this)
+            applyFrameRateHint(FrameRateTier.LOW)
+        }
+    }
+
+    fun stop() {
+        running = false
+        pendingDelayed = false
+        choreographer.removeFrameCallback(this)
+        runCatching { context.contentResolver.unregisterContentObserver(animatorObserver) }
+        runCatching { power?.removeThermalStatusListener(thermalListener) }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        val workStartNs = System.nanoTime()
+        if (!running) return
+        pendingDelayed = false
+        val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0f, 0.25f)
+        lastFrameNs = frameTimeNanos
+
+        // Advance shader time and independent spark phases (no jump when shader time wraps).
+        timeSec = wrapPillTime(timeSec + dt)
+        sparkPhase = (sparkPhase + dt / 4.5f) % 1f
+        fastSparkPhase = (fastSparkPhase + dt / 1.6f) % 1f
+        sloshElapsed += dt
+        shakeElapsed += dt
+
+        // Ease each volume step over the full 90 ms regardless of step size.
+        val stepDurS = Tokens.SidePill.VOLUME_STEP_MS / 1000f
+        if (volAnimElapsed < stepDurS) {
+            volAnimElapsed = min(stepDurS, volAnimElapsed + dt)
+            val u = (volAnimElapsed / stepDurS).coerceIn(0f, 1f)
+            val smooth = u * u * (3f - 2f * u)
+            shownVolume = volAnimFrom + (targetVolume - volAnimFrom) * smooth
+        } else {
+            shownVolume = targetVolume
+        }
+
+        val muteStep = dt / ((if (targetMuted > shownMuted) Tokens.SidePill.MUTE_IN_MS else Tokens.SidePill.MUTE_OUT_MS) / 1000f)
+        shownMuted = approach(shownMuted, targetMuted, muteStep)
+        val silentStep = dt / ((if (targetSilent > shownSilent) Tokens.SidePill.MUTE_IN_MS else Tokens.SidePill.MUTE_OUT_MS) / 1000f)
+        shownSilent = approach(shownSilent, targetSilent, silentStep)
+        shownUpper = approach(
+            shownUpper,
+            targetUpper,
+            dt / ((if (targetUpper > shownUpper) Tokens.SidePill.TOUCH_IN_MS else Tokens.SidePill.TOUCH_OUT_MS) / 1000f),
+        )
+        shownLower = approach(
+            shownLower,
+            targetLower,
+            dt / ((if (targetLower > shownLower) Tokens.SidePill.TOUCH_IN_MS else Tokens.SidePill.TOUCH_OUT_MS) / 1000f),
+        )
+        shownThin = approach(shownThin, targetThin, dt / (Tokens.SidePill.THIN_MS / 1000f))
+        val panelFadeDur = if (targetPanelAlpha < shownPanelAlpha) 0.13f else 0.12f
+        shownPanelAlpha = approach(shownPanelAlpha, targetPanelAlpha, dt / panelFadeDur)
+
+        var currentX = windowLeftPx
+        slideLp?.let { lp ->
+            if (slideStartNs < 0L) slideStartNs = frameTimeNanos
+            val elapsedMs = ((frameTimeNanos - slideStartNs) / 1_000_000f).coerceAtLeast(0f)
+            val u = (elapsedMs / slideDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+            val eased = u * u * (3f - 2f * u)
+            lp.x = if (u >= 1f) slideToX else (slideFromX + (slideToX - slideFromX) * eased).roundToInt()
+            currentX = lp.x
+            setWindowPosition(lp.x, slideScreenW)
+            slideWm?.let { wm -> runCatching { wm.updateViewLayout(this, lp) } }
+            updateRegions(size, onRight, lp.x, slideScreenW)
+            if (u >= 1f) {
+                slideStartNs = -1L
+                slideLp = null
+                slideWm = null
+            }
+        }
+
+        invalidate()
+        onFrameForTest?.invoke(frameTimeNanos, currentX, slideLp != null)
+        onVisualFrameForTest?.invoke(frameTimeNanos, shownVolume, shownUpper, shownPanelAlpha)
+
+        // Decide in ONE place whether the clock keeps running, then schedule only if still running.
+        syncClock()
+        if (!running) return
+
+        val moving = hasActiveMotion()
+        val settling = isLiquidSettling()
+        val held = isTouchHeld()
+        val tier = when {
+            moving -> FrameRateTier.HIGH
+            held || settling -> FrameRateTier.NORMAL
+            else -> FrameRateTier.LOW
+        }
+        applyFrameRateHint(tier)
+
+        if (moving) {
+            // Every display frame while moving or fading, even in battery saver or on a warm phone.
+            pendingDelayed = false
+            choreographer.postFrameCallback(this)
+        } else {
+            val level = motionLevel()
+            val fps = when {
+                level == MotionLevel.CALM || cachedBatterySaver -> Tokens.SidePill.SAVER_FPS
+                held || settling -> Tokens.SidePill.ACTIVE_FPS
+                else -> Tokens.SidePill.REST_FPS
+            }
+            val realNowNs = System.nanoTime()
+            val nowNs = if (abs(realNowNs - frameTimeNanos) < 2_000_000_000L) {
+                realNowNs
+            } else {
+                frameTimeNanos + (realNowNs - workStartNs).coerceAtLeast(0L)
+            }
+            val refreshHz = (display?.refreshRate ?: 60f).coerceIn(30f, 240f)
+            val delayMs = nextFrameDelayMs(frameTimeNanos, nowNs, fps, refreshHz)
+            if (delayMs <= 0L) {
+                pendingDelayed = false
+                choreographer.postFrameCallback(this)
+            } else {
+                pendingDelayed = true
+                choreographer.postFrameCallbackDelayed(this, delayMs)
+            }
+        }
+    }
+
+    private fun approach(current: Float, target: Float, step: Float): Float {
+        if (current < target) return min(target, current + step)
+        if (current > target) return max(target, current - step)
+        return current
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (hiddenForMode || shownPanelAlpha <= 0.005f) return
+        val shakeDp = if (shakeElapsed < Tokens.SidePill.VIBRATE_SHAKE_MS / 1000f) {
+            sin(shakeElapsed * 2f * Math.PI.toFloat() * 14f) * (1f - shakeElapsed / (Tokens.SidePill.VIBRATE_SHAKE_MS / 1000f))
+        } else {
+            0f
+        }
+        val lineW = Tokens.SidePill.THIN_LINE_DP * density
+        val thinX = BubblePlacement.thinLineLeftPx(
+            onRight = onRight,
+            windowLeftPx = windowLeftPx,
+            windowWidthPx = width,
+            screenWidthPx = screenWidthPx,
+            lineWidthPx = lineW,
+        )
+        val state = PillVisualState(
+            size = size,
+            onRight = onRight,
+            volumeFraction = shownVolume,
+            muted = shownMuted,
+            silent = shownSilent,
+            vibrate = vibrate,
+            vibrateShakeDp = shakeDp,
+            upperTouched = shownUpper,
+            lowerTouched = shownLower,
+            slosh = pillSlosh(sloshElapsed),
+            see = see,
+            thin = shownThin,
+            timeSec = timeSec,
+            thinEdgeLocalX = thinX,
+            sparkPhase = sparkPhase,
+            fastSparkPhase = fastSparkPhase,
+            panelAlpha = shownPanelAlpha,
+        )
+        drawPill(canvas, width.toFloat(), height.toFloat(), density, state, shader)
+    }
+
+    override fun onDetachedFromWindow() {
+        stop()
+        super.onDetachedFromWindow()
+    }
+}
+
+/**
+ * Computes the postFrameCallbackDelayed wait so the next frame lands on the display vsync where
+ * the picture is due: count from [frameTimeNanos] and subtract half a display frame.
+ */
+internal fun nextFrameDelayMs(
+    frameTimeNanos: Long,
+    nowNanos: Long,
+    fps: Int,
+    refreshHz: Float,
+): Long {
+    val safeHz = refreshHz.coerceIn(30f, 240f)
+    val displayFrameNs = (1_000_000_000.0 / safeHz).toLong()
+    val targetIntervalNs = 1_000_000_000L / fps.coerceAtLeast(1)
+    val dueAtNs = frameTimeNanos + targetIntervalNs - displayFrameNs / 2L
+    return ((dueAtNs - nowNanos) / 1_000_000L).coerceAtLeast(0L)
 }

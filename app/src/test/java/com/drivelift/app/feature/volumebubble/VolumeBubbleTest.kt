@@ -59,21 +59,11 @@ class VolumeBubbleTest {
         assertEquals(1880, BubblePlacement.clampY(5000, 120, 2000))
     }
 
-    /** Owner request, 13 December 2026: the bubble rests half hidden behind its edge. */
+    /** Owner request, 13 December 2026: drag snaps to the side its centre is on and stays out for a triple tap. */
     @Test
-    fun bubbleRestsHalfTuckedAndSlidesFullyOutWhenTouched() {
-        // 120 px bubble on a 1000 px screen.
-        assertEquals(-60, BubblePlacement.dockedX(onRight = false, bubbleWidth = 120, screenWidth = 1000))
-        assertEquals(940, BubblePlacement.dockedX(onRight = true, bubbleWidth = 120, screenWidth = 1000))
-        assertEquals(0, BubblePlacement.shownX(onRight = false, bubbleWidth = 120, screenWidth = 1000))
-        assertEquals(880, BubblePlacement.shownX(onRight = true, bubbleWidth = 120, screenWidth = 1000))
-        // Exactly half of the docked bubble is on screen on either edge.
-        assertEquals(60, 120 + BubblePlacement.dockedX(false, 120, 1000))
-        assertEquals(60, 1000 - BubblePlacement.dockedX(true, 120, 1000))
-        // A drag ends on the side of the screen its centre is on.
+    fun bubbleChoosesNearestSideAndStaysOutForTripleTap() {
         assertFalse(BubblePlacement.isOnRight(100, 120, 1000))
         assertTrue(BubblePlacement.isOnRight(600, 120, 1000))
-        // It stays out long enough for a triple tap before tucking back.
         assertTrue(BubblePlacement.TUCK_DELAY_MS > 3 * BubbleTaps.TAP_WINDOW_MS)
     }
 
@@ -91,15 +81,22 @@ class VolumeBubbleTest {
     }
 
     @Test
-    fun ringDrawableDrawsEveryState() {
-        val d = BubbleRingDrawable(fill = 0x33000000, edge = 0x4DFFFFFF, cyan = 0xFF22D3EE.toInt(), red = 0xFFFF4D5E.toInt(), thinPx = 2f, ringPx = 5f)
-        d.setBounds(0, 0, 96, 96)
-        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
-        for (ring in BubbleRing.entries) {
-            d.ring = ring
-            d.draw(android.graphics.Canvas(bitmap))
-            assertEquals(ring, d.ring)
+    fun pillDrawsEverySoundStateWithoutCrashing() {
+        val states = listOf(
+            PillVisualState(volumeFraction = 0.55f),
+            PillVisualState(volumeFraction = 0f, muted = 1f),
+            PillVisualState(volumeFraction = 0f, muted = 1f, silent = 1f),
+            PillVisualState(volumeFraction = 0.55f, vibrate = true, vibrateShakeDp = 1f),
+            PillVisualState(volumeFraction = 1f, onRight = true, size = PillSize.LARGE),
+            PillVisualState(volumeFraction = 0.1f, size = PillSize.SMALL, see = 0.4f),
+            PillVisualState(volumeFraction = 0.5f, thin = 1f),
+        )
+        val bitmap = android.graphics.Bitmap.createBitmap(200, 560, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        for (state in states) {
+            drawPill(canvas, 200f, 560f, density = 2.625f, state = state, shader = null, useHardwareShader = false)
         }
+        assertTrue(bitmap.width == 200 && bitmap.height == 560)
     }
 
     @Test
@@ -156,10 +153,11 @@ class VolumeBubbleTest {
     @Test
     fun settingsTextExplainsTheOverlayAccess() {
         assertTrue(OVERLAY_EXPLANATION.contains("Display over other apps"))
+        assertTrue(OVERLAY_EXPLANATION.contains("edge pill"))
         assertTrue(bubbleDescription(true, false).contains("Display over other apps"))
         assertTrue(bubbleDescription(true, true).contains("double tap to mute media"))
-        assertTrue(bubbleDescription(true, true).contains("half hidden at the screen edge"))
-        assertTrue(bubbleDescription(true, true).contains("ring turns red while media is muted"))
+        assertTrue(bubbleDescription(true, true).contains("Lower half: tap for the side panel"))
+        assertTrue(bubbleDescription(true, true).contains("rim turns red while media is muted"))
     }
 
     /**

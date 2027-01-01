@@ -244,6 +244,14 @@
             android:taskAffinity="com.drivelift.app.volumepanel"
             android:theme="@style/Theme.DriveLift.VolumePanel" />
 
+        <activity
+            android:name=".feature.sidepanel.SidePanelActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.drivelift.app.sidepanel"
+            android:theme="@style/Theme.DriveLift.VolumePanel" />
+
         <service
             android:name=".feature.cockpit.overlay.CockpitAccessibilityService"
             android:exported="true"

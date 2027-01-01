@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Issue #243, B2: the companion Home app may open four screens of DriveLift, behind DriveLift's own
+ * Issue #243, B2: the companion Home app may open six screens of DriveLift, behind DriveLift's own
  * lock, and nothing else. Every request goes through the real [MainActivity].
  */
 @RunWith(RobolectricTestRunner::class)
@@ -56,8 +56,8 @@ class HomeRouteTest {
 
     /** Adding a screen lets every app on the phone open it, so the list only changes on purpose. */
     @Test
-    fun theListHasFourScreens() {
-        assertEquals(listOf("transfers", "storage", "desktop_drop", "battery"), HomeRoute.entries.map { it.id })
+    fun theListHasSixScreens() {
+        assertEquals(listOf("transfers", "storage", "desktop_drop", "battery", "heat", "storage_scan"), HomeRoute.entries.map { it.id })
         for (route in HomeRoute.entries) assertEquals(route, HomeRoute.of(ask(route.id)))
     }
 
@@ -197,6 +197,8 @@ class HomeRouteTest {
         HomeRoute.STORAGE -> compose.onNodeWithTag("storage-list")
         HomeRoute.DESKTOP_DROP -> compose.onNodeWithTag("dd-screen")
         HomeRoute.BATTERY -> compose.onNodeWithTag("battery-screen")
+        HomeRoute.HEAT -> compose.onNodeWithTag("why-hot-sheet")
+        HomeRoute.STORAGE_SCAN -> compose.onNodeWithTag("si-hub")
     }
 
     private fun allowMedia() = shadowOf(app).grantPermissions(

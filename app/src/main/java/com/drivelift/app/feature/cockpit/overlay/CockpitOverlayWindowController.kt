@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryOwner
@@ -61,6 +60,7 @@ import com.drivelift.app.ui.DriveLiftTheme
 import com.drivelift.app.transfer.Notifications
 import com.drivelift.app.ui.MainActivity
 import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.rememberCrossWindowBlur
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
@@ -224,6 +224,7 @@ internal class CockpitWindowBoundsCoordinator(
         offsetYPx: Int,
         blurRadiusPx: Int = Tokens.Cockpit.OVERLAY_BLUR_RADIUS_PX,
         cutoutCenterOffsetXPx: Int = 0,
+        dimAmount: Float = 0f,
     ): Boolean {
         targetExpanded = isExpanded
         this.inlineReplyOpen = inlineReplyOpen
@@ -237,6 +238,7 @@ internal class CockpitWindowBoundsCoordinator(
             offsetXPx = offsetXPx,
             offsetYPx = offsetYPx,
             blurRadiusPx = blurRadiusPx,
+            dimAmount = dimAmount,
         )
     }
 
@@ -247,6 +249,7 @@ internal class CockpitWindowBoundsCoordinator(
         offsetYPx: Int,
         blurRadiusPx: Int = Tokens.Cockpit.OVERLAY_BLUR_RADIUS_PX,
         cutoutCenterOffsetXPx: Int = 0,
+        dimAmount: Float = 0f,
     ): Boolean {
         if (targetExpanded || currentSpan == WindowSpan.COLLAPSED_WRAP) return false
         currentSpan = WindowSpan.COLLAPSED_WRAP
@@ -257,6 +260,7 @@ internal class CockpitWindowBoundsCoordinator(
             offsetXPx = offsetXPx,
             offsetYPx = offsetYPx,
             blurRadiusPx = blurRadiusPx,
+            dimAmount = dimAmount,
         )
     }
 
@@ -283,6 +287,7 @@ internal class CockpitWindowBoundsCoordinator(
         offsetYPx: Int,
         blurRadiusPx: Int = Tokens.Cockpit.OVERLAY_BLUR_RADIUS_PX,
         cutoutCenterOffsetXPx: Int = 0,
+        dimAmount: Float = 0f,
     ): Boolean {
         targetExpanded = isExpanded
         this.inlineReplyOpen = inlineReplyOpen
@@ -297,6 +302,7 @@ internal class CockpitWindowBoundsCoordinator(
             offsetXPx = offsetXPx,
             offsetYPx = offsetYPx,
             blurRadiusPx = blurRadiusPx,
+            dimAmount = dimAmount,
         )
     }
 
@@ -314,6 +320,7 @@ internal class CockpitWindowBoundsCoordinator(
         offsetXPx: Int,
         offsetYPx: Int,
         blurRadiusPx: Int,
+        dimAmount: Float,
     ): Boolean {
         val fullOverlay = currentSpan == WindowSpan.FULL_SCREEN_OVERLAY
         params.width = if (fullOverlay) {
@@ -344,6 +351,10 @@ internal class CockpitWindowBoundsCoordinator(
         } else if (Build.VERSION.SDK_INT >= 31) {
             params.blurBehindRadius = 0
         }
+        // The window's own dim, so the strip above the island gets darker with the rest.
+        val dims = fullOverlay && dimAmount > 0f
+        if (dims) flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
+        params.dimAmount = if (dims) dimAmount else 0f
 
         params.flags = flags
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -351,7 +362,7 @@ internal class CockpitWindowBoundsCoordinator(
         params.y = cutoutTopPx + if (fullOverlay) 0 else offsetYPx
 
         val blurVal = if (Build.VERSION.SDK_INT >= 31) params.blurBehindRadius else 0
-        val signature = "${params.width}:${params.height}:${params.flags}:${params.x}:${params.y}:$blurVal"
+        val signature = "${params.width}:${params.height}:${params.flags}:${params.x}:${params.y}:$blurVal:${params.dimAmount}"
         if (signature == lastAppliedSignature) return false
         lastAppliedSignature = signature
         applyLayoutParams(params)
@@ -391,6 +402,41 @@ internal class CockpitOverlayWindowController(
     private var isScreenInteractive: Boolean = true
     private var isMasterEnabled: Boolean = true
 
+    /** How far the open panel's blur and dim have come, in [Tokens.Living.BLUR_STEPS] steps. */
+    private var glassStep = 0
+    private var blursBehind = true
+
+    private val blurNowPx: Int
+        get() = Tokens.Cockpit.OVERLAY_BLUR_RADIUS_PX * glassStep / Tokens.Living.BLUR_STEPS
+    private val dimNow: Float
+        get() = (if (blursBehind) Tokens.Living.DIM_BLUR else Tokens.Living.DIM_NO_BLUR) * glassStep / Tokens.Living.BLUR_STEPS
+
+    /** The screen behind goes soft and dark with the panel, a step at a time and not on every frame. */
+    private fun followPanel(opened: Float, cockpit: CockpitModule) {
+        val step = (opened * Tokens.Living.BLUR_STEPS).roundToInt().coerceIn(0, Tokens.Living.BLUR_STEPS)
+        if (step == glassStep) return
+        glassStep = step
+        applyGlass(cockpit)
+    }
+
+    private fun applyGlass(cockpit: CockpitModule) {
+        val params = layoutParams ?: return
+        val prefs = cockpit.prefsRepo.state.value
+        val slot = cockpit.coordinator.slotState.value
+        val density = serviceContext.resources.displayMetrics.density
+        boundsCoordinator.onStateChanged(
+            params = params,
+            isExpanded = slot.isExpanded,
+            inlineReplyOpen = slot.inlineReplyOpen,
+            cutoutTopPx = cutoutTopPx.intValue,
+            offsetXPx = (prefs.cutoutOffsetX * density).toInt(),
+            offsetYPx = (prefs.cutoutOffsetY * density).toInt(),
+            blurRadiusPx = blurNowPx,
+            cutoutCenterOffsetXPx = cutoutCenterOffsetXPx.intValue,
+            dimAmount = dimNow,
+        )
+    }
+
     val isAttached: Boolean
         get() = overlayView != null
 
@@ -422,6 +468,8 @@ internal class CockpitOverlayWindowController(
                 offsetXPx = (prefs.cutoutOffsetX * density).toInt(),
                 offsetYPx = (prefs.cutoutOffsetY * density).toInt(),
                 cutoutCenterOffsetXPx = cutoutCenterOffsetXPx.intValue,
+                blurRadiusPx = blurNowPx,
+                dimAmount = dimNow,
             )
             overlayView?.requestLayout()
         }
@@ -494,6 +542,7 @@ internal class CockpitOverlayWindowController(
         isMasterEnabled = cockpit.prefsRepo.isMasterEnabledMirrored()
         updateMetrics()
         boundsCoordinator.reset()
+        glassStep = 0
         val params = boundsCoordinator.createBaseLayoutParams(
             windowType = windowType,
             cutoutTopPx = cutoutTopPx.intValue,
@@ -501,9 +550,8 @@ internal class CockpitOverlayWindowController(
         )
         layoutParams = params
 
-        val view = ComposeView(serviceContext).apply {
+        val view = islandView(serviceContext, lifecycleOwner, cockpit.telemetryMonitor.isScreenOn).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(savedStateRegistryOwner)
             setViewTreeViewModelStoreOwner(viewModelStoreOwner)
             setOnApplyWindowInsetsListener { v, insets ->
@@ -656,6 +704,8 @@ internal class CockpitOverlayWindowController(
                         offsetXPx = (prefs.cutoutOffsetX * density).toInt(),
                         offsetYPx = (prefs.cutoutOffsetY * density).toInt(),
                         cutoutCenterOffsetXPx = cutoutCenterOffsetXPx.intValue,
+                        blurRadiusPx = blurNowPx,
+                        dimAmount = dimNow,
                     )
                 }
 
@@ -665,6 +715,11 @@ internal class CockpitOverlayWindowController(
                     val displayDensity = serviceContext.resources.displayMetrics.density.coerceAtLeast(1f)
                     val measuredCutoutWidthDp = (cutoutWidthPx.intValue / displayDensity).roundToInt()
                     DriveLiftTheme {
+                        val blurs by rememberCrossWindowBlur()
+                        LaunchedEffect(blurs) {
+                            blursBehind = blurs
+                            applyGlass(cockpit)
+                        }
                         val boxModifier = if (fullOverlayActive) {
                             Modifier
                                 .fillMaxSize()
@@ -711,6 +766,8 @@ internal class CockpitOverlayWindowController(
                                         offsetXPx = (prefs.cutoutOffsetX * density).toInt(),
                                         offsetYPx = (prefs.cutoutOffsetY * density).toInt(),
                                         cutoutCenterOffsetXPx = cutoutCenterOffsetXPx.intValue,
+                                        blurRadiusPx = blurNowPx,
+                                        dimAmount = dimNow,
                                     )
                                 },
                                 onCycleNext = { cockpit.coordinator.cycleNext() },
@@ -777,6 +834,8 @@ internal class CockpitOverlayWindowController(
                                 },
                                 callAudio = callAudio,
                                 activityActions = activityActions,
+                                onMorph = { opened -> followPanel(opened, cockpit) },
+                                blursBehind = blurs,
                                 onTurnOffTorch = {
                                     CockpitHaptics.performClick(serviceContext)
                                     cockpit.torchController.setTorch(false)

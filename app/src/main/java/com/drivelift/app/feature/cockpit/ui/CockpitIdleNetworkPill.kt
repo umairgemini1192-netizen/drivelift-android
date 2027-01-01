@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -634,6 +635,10 @@ internal fun rememberIdleNetworkSnapshot(): IdleNetworkSnapshot {
     val fallback = remember { MutableStateFlow(IdleNetworkSnapshot()) }
     val flow: StateFlow<IdleNetworkSnapshot> = monitor?.network ?: fallback
     val live by flow.collectAsState()
+    // The open panel's last minute is the reading the island already takes, kept as it goes by.
+    LaunchedEffect(flow, override == null) {
+        if (override == null && monitor != null) flow.collect { IslandRateHistory.push(it.uploadBytesPerSec, it.downloadBytesPerSec) }
+    }
     return override ?: live
 }
 
@@ -651,7 +656,7 @@ internal data class IdleWifiIndicator(
     /** Figure beside the arcs in the collapsed pill, for example `-65` (no unit, to save room). */
     val figureText: String get() = rssiDbm.toString()
 
-    /** Figure in the expanded info strip, for example `-65 dBm`. */
+    /** Figure in the open panel's network ball, for example `-65 dBm`. */
     val dbmText: String get() = "$rssiDbm dBm"
 
     /** Spoken form, for example `Wi-Fi signal fair, -65 dBm`, using the same quality as the arcs. */
@@ -678,10 +683,6 @@ internal object IdleWifiIndicatorModel {
             rssiDbm = rssi,
         )
     }
-
-    /** Expanded info strip label: `Wi-Fi \u00B7 -65 dBm`, or the connection name alone. */
-    fun expandedLabel(label: String, indicator: IdleWifiIndicator?): String =
-        if (indicator == null) label else "$label \u00B7 ${indicator.dbmText}"
 
     /** The widget's Wi-Fi arcs drawable with [arcs] of three lit; unlit arcs stay dim in the drawable. */
     @DrawableRes
@@ -1321,7 +1322,7 @@ internal fun SpeedFigure(
 
 /** A small filled triangle. Drawn rather than typed so it renders the same on every font. */
 @Composable
-private fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.IdleSpeedArrow) {
+internal fun SpeedTriangle(up: Boolean, tint: Color, size: Dp = Tokens.Cockpit.IdleSpeedArrow) {
     Canvas(Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height

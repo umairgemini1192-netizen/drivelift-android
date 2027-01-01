@@ -92,16 +92,14 @@ class CockpitModule(
     }
     val quickControlsController: CockpitQuickControlsController by quickControlsLazy
 
+    /** The name of the Wi-Fi if the island has looked it up. It is never looked up for this. */
+    internal fun wifiNameIfKnown(): String? =
+        if (quickControlsLazy.isInitialized()) quickControlsController.state.value.wifi.ssid.takeIf { it.isNotBlank() } else null
+
     private val telemetryMonitorLazy = lazy {
         CockpitTelemetryMonitor(
             context = app,
-            wifiSsidReader = {
-                if (quickControlsLazy.isInitialized()) {
-                    quickControlsController.state.value.wifi.ssid.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-            },
+            wifiSsidReader = ::wifiNameIfKnown,
         ).also { monitor ->
             startWidgetStateObservers(monitor)
         }
@@ -199,6 +197,8 @@ class CockpitModule(
             coordinator = coordinator,
             clock = graph.clock,
             onTransferProgress = broadcaster::publish,
+            paused = graph.prefs.paused,
+            isWifiOnly = { graph.prefs.wifiOnly.value },
         )
     }
 
@@ -215,8 +215,8 @@ class CockpitModule(
             context = app,
             scope = scope,
             flashController = ledFlashController,
-            onBatteryBroadcast = {
-                refreshLiveBattery(force = true)
+            onBatteryBroadcast = { battery ->
+                if (batteryRest.worthReading(battery, telemetryMonitor.isScreenOn.value)) refreshLiveBattery(force = true)
             },
         )
     }
@@ -231,6 +231,7 @@ class CockpitModule(
         }
     }
 
+    private val batteryRest = com.drivelift.app.feature.cockpit.hardware.ScreenOffRest()
     private val batteryReadLock = Any()
     @Volatile
     private var lastBatteryReadMs: Long = 0L

@@ -42,6 +42,7 @@ Use the shared part when one exists, and say so in the handoff form (Reuses):
 | Placeholder while loading | `Modifier.shimmer(active)` |
 | Progress bars and cards | `LightFillCard`, `LightFillBar`, `LightFillIslandStrip` (`ui/LightFill.kt`) |
 | Dashboard pieces | `DashboardParts.kt` (cards, charts, vertical pill bars, treemap, stat tiles) |
+| A state as the main thing on a screen | `StateShape` (`ui/StateShape.kt`) |
 | Finished job | `LocalSuccessTick.current?.show("...")` |
 
 CI (pr-guard) fails a pull request that adds a new player, move sheet or transfer worker without a
@@ -63,6 +64,10 @@ All motion comes from `ui/MotionKit.kt` and `AppMotion`, so every guard holds ev
 - **Viewer.** A viewer grows out of the tile that opened it and shrinks back on close.
 - **Bottom bar.** Glass, with a cyan light that glides to the selected tab, and a light haptic tick.
 - **Success.** A tick that draws itself, with a confirm haptic, after a move, a clean or an export.
+- **Living glass.** The open Cockpit, its live activity cards and the volume panel (`ui/LivingParts.kt`):
+  dark balls with light inside, one thing large and the rest waiting round it, a panel that grows out
+  of what was touched. One clock per panel, 30 frames a second and 12 at rest; still in CALM and STILL.
+  Colour and movement say what is on; every ball also has its name and state in words.
 - **Waves.** Liquid chrome waves only behind the Phone page header, below the title row. AGSL shader
   on Android 13+, about 30 fps, only while on screen; a still drawing everywhere else. Never in the
   island, never behind text without contrast.
@@ -70,6 +75,11 @@ All motion comes from `ui/MotionKit.kt` and `AppMotion`, so every guard holds ev
   loop the owner approved (`assets/edge_smoke`), and nothing in code tunes that look. At most 30
   redraws a second, and a still picture of the same smoke at CALM and STILL and for the heat
   light.
+- **State shape.** The outline says whose turn it is: a diamond works, a square needs the person, a
+  circle is calm, waits by itself or is done. The colour says how it is going, and a word and a sign
+  inside say both again. A change takes 0.42 s; only the working light runs on, and only while it is
+  seen. Ticks light up only for a real, known total. CALM fades between still shapes in 0.15 s and
+  STILL changes at once.
 - **Never** add motion to the island, playback or navigation through the kit without the owner's
   ask, and never run a loop for something off screen.
 - Haptics are light: a tick for a choice, a confirm for a finished job. Nothing on scroll.

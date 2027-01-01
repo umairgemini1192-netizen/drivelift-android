@@ -106,6 +106,7 @@ import com.drivelift.app.feature.cockpit.hardware.BatterySettingsTarget
 import com.drivelift.app.feature.cockpit.hardware.BatteryTimelineModel
 import com.drivelift.app.feature.cockpit.hardware.ChargerCheckModel
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.Locale
@@ -142,6 +143,8 @@ fun BatteryDetailsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     handleBack: Boolean = true,
+    /** "Why is it hot?" is open from the start. */
+    beginsWithHeat: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -169,7 +172,7 @@ fun BatteryDetailsScreen(
     val heatLog = cockpit?.heatLog?.state?.collectAsState()?.value
     val drainWarning = store?.drainWarningMilliAmps?.collectAsState()?.value
         ?: BatteryHistoryStore.DEFAULT_DRAIN_WARNING_MA
-    var heatSheetOpen by remember { mutableStateOf(false) }
+    var heatSheetOpen by rememberSaveable { mutableStateOf(beginsWithHeat) }
     var heatLoading by remember { mutableStateOf(false) }
     var heatDiagnosis by remember { mutableStateOf<HeatDiagnosis?>(null) }
 
@@ -214,6 +217,7 @@ fun BatteryDetailsScreen(
             heatLoading = false
         }
     }
+    if (beginsWithHeat) LaunchedEffect(Unit) { triggerHeatCheck() }
     if (handleBack) BackHandler(onBack = onBack)
     BatteryDetailsContent(
         details = details,

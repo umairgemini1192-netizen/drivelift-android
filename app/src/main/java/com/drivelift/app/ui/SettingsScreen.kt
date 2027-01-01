@@ -120,12 +120,14 @@ fun SettingsScreen(
                     onCancel = { warnAutoRemove = false },
                 )
             }
-            SectionHeading("Volume bubble")
+            SectionHeading("Edge pill")
             com.drivelift.app.feature.volumebubble.VolumeBubbleSection()
             SectionHeading("Edge light")
             com.drivelift.app.feature.edgelight.EdgeLightSection()
             SectionHeading("Weather for Home")
             com.drivelift.app.feature.cockpit.launcher.CityWeatherSection()
+            SectionHeading("Drive time for Home")
+            com.drivelift.app.feature.cockpit.launcher.DriveTimeSection()
             SectionHeading("Save to DriveLift")
             XAccountSection()
             Spacer(Modifier.size(Tokens.Small))

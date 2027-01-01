@@ -114,6 +114,15 @@ import com.drivelift.app.ui.GlassBackdrop
 import com.drivelift.app.ui.GlassPanel
 import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.appVersionLabel
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import com.drivelift.app.feature.cockpit.hardware.AndroidAutoTileState
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsMode
+import com.drivelift.app.feature.cockpit.hardware.PrivateDnsTileState
+import com.drivelift.app.feature.cockpit.ui.LocalIslandMobileSignalOverride
+import com.drivelift.app.feature.cockpit.ui.LocalRateHistory
+import com.drivelift.app.feature.cockpit.ui.RateHistory
+import com.drivelift.app.feature.cockpit.widget.MobileSignal
+import com.drivelift.app.feature.cockpit.widget.MobileSignalState
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -621,6 +630,84 @@ class CockpitUiScreenshotTest {
         }
     }
 
+    /** The redesigned panel as it opens on a normal day: networks, last minute, switches, DNS, apps. */
+    @Test
+    fun livingCockpitPanelShowsBothNetworksTheLastMinuteAndEverySwitch() {
+        val history = RateHistory { 100_000L }.apply {
+            for (second in 0..60) {
+                push(
+                    up = 90_000L + 70_000L * (second * 7 % 11) / 10,
+                    down = 400_000L + 900_000L * (second * 5 % 13) / 12,
+                    at = 40_000L + second * 1_000L,
+                )
+            }
+        }
+        val controls = syntheticQuickControls.copy(
+            privateDns = PrivateDnsTileState(PrivateDnsMode.HOSTNAME, "dns.example.net", canSwitch = true, label = "dns.example.net"),
+            androidAuto = AndroidAutoTileState(installed = true, enabled = true),
+        )
+        launchAndAssert(
+            name = "cockpit-living-panel",
+            content = {
+                CompositionLocalProvider(
+                    LocalIdleNetworkOverride provides IdleNetworkSnapshot(IdleNetworkKind.WIFI, "Wi-Fi", 212_000L, 1_400_000L),
+                    LocalIslandWifiSignalOverride provides WifiSignal(WifiSignalState.CONNECTED, -65),
+                    LocalIslandMobileSignalOverride provides MobileSignal(MobileSignalState.CONNECTED, level = 3, dbm = -101, networkType = "4G"),
+                    LocalRateHistory provides history,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(Tokens.Medium),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ExpandedCockpitCard(
+                            slotState = CockpitSlotState(isExpanded = true),
+                            telemetry = DriveLiftTelemetrySummary(isDesktopDropRunning = false, isDropAvailable = true),
+                            torchState = TorchUiState(available = true, isOn = true, brightnessLevel = 4, maxLevel = 5, supportsBrightnessSlider = true),
+                            quickControls = controls,
+                            pinnedApps = syntheticPinned,
+                            onCollapse = {},
+                            onCycleNext = {},
+                            onCyclePrevious = {},
+                            onSoftDismiss = {},
+                            onRestoreDismissed = {},
+                            onTapActivity = {},
+                            onStopDesktopDrop = {},
+                            onOpenDriveLiftCockpit = {},
+                            onToggleInlineReply = {},
+                            onSendWhatsAppReply = { _, _ -> },
+                            onToggleTorch = {},
+                            onTorchBrightnessChange = {},
+                            onToggleTorchSos = {},
+                            onLaunchPinnedApp = {},
+                        )
+                    }
+                }
+            },
+            verify = {
+                val card = compose.onNodeWithTag("cockpit-expanded-card").getBoundsInRoot()
+                val tags = listOf(
+                    "cockpit-tile-wifi", "cockpit-tile-data", "cockpit-tile-bluetooth", "cockpit-tile-ringer",
+                    "cockpit-torch-toggle", "cockpit-tile-android-auto", "cockpit-tile-dns",
+                )
+                tags.forEach { tag ->
+                    val box = compose.onNodeWithTag(tag)
+                        .assertHeightIsAtLeast(Tokens.TouchTarget)
+                        .assertWidthIsAtLeast(Tokens.TouchTarget)
+                        .getUnclippedBoundsInRoot()
+                    assertTrue("$tag starts inside the panel", box.left >= card.left)
+                    assertTrue("$tag ends inside the panel", box.right <= card.right)
+                }
+                compose.onAllNodesWithText("-65 dBm", useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithText("dns.example.net").assertExists()
+                compose.onNodeWithTag("cockpit-torch-slider").assertExists()
+                // The two networks never lie over each other.
+                val wifi = compose.onNodeWithTag("cockpit-tile-wifi").getUnclippedBoundsInRoot()
+                val data = compose.onNodeWithTag("cockpit-tile-data").getUnclippedBoundsInRoot()
+                assertTrue("mobile data ends before the big Wi-Fi ball", data.right <= wifi.left)
+            },
+        )
+    }
+
     @Test
     fun expandedIslandDisablesTorchWhenCameraBusy() {
         val slotState = CockpitSlotState(
@@ -853,11 +940,11 @@ class CockpitUiScreenshotTest {
         )
 
         assertEquals(
-            "DriveLift 1.0.0-preview.119 (build 111)",
+            "DriveLift 1.0.0-preview.126 (build 118)",
             appVersionLabel(app, buildStamp = ""),
         )
         assertEquals(
-            "DriveLift 1.0.0-preview.119 (build 111 \u00B7 PR #78 @ a1d8b31)",
+            "DriveLift 1.0.0-preview.126 (build 118 \u00B7 PR #78 @ a1d8b31)",
             appVersionLabel(app, buildStamp = "PR #78 @ a1d8b31"),
         )
     }
@@ -1036,10 +1123,11 @@ class CockpitUiScreenshotTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun V3Pill(slot: CockpitSlotState) {
+    private fun V3Pill(slot: CockpitSlotState, cutoutWidthDp: Int = 0) {
         CollapsedSplitIslandRow(
             slotState = slot,
             widthDeltaDp = 0,
+            cutoutWidthDp = cutoutWidthDp,
             onTapPrimary = {},
             onTapSecondary = {},
             onLongPressExpand = {},
@@ -1163,8 +1251,8 @@ class CockpitUiScreenshotTest {
             },
             verify = { variant ->
                 compose.onAllNodesWithText("Reading", useUnmergedTree = true)[0].assertIsDisplayed()
-                // At 1.5x text the left side has no room for a second line: the speed gives way first,
-                // and on the hot pill the heat sign keeps its place before the time left does.
+                // At 1.5x text the left side has no room for a second line: the speed then takes the place of the
+                // total size, and on the hot pill the heat sign keeps its place before the time left does.
                 val large = variant.fontScale >= 1.5f
                 compose.onAllNodesWithTag("cockpit-download-ring", useUnmergedTree = true)[0].assertIsDisplayed()
                 if (!large) {
@@ -1189,7 +1277,18 @@ class CockpitUiScreenshotTest {
                 assertAlertTitleInFull(
                     compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[0], "36 MB left",
                 )
-                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[0].assert(hasText("of 48 MB"))
+                // Owner report, 30 December 2026: the speed is on both pills that know it, at every text size.
+                val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
+                speeds.assertCountEquals(2)
+                for (at in 0..1) {
+                    speeds[at].assert(hasText("2.1 MB/s"))
+                    assertAlertTitleInFull(speeds[at], "2.1 MB/s")
+                }
+                val totals = compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)
+                val etaEnds = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)[0].getBoundsInRoot().right
+                // Where the first pill has the speed on the right, its total size is on the card alone.
+                val firstTotal = if (speeds[0].getBoundsInRoot().left >= etaEnds) -1 else 0
+                if (firstTotal == 0) totals[0].assert(hasText("of 48 MB"))
                 // With no size, the time is unknown: the ring stands alone and the speed goes right.
                 if (large) {
                     // At 1.5x the text is measured as drawn: the time left shows on the plain pill,
@@ -1198,10 +1297,9 @@ class CockpitUiScreenshotTest {
                     assertTrue("time left shows at large text", etas in 1..2)
                 } else {
                     compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true).assertCountEquals(2)
-                    compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true).assertCountEquals(2)
                 }
                 compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("12 MB"))
-                compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true)[1].assert(hasText("2.1 MB/s"))
+                totals[firstTotal + 1].assert(hasText("2.1 MB/s"))
                 compose.onNodeWithTag("cockpit-download-detail", useUnmergedTree = true)
                     .assert(hasText("36 MB left of 48 MB · 1m 12s left · 2.1 MB/s"))
                 // Codex review: the open button on a download goes to the Downloader, and says so.
@@ -1214,6 +1312,66 @@ class CockpitUiScreenshotTest {
                     val speed = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)[0].getBoundsInRoot()
                     assertTrue("the speed must end before the size left", speed.right <= left.left)
                     assertTrue("the speed sits under the time left", speed.top >= eta.bottom)
+                }
+            },
+        )
+    }
+
+    /**
+     * Owner report, 30 December 2026: "No where speed of downloading & uploading mentioned". His pill was as wide as it
+     * may get and the camera's place took the rest, so the speed gave way. It now stands across the camera instead.
+     */
+    @Test
+    fun v3TransferPillKeepsItsSpeedBesideAWideCamera() {
+        fun moving(direction: CockpitLiveActivity.TransferDirection) = v3Slot(
+            listOf(
+                v3Download().copy(
+                    title = "clip_2026.mp4",
+                    download = CockpitLiveActivity.DownloadFigures(
+                        bytesDone = 100_000_000L,
+                        bytesTotal = 1_500_000_000L,
+                        bytesPerSecond = 2_300_000L,
+                        secondsLeft = 610L,
+                        direction = direction,
+                    ),
+                ),
+            ),
+        )
+        val up = moving(CockpitLiveActivity.TransferDirection.UP)
+        val down = moving(CockpitLiveActivity.TransferDirection.DOWN)
+        launchAndAssert(
+            name = "cockpit-v3-transfer-speed",
+            directory = v3Directory,
+            content = {
+                CompositionLocalProvider(LocalIslandBatteryChipOverride provides IslandBatteryChipOverride(null)) {
+                    V3Frame {
+                        V3Section("Upload, narrow camera") { V3Pill(up, cutoutWidthDp = 32) }
+                        V3Section("Upload, wide camera") { V3Pill(up, cutoutWidthDp = 76) }
+                        V3Section("Download, wide camera") { V3Pill(down, cutoutWidthDp = 76) }
+                    }
+                }
+            },
+            verify = { variant ->
+                val etas = compose.onAllNodesWithTag("cockpit-download-eta", useUnmergedTree = true)
+                etas.assertCountEquals(3)
+                for (at in 0..2) etas[at].assert(hasText("10m"))
+                compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[1].assert(hasText("1.4 GB left"))
+                // At every text size the amount left and the speed can be read whole, beside any camera.
+                val speeds = compose.onAllNodesWithTag("cockpit-download-speed", useUnmergedTree = true)
+                speeds.assertCountEquals(3)
+                for (at in 0..2) {
+                    assertAlertTitleInFull(speeds[at], "2.3 MB/s")
+                    assertAlertTitleInFull(
+                        compose.onAllNodesWithTag("cockpit-download-left", useUnmergedTree = true)[at], "1.4 GB left",
+                    )
+                }
+                if (variant.fontScale < 1.5f) {
+                    assertTrue("under the time left", speeds[0].getBoundsInRoot().top >= etas[0].getBoundsInRoot().bottom)
+                    for (at in 1..2) {
+                        assertTrue("across the camera", speeds[at].getBoundsInRoot().left > etas[at].getBoundsInRoot().right + 76.dp)
+                    }
+                    // Where the speed is, the total is not.
+                    compose.onAllNodesWithTag("cockpit-download-total", useUnmergedTree = true).assertCountEquals(1)
                 }
             },
         )
@@ -2414,9 +2572,22 @@ class CockpitUiScreenshotTest {
                     assertSpeedDisplayed("1.4M", atLeast = 3)
                 }
 
-                // The expanded strip names the connection with its strength in dBm.
-                compose.onNodeWithText("Wi-Fi \u00B7 -65 dBm").assertExists()
-                compose.onNodeWithTag("cockpit-expanded-net-connection").assertExists()
+                // The open panel shows the strength in dBm inside the big network ball.
+                compose.onAllNodesWithText("-65 dBm", useUnmergedTree = true)[0].assertExists()
+                compose.onNodeWithTag("cockpit-expanded-net-connection", useUnmergedTree = true).assertExists()
+                assertTrue(
+                    "live Wi-Fi reading must not show Wi-Fi Off",
+                    compose.onAllNodesWithText("Wi-Fi Off", substring = true, useUnmergedTree = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                assertTrue(
+                    "live Wi-Fi reading must not announce Wi-Fi Off",
+                    compose.onAllNodesWithContentDescription("Wi-Fi Off", substring = true)
+                        .fetchSemanticsNodes()
+                        .isEmpty(),
+                )
+                compose.onAllNodesWithText("Connected", useUnmergedTree = true)[0].assertExists()
 
                 val pills = compose.onAllNodesWithTag("cockpit-primary-pill")
                 for (index in 0..2) {

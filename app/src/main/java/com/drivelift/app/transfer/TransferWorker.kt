@@ -36,6 +36,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val drive = graph.drive
     private val autoFolders = HashMap<String, String>()
     private var batchMeter = BatchRateMeter()
+    private val still = StandstillWatch()
     private var runBytes = 0L
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
@@ -81,6 +82,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
         } finally {
+            still.stop()
             LiveProgress.state.value = LiveProgress.State()
         }
         graph.transfers.kickVerify()
@@ -193,11 +195,13 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 fileLast = sent
                 if (!force && now - lastUi < 250) return
                 lastUi = now
-                LiveProgress.state.value = LiveProgress.State(
+                val state = LiveProgress.State(
                     phase = LiveProgress.Phase.UPLOADING, itemId = item.id, name = item.name,
                     sent = sent, total = total, bytesPerSec = meter.record(now, sent),
                     batchBytesPerSec = batchMeter.record(now, runBytes),
                 )
+                LiveProgress.state.value = state
+                still.moved { LiveProgress.tellStill(state) }
                 if (now - lastNotification > 1000) {
                     lastNotification = now
                     val percent = if (total > 0) (sent * 100 / total).toInt() else 0
@@ -264,7 +268,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (!force && now - lastUi < 250) return
             lastUi = now
             val total = totalHint.takeIf { it > 0L } ?: expectedBytes
-            LiveProgress.state.value = LiveProgress.State(
+            val state = LiveProgress.State(
                 phase = LiveProgress.Phase.DOWNLOADING,
                 itemId = item.id,
                 name = item.name,
@@ -273,6 +277,8 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 bytesPerSec = meter.record(now, received),
                 batchBytesPerSec = batchMeter.record(now, runBytes),
             )
+            LiveProgress.state.value = state
+            still.moved { LiveProgress.tellStill(state) }
             if (now - lastNotification > 1000) {
                 lastNotification = now
                 val percent = if (total > 0L) (received * 100 / total).toInt().coerceIn(0, 100) else -1

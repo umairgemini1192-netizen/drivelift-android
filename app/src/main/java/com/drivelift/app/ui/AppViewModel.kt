@@ -72,6 +72,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The screen Home asked for, until the unlocked app shows it. */
     val homeRoute = MutableStateFlow<HomeRoute?>(null)
 
+    /** Pending request from the side panel Tools page to open Storage Cleaner behind LockGate. */
+    val openCleanerPending = MutableStateFlow(false)
+
     /** Persists lazy list and grid scroll offsets per route and folder path across tab switches and Back. */
     val scrollPositions = ScrollPositionStore()
 
@@ -499,6 +502,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { drive.about() }
                         .onSuccess {
                             account.value = it
+                            graph.driveSpace.keep(it)
                             accountReadAt.value = graph.clock()
                         }
                         .onFailure { messages.emit("Connected, but Drive did not answer: ${it.message}") }
@@ -530,6 +534,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is ConnectOutcome.Connected -> {
                 // The pin is saved by now, so work started from here runs on the proven account.
                 account.value = outcome.about
+                graph.driveSpace.keep(outcome.about)
                 accountReadAt.value = graph.clock()
                 provenEmail = outcome.about.email
                 driveConn.value = DriveConn.CONNECTED
@@ -916,6 +921,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Shown only if it is still the account the app is pinned to.
                 if (about.email.equals(prefs.accountEmail, ignoreCase = true)) {
                     account.value = about
+                    graph.driveSpace.keep(about)
                     accountReadAt.value = graph.clock()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {

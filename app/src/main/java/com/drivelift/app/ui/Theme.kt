@@ -81,6 +81,9 @@ object GlassPalette {
     val SecondaryViolet = Color(0xFFA78BFA)
     val SuccessGreen = Color(0xFF34F5A0)
     val PausedGrey = Color(0xFF94A3B8)
+
+    /** A state shape with nothing to do, and its unlit ticks. */
+    val CalmCyan = Color(0xFF66BDD6)
     val DestructiveRed = Color(0xFFFF4D6D)
     val DestructiveGlow = Color(0x4DFF4D6D)
 
@@ -234,6 +237,63 @@ object CockpitLivePalette {
     val Cyan = Color(0xFF00D4FF)
     val Recording = Color(0xFFFF4D6D)
     val White = Color(0xFFFFFFFF)
+}
+
+/** The living glass (31 December 2026): what lies under its light, and the light of its lamps. */
+object LivingPalette {
+    /** The dark every ball and bar stands on. */
+    val Obsidian = Color(0xFF03080C)
+
+    /** A rim or a sign with nothing to say. */
+    val Edge = Color(0xFF7399A6)
+    val Quiet = Color(0xFFADC4CF)
+
+    /** The air round the network that is in use. */
+    val Air = Color(0xFF0A80EB)
+
+    /** Notifications, beside the ringer's violet. */
+    val Sky = Color(0xFF6BA8FF)
+
+    /** The alarm's own gold. */
+    val Alarm = Color(0xFFFFBD33)
+
+    /** Torch amber, screen gold, the hot middle of a lamp, and a sign drawn on it. */
+    val Torch = Color(0xFFFF9E29)
+    val Screen = Color(0xFFFFE69E)
+    val LampWhite = Color(0xFFFFF8E8)
+    val LampInk = Color(0xFF3A2A08)
+}
+
+/** Colors for the two-part edge pill and its side panel (approved 31 December 2026). */
+object PillPalette {
+    val Teal = Color(0xFF00DBD1)
+    val CyanGlow = Color(0xFF00E0F0)
+    val CyanRim = Color(0xFF00E6F2)
+    val RedMuted = Color(0xFFFF4545)
+    val VioletGlow = Color(0xFFA866DB)
+    val ChevronViolet = Color(0xFFB370E0)
+    val ChevronCyan = Color(0xFF29E6ED)
+    val ChevronInnerStart = Color(0xFF998FBD)
+    val ChevronInnerEnd = Color(0xFF66C7E6)
+    val SpeakerWhite = Color(0xFFE6E8EB)
+    val SpeakerScrim = Color(0x9903080C)
+    val BodyBase = Color(0xFF040609)
+    val BodyLower = Color(0xFF070B0E)
+    val BodyWall = Color(0xFF0A1018)
+    val ShadowBlack = Color(0x99000000)
+    val SpecularWhite = Color(0xFFEDF2F7)
+    val LowerCoolGlow = Color(0xFF6B8FA8)
+    val ChoiceTrack = Color(0x99070B14)
+    val ChoiceDrop = Color(0xFF7B61B8)
+    val ChoiceDropEnd = Color(0xFF5E4799)
+    val ChoiceDropEdge = Color(0xFFC4B5FD)
+    val IconRing = Color(0x4DFFFFFF)
+    val AddDashed = Color(0x66ADC4CF)
+    val MenuSurface = Color(0xF20B1022)
+    val SearchFill = Color(0xB8080D16)
+    val SearchBorder = Color(0x407399A6)
+    val HighlightFill = Color(0x406D51B5)
+    val HighlightEdge = Color(0xCCA78BFA)
 }
 
 /**

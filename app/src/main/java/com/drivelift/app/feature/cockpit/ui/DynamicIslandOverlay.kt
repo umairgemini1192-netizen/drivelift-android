@@ -5,28 +5,19 @@ import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,50 +28,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bluetooth
-import androidx.compose.material.icons.outlined.BluetoothConnected
-import androidx.compose.material.icons.outlined.BluetoothDisabled
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Directions
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FiberManualRecord
-import androidx.compose.material.icons.outlined.FlashlightOff
-import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Navigation
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -88,74 +69,86 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TurnLeft
 import androidx.compose.material.icons.outlined.TurnRight
 import androidx.compose.material.icons.outlined.UTurnLeft
-import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
-import kotlinx.coroutines.delay
 import com.drivelift.app.feature.cockpit.activities.CallState
 import com.drivelift.app.feature.cockpit.activities.CockpitDurationFormat
 import com.drivelift.app.feature.cockpit.activities.CockpitLiveActivity
 import com.drivelift.app.feature.cockpit.activities.CockpitSlotState
 import com.drivelift.app.feature.cockpit.activities.MapsTurnDirection
 import com.drivelift.app.feature.cockpit.activities.TripDistanceFormat
+import com.drivelift.app.feature.cockpit.alerts.CockpitSystemAlert
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.cockpit.hardware.CockpitHaptics
 import com.drivelift.app.feature.cockpit.hardware.CockpitNetworkFormat
 import com.drivelift.app.feature.cockpit.hardware.CockpitQuickControlsState
-import com.drivelift.app.feature.cockpit.hardware.CockpitRingerMode
 import com.drivelift.app.feature.cockpit.hardware.IdleNetworkSnapshot
 import com.drivelift.app.feature.cockpit.hardware.TorchUiState
 import com.drivelift.app.feature.cockpit.notifications.CallAudioOutput
@@ -164,15 +157,34 @@ import com.drivelift.app.feature.cockpit.notifications.DriveLiftTelemetrySummary
 import com.drivelift.app.feature.cockpit.overlay.cockpitSpecularRim
 import com.drivelift.app.feature.cockpit.overlay.toWideGamutP3
 import com.drivelift.app.ui.CockpitLivePalette
-import com.drivelift.app.ui.GlassLevel
 import com.drivelift.app.ui.GlassPalette
+import com.drivelift.app.ui.LightFillCard
+import com.drivelift.app.ui.LightFillStatus
+import com.drivelift.app.ui.LiquidShape
+import com.drivelift.app.ui.LivingFitText
+import com.drivelift.app.ui.LivingLiquid
+import com.drivelift.app.ui.LivingPalette
+import com.drivelift.app.ui.LivingRuler
+import com.drivelift.app.ui.LivingValue
+import com.drivelift.app.ui.LocalMotionLevel
 import com.drivelift.app.ui.LocalReducedMotion
+import com.drivelift.app.ui.MotionKit
+import com.drivelift.app.ui.MotionLevel
 import com.drivelift.app.ui.TABULAR_DIGITS
 import com.drivelift.app.ui.Tokens
+import com.drivelift.app.ui.arrives
 import com.drivelift.app.ui.destructiveGlowBorder
 import com.drivelift.app.ui.glass
+import com.drivelift.app.ui.liquidRuns
+import com.drivelift.app.ui.livingBody
+import com.drivelift.app.ui.livingBorderLight
+import com.drivelift.app.ui.livingSlab
+import com.drivelift.app.ui.pressSpring
+import kotlin.math.pow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Computes the maximum width (in dp) for the collapsed Dynamic Island primary pill so it never
@@ -332,19 +344,25 @@ fun DynamicIslandOverlay(
     onOpenBatteryDetails: () -> Unit = {},
     /** False in Cockpit Hub's preview, whose charging alert is simulated: the card shows the alert's figures. */
     chargingCardReadsBattery: Boolean = true,
+    /** How far the panel is open, 0 to 1, for the blur and the dark behind it. */
+    onMorph: (Float) -> Unit = {},
+    /** False when Android can't blur the screen behind the panel right now: its glass is then denser. */
+    blursBehind: Boolean = true,
 ) {
-    val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val morphSpec = remember(reducedMotion) {
-        if (reducedMotion) {
-            snap<Float>()
-        } else {
-            spring(
-                dampingRatio = Tokens.Cockpit.MORPH_SPRING_DAMPING,
-                stiffness = Tokens.Cockpit.MORPH_SPRING_STIFFNESS,
-            )
-        }
+    val motionLevel = LocalMotionLevel.current
+    // The liquid, the arrivals and the bloom are for a phone that may move as it likes.
+    val flows = motionLevel == MotionLevel.FULL && MotionKit.playEntrances
+    val openSpec: AnimationSpec<Float> = when (motionLevel) {
+        MotionLevel.STILL -> snap()
+        MotionLevel.CALM -> tween(Tokens.Living.CALM_MS)
+        MotionLevel.FULL -> spring(dampingRatio = Tokens.Living.OPEN_DAMPING, stiffness = Tokens.Living.OPEN_STIFFNESS)
+    }
+    val closeSpec: AnimationSpec<Float> = when (motionLevel) {
+        MotionLevel.STILL -> snap()
+        MotionLevel.CALM -> tween(Tokens.Living.CALM_MS)
+        MotionLevel.FULL -> tween(Tokens.Living.CLOSE_MS, easing = CubicBezierEasing(0.45f, 0f, 0.25f, 1f))
     }
 
     // Pre-resolve cached app icon ImageBitmaps so expanding the Island never flickers.
@@ -357,19 +375,46 @@ fun DynamicIslandOverlay(
     val morphProgress = remember { Animatable(if (slotState.isExpanded) 1f else 0f) }
     var isDraggingCollapse by remember { mutableStateOf(false) }
 
+    // Seconds since the panel began to open. Past the end every part has arrived.
+    val opened = remember { Animatable(Tokens.Living.OPEN_SECONDS) }
+    // The island's answer when the panel has flowed back into it, and an app growing from its icon.
+    val ring = remember { Animatable(1f) }
+    val bloom = remember { Animatable(1f) }
+    var bloomFrom by remember { mutableStateOf<Pair<ImageBitmap?, Rect>?>(null) }
+    val reportMorph by rememberUpdatedState(onMorph)
+
     LaunchedEffect(slotState.isExpanded) {
         val target = if (slotState.isExpanded) 1f else 0f
-        if (morphProgress.value != target) {
-            morphProgress.animateTo(target, animationSpec = morphSpec)
+        val moves = morphProgress.value != target
+        if (moves) {
+            if (slotState.isExpanded && flows) {
+                opened.snapTo(0f)
+                launch { opened.animateTo(Tokens.Living.OPEN_SECONDS, tween(Tokens.Living.OPEN_MS, easing = LinearEasing)) }
+            } else {
+                opened.snapTo(Tokens.Living.OPEN_SECONDS)
+            }
+            morphProgress.animateTo(target, animationSpec = if (slotState.isExpanded) openSpec else closeSpec)
         }
         isDraggingCollapse = false
         if (!slotState.isExpanded) {
             onCollapseAnimationFinished()
+            if (moves && flows) {
+                ring.snapTo(0f)
+                ring.animateTo(1f, tween(Tokens.Living.RING_MS))
+            }
         }
     }
+    LaunchedEffect(Unit) { snapshotFlow { morphProgress.value.coerceIn(0f, 1f) }.collect { reportMorph(it) } }
 
-    val progress = morphProgress.value.coerceIn(0f, 1f)
-    val settledCollapsed = !slotState.isExpanded && progress <= 0.001f && !isDraggingCollapse
+    // Only the moments between open and closed are read here; every frame between them is read
+    // while the panel is measured and drawn, so a frame recomposes nothing.
+    val settledCollapsed by remember(slotState.isExpanded) {
+        derivedStateOf { !slotState.isExpanded && morphProgress.value <= 0.001f && !isDraggingCollapse }
+    }
+    val settledExpanded by remember(slotState.isExpanded) {
+        derivedStateOf { slotState.isExpanded && morphProgress.value >= 0.999f && !morphProgress.isRunning && !isDraggingCollapse }
+    }
+    val showsPillFace by remember { derivedStateOf { morphProgress.value < 0.4f } }
 
     // Plugging in a charger opens the collapsed island into a battery card (owner request,
     // 12 December 2026). It closes with the charging alert, or at once when tapped; the small
@@ -448,7 +493,16 @@ fun DynamicIslandOverlay(
             onCycleNext = onCycleNext,
             onCyclePrevious = onCyclePrevious,
             onSwipeUpDismiss = onSoftDismiss,
-            modifier = modifier,
+            modifier = modifier.drawWithContent {
+                drawContent()
+                val u = ring.value
+                if (u < 1f) {
+                    val fade = (1f - u) * (1f - u)
+                    val outline = islandPillOutline(size, Tokens.Stroke.toPx())
+                    drawPath(outline, GlassPalette.PrimaryCyan, 0.30f * fade, Stroke(Tokens.Tiny.toPx() * (2f - u)))
+                    drawPath(outline, GlassPalette.PrimaryCyan, fade, Stroke(Tokens.Stroke.toPx()))
+                }
+            },
             torchOn = torchState.isOn && torchState.available,
             onTurnOffTorch = onTurnOffTorch,
             onOpenBatteryCard = { batteryCardOpenedAtMs = System.currentTimeMillis() },
@@ -457,7 +511,7 @@ fun DynamicIslandOverlay(
     }
 
     val primary = slotState.primary
-    val (accent, secondaryAccent) = activityAccentPair(primary)
+    val accent = activityAccentPair(primary).first
     val minPillWidth = (Tokens.Cockpit.PillMinWidth + widthDeltaDp.dp)
         .coerceAtLeast(Tokens.Cockpit.PillMinWidth - Tokens.Header)
     // The collapsed face fading out during the morph matches the settled collapsed island, which
@@ -474,152 +528,237 @@ fun DynamicIslandOverlay(
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
     val maxAvailableWidth = (screenWidthDp - (Tokens.Cockpit.MorphBackdropHorizontalPad * 2))
         .coerceAtLeast(minPillWidth)
-    val expandedCardWidth = minOf(Tokens.Cockpit.ExpandedMaxWidth, maxAvailableWidth)
+    val expandedCardWidth = minOf(Tokens.Living.PanelWidth, maxAvailableWidth)
 
     var measuredExpandedHeight by remember { mutableStateOf(Tokens.Cockpit.ExpandedDefaultHeight) }
-    val currentWidth = lerp(collapsedSurfaceWidth, expandedCardWidth, progress)
-    val currentHeight = lerp(Tokens.Cockpit.PillHeight, measuredExpandedHeight, progress)
-    val currentCornerRadius = lerp(
-        Tokens.Cockpit.MorphCollapsedCornerRadius,
-        Tokens.Cockpit.MorphExpandedCornerRadius,
-        progress,
-    )
-    val currentShape = RoundedCornerShape(currentCornerRadius)
     val slideOffsetPx = with(density) { Tokens.Medium.toPx() }
     val collapseDragRangePx = with(density) { (measuredExpandedHeight * 0.65f).toPx().coerceAtLeast(160f) }
+    val clock = rememberIslandTicker(active = flows && !settledExpanded, fps = 60)
+    val lamp = if (usesDedicatedCard(primary)) accent else GlassPalette.PrimaryCyan
 
-    val settledExpanded = slotState.isExpanded && progress >= 0.999f && !isDraggingCollapse
-    val settleSizeModifier = if (settledExpanded && !reducedMotion) {
-        Modifier.animateContentSize(
-            animationSpec = spring(
-                dampingRatio = Tokens.Cockpit.MORPH_SPRING_DAMPING,
-                stiffness = Tokens.Cockpit.MORPH_SPRING_STIFFNESS,
-            ),
+    // The width leads and the height follows, as liquid does. Past 1 is the spring's own swing.
+    fun bodySize(p: Float): DpSize {
+        val wide = if (p >= 1f) p else 1f - (1f - p.coerceAtLeast(0f)).pow(1.7f)
+        return DpSize(
+            lerp(collapsedSurfaceWidth, expandedCardWidth, wide),
+            lerp(Tokens.Cockpit.PillHeight, measuredExpandedHeight, p.coerceAtLeast(0f)),
         )
-    } else {
-        Modifier
     }
-    val dedicatedCard = usesDedicatedCard(primary)
-    val surfaceSizeModifier = if (settledExpanded) {
+
+    // Opening follows the clock and everything else follows the panel: 1 is clear glass, 0 liquid.
+    fun opening() = opened.value < Tokens.Living.OPEN_SECONDS
+    fun clearAt(p: Float): Float = when {
+        !flows || !liquidRuns() -> 1f
+        opening() -> smooth((opened.value - 0.34f) / 0.36f)
+        else -> smooth((p - 0.78f) / 0.20f)
+    }
+    fun roughAt(p: Float): Float =
+        if (opening()) (1f - smooth((opened.value - 0.30f) / 0.42f)) * (opened.value / 0.08f).coerceIn(0f, 1f)
+        else smooth((1f - p) / 0.15f) * smooth(p / 0.30f)
+
+    val sizeModifier = if (settledExpanded) {
         Modifier.width(expandedCardWidth)
     } else {
-        Modifier
-            .width(currentWidth)
-            .height(currentHeight)
+        Modifier.layout { measurable, _ ->
+            val size = bodySize(morphProgress.value)
+            val placeable = measurable.measure(Constraints.fixed(size.width.roundToPx(), size.height.roundToPx()))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }
     }
 
+    var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier = modifier
-            .then(surfaceSizeModifier)
-            .clip(currentShape)
-            .then(
-                if (dedicatedCard) {
-                    Modifier.background(CockpitLivePalette.Oled)
-                } else {
-                    Modifier.glass(shape = currentShape, level = GlassLevel.Island)
-                },
-            )
-            .pointerInput(Unit) {
-                detectTapGestures { /* Consume non-button taps so they do not dismiss the backdrop scrim. */ }
+            .then(sizeModifier)
+            .onGloballyPositioned { origin = it.positionInWindow() }
+            .livingBorderLight({ if (opening()) (opened.value - 0.12f) / Tokens.Living.BORDER_LIGHT_S else 1f }, Tokens.Living.PanelRadius) {
+                Offset(it.width / 2f, 0f)
             }
-            .cockpitSpecularRim(
-                shape = currentShape,
-                primaryAccent = accent,
-                secondaryAccent = secondaryAccent,
-                intensity = 0.95f,
-                animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
-                restartKey = primary::class,
-            )
-            .then(settleSizeModifier),
+            .bloomOver(bloomFrom, { bloom.value }, { origin }),
         contentAlignment = Alignment.TopCenter,
     ) {
-        if (progress < 0.4f) {
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        alpha = (1f - (progress / 0.4f)).coerceIn(0f, 1f)
-                    },
+        if (flows && !settledExpanded) {
+            // The island and the panel are one body of liquid while it opens, closes or follows the finger.
+            val margin = Tokens.Section
+            LivingLiquid(
+                Modifier
+                    .wrapContentSize(Alignment.TopCenter, unbounded = true)
+                    .offset(y = -margin)
+                    .size(expandedCardWidth + margin * 2, measuredExpandedHeight * 1.05f + margin * 2),
+                clock,
             ) {
-                CollapsedPillSurfaceContent(
-                    primary = collapsedPrimary,
-                    primaryAccent = collapsedAccent,
-                    cutoutWidthDp = cutoutWidthDp,
-                    widthDeltaDp = widthDeltaDp,
-                    minContentWidth = (minPillWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
-                    maxContentWidth = (currentWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
-                    torchOn = torchState.isOn && torchState.available && slotState.transientAlert == null,
+                val p = morphProgress.value
+                val glass = clearAt(p)
+                val m = with(density) { margin.toPx() }
+                val size = with(density) { bodySize(p).toSize() }
+                val middle = with(density) { expandedCardWidth.toPx() } / 2f + m
+                val pill = with(density) { collapsedSurfaceWidth.toPx() to Tokens.Cockpit.PillHeight.toPx() }
+                LiquidShape(
+                    body = Rect(middle - size.width / 2f, m, middle + size.width / 2f, m + size.height),
+                    corner = with(density) { Tokens.Living.PanelRadius.toPx() },
+                    island = Rect(middle - pill.first / 2f, m, middle + pill.first / 2f, m + pill.second),
+                    rough = roughAt(p),
+                    alpha = 1f - glass * glass,
                 )
             }
         }
-
         Box(
-            modifier = Modifier
-                .requiredWidth(expandedCardWidth)
-                .onSizeChanged { size ->
-                    val measuredDp = with(density) { size.height.toDp() }
-                    if (measuredDp > Tokens.Cockpit.PillHeight) {
-                        measuredExpandedHeight = measuredDp
-                    }
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = clearAt(morphProgress.value) }
+                .livingBody(Tokens.Living.PanelShape, if (blursBehind) Tokens.Living.COVER else Tokens.Living.COVER_NO_BLUR, lamp),
+        )
+        Box(
+            modifier = (if (settledExpanded) Modifier.fillMaxWidth() else Modifier.matchParentSize())
+                .clip(Tokens.Living.PanelShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { /* Consume non-button taps so they do not dismiss the backdrop scrim. */ }
                 }
-                .graphicsLayer {
-                    alpha = ((progress - 0.14f) / 0.86f).coerceIn(0f, 1f)
-                    translationY = (1f - progress) * -slideOffsetPx
-                },
+                .then(if (settledExpanded && motionLevel != MotionLevel.STILL) Modifier.animateContentSize(tween(Tokens.Living.SWITCH_MS)) else Modifier),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            SwapTransition(
-                key = slotState.primary.id,
-                direction = slotState.swapDirection,
-            ) {
-                ExpandedCockpitCardContent(
-                    slotState = slotState,
-                    telemetry = telemetry,
-                    torchState = torchState,
-                    quickControls = quickControls,
-                    pinnedApps = pinnedApps,
-                    cachedAppIcons = cachedAppIcons,
-                    callAudio = callAudio,
-                    activityActions = activityActions,
-                    onCollapse = onCollapse,
-                    onCycleNext = onCycleNext,
-                    onCyclePrevious = onCyclePrevious,
-                    onSoftDismiss = onSoftDismiss,
-                    onRestoreDismissed = onRestoreDismissed,
-                    onTapActivity = onTapPrimary,
-                    onStopDesktopDrop = onStopDesktopDrop,
-                    onOpenDriveLiftCockpit = onOpenDriveLiftCockpit,
-                    onToggleInlineReply = onToggleInlineReply,
-                    onSendWhatsAppReply = onSendWhatsAppReply,
-                    onTapWifi = onTapWifi,
-                    onLongPressWifi = onLongPressWifi,
-                    onTapWifiLocationHint = onTapWifiLocationHint,
-                    onTapMobileData = onTapMobileData,
-                    onLongPressMobileData = onLongPressMobileData,
-                    onTapBluetooth = onTapBluetooth,
-                    onCycleRingerMode = onCycleRingerMode,
-                    onTapDns = onTapDns,
-                    onLongPressDns = onLongPressDns,
-                    onTapAndroidAuto = onTapAndroidAuto,
-                    onLongPressAndroidAuto = onLongPressAndroidAuto,
-                    onToggleTorch = onToggleTorch,
-                    onTorchBrightnessChange = onTorchBrightnessChange,
-                    onToggleTorchSos = onToggleTorchSos,
-                    onLaunchPinnedApp = onLaunchPinnedApp,
-                    onVerticalDragStart = {
-                        isDraggingCollapse = true
-                    },
-                    onVerticalDragDelta = { totalDragPx ->
-                        val draggedProgress = (1f + (totalDragPx / collapseDragRangePx)).coerceIn(0.18f, 1f)
-                        scope.launch { morphProgress.snapTo(draggedProgress) }
-                    },
-                    onVerticalDragFinish = { shouldCollapse ->
-                        isDraggingCollapse = false
-                        if (shouldCollapse) {
-                            onCollapse()
-                        } else {
-                            scope.launch { morphProgress.animateTo(1f, animationSpec = morphSpec) }
+            if (showsPillFace) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = (1f - (morphProgress.value / 0.4f)).coerceIn(0f, 1f)
+                        },
+                ) {
+                    CollapsedPillSurfaceContent(
+                        primary = collapsedPrimary,
+                        primaryAccent = collapsedAccent,
+                        cutoutWidthDp = cutoutWidthDp,
+                        widthDeltaDp = widthDeltaDp,
+                        minContentWidth = (minPillWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
+                        maxContentWidth = (collapsedSurfaceWidth - Tokens.Medium * 2).coerceAtLeast(Tokens.NoInset),
+                        torchOn = torchState.isOn && torchState.available && slotState.transientAlert == null,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    // Always measured at its full size, so the panel knows how tall it is going to be.
+                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                    .requiredWidth(expandedCardWidth)
+                    .onSizeChanged { size ->
+                        val measuredDp = with(density) { size.height.toDp() }
+                        if (measuredDp > Tokens.Cockpit.PillHeight) {
+                            measuredExpandedHeight = measuredDp
                         }
+                    }
+                    .graphicsLayer {
+                        val p = morphProgress.value.coerceIn(0f, 1f)
+                        alpha = when {
+                            opening() -> 1f
+                            flows -> smooth((p - 0.62f) / 0.34f)
+                            else -> ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                        }
+                        translationY = if (opening()) 0f else (1f - p) * -slideOffsetPx
                     },
-                )
+            ) {
+                SwapTransition(
+                    key = slotState.primary.id,
+                    direction = slotState.swapDirection,
+                ) {
+                    ExpandedCockpitCardContent(
+                        slotState = slotState,
+                        telemetry = telemetry,
+                        torchState = torchState,
+                        quickControls = quickControls,
+                        pinnedApps = pinnedApps,
+                        cachedAppIcons = cachedAppIcons,
+                        callAudio = callAudio,
+                        activityActions = activityActions,
+                        onCollapse = onCollapse,
+                        onCycleNext = onCycleNext,
+                        onCyclePrevious = onCyclePrevious,
+                        onSoftDismiss = onSoftDismiss,
+                        onRestoreDismissed = onRestoreDismissed,
+                        onTapActivity = onTapPrimary,
+                        onStopDesktopDrop = onStopDesktopDrop,
+                        onOpenDriveLiftCockpit = onOpenDriveLiftCockpit,
+                        onToggleInlineReply = onToggleInlineReply,
+                        onSendWhatsAppReply = onSendWhatsAppReply,
+                        onTapWifi = onTapWifi,
+                        onLongPressWifi = onLongPressWifi,
+                        onTapWifiLocationHint = onTapWifiLocationHint,
+                        onTapMobileData = onTapMobileData,
+                        onLongPressMobileData = onLongPressMobileData,
+                        onTapBluetooth = onTapBluetooth,
+                        onCycleRingerMode = onCycleRingerMode,
+                        onTapDns = onTapDns,
+                        onLongPressDns = onLongPressDns,
+                        onTapAndroidAuto = onTapAndroidAuto,
+                        onLongPressAndroidAuto = onLongPressAndroidAuto,
+                        onToggleTorch = onToggleTorch,
+                        onTorchBrightnessChange = onTorchBrightnessChange,
+                        onToggleTorchSos = onToggleTorchSos,
+                        onLaunchPinnedApp = onLaunchPinnedApp,
+                        opened = { opened.value },
+                        cutoutWidthDp = cutoutWidthDp,
+                        onLaunchPinnedFrom = { app, place ->
+                            // The icon grows into the app's first screen while the panel flows back.
+                            if (flows) {
+                                bloomFrom = cachedAppIcons[app.packageName] to place
+                                scope.launch {
+                                    bloom.snapTo(0f)
+                                    bloom.animateTo(1f, tween(Tokens.Living.BLOOM_MS, easing = LinearEasing))
+                                    bloomFrom = null
+                                }
+                            }
+                            onLaunchPinnedApp(app.packageName)
+                        },
+                        onVerticalDragStart = {
+                            isDraggingCollapse = true
+                            scope.launch { opened.snapTo(Tokens.Living.OPEN_SECONDS) }
+                        },
+                        onVerticalDragDelta = { totalDragPx ->
+                            val draggedProgress = (1f + (totalDragPx / collapseDragRangePx)).coerceIn(0.18f, 1f)
+                            scope.launch { morphProgress.snapTo(draggedProgress) }
+                        },
+                        onVerticalDragFinish = { shouldCollapse ->
+                            isDraggingCollapse = false
+                            if (shouldCollapse) {
+                                onCollapse()
+                            } else {
+                                scope.launch { morphProgress.animateTo(1f, animationSpec = openSpec) }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun smooth(x: Float): Float = x.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+
+/**
+ * An app opening from its icon: a sheet of dark glass that grows from [from] over the whole window
+ * and fades out over the app that Android starts beneath it. [progress] runs from 0 to 1.
+ */
+@Composable
+private fun Modifier.bloomOver(from: Pair<ImageBitmap?, Rect>?, progress: () -> Float, origin: () -> Offset): Modifier {
+    if (from == null) return this
+    val root = LocalView.current.rootView
+    return drawWithContent {
+        drawContent()
+        val u = progress()
+        if (u >= 1f) return@drawWithContent
+        val (icon, place) = from
+        val grown = 1f - (1f - (u / 0.72f).coerceAtMost(1f)).pow(3)
+        val fade = 1f - smooth((u - 0.62f) / 0.38f)
+        val whole = Rect(0f, 0f, root.width.toFloat(), root.height.toFloat())
+        val now = androidx.compose.ui.geometry.lerp(place, whole, grown).translate(-origin())
+        val corner = CornerRadius(place.width / 2f + (Tokens.Living.PanelRadius.toPx() - place.width / 2f) * grown)
+        drawRoundRect(LivingPalette.Obsidian, now.topLeft, now.size, corner, alpha = fade)
+        drawRoundRect(GlassPalette.PrimaryCyan, now.topLeft, now.size, corner, Stroke(Tokens.Stroke.toPx()), 0.6f * fade * (1f - grown * 0.7f))
+        val side = place.width * (1f + 0.9f * grown)
+        val at = IntOffset((now.center.x - side / 2f).toInt(), (now.center.y - side / 2f).toInt())
+        if (icon != null) {
+            clipPath(Path().apply { addOval(Rect(Offset(at.x.toFloat(), at.y.toFloat()), Size(side, side))) }) {
+                drawImage(icon, dstOffset = at, dstSize = IntSize(side.toInt(), side.toInt()), alpha = fade)
             }
         }
     }
@@ -828,18 +967,24 @@ private fun RowScope.CollapsedPillBody(
         }
 
         SideEffect { onTorchSideChanged(layout.torchAtStart) }
+        val transferLines = if (download != null && downloadPill != null) {
+            rememberTransferLines(
+                figures = download,
+                pill = downloadPill,
+                leftRoomDp = layout.leftContentWidthDp,
+                rightRoomDp = layout.rightZoneWidthDp - if (layout.torchAtStart) 0f else layout.torchSlotDp,
+                isHot = downloadHeat != null,
+            )
+        } else {
+            null
+        }
         CollapsedLeftZone(layout = layout) {
-            if (download != null && downloadPill != null) {
+            if (download != null && downloadPill != null && transferLines != null) {
                 CollapsedDownloadLeft(
                     figures = download,
                     pill = downloadPill,
                     tint = accent,
-                    fit = DownloadIslandModel.leftFit(
-                        pill = downloadPill,
-                        roomDp = layout.leftContentWidthDp,
-                        fontScale = fontScale,
-                        hot = downloadHeat != null,
-                    ),
+                    lines = transferLines,
                     heat = downloadHeat,
                 )
             } else if (useCluster) {
@@ -878,8 +1023,8 @@ private fun RowScope.CollapsedPillBody(
         )
 
         CollapsedRightZone(layout = layout) {
-            if (downloadPill != null) {
-                CollapsedDownloadRight(pill = downloadPill, tint = accent)
+            if (download != null && downloadPill != null && transferLines != null) {
+                CollapsedDownloadRight(figures = download, pill = downloadPill, tint = accent, lines = transferLines)
             } else if (showLiveSpeeds) {
                 CollapsedLiveSpeedCluster(net = net, layout = layout)
             } else {
@@ -1533,8 +1678,6 @@ fun ExpandedCockpitCard(
     activityActions: CockpitActivityActions = CockpitActivityActions(),
 ) {
     val primary = slotState.primary
-    val (accent, secondaryAccent) = activityAccentPair(primary)
-    val dedicatedCard = usesDedicatedCard(primary)
     val cachedAppIcons = remember(pinnedApps) {
         pinnedApps.associate { app ->
             app.packageName to app.iconBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
@@ -1543,23 +1686,13 @@ fun ExpandedCockpitCard(
 
     Box(
         modifier = modifier
-            .widthIn(max = Tokens.Cockpit.ExpandedMaxWidth)
+            .widthIn(max = Tokens.Living.PanelWidth)
             .fillMaxWidth()
-            .clip(Tokens.Cockpit.ExpandedCardShape)
-            .then(
-                if (dedicatedCard) {
-                    Modifier.background(CockpitLivePalette.Oled)
-                } else {
-                    Modifier.glass(shape = Tokens.Cockpit.ExpandedCardShape, level = GlassLevel.Island)
-                },
-            )
-            .cockpitSpecularRim(
-                shape = Tokens.Cockpit.ExpandedCardShape,
-                primaryAccent = accent,
-                secondaryAccent = secondaryAccent,
-                intensity = 0.95f,
-                animateOnActive = primary !is CockpitLiveActivity.IdleQuickDockActivity,
-                restartKey = primary::class,
+            .clip(Tokens.Living.PanelShape)
+            .livingBody(
+                Tokens.Living.PanelShape,
+                Tokens.Living.COVER,
+                if (usesDedicatedCard(primary)) activityAccentPair(primary).first else GlassPalette.PrimaryCyan,
             ),
     ) {
         ExpandedCockpitCardContent(
@@ -1642,17 +1775,18 @@ private fun ExpandedCockpitCardContent(
     onVerticalDragStart: () -> Unit,
     onVerticalDragDelta: (Float) -> Unit,
     onVerticalDragFinish: (Boolean) -> Unit,
+    /** Seconds since the panel began to open; past the last arrival it stands still. */
+    opened: () -> Float = { Tokens.Living.OPEN_SECONDS },
+    cutoutWidthDp: Int = 0,
+    onLaunchPinnedFrom: (PinnedAppInfo, Rect) -> Unit = { app, _ -> onLaunchPinnedApp(app.packageName) },
 ) {
-    val reducedMotion = LocalReducedMotion.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val largeFontStack = LocalDensity.current.fontScale >= Tokens.STACK_AT_FONT_SCALE
-    val compactWidthStack = largeFontStack ||
-        LocalConfiguration.current.screenWidthDp < Tokens.COMPACT_WIDTH_DP
     val maxCardHeight = (LocalConfiguration.current.screenHeightDp.dp - Tokens.Section)
         .coerceAtLeast(Tokens.Cockpit.ExpandedDefaultHeight)
     val primary = slotState.primary
-    val (accent, secondaryAccent) = activityAccentPair(primary)
+    val accent = if (primary is CockpitLiveActivity.IdleQuickDockActivity) GlassPalette.PrimaryCyan else activityAccentPair(primary).first
     var replyDraft by rememberSaveable(primary.id) { mutableStateOf("") }
     val canSwap = slotState.pageCount > 1
     val dragOffset = remember { Animatable(0f) }
@@ -1700,7 +1834,9 @@ private fun ExpandedCockpitCardContent(
                 .heightIn(max = maxCardHeight)
                 .then(swipeModifier)
                 .then(dragLayerModifier)
-                .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)
+                .padding(horizontal = Tokens.Gutter, vertical = Tokens.RowLoose)
+                // Nothing stands under the camera.
+                .padding(top = if (cutoutWidthDp > 0) Tokens.Edge else Tokens.NoInset)
                 .testTag("cockpit-expanded-card"),
         ) {
             // A call, screen recording or navigation keeps its whole collapsed pill, so the heat
@@ -1812,322 +1948,350 @@ private fun ExpandedCockpitCardContent(
         )
     }
 
+    var touches by remember { mutableIntStateOf(0) }
+    val clock = rememberLivingClock(touches)
+    val hot = rememberIslandBatteryChip()?.takeIf { it.mode == IslandBatteryChipMode.HEAT_WARNING }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxCardHeight)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touches++
+                }
+            }
             .then(swipeModifier)
             .verticalScroll(rememberScrollState())
             .then(dragLayerModifier)
-            .padding(horizontal = Tokens.Gutter, vertical = Tokens.Medium)
+            // The header's buttons bring their own room, so the camera and the title share one line.
+            .padding(start = Tokens.Gutter, end = Tokens.Gutter, top = Tokens.Tiny, bottom = Tokens.Gutter)
             .testTag("cockpit-expanded-card"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Medium),
     ) {
-        // Header: full-width title + single-line subtitle so nothing wraps awkwardly.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(Tokens.Cockpit.HeaderActionWell)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .border(Tokens.Hairline, accent.copy(alpha = 0.5f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = activityIcon(primary),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(Tokens.IconSmall),
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = activityTitle(primary),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = activitySubtitle(primary, telemetry),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("cockpit-expanded-subtitle"),
-                )
-            }
-            if (inlineHeaderActions) {
-                Row(
-                    modifier = Modifier.testTag("cockpit-header-actions"),
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    headerActions()
-                }
-            }
-        }
+        val message = quickControls.statusConfirmation?.takeIf { it.isNotBlank() }
+        var longMessage by remember(message) { mutableStateOf<String?>(null) }
+        CockpitHeader(
+            icon = activityIcon(primary),
+            accent = accent,
+            status = if (hot != null) GlassPalette.DestructiveRed else GlassPalette.SuccessGreen,
+            title = activityTitle(primary),
+            subtitle = if (primary is CockpitLiveActivity.WhatsAppAlertActivity) "WhatsApp message" else activitySubtitle(primary, telemetry),
+            message = message,
+            cutoutWidthDp = cutoutWidthDp,
+            inlineActions = inlineHeaderActions,
+            clock = clock,
+            onMessageTooLong = { longMessage = it },
+            modifier = Modifier.arrives(0f, opened),
+            actions = headerActions,
+        )
 
-        // Compact icon-only action row (Open, Stop/Reply, Swap, Restore, Close, Collapse).
-        // With two buttons or fewer at normal text size they sit in the header row, beside the
-        // title, so no empty strip is left beside them (owner report, 18 December 2026). More
-        // buttons use FlowRow so narrow 320 dp phones wrap cleanly instead of fighting parent
-        // horizontal swipe gestures.
-        if (!inlineHeaderActions) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cockpit-header-actions"),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-            ) {
-                headerActions()
-            }
-        }
+        // Heat warning (owner request, 16 December 2026): a red sign with the temperature while the
+        // battery is at 40 °C or more. It shares the collapsed chip's reading, so it adds none, and
+        // it keeps pulsing (owner, 29 December 2026).
+        if (hot != null) IslandHeatWarningBanner(state = hot, modifier = Modifier.arrives(1f, opened))
 
-        // Live, activity-specific info strip (Desktop Drop URL + Copy + PIN + speed + counts,
-        // Navigation ETA/km/speed, Calls duration/audio route, or Default live up/down speed + connection).
-        ExpandedActivityInfoStrip(
+        ActivitySlab(
             primary = primary,
+            slotState = slotState,
             telemetry = telemetry,
             callAudio = callAudio,
             liveNet = liveNet,
             accent = accent,
+            replyDraft = replyDraft,
+            onReplyDraft = { replyDraft = it },
+            onToggleInlineReply = onToggleInlineReply,
+            onSendWhatsAppReply = onSendWhatsAppReply,
+            onTapActivity = onTapActivity,
+            modifier = Modifier.arrives(1.5f, opened),
         )
 
-        // Active Live Activity minimal body (progress bar or inline reply field only).
-        when (primary) {
-            is CockpitLiveActivity.TransferActivity -> {
-                primary.download?.let { figures ->
-                    Text(
-                        text = DownloadIslandModel.detailLine(figures),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = TABULAR_DIGITS,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("cockpit-download-detail"),
-                    )
-                }
-                if (primary.progressFraction != null) {
-                    com.drivelift.app.ui.LightFillBar(
-                        fraction = primary.progressFraction,
-                        status = when (primary.download?.let { DownloadIslandModel.tone(it) }) {
-                            DownloadIslandModel.Tone.FAILED -> com.drivelift.app.ui.LightFillStatus.FAILED
-                            DownloadIslandModel.Tone.PAUSED -> com.drivelift.app.ui.LightFillStatus.PAUSED
-                            DownloadIslandModel.Tone.SLOW -> com.drivelift.app.ui.LightFillStatus.WAITING
-                            DownloadIslandModel.Tone.FINISHED -> com.drivelift.app.ui.LightFillStatus.DONE
-                            else -> com.drivelift.app.ui.LightFillStatus.RUNNING
-                        },
-                        accentColor = accent,
-                        height = Tokens.ProgressHeight,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            is CockpitLiveActivity.WhatsAppAlertActivity -> {
-                AnimatedVisibility(visible = slotState.inlineReplyOpen && primary.canInlineReply) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = Tokens.Tiny),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                    ) {
-                        OutlinedTextField(
-                            value = replyDraft,
-                            onValueChange = { replyDraft = it },
-                            placeholder = { Text("Quick reply") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("cockpit-reply-input"),
-                        )
-                        IconButton(
-                            onClick = {
-                                if (replyDraft.isNotBlank()) {
-                                    onSendWhatsAppReply(primary.notificationKey, replyDraft)
-                                    replyDraft = ""
-                                    onToggleInlineReply(false)
-                                }
-                            },
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
-                                .testTag("cockpit-reply-send"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = "Send WhatsApp reply",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            is CockpitLiveActivity.MediaActivity -> {
-                // A tap on the art opens what is playing in its own app (owner report,
-                // 19 December 2026), as the header's open button does.
-                Row(
-                    modifier = Modifier
-                        .clip(Tokens.PillShape)
-                        .clickable(
-                            onClickLabel = "Open what's playing",
-                            role = Role.Button,
-                            onClick = { onTapActivity(primary) },
-                        )
-                        .testTag("cockpit-media-open"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
-                ) {
-                    IslandMediaArt(media = primary, size = Tokens.Cockpit.ExpandedMediaArt, accent = accent)
-                    IslandSoundBars(playing = primary.isPlaying)
-                }
-                IslandMediaControls(media = primary)
-            }
-
-            is CockpitLiveActivity.MapsNavActivity,
-            is CockpitLiveActivity.TimerRecordingActivity,
-            is CockpitLiveActivity.CallActivity,
-            is CockpitLiveActivity.ScreenRecordingActivity,
-            is CockpitLiveActivity.IdleQuickDockActivity -> Unit
-        }
-
-        // Heat warning (owner request, 16 December 2026): a red sign with the temperature while the
-        // battery is at 40 °C or more. It shares the collapsed chip's reading, so it adds none.
-        rememberIslandBatteryChip()
-            ?.takeIf { it.mode == IslandBatteryChipMode.HEAT_WARNING }
-            ?.let { IslandHeatWarningBanner(state = it) }
-
-        // Aligned 2-column Quick Deck Grid:
-        // Row 1: Wi-Fi (marquee SSID) + Mobile Data (monthly usage)
-        // Row 2: Bluetooth (connected count) + Sound (3-state ringer)
-        // Row 3: Labelled Torch tile spanning the same grid edges (expands brightness slider + SOS when ON)
-        QuickDeckSection(
-            torchState = torchState,
+        val showsSlab = primary !is CockpitLiveActivity.IdleQuickDockActivity || telemetry.isDesktopDropRunning
+        NetworkStage(
             quickControls = quickControls,
-            stackTiles = compactWidthStack,
-            reducedMotion = reducedMotion,
+            net = liveNet,
+            clock = clock,
+            opened = opened,
             onTapWifi = onTapWifi,
             onLongPressWifi = onLongPressWifi,
-            onTapWifiLocationHint = onTapWifiLocationHint,
             onTapMobileData = onTapMobileData,
             onLongPressMobileData = onLongPressMobileData,
-            onTapBluetooth = onTapBluetooth,
-            onCycleRingerMode = onCycleRingerMode,
-            onTapDns = onTapDns,
-            onLongPressDns = onLongPressDns,
-            onTapAndroidAuto = onTapAndroidAuto,
-            onLongPressAndroidAuto = onLongPressAndroidAuto,
-            onToggleTorch = onToggleTorch,
-            onTorchBrightnessChange = onTorchBrightnessChange,
-            onToggleTorchSos = onToggleTorchSos,
+            readout = if (showsSlab) Modifier else Modifier.testTag("cockpit-expanded-info-strip"),
         )
 
-        // Pinned Apps Quick Dock with edge fade + scroll chevron whenever items overflow.
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Snug)) {
-            Text(
-                text = "Pinned Apps",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val locationHint = quickControls.wifi.locationHint
+        if (quickControls.wifi.needsLocationHint && !locationHint.isNullOrBlank()) {
+            WifiNameHint(locationHint, onTapWifiLocationHint, Modifier.arrives(4f, opened))
+        }
+
+        LivingRuler(Modifier.arrives(4f, opened), shown = { (opened() - 0.30f) / 0.7f })
+
+        Column(Modifier.testTag("cockpit-quick-deck")) {
+            SwitchDeck(
+                quickControls = quickControls,
+                torchState = torchState,
+                clock = clock,
+                opened = opened,
+                onTapBluetooth = onTapBluetooth,
+                onCycleRingerMode = onCycleRingerMode,
+                onToggleTorch = onToggleTorch,
+                onTapAndroidAuto = onTapAndroidAuto,
+                onLongPressAndroidAuto = onLongPressAndroidAuto,
             )
-            if (pinnedApps.isEmpty()) {
-                Text(
-                    text = "Pin launcher apps in Cockpit Hub for 1-tap launch",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                // A grid of app tiles (owner report, 18 December 2026: the scrolling row cut the
-                // last app off at the right edge). Every pinned app shows whole, wrapping to more rows.
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cockpit-pinned-apps-row"),
-                ) {
-                    val gap = Tokens.Small
-                    val columns = ((maxWidth + gap) / (Tokens.Cockpit.PinnedAppCell + gap)).toInt().coerceIn(1, 6)
-                    val cell = (maxWidth - gap * (columns - 1)) / columns
-                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                        pinnedApps.chunked(columns).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                                row.forEach { app ->
-                                    PinnedAppTile(
-                                        app = app,
-                                        icon = cachedAppIcons[app.packageName],
-                                        width = cell,
-                                        onLaunch = { onLaunchPinnedApp(app.packageName) },
-                                    )
-                                }
-                            }
-                        }
-                    }
+            TorchBar(torchState, clock, onTorchBrightnessChange, onToggleTorchSos)
+            // Tap turns Private DNS off, or back on to the provider used last; long press opens
+            // network settings (owner request, 16 December 2026).
+            ShieldStrip(
+                label = quickControls.privateDns.label,
+                isOn = quickControls.privateDns.isOn,
+                canSwitch = quickControls.privateDns.canSwitch,
+                clock = clock,
+                onClick = onTapDns,
+                onLongClick = onLongPressDns,
+                modifier = Modifier.padding(top = Tokens.Medium).arrives(9f, opened),
+            )
+        }
+
+        PinnedAppsDeck(
+            apps = pinnedApps,
+            icons = cachedAppIcons,
+            opened = opened,
+            onLaunch = onLaunchPinnedFrom,
+        )
+        longMessage?.let { LongConfirmation(it) }
+    }
+}
+
+/**
+ * The header stands on both sides of the camera, never under it. With two buttons and normal text
+ * the title is left of it; otherwise the buttons take the camera's row and the title the next one.
+ * A short [message] rolls in where the status line stands, so nothing jumps; one that does not fit
+ * goes to [onMessageTooLong], for the foot of the panel.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CockpitHeader(
+    icon: ImageVector,
+    accent: Color,
+    status: Color,
+    title: String,
+    subtitle: String,
+    message: String?,
+    cutoutWidthDp: Int,
+    inlineActions: Boolean,
+    clock: State<Long>,
+    onMessageTooLong: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable () -> Unit,
+) {
+    val sign: @Composable () -> Unit = {
+        Box(Modifier.size(Tokens.Cockpit.HeaderActionWell)) {
+            Box(
+                Modifier.matchParentSize().clip(CircleShape).background(LivingPalette.Obsidian)
+                    .background(accent.copy(alpha = 0.16f)).border(Tokens.Hairline, accent.copy(alpha = 0.6f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(Tokens.IconSmall)) }
+            Canvas(Modifier.align(Alignment.BottomEnd).size(Tokens.StatusDot)) {
+                val breath = 0.5f + 0.5f * kotlin.math.sin(clock.value / 1_000f * 2.2f)
+                drawCircle(status, size.minDimension * (0.62f + 0.22f * breath), alpha = 0.30f)
+                drawCircle(LivingPalette.Obsidian, size.minDimension * 0.5f)
+                drawCircle(status, size.minDimension * 0.38f)
+            }
+        }
+    }
+    val small = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val words: @Composable (Modifier) -> Unit = { place -> BoxWithConstraints(place) {
+        val roomPx = constraints.maxWidth
+        val fits = message == null || remember(message, roomPx, small) {
+            measurer.measure(message, small.copy(fontWeight = FontWeight.Bold), softWrap = false, maxLines = 1).size.width * 0.8f <= roomPx
+        }
+        SideEffect { if (!fits && message != null) onMessageTooLong(message) }
+        val rolled = message != null && fits
+        Column(Modifier.fillMaxWidth()) {
+            LivingFitText(title, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.onSurface, Modifier.fillMaxWidth())
+            LivingValue(
+                text = if (rolled) message.orEmpty() else subtitle,
+                style = if (rolled) small.copy(fontWeight = FontWeight.Bold) else small,
+                color = if (rolled) GlassPalette.HudElectricCyan else LivingPalette.Quiet,
+                align = TextAlign.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { if (rolled) liveRegion = LiveRegionMode.Polite }
+                    .testTag(if (rolled) "cockpit-quick-status" else "cockpit-expanded-subtitle"),
+            )
+        }
+    } }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // What the camera leaves on each side of the middle.
+        val room = maxWidth
+        val side = if (cutoutWidthDp > 0) room / 2 - cutoutWidthDp.dp / 2 - Tokens.Snug else null
+        if (inlineActions && room >= Tokens.Living.OneLineHeader) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                sign()
+                Spacer(Modifier.width(Tokens.Small))
+                val free = room - Tokens.Cockpit.HeaderActionWell - Tokens.Small - Tokens.TouchTarget * 2 - Tokens.Tiny * 2
+                words(Modifier.width(side?.minus(Tokens.Cockpit.HeaderActionWell + Tokens.Small)?.coerceAtMost(free) ?: free))
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.testTag("cockpit-header-actions"), horizontalArrangement = Arrangement.spacedBy(Tokens.Tiny)) { actions() }
+            }
+        } else {
+            // When the buttons need a second row, the title stands beside that row and not under it.
+            Layout(
+                content = {
+                    Box(Modifier.height(Tokens.TouchTarget), contentAlignment = Alignment.Center) { sign() }
+                    // FlowRow, so narrow phones wrap instead of fighting the sideways swipe.
+                    FlowRow(Modifier.testTag("cockpit-header-actions"), horizontalArrangement = Arrangement.End) { actions() }
+                    words(Modifier)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { parts, limits ->
+                val row = Tokens.TouchTarget.roundToPx()
+                val loose = limits.copy(minWidth = 0, minHeight = 0)
+                val mark = parts[0].measure(loose)
+                val buttons = parts[1].measure(loose.copy(maxWidth = (side ?: (room - Tokens.TouchTarget)).roundToPx()))
+                val beside = if (buttons.height > row) buttons.width + Tokens.Small.roundToPx() else 0
+                val text = parts[2].measure(loose.copy(maxWidth = (limits.maxWidth - beside).coerceAtLeast(limits.maxWidth / 2)))
+                val below = beside > limits.maxWidth / 2
+                val top = if (below) buttons.height else row
+                layout(limits.maxWidth, maxOf(buttons.height, top + text.height)) {
+                    mark.place(0, 0)
+                    buttons.place(limits.maxWidth - buttons.width, 0)
+                    text.place(0, top)
                 }
             }
         }
     }
 }
 
-/** One pinned app: its icon in a round well with the name under it, the whole tile one tap target. */
+/** What is going on now, above everything else: a transfer, music, a message, Desktop Drop, a timer. */
 @Composable
-private fun PinnedAppTile(
-    app: PinnedAppInfo,
-    icon: ImageBitmap?,
-    width: Dp,
-    onLaunch: () -> Unit,
+private fun ActivitySlab(
+    primary: CockpitLiveActivity,
+    slotState: CockpitSlotState,
+    telemetry: DriveLiftTelemetrySummary,
+    callAudio: CallAudioUiState,
+    liveNet: IdleNetworkSnapshot,
+    accent: Color,
+    replyDraft: String,
+    onReplyDraft: (String) -> Unit,
+    onToggleInlineReply: (Boolean) -> Unit,
+    onSendWhatsAppReply: (notificationKey: String, replyText: String) -> Unit,
+    onTapActivity: (CockpitLiveActivity) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier
-            .width(width)
-            .defaultMinSize(minHeight = Tokens.TouchTarget)
-            .clip(Tokens.Cockpit.QuickDeckShape)
-            .clickable(role = Role.Button, onClickLabel = "Open ${app.label}", onClick = onLaunch)
-            .padding(vertical = Tokens.Tiny)
-            .testTag("cockpit-pinned-${app.packageName}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(Tokens.Cockpit.PinnedAppWell)
-                .clip(CircleShape)
-                .background(GlassPalette.Well)
-                .border(Tokens.Hairline, GlassPalette.WellEdge, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (icon != null) {
-                Image(
-                    bitmap = icon,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(Tokens.Cockpit.PinnedAppIcon)
-                        .clip(CircleShape),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Apps,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(Tokens.IconSmall),
+    val slab = modifier
+        .fillMaxWidth()
+        .livingSlab(accent)
+        .testTag("cockpit-expanded-info-strip")
+        .padding(horizontal = Tokens.RowLoose, vertical = Tokens.Row)
+    when (primary) {
+        is CockpitLiveActivity.IdleQuickDockActivity ->
+            if (telemetry.isDesktopDropRunning) ExpandedActivityInfoStrip(primary, telemetry, callAudio, liveNet, accent, slab)
+
+        is CockpitLiveActivity.TransferActivity -> {
+            if (primary.isDesktopDrop) ExpandedActivityInfoStrip(primary, telemetry, callAudio, liveNet, accent, slab)
+            val figures = primary.download
+            if (primary.progressFraction != null || figures != null) {
+                val status = when (figures?.let { DownloadIslandModel.tone(it) }) {
+                    DownloadIslandModel.Tone.FAILED -> LightFillStatus.FAILED
+                    DownloadIslandModel.Tone.PAUSED -> LightFillStatus.PAUSED
+                    DownloadIslandModel.Tone.SLOW -> LightFillStatus.WAITING
+                    DownloadIslandModel.Tone.FINISHED -> LightFillStatus.DONE
+                    else -> LightFillStatus.RUNNING
+                }
+                // The shared sheet of light, filled to the percentage.
+                LightFillCard(
+                    fraction = primary.progressFraction,
+                    label = primary.progressFraction?.let { "${(it * 100).toInt()}%" } ?: primary.speedText.ifBlank { "Working" },
+                    status = status,
+                    compact = true,
+                    modifier = if (primary.isDesktopDrop) modifier else modifier.testTag("cockpit-expanded-info-strip"),
+                    trailingContent = {
+                        if (primary.progressFraction != null && primary.speedText.isNotBlank()) {
+                            Text(primary.speedText, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                        }
+                    },
+                    bottomContent = figures?.let {
+                        {
+                            Text(
+                                text = DownloadIslandModel.detailLine(it),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TABULAR_DIGITS),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("cockpit-download-detail"),
+                            )
+                        }
+                    },
                 )
             }
         }
-        Text(
-            text = app.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+
+        is CockpitLiveActivity.WhatsAppAlertActivity -> Column(slab, verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
+            Text(
+                text = primary.messageSnippet,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            AnimatedVisibility(visible = slotState.inlineReplyOpen && primary.canInlineReply) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = Tokens.Tiny),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
+                ) {
+                    OutlinedTextField(
+                        value = replyDraft,
+                        onValueChange = onReplyDraft,
+                        placeholder = { Text("Quick reply") },
+                        singleLine = true,
+                        shape = Tokens.PillShape,
+                        modifier = Modifier.weight(1f).testTag("cockpit-reply-input"),
+                    )
+                    IconButton(
+                        onClick = {
+                            if (replyDraft.isNotBlank()) {
+                                onSendWhatsAppReply(primary.notificationKey, replyDraft)
+                                onReplyDraft("")
+                                onToggleInlineReply(false)
+                            }
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = Tokens.TouchTarget, minHeight = Tokens.TouchTarget)
+                            .testTag("cockpit-reply-send"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Send,
+                            contentDescription = "Send WhatsApp reply",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        is CockpitLiveActivity.MediaActivity -> Column(slab) {
+            // A tap on the art opens what is playing in its own app (owner report, 19 December
+            // 2026), as the header's open button does.
+            Row(
+                modifier = Modifier
+                    .clip(Tokens.PillShape)
+                    .clickable(onClickLabel = "Open what's playing", role = Role.Button, onClick = { onTapActivity(primary) })
+                    .testTag("cockpit-media-open"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Medium),
+            ) {
+                IslandMediaArt(media = primary, size = Tokens.Cockpit.ExpandedMediaArt, accent = accent)
+                IslandSoundBars(playing = primary.isPlaying)
+            }
+            IslandMediaControls(media = primary)
+        }
+
+        is CockpitLiveActivity.MapsNavActivity,
+        is CockpitLiveActivity.TimerRecordingActivity,
+        is CockpitLiveActivity.CallActivity,
+        is CockpitLiveActivity.ScreenRecordingActivity -> ExpandedActivityInfoStrip(primary, telemetry, callAudio, liveNet, accent, slab)
     }
 }
 
@@ -2138,22 +2302,14 @@ private fun ExpandedActivityInfoStrip(
     callAudio: CallAudioUiState,
     liveNet: IdleNetworkSnapshot,
     accent: Color,
+    modifier: Modifier,
 ) {
     val context = LocalContext.current
     var copiedUrl by remember(telemetry.desktopDropUrl) { mutableStateOf(false) }
     val showDesktopDropStrip = (primary is CockpitLiveActivity.TransferActivity && primary.isDesktopDrop) ||
         (primary is CockpitLiveActivity.IdleQuickDockActivity && telemetry.isDesktopDropRunning)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(Tokens.Cockpit.QuickDeckShape)
-            .background(GlassPalette.Well)
-            .border(Tokens.Hairline, GlassPalette.WellEdge, Tokens.Cockpit.QuickDeckShape)
-            .padding(horizontal = Tokens.Row, vertical = Tokens.Small)
-            .testTag("cockpit-expanded-info-strip"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Tiny),
-    ) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Tiny)) {
         when {
             showDesktopDropStrip -> {
                 val url = telemetry.desktopDropUrl
@@ -2338,67 +2494,20 @@ private fun ExpandedActivityInfoStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    Text(
+                        text = primary.timeText.ifBlank { "--:--" },
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = TABULAR_DIGITS),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
                     InfoStripMetric(
                         label = if (primary.isRecording) "Recording" else "Timer",
-                        value = primary.timeText.ifBlank { "--:--" },
+                        value = if (primary.isRecording) "Active" else "Running",
                         tint = accent,
                     )
-                    InfoStripMetric(
-                        label = "Status",
-                        value = if (primary.isRecording) "Active" else "Running",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
-            else -> {
-                val wifiSignal = rememberIslandWifiSignal()
-                val wifi = remember(liveNet.kind, wifiSignal) {
-                    IdleWifiIndicatorModel.from(liveNet.kind, wifiSignal)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .testTag("cockpit-expanded-net-connection")
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = wifi?.contentDescription ?: liveNet.label
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
-                    ) {
-                        IdleConnectionIcon(kind = liveNet.kind, wifi = wifi)
-                        Text(
-                            text = IdleWifiIndicatorModel.expandedLabel(liveNet.label, wifi),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                        modifier = Modifier.testTag("cockpit-expanded-net-speeds"),
-                    ) {
-                        SpeedFigure(
-                            text = liveNet.uploadRateText,
-                            up = true,
-                            tint = CockpitLivePalette.Cyan,
-                            compact = true,
-                        )
-                        SpeedFigure(
-                            text = liveNet.downloadRateText,
-                            up = false,
-                            tint = CockpitLivePalette.Emerald,
-                            compact = true,
-                        )
-                    }
-                }
-            }
+            else -> Unit
         }
     }
 }
@@ -2427,702 +2536,6 @@ private fun InfoStripMetric(label: String, value: String, tint: Color) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun QuickDeckSection(
-    torchState: TorchUiState,
-    quickControls: CockpitQuickControlsState,
-    stackTiles: Boolean,
-    reducedMotion: Boolean,
-    onTapWifi: () -> Unit,
-    onLongPressWifi: () -> Unit,
-    onTapWifiLocationHint: () -> Unit,
-    onTapMobileData: () -> Unit,
-    onLongPressMobileData: () -> Unit,
-    onTapBluetooth: () -> Unit,
-    onCycleRingerMode: () -> Unit,
-    onTapDns: () -> Unit,
-    onLongPressDns: () -> Unit,
-    onTapAndroidAuto: () -> Unit = {},
-    onLongPressAndroidAuto: () -> Unit = {},
-    onToggleTorch: () -> Unit,
-    onTorchBrightnessChange: (Int) -> Unit,
-    onToggleTorchSos: () -> Unit,
-) {
-    val wifiActive = quickControls.wifi.isEnabled
-    val wifiAccent = if (quickControls.wifi.isConnected) {
-        MaterialTheme.colorScheme.primary
-    } else if (wifiActive) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val dataActive = quickControls.mobileData.isEnabled
-    val dataAccent = when {
-        !quickControls.mobileData.hasUsageAccess -> MaterialTheme.colorScheme.secondary
-        dataActive -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val btActive = quickControls.bluetooth.isEnabled
-    val btAccent = when {
-        !quickControls.bluetooth.hasPermission -> MaterialTheme.colorScheme.secondary
-        quickControls.bluetooth.connectedCount > 0 -> MaterialTheme.colorScheme.primary
-        btActive -> MaterialTheme.colorScheme.secondary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val (ringerIcon, ringerAccent) = when (quickControls.ringer.mode) {
-        CockpitRingerMode.NORMAL -> Icons.Outlined.NotificationsActive to MaterialTheme.colorScheme.tertiary
-        CockpitRingerMode.VIBRATE -> Icons.Outlined.Vibration to MaterialTheme.colorScheme.primary
-        CockpitRingerMode.SILENT -> Icons.Outlined.NotificationsOff to MaterialTheme.colorScheme.secondary
-    }
-
-    val torchEnabled = torchState.available
-    val torchIsOn = torchState.isOn && torchEnabled
-    val torchSubtitle = when {
-        !torchEnabled -> "Cam Busy"
-        torchIsOn -> "On"
-        else -> "Off"
-    }
-    val torchClickLabel = when {
-        !torchEnabled -> "Torch unavailable while camera is in use"
-        torchIsOn -> "Turn torch off"
-        else -> "Turn torch on"
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("cockpit-quick-deck"),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Small),
-    ) {
-        // Row 1: Wi-Fi (marquee SSID respecting reduced motion) + Mobile Data (monthly usage)
-        if (stackTiles) {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                QuickDeckTile(
-                    icon = if (wifiActive) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
-                    title = "Wi-Fi",
-                    subtitle = quickControls.wifi.label,
-                    active = wifiActive,
-                    accent = wifiAccent,
-                    marqueeSubtitle = true,
-                    onClick = onTapWifi,
-                    onLongClick = onLongPressWifi,
-                    clickLabel = "Open internet controls",
-                    longClickLabel = "Open Wi-Fi settings",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cockpit-tile-wifi"),
-                )
-                QuickDeckTile(
-                    icon = Icons.Outlined.SignalCellularAlt,
-                    title = "Mobile Data",
-                    subtitle = quickControls.mobileData.label,
-                    active = dataActive && quickControls.mobileData.hasUsageAccess,
-                    accent = dataAccent,
-                    isShimmerLoading = quickControls.mobileData.isLoadingInitial,
-                    onClick = onTapMobileData,
-                    onLongClick = onLongPressMobileData,
-                    clickLabel = "Open mobile data controls",
-                    longClickLabel = "Open data usage settings",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cockpit-tile-data"),
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                QuickDeckTile(
-                    icon = if (wifiActive) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
-                    title = "Wi-Fi",
-                    subtitle = quickControls.wifi.label,
-                    active = wifiActive,
-                    accent = wifiAccent,
-                    marqueeSubtitle = true,
-                    onClick = onTapWifi,
-                    onLongClick = onLongPressWifi,
-                    clickLabel = "Open internet controls",
-                    longClickLabel = "Open Wi-Fi settings",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit-tile-wifi"),
-                )
-                QuickDeckTile(
-                    icon = Icons.Outlined.SignalCellularAlt,
-                    title = "Mobile Data",
-                    subtitle = quickControls.mobileData.label,
-                    active = dataActive && quickControls.mobileData.hasUsageAccess,
-                    accent = dataAccent,
-                    isShimmerLoading = quickControls.mobileData.isLoadingInitial,
-                    onClick = onTapMobileData,
-                    onLongClick = onLongPressMobileData,
-                    clickLabel = "Open mobile data controls",
-                    longClickLabel = "Open data usage settings",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit-tile-data"),
-                )
-            }
-        }
-
-        // One-tap hint when connected to Wi-Fi without location permission or location services.
-        val locationHint = quickControls.wifi.locationHint
-        if (quickControls.wifi.needsLocationHint && !locationHint.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = Tokens.TouchTarget)
-                    .clip(Tokens.Cockpit.QuickDeckShape)
-                    .background(GlassPalette.Well)
-                    .border(Tokens.Hairline, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), Tokens.Cockpit.QuickDeckShape)
-                    .clickable(role = Role.Button, onClickLabel = locationHint, onClick = onTapWifiLocationHint)
-                    .padding(horizontal = Tokens.Row, vertical = Tokens.Small)
-                    .testTag("cockpit-wifi-location-hint"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.LocationOn,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(Tokens.IconSmall),
-                )
-                Text(
-                    text = locationHint,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        // Row 2: Bluetooth + Sound sharing the exact same 2-column grid edges as Row 1.
-        if (stackTiles) {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                QuickDeckTile(
-                    icon = when {
-                        !btActive -> Icons.Outlined.BluetoothDisabled
-                        quickControls.bluetooth.connectedCount > 0 -> Icons.Outlined.BluetoothConnected
-                        else -> Icons.Outlined.Bluetooth
-                    },
-                    title = "Bluetooth",
-                    subtitle = quickControls.bluetooth.label,
-                    active = btActive,
-                    accent = btAccent,
-                    onClick = onTapBluetooth,
-                    clickLabel = "Open Bluetooth settings",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cockpit-tile-bluetooth"),
-                )
-                QuickDeckTile(
-                    icon = ringerIcon,
-                    title = "Sound",
-                    subtitle = quickControls.ringer.label,
-                    active = true,
-                    accent = ringerAccent,
-                    onClick = onCycleRingerMode,
-                    clickLabel = "Cycle ringer mode",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cockpit-tile-ringer"),
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                QuickDeckTile(
-                    icon = when {
-                        !btActive -> Icons.Outlined.BluetoothDisabled
-                        quickControls.bluetooth.connectedCount > 0 -> Icons.Outlined.BluetoothConnected
-                        else -> Icons.Outlined.Bluetooth
-                    },
-                    title = "Bluetooth",
-                    subtitle = quickControls.bluetooth.label,
-                    active = btActive,
-                    accent = btAccent,
-                    onClick = onTapBluetooth,
-                    clickLabel = "Open Bluetooth settings",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit-tile-bluetooth"),
-                )
-                QuickDeckTile(
-                    icon = ringerIcon,
-                    title = "Sound",
-                    subtitle = quickControls.ringer.label,
-                    active = true,
-                    accent = ringerAccent,
-                    onClick = onCycleRingerMode,
-                    clickLabel = "Cycle ringer mode",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cockpit-tile-ringer"),
-                )
-            }
-        }
-
-        // Row 3: Torch, with Android Auto beside it when the phone has it (owner request,
-        // 23 December 2026 PKT). The Android Auto tile shows only the state read from the phone.
-        val auto = quickControls.androidAuto
-        val torchTile: @Composable (Modifier) -> Unit = { m ->
-            QuickDeckTile(
-                icon = if (torchIsOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
-                title = "Torch",
-                subtitle = torchSubtitle,
-                active = torchIsOn,
-                enabled = torchEnabled,
-                accent = GlassPalette.PrimaryCyan,
-                onClick = onToggleTorch,
-                clickLabel = torchClickLabel,
-                modifier = m.testTag("cockpit-torch-toggle"),
-            )
-        }
-        val autoTile: @Composable (Modifier) -> Unit = { m ->
-            QuickDeckTile(
-                icon = Icons.Outlined.DirectionsCar,
-                title = "Android Auto",
-                subtitle = auto.label,
-                active = auto.enabled && !auto.busy,
-                enabled = !auto.busy,
-                accent = GlassPalette.PrimaryCyan,
-                onClick = onTapAndroidAuto,
-                clickLabel = if (auto.enabled) "Turn Android Auto off" else "Turn Android Auto on",
-                onLongClick = onLongPressAndroidAuto,
-                longClickLabel = "Open Android Auto app info",
-                modifier = m.testTag("cockpit-tile-android-auto"),
-            )
-        }
-        when {
-            !auto.installed -> torchTile(Modifier.fillMaxWidth())
-            stackTiles -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Small)) {
-                torchTile(Modifier.fillMaxWidth())
-                autoTile(Modifier.fillMaxWidth())
-            }
-            else -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                torchTile(Modifier.weight(1f))
-                autoTile(Modifier.weight(1f))
-            }
-        }
-
-        // Row 4: Private DNS switch (owner's request, 16 December 2026). Tap turns it off, or back
-        // on to the provider hostname used last; long press opens network settings. Full width so
-        // a long hostname such as a filtering provider's still reads; it does not scroll, since a
-        // looping marquee would redraw the island nonstop.
-        val dns = quickControls.privateDns
-        QuickDeckTile(
-            icon = Icons.Outlined.Dns,
-            title = "Private DNS",
-            subtitle = if (dns.canSwitch) dns.label else "${dns.label} \u00B7 Set up",
-            active = dns.isOn,
-            accent = if (dns.canSwitch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-            onClick = onTapDns,
-            clickLabel = when {
-                !dns.canSwitch -> "Set up Private DNS switching"
-                dns.isOn -> "Turn Private DNS off"
-                else -> "Turn Private DNS on"
-            },
-            onLongClick = onLongPressDns,
-            longClickLabel = "Open network settings",
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cockpit-tile-dns"),
-        )
-
-        // Torch ON smoothly reveals Liquid-Glass Pill Brightness Scrubber + SOS chip.
-        val sliderEnter = if (reducedMotion) {
-            fadeIn(snap())
-        } else {
-            expandVertically(
-                animationSpec = spring(
-                    dampingRatio = Tokens.Cockpit.MORPH_SPRING_DAMPING,
-                    stiffness = Tokens.Cockpit.MORPH_SPRING_STIFFNESS,
-                ),
-            ) + fadeIn()
-        }
-        val sliderExit = if (reducedMotion) {
-            fadeOut(snap())
-        } else {
-            shrinkVertically(
-                animationSpec = spring(
-                    dampingRatio = Tokens.Cockpit.MORPH_SPRING_DAMPING,
-                    stiffness = Tokens.Cockpit.MORPH_SPRING_STIFFNESS,
-                ),
-            ) + fadeOut()
-        }
-
-        AnimatedVisibility(
-            visible = torchState.isOn,
-            enter = sliderEnter,
-            exit = sliderExit,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cockpit-torch-controls-row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Small),
-            ) {
-                TorchBrightnessScrubber(
-                    torchState = torchState,
-                    onBrightnessChange = onTorchBrightnessChange,
-                    modifier = Modifier.weight(1f),
-                )
-                TorchSosPillButton(
-                    sosActive = torchState.sosActive,
-                    enabled = torchState.available,
-                    onClick = onToggleTorchSos,
-                )
-            }
-        }
-
-        // Subtle inline status confirmation pill.
-        AnimatedVisibility(visible = !quickControls.statusConfirmation.isNullOrBlank()) {
-            quickControls.statusConfirmation?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = GlassPalette.HudElectricCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(Tokens.PillShape)
-                        .background(GlassPalette.HudTileRecessed)
-                        .border(Tokens.Hairline, GlassPalette.HudTrackRing, Tokens.PillShape)
-                        .padding(horizontal = Tokens.Medium, vertical = Tokens.Tiny)
-                        .testTag("cockpit-quick-status"),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun QuickDeckTile(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    active: Boolean,
-    accent: Color,
-    onClick: () -> Unit,
-    clickLabel: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    marqueeSubtitle: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
-    longClickLabel: String? = null,
-    isShimmerLoading: Boolean = false,
-) {
-    val haptics = LocalHapticFeedback.current
-    val reducedMotion = LocalReducedMotion.current
-    val fillBrush = when {
-        !enabled -> SolidColor(GlassPalette.HudTileDisabled)
-        active -> Brush.verticalGradient(
-            listOf(
-                accent.copy(alpha = 0.22f),
-                GlassPalette.HudTileRecessed,
-            ),
-        )
-        else -> Brush.verticalGradient(
-            listOf(
-                GlassPalette.Well,
-                GlassPalette.HudTileRecessed,
-            ),
-        )
-    }
-    val borderColor = when {
-        !enabled -> GlassPalette.HudTileDisabledBorder
-        active -> accent.copy(alpha = 0.55f)
-        else -> GlassPalette.WellEdge
-    }
-
-    val interactiveMod = if (onLongClick != null) {
-        Modifier.combinedClickable(
-            enabled = enabled,
-            role = Role.Button,
-            onClickLabel = clickLabel,
-            onLongClickLabel = longClickLabel,
-            onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
-            onLongClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onLongClick()
-            },
-        )
-    } else {
-        Modifier.clickable(
-            enabled = enabled,
-            role = Role.Button,
-            onClickLabel = clickLabel,
-        ) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        }
-    }
-
-    val useMarquee = marqueeSubtitle && !reducedMotion
-    Row(
-        modifier = modifier
-            .defaultMinSize(minHeight = Tokens.Cockpit.QuickTileMinHeight)
-            .clip(Tokens.Cockpit.QuickDeckShape)
-            .background(fillBrush)
-            .border(Tokens.Hairline, borderColor, Tokens.Cockpit.QuickDeckShape)
-            .then(interactiveMod)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "$title, $subtitle"
-            }
-            .padding(horizontal = Tokens.Row, vertical = Tokens.Tiny),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Snug),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = when {
-                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                active -> accent
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(Tokens.IconSmall),
-        )
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Start,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (isShimmerLoading) {
-                ShimmerLoadingBar(reducedMotion = reducedMotion)
-            } else {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = when {
-                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                        active -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textAlign = TextAlign.Start,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = if (useMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (useMarquee) {
-                                Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    velocity = Tokens.Cockpit.WifiSsidMarqueeVelocity,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShimmerLoadingBar(reducedMotion: Boolean) {
-    val shimmerAlpha = if (reducedMotion) {
-        0.24f
-    } else {
-        val transition = rememberInfiniteTransition(label = "quick_deck_shimmer")
-        val value by transition.animateFloat(
-            initialValue = 0.14f,
-            targetValue = 0.34f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = Tokens.Cockpit.SHIMMER_DURATION_MS, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "shimmer_alpha",
-        )
-        value
-    }
-    Box(
-        modifier = Modifier
-            .padding(top = Tokens.Tiny)
-            .fillMaxWidth(0.75f)
-            .height(Tokens.Small)
-            .clip(Tokens.PillShape)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = shimmerAlpha)),
-    )
-}
-
-@Composable
-private fun TorchBrightnessScrubber(
-    torchState: TorchUiState,
-    onBrightnessChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val maxLevel = torchState.maxLevel.coerceAtLeast(1)
-    val interactive = torchState.supportsBrightnessSlider && maxLevel > 1
-    val fraction = if (maxLevel <= 1) {
-        1f
-    } else {
-        (torchState.brightnessLevel.toFloat() / maxLevel.toFloat()).coerceIn(0.05f, 1f)
-    }
-    var trackWidthPx by remember { mutableFloatStateOf(1f) }
-
-    fun fractionToLevel(xPx: Float): Int {
-        val ratio = (xPx / trackWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        return (1 + (ratio * (maxLevel - 1)).roundToInt()).coerceIn(1, maxLevel)
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .height(Tokens.Cockpit.LiquidSliderHeight)
-            .clip(Tokens.PillShape)
-            .background(GlassPalette.HudTileRecessed)
-            .border(Tokens.Hairline, GlassPalette.PrimaryCyan.copy(alpha = 0.65f), Tokens.PillShape)
-            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .semantics {
-                progressBarRangeInfo = ProgressBarRangeInfo(
-                    current = torchState.brightnessLevel.toFloat(),
-                    range = 1f..maxLevel.toFloat(),
-                )
-                if (interactive) {
-                    setProgress { target ->
-                        onBrightnessChange(target.roundToInt().coerceIn(1, maxLevel))
-                        true
-                    }
-                }
-            }
-            .then(
-                if (interactive) {
-                    Modifier
-                        .pointerInput(maxLevel) {
-                            detectTapGestures { offset ->
-                                onBrightnessChange(fractionToLevel(offset.x))
-                            }
-                        }
-                        .pointerInput(maxLevel) {
-                            detectHorizontalDragGestures { change, _ ->
-                                change.consume()
-                                onBrightnessChange(fractionToLevel(change.position.x))
-                            }
-                        }
-                } else {
-                    Modifier
-                },
-            )
-            .testTag("cockpit-torch-slider"),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction)
-                .fillMaxHeight()
-                .clip(Tokens.PillShape)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            GlassPalette.HudAuroraCyan,
-                            GlassPalette.PrimaryCyan.copy(alpha = 0.68f),
-                        ),
-                    ),
-                ),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Tokens.Medium),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.FlashlightOn,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(Tokens.IconSmall),
-            )
-            Text(
-                text = "${torchState.brightnessPercent}%",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TorchSosPillButton(
-    sosActive: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val fgColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-        sosActive -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val surfaceModifier = when {
-        !enabled -> Modifier
-            .background(GlassPalette.HudTileDisabled, Tokens.PillShape)
-            .border(Tokens.Hairline, GlassPalette.HudTileDisabledBorder, Tokens.PillShape)
-        sosActive -> Modifier.destructiveGlowBorder(Tokens.PillShape)
-        else -> Modifier
-            .background(GlassPalette.Well, Tokens.PillShape)
-            .border(Tokens.Hairline, GlassPalette.WellEdge, Tokens.PillShape)
-    }
-
-    Row(
-        modifier = Modifier
-            .defaultMinSize(minWidth = Tokens.Cockpit.SosPillMinWidth, minHeight = Tokens.Cockpit.LiquidSliderHeight)
-            .clip(Tokens.PillShape)
-            .then(surfaceModifier)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = if (sosActive) "Stop flashlight SOS" else "Start flashlight SOS",
-                onClick = onClick,
-            )
-            .padding(horizontal = Tokens.Medium)
-            .testTag("cockpit-torch-sos"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Bolt,
-            contentDescription = null,
-            tint = fgColor,
-            modifier = Modifier.size(Tokens.IconSmall),
-        )
-        Spacer(Modifier.width(Tokens.Tiny))
-        Text(
-            text = "SOS",
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-            color = fgColor,
-            maxLines = 1,
-        )
-    }
-}
-
 @Composable
 private fun CompactHeaderIconButton(
     icon: ImageVector,
@@ -3139,11 +2552,12 @@ private fun CompactHeaderIconButton(
             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape)
             .border(Tokens.Hairline, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), CircleShape)
         else -> Modifier
-            .background(GlassPalette.Well, CircleShape)
-            .border(Tokens.Hairline, GlassPalette.WellEdge, CircleShape)
+            .background(LivingPalette.Obsidian.copy(alpha = 0.7f), CircleShape)
+            .border(Tokens.Hairline, LivingPalette.Edge.copy(alpha = 0.55f), CircleShape)
     }
     Box(
         modifier = Modifier
+            .pressSpring()
             .size(Tokens.TouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
