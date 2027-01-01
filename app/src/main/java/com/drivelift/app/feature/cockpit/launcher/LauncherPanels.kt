@@ -178,6 +178,7 @@ internal class LauncherPanels(private val context: Context) {
                     hourBytesProvider = if (hasUsage) {
                         { startMs, endMs -> queryDeviceHourBytes(context, startMs, endMs) }
                     } else null,
+                    heatLog = graph.cockpit.heatLog.state.value,
                 )
             }
             else -> return null
@@ -314,7 +315,7 @@ internal class LauncherPanels(private val context: Context) {
                     merged.add(span)
                 }
             }
-            return merged.filter { it.endMs - it.startMs >= APP_MIN_SPAN_MS }.take(MAX_DAY_APPS)
+            return merged.filter { it.endMs - it.startMs >= APP_MIN_SPAN_MS }.takeLast(MAX_DAY_APPS)
         }
 
         /**
@@ -402,6 +403,7 @@ internal class LauncherPanels(private val context: Context) {
             brightnessPercent: Int?,
             appSpans: List<AppForegroundSpan>,
             hourBytesProvider: ((startMs: Long, endMs: Long) -> Long?)? = null,
+            heatLog: HeatRiseLogState = HeatRiseLogState(),
         ) {
             putLong(LauncherPanelContract.KEY_NOW_MS, nowMs)
             putBoolean(LauncherPanelContract.KEY_HAS_USAGE_ACCESS, hasUsageAccess)
@@ -424,12 +426,19 @@ internal class LauncherPanels(private val context: Context) {
             )
 
             val windowStart = nowMs - BatteryTimelineModel.DAY_MS
-            val peak = levels
+            val measured = levels
                 .filter { it.timeMs in windowStart..nowMs && it.temperatureTenthsC != null }
                 .maxByOrNull { it.temperatureTenthsC!! }
-            if (peak?.temperatureTenthsC != null) {
-                putInt(LauncherPanelContract.KEY_PEAK_TENTHS, peak.temperatureTenthsC)
-                putLong(LauncherPanelContract.KEY_PEAK_AT_MS, peak.timeMs)
+                ?.let { it.temperatureTenthsC!! to it.timeMs }
+            // The levels are written down when something changes, so a short rise can be missing there. The heat log has its peak.
+            val logged = (heatLog.episodes + listOfNotNull(heatLog.active))
+                .filter { it.startedAtMs in windowStart..nowMs }
+                .maxByOrNull { it.peakTenthsC }
+                ?.let { it.peakTenthsC to it.startedAtMs }
+            val peak = listOfNotNull(measured, logged).maxByOrNull { it.first }
+            if (peak != null) {
+                putInt(LauncherPanelContract.KEY_PEAK_TENTHS, peak.first)
+                putLong(LauncherPanelContract.KEY_PEAK_AT_MS, peak.second)
             }
 
             val chargedFrom = ArrayList<Long>()

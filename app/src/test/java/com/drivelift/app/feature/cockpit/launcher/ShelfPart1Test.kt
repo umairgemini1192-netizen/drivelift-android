@@ -22,6 +22,8 @@ import com.drivelift.app.feature.cockpit.hardware.AppForegroundSpan
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.feature.cockpit.hardware.ChargeSession
 import com.drivelift.app.feature.cockpit.hardware.LevelSample
+import com.drivelift.app.feature.cockpit.hardware.HeatRiseLogState
+import com.drivelift.app.feature.cockpit.hardware.HeatRiseEpisode
 import com.drivelift.app.feature.cockpit.launcher.LauncherPanels.Companion.putDay
 import com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcaster
 import com.drivelift.app.feature.cockpit.notifications.TransferSignal
@@ -726,6 +728,23 @@ class ShelfPart1Test {
         assertEquals(49, withoutAccess.getIntArray(LauncherPanelContract.KEY_DAY_LEVELS)!!.size)
         assertEquals(412, withoutAccess.getInt(LauncherPanelContract.KEY_PEAK_TENTHS))
         assertEquals(now - 2_000_000L, withoutAccess.getLong(LauncherPanelContract.KEY_PEAK_AT_MS))
+
+        // A short rise that the levels have missed, and a hotter one that is older than the day.
+        fun rise(atMs: Long, peak: Int) = HeatRiseEpisode(atMs, atMs + 60_000L, peak, null, null, false, false, false, emptyList(), emptyList())
+        val logged = Bundle().apply {
+            putDay(
+                history = history,
+                nowMs = now,
+                zone = zone,
+                hasUsageAccess = false,
+                canDim = false,
+                brightnessPercent = null,
+                appSpans = emptyList(),
+                heatLog = HeatRiseLogState(episodes = listOf(rise(now - 90_000_000L, 460), rise(now - 3_000_000L, 431))),
+            )
+        }
+        assertEquals(431, logged.getInt(LauncherPanelContract.KEY_PEAK_TENTHS))
+        assertEquals(now - 3_000_000L, logged.getLong(LauncherPanelContract.KEY_PEAK_AT_MS))
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_BYTES))
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_BLOCK_HOURS))
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_APPS))
@@ -761,9 +780,12 @@ class ShelfPart1Test {
         }
         val merged = LauncherPanels.mergeAppSpans(raw)
         assertEquals(200, merged.size)
-        assertEquals("com.a", merged[0].packageName)
-        assertEquals(0L, merged[0].startMs)
-        assertEquals(120_000L, merged[0].endMs)
+        assertEquals("the newest stay", "com.app209", merged.last().packageName)
+
+        val few = LauncherPanels.mergeAppSpans(raw.take(3))
+        assertEquals("com.a", few.single().packageName)
+        assertEquals(0L, few.single().startMs)
+        assertEquals(120_000L, few.single().endMs)
     }
 
     @Test

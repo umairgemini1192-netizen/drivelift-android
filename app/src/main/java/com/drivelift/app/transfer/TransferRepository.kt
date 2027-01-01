@@ -6,6 +6,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.drivelift.app.data.AppDatabase
 import com.drivelift.app.data.MediaAccess
 import com.drivelift.app.data.MediaVisibility
@@ -51,9 +52,9 @@ class TransferRepository(
     @Volatile
     var onResumeCooling: () -> Unit = {}
 
-    private fun constraints() = Constraints.Builder()
+    private fun constraints(needsWifi: Boolean = prefs.isWifiNeeded) = Constraints.Builder()
         .setRequiredNetworkType(
-            if (prefs.isWifiNeeded) NetworkType.UNMETERED else NetworkType.CONNECTED,
+            if (needsWifi) NetworkType.UNMETERED else NetworkType.CONNECTED,
         )
         .build()
 
@@ -95,11 +96,18 @@ class TransferRepository(
         added
     }
 
-    fun kickUpload(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+    /**
+     * @param needsWifi true for what is left when mobile data was allowed for uploads only. The
+     *   request carries its network with it, because the worker can outlive the permission.
+     */
+    fun kickUpload(policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP, needsWifi: Boolean = prefs.isWifiNeeded) {
         if (isHeld()) return
         work.enqueueUniqueWork(
             WORK_UPLOAD, policy,
-            OneTimeWorkRequestBuilder<TransferWorker>().setConstraints(constraints()).build(),
+            OneTimeWorkRequestBuilder<TransferWorker>()
+                .setConstraints(constraints(needsWifi))
+                .setInputData(workDataOf(TransferWorker.KEY_ANY_NETWORK to !needsWifi))
+                .build(),
         )
     }
 

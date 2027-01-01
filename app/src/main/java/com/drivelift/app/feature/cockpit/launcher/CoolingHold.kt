@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * Snapshot of the Shelf's cooling press state, sent to the launcher over [LauncherBallContract.MSG_FIGURES].
@@ -54,10 +55,15 @@ class AndroidCoolingBrightnessPort(private val context: Context) : CoolingBright
         } else {
             Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
         }
-        val wroteSetting = if (auto && setting < 0) true else {
-            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, setting.coerceIn(1, 255))
+        fun writeMode() = Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+        fun writeValue() = Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, setting.coerceIn(1, 255))
+        when {
+            auto && setting < 0 -> writeMode()
+            auto -> writeValue() && writeMode()
+            // As the Volume panel does it: a value that comes while the brightness is still automatic is taken as a wish
+            // for the automatic one, and Android may write another number back.
+            else -> writeMode() && writeValue()
         }
-        wroteSetting && Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
     }.getOrDefault(false)
 }
 
@@ -87,7 +93,7 @@ class WorkManagerCoolingScheduler(private val context: Context) : CoolingSchedul
  * - `cool_down` sets the heat hold if an upload runs or waits, and dims to 50% only if the slider
  *   stands above 50% and Modify system settings is granted. Pressing twice changes nothing more.
  * - Below 38.0 C (< 380 tenths), both the heat hold and the dimming end, and brightness is
- *   restored only if it still stands at the exact value `cool_down` wrote.
+ *   restored only if it still stands at the value `cool_down` wrote.
  * - A one-off 15-minute WorkManager check runs only while cooling is in force so it cannot hang
  *   if Android stops the app process.
  */
@@ -167,7 +173,7 @@ class CoolingHoldController(
         val oldAuto = prefs.coolingOldAuto
         val current = brightness.rawSetting()
         val modeStillManual = !brightness.isAuto()
-        if (brightness.canWrite() && modeStillManual && current != null && current == expected && oldSetting >= 0) {
+        if (brightness.canWrite() && modeStillManual && current != null && abs(current - expected) <= ROUNDING && oldSetting >= 0) {
             brightness.writeSetting(oldSetting, auto = oldAuto)
         }
         prefs.clearCoolingDim()
@@ -188,6 +194,9 @@ class CoolingHoldController(
         const val RELEASE_TENTHS_C = 380
         const val DIM_PERCENT = 50
         const val CHECK_INTERVAL_MINUTES = 15L
+
+        /** Android keeps the brightness as a fraction and can give a number back that is off by this much. */
+        const val ROUNDING = 2
         const val WORK_NAME = "drivelift-cooling-check"
     }
 }

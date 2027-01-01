@@ -7,12 +7,15 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
+import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import com.drivelift.app.DriveLiftApp
 import com.drivelift.app.Graph
 import com.drivelift.app.data.TransferEntity
@@ -29,6 +32,7 @@ import com.drivelift.app.feature.vault.engine.VaultStore
 import com.drivelift.app.feature.volumebubble.BrightnessCurve
 import com.drivelift.app.transfer.Destination
 import com.drivelift.app.transfer.DriveSaveToPhone
+import com.drivelift.app.transfer.TransferRepository
 import com.drivelift.app.transfer.TransferWorker
 import com.drivelift.app.transfer.VerifyWorker
 import kotlinx.coroutines.CoroutineScope
@@ -188,6 +192,52 @@ class ShelfPart1GraphTest {
 
         assertEquals(TransferStatus.FAILED.name, statusOf(failing))
         assertTrue(graph.prefs.mobileOnce.value)
+    }
+
+    private fun uploadRunForAnyNetwork() = TestListenableWorkerBuilder<TransferWorker>(app)
+        .setInputData(workDataOf(TransferWorker.KEY_ANY_NETWORK to true))
+        .build()
+
+    /** What waits in the one upload queue now, and which network it waits for. */
+    private fun waitingNetworks() = WorkManager.getInstance(app).getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        .filterNot { it.state.isFinished }.map { it.constraints.requiredNetworkType }
+
+    @Test
+    fun mobileDataForThisUploadSendsNoDownloadOfDrive() {
+        val save = add(row("${DriveSaveToPhone.PREFIX}1", TransferStatus.QUEUED))
+        val upload = add(row("vault:gone", TransferStatus.QUEUED))
+        allowMobileData()
+
+        soon { uploadRunForAnyNetwork().doWork() }
+
+        assertEquals("the upload had its turn", TransferStatus.FAILED.name, statusOf(upload))
+        assertEquals("the download waits", TransferStatus.QUEUED.name, statusOf(save))
+        assertEquals("for Wi-Fi", listOf(NetworkType.UNMETERED), waitingNetworks())
+    }
+
+    @Test
+    fun aRunThatOutlivesThePermissionLeavesNewFilesToWifi() {
+        allowMobileData()
+        graph.transfers.clearMobileOnce()
+        val later = add(row("vault:gone", TransferStatus.QUEUED))
+
+        soon { uploadRunForAnyNetwork().doWork() }
+
+        assertEquals("not touched", TransferStatus.QUEUED.name, statusOf(later))
+        assertEquals(listOf(NetworkType.UNMETERED), waitingNetworks())
+    }
+
+    @Test
+    fun aRunOverWifiTakesEverything() {
+        val save = add(row("${DriveSaveToPhone.PREFIX}1", TransferStatus.CANCELLED))
+        val upload = add(row("vault:gone", TransferStatus.QUEUED))
+        graph.prefs.setWifiOnly(true)
+
+        soon { TestListenableWorkerBuilder<TransferWorker>(app).build().doWork() }
+
+        assertEquals(TransferStatus.FAILED.name, statusOf(upload))
+        assertEquals(TransferStatus.CANCELLED.name, statusOf(save))
+        assertEquals(emptyList<NetworkType>(), waitingNetworks())
     }
 
     @Test

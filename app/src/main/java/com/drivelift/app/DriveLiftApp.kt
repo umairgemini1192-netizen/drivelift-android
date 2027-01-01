@@ -21,6 +21,9 @@ import com.drivelift.app.transfer.TransferRepository
 import com.drivelift.app.ui.AppLock
 import com.drivelift.app.ui.Authenticator
 import com.drivelift.app.ui.BiometricAuthenticator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Process-wide singletons. Small enough that a DI framework would be overhead. */
 class Graph(app: Application) {
@@ -237,7 +240,9 @@ class DriveLiftApp : Application(), ImageLoaderFactory {
         graph.transfers.recover()
         graph.saveLinks.recover()
         if (graph.prefs.heatHold.value || graph.prefs.coolingDimmed.value) {
-            runCatching { graph.cockpit.refreshLiveBattery(force = true) }
+            CoroutineScope(Dispatchers.Default).launch {
+                runCatching { graph.cockpit.refreshLiveBattery(force = true) }
+            }
         }
         // Turning the screen off ends the unlocked session (owner decision on issue 19) and
         // immediately pauses background widget, network speed, battery telemetry, and fallback

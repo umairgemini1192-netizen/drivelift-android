@@ -217,6 +217,7 @@ class CockpitModule(
             paused = graph.prefs.paused,
             isWifiOnly = { graph.prefs.isWifiNeeded },
             heatHold = graph.prefs.heatHold,
+            mobileOnce = graph.prefs.mobileOnce,
         )
     }
 

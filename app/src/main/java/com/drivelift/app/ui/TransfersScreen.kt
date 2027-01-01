@@ -372,7 +372,8 @@ fun TransfersScreen(vm: AppViewModel) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Small)) {
                     if (pending + uploaded > 0) {
                         if (paused || heatHold) OutlinedButton(onClick = vm::resume) { Text("Resume") }
-                        else OutlinedButton(onClick = vm::pause) { Text("Pause") }
+                        // While it cools down it would go on by itself, so that can be stopped as well.
+                        if (!paused) OutlinedButton(onClick = vm::pause) { Text("Pause") }
                     }
                     if (failed > 0) OutlinedButton(onClick = vm::retryFailed) { Text("Retry failed") }
                     if (pending > 0) TextButton(onClick = vm::cancelAllPending) { Text("Cancel waiting") }

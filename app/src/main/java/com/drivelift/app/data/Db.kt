@@ -88,6 +88,13 @@ interface TransferDao {
     )
     suspend fun nextPending(): TransferEntity?
 
+    /** The same without the rows whose address starts with [prefix]. */
+    @Query(
+        """SELECT * FROM transfers WHERE status IN ('UPLOADING', 'QUEUED') AND substr(mediaUri, 1, length(:prefix)) != :prefix
+            ORDER BY CASE status WHEN 'UPLOADING' THEN 0 ELSE 1 END, id LIMIT 1"""
+    )
+    suspend fun nextPendingWithoutPrefix(prefix: String): TransferEntity?
+
     @Query("SELECT * FROM transfers WHERE status = :status ORDER BY id LIMIT :limit")
     suspend fun byStatus(status: String, limit: Int): List<TransferEntity>
 

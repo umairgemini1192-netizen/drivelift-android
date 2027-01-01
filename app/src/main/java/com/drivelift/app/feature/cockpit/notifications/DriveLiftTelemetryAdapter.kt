@@ -60,6 +60,8 @@ class DriveLiftTelemetryAdapter(
     private val isWifiOnly: () -> Boolean = { false },
     /** Whether the cooling heat hold is active. */
     private val heatHold: StateFlow<Boolean> = MutableStateFlow(false),
+    /** Whether mobile data is allowed for this upload. */
+    private val mobileOnce: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
@@ -94,7 +96,7 @@ class DriveLiftTelemetryAdapter(
 
     init {
         scope.launch {
-            val pauseState = combine(paused, heatHold) { p, h -> p to h }
+            val pauseState = combine(paused, heatHold, mobileOnce) { p, h, m -> Triple(p, h, m) }
             combine(
                 desktopDropController.snapshot,
                 LiveProgress.state,
