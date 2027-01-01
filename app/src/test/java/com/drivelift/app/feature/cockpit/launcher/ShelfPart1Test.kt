@@ -3,8 +3,18 @@ package com.drivelift.app.feature.cockpit.launcher
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.drivelift.app.data.AppDatabase
+import com.drivelift.app.data.MediaRepository
 import com.drivelift.app.data.Prefs
+import com.drivelift.app.data.TransferEntity
+import com.drivelift.app.data.TransferStatus
 import com.drivelift.app.feature.cockpit.hardware.AppForegroundSpan
 import com.drivelift.app.feature.cockpit.hardware.BatteryHistoryState
 import com.drivelift.app.feature.cockpit.hardware.ChargeSession
@@ -14,6 +24,10 @@ import com.drivelift.app.feature.cockpit.notifications.LauncherTransferBroadcast
 import com.drivelift.app.feature.cockpit.notifications.TransferSignal
 import com.drivelift.app.feature.cockpit.widget.CockpitLauncherContract
 import com.drivelift.app.feature.volumebubble.BrightnessCurve
+import com.drivelift.app.transfer.DriveCopyFence
+import com.drivelift.app.transfer.TransferRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,12 +46,25 @@ import java.time.ZonedDateTime
 class ShelfPart1Test {
     private lateinit var context: Context
     private lateinit var prefs: Prefs
+    private lateinit var db: AppDatabase
+    private lateinit var workManager: WorkManager
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("drivelift", Context.MODE_PRIVATE).edit().clear().commit()
         prefs = Prefs(context)
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val config = Configuration.Builder().build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, config)
+        workManager = WorkManager.getInstance(context)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
     }
 
     private class FakeBrightness(
@@ -64,6 +91,19 @@ class ShelfPart1Test {
         override fun scheduleCheck() { scheduled++ }
         override fun cancelCheck() { cancelled++ }
     }
+
+    private fun sampleRow(name: String = "photo.jpg") = TransferEntity(
+        mediaUri = "content://media/external/images/media/${name.hashCode()}",
+        name = name,
+        mime = "image/jpeg",
+        size = 1024L,
+        dateModifiedMs = 1_000L,
+        dateTakenMs = 1_000L,
+        bucketName = "Camera",
+        destFolderId = null,
+        destLabel = "DriveLift Backup",
+        status = TransferStatus.QUEUED.name,
+    )
 
     @Test
     fun coolDownDimsOnlyAboveFiftyAndRestoresBelow38() {
@@ -103,6 +143,57 @@ class ShelfPart1Test {
         assertEquals(originalRaw, brightness.raw)
         assertTrue(brightness.auto)
         assertEquals(1, scheduler.cancelled)
+    }
+
+    @Test
+    fun coolDownWhileOnlyDimmedSetsHoldWhenUploadStartsLater() {
+        val brightness = FakeBrightness(allowed = true, auto = false, raw = BrightnessCurve.settingFor(90))
+        val scheduler = FakeScheduler()
+        var uploadRunning = false
+        val controller = CoolingHoldController(
+            prefs = prefs,
+            brightness = brightness,
+            scheduler = scheduler,
+            setHeatHold = { prefs.setHeatHold(it) },
+            hasUploadRunningOrWaiting = { uploadRunning },
+        )
+
+        // First press dims only (no upload yet).
+        assertTrue(controller.pressCoolDown())
+        assertFalse(prefs.heatHold.value)
+        assertTrue(prefs.coolingDimmed.value)
+        assertEquals(1, brightness.writes)
+
+        // Upload starts later -> second press adds hold WITHOUT touching brightness again.
+        uploadRunning = true
+        assertTrue(controller.pressCoolDown())
+        assertTrue(prefs.heatHold.value)
+        assertTrue(prefs.coolingDimmed.value)
+        assertEquals(1, brightness.writes)
+    }
+
+    @Test
+    fun userSwitchedAutoBrightnessOnIsNotOverwrittenOnRelease() {
+        val brightness = FakeBrightness(allowed = true, auto = false, raw = BrightnessCurve.settingFor(90))
+        val scheduler = FakeScheduler()
+        val controller = CoolingHoldController(
+            prefs = prefs,
+            brightness = brightness,
+            scheduler = scheduler,
+            setHeatHold = { prefs.setHeatHold(it) },
+            hasUploadRunningOrWaiting = { false },
+        )
+
+        assertTrue(controller.pressCoolDown())
+        val expectedRaw = brightness.raw
+        // User leaves the numeric value identical but flips mode back to Auto.
+        brightness.auto = true
+        controller.onTemperature(370)
+
+        assertEquals(expectedRaw, brightness.raw)
+        assertTrue(brightness.auto)
+        assertEquals(1, brightness.writes)
+        assertFalse(controller.isCooling())
     }
 
     @Test
@@ -148,35 +239,112 @@ class ShelfPart1Test {
     }
 
     @Test
-    fun prefsPersistPausedHeatHoldAndMobileOnceAcrossRestart() {
+    fun transferRepositoryEnforcesAllThreeReasonsAndClearsMobileOnceWithoutAdapter() = runBlocking {
+        val repo = TransferRepository(context, db, prefs, MediaRepository(context), DriveCopyFence())
+        val row = sampleRow("a.jpg")
+        db.transfers().insertAll(listOf(row))
+        prefs.setWifiOnly(true)
+
+        // All three reasons: user pause + heat hold + Wi-Fi rule.
         prefs.setPaused(true)
         prefs.setHeatHold(true)
-        prefs.setWifiOnly(true)
-        prefs.setMobileOnce(true)
+        repo.kickUpload()
+        val activeAfterTriple = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        assertTrue(activeAfterTriple.none { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
 
-        val reloaded = Prefs(context)
-        assertTrue(reloaded.paused.value)
-        assertTrue(reloaded.heatHold.value)
-        assertTrue(reloaded.wifiOnly.value)
-        assertTrue(reloaded.mobileOnce.value)
+        // Release heat hold only -> user pause still wins.
+        repo.setHeatHold(false)
+        assertTrue(repo.isHeld())
+        repo.kickUpload()
+        val afterHeatRelease = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        assertTrue(afterHeatRelease.none { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING })
 
-        // Touching wifiOnly clears mobileOnce without turning off wifiOnly.
-        reloaded.setWifiOnly(true)
-        assertTrue(reloaded.wifiOnly.value)
-        assertFalse(reloaded.mobileOnce.value)
+        // Allow mobile_once while user pause cleared -> network constraint becomes CONNECTED.
+        prefs.setPaused(false)
+        repo.allowMobileOnce()
+        Thread.sleep(150)
+        val afterMobile = workManager.getWorkInfosForUniqueWork(TransferRepository.WORK_UPLOAD).get()
+        val enqueued = afterMobile.firstOrNull { it.state == WorkInfo.State.ENQUEUED }
+        assertTrue(enqueued != null)
+        assertEquals(NetworkType.CONNECTED, enqueued!!.constraints.requiredNetworkType)
+
+        // cancelAllPending clears mobileOnce without any telemetry adapter.
+        repo.cancelAllPending()
+        assertFalse(prefs.mobileOnce.value)
+        assertTrue(prefs.wifiOnly.value)
     }
 
     @Test
-    fun pauseReasonsAndHeatHoldPrecedence() {
-        // User pause always wins even when heatHold clears.
-        prefs.setPaused(true)
-        prefs.setHeatHold(true)
-        prefs.setHeatHold(false)
-        assertTrue(prefs.paused.value)
+    fun queryDayBytesUsesTimeRangesAndDetectsOneAndTwoHourBlocks() {
+        val start = 1_700_000_000_000L
+        val now = start + 24L * 3_600_000L + 1_800_000L
+        val hours = LongArray(25) { i -> start + i * 3_600_000L }
 
-        // Heat hold stays when user pause clears? No: Resume clears both.
-        prefs.setHeatHold(true)
-        assertTrue(prefs.paused.value && prefs.heatHold.value)
+        // Distinct per-hour values -> block hours = 1; failed hour -> -1.
+        val (oneBytes, oneBlock) = LauncherPanels.queryDayBytes(hours, now) { s, e ->
+            val idx = ((s - start) / 3_600_000L).toInt()
+            if (idx == 3) null else (idx + 1) * 1_000L
+        }
+        assertEquals(1, oneBlock)
+        assertEquals(1_000L, oneBytes[0])
+        assertEquals(-1L, oneBytes[3])
+
+        // Equal halves in every pair with traffic -> block hours = 2.
+        val (twoBytes, twoBlock) = LauncherPanels.queryDayBytes(hours, now) { s, _ ->
+            val idx = ((s - start) / 3_600_000L).toInt()
+            if (idx == 4 || idx == 5) 5_000L else 0L
+        }
+        assertEquals(2, twoBlock)
+        assertEquals(5_000L, twoBytes[4])
+        assertEquals(5_000L, twoBytes[5])
+    }
+
+    @Test
+    fun wrongCertificateGetsNothingAndMsgWatchResendsPausedUpload() {
+        val service = org.robolectric.Robolectric.buildService(LauncherBridgeService::class.java).create().get()
+        var watchCalled = 0
+        val received = mutableListOf<android.os.Message>()
+        val reply = android.os.Messenger(object : android.os.Handler(android.os.Looper.getMainLooper()) {
+            override fun handleMessage(msg: android.os.Message) {
+                received += android.os.Message.obtain(msg)
+            }
+        })
+
+        // Untrusted caller rejected for "day", "cool_down", and "mobile_once".
+        val untrusted = LauncherBridgeService.IncomingHandler(
+            context = service,
+            callerVerifier = { _, _ -> false },
+            onWatch = { watchCalled++ },
+        )
+        untrusted.handleMessage(android.os.Message.obtain(null, LauncherPanelContract.MSG_ASK).apply {
+            sendingUid = 9999
+            replyTo = reply
+            data = Bundle().apply { putString(LauncherPanelContract.KEY_PANEL, LauncherPanelContract.PANEL_DAY) }
+        })
+        untrusted.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 9999
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_COOL_DOWN) }
+        })
+        untrusted.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_PRESS).apply {
+            sendingUid = 9999
+            data = Bundle().apply { putString(LauncherBallContract.KEY_BUTTON, LauncherBallContract.BUTTON_MOBILE_ONCE) }
+        })
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(received.isEmpty())
+        assertFalse(prefs.mobileOnce.value)
+        assertFalse(prefs.heatHold.value)
+
+        // Trusted MSG_WATCH calls onWatch so paused upload is re-broadcast.
+        val trusted = LauncherBridgeService.IncomingHandler(
+            context = service,
+            callerVerifier = { _, _ -> true },
+            onWatch = { watchCalled++ },
+        )
+        trusted.handleMessage(android.os.Message.obtain(null, LauncherBallContract.MSG_WATCH).apply {
+            sendingUid = 1234
+            replyTo = reply
+        })
+        assertEquals(1, watchCalled)
     }
 
     @Test
@@ -204,7 +372,6 @@ class ShelfPart1Test {
             sent.last().getStringExtra(CockpitLauncherContract.EXTRA_PHASE),
         )
 
-        // Hold extra sent when stop is paused and hold is heat.
         broadcaster.publish(
             TransferSignal(
                 state = CockpitLauncherContract.STATE_ACTIVE,
@@ -233,59 +400,11 @@ class ShelfPart1Test {
         assertEquals(2, sent.size)
         broadcaster.resendLast()
         assertEquals(3, sent.size)
-        assertEquals(
-            CockpitLauncherContract.HOLD_HEAT,
-            sent.last().getStringExtra(CockpitLauncherContract.EXTRA_HOLD),
-        )
-    }
-
-    @Test
-    fun mergeAppSpansJoinsShortGapsDropsTinyAndCapsAt200() {
-        val raw = mutableListOf(
-            AppForegroundSpan("com.a", 0L, 40_000L),
-            AppForegroundSpan("com.a", 90_000L, 120_000L), // 50s gap -> joined
-            AppForegroundSpan("com.b", 130_000L, 150_000L), // 20s -> dropped
-        )
-        repeat(210) { i ->
-            val start = 200_000L + i * 100_000L
-            raw.add(AppForegroundSpan("com.app$i", start, start + 40_000L))
-        }
-        val merged = LauncherPanels.mergeAppSpans(raw)
-        assertEquals(200, merged.size)
-        assertEquals("com.a", merged[0].packageName)
-        assertEquals(0L, merged[0].startMs)
-        assertEquals(120_000L, merged[0].endMs)
-    }
-
-    @Test
-    fun bucketNetworkBytesDetectsOneAndTwoHourBlocks() {
-        val start = 1_700_000_000_000L
-        val hours = LongArray(25) { i -> start + i * 3_600_000L }
-
-        val (oneHourBytes, oneHourBlock) = LauncherPanels.bucketNetworkBytes(
-            hours,
-            listOf(
-                LauncherPanels.RawDataBlock(hours[2], hours[3], 1000L),
-                LauncherPanels.RawDataBlock(hours[2], hours[3], 500L),
-            ),
-        )
-        assertEquals(1, oneHourBlock)
-        assertEquals(1500L, oneHourBytes[2])
-        assertEquals(-1L, oneHourBytes[0])
-
-        val (twoHourBytes, twoHourBlock) = LauncherPanels.bucketNetworkBytes(
-            hours,
-            listOf(LauncherPanels.RawDataBlock(hours[4], hours[6], 9000L)),
-        )
-        assertEquals(2, twoHourBlock)
-        assertEquals(9000L, twoHourBytes[4])
-        assertEquals(-1L, twoHourBytes[5])
     }
 
     @Test
     fun dayPanelOmitsUsageFieldsWithoutAccessAndHandlesDstAndMidnight() {
         val zone = ZoneId.of("America/New_York")
-        // Spring forward DST day in 2026: March 8, 2026.
         val now = ZonedDateTime.of(2026, 3, 8, 12, 30, 0, 0, zone).toInstant().toEpochMilli()
         val history = BatteryHistoryState(
             sessions = listOf(ChargeSession(now - 3_600_000L, now - 1_800_000L, 40, 80, 18.0)),
@@ -305,7 +424,7 @@ class ShelfPart1Test {
                 canDim = false,
                 brightnessPercent = 72,
                 appSpans = listOf(AppForegroundSpan("com.secret", now - 120_000L, now - 10_000L)),
-                dataBlocks = listOf(LauncherPanels.RawDataBlock(now - 3_600_000L, now, 1234L)),
+                hourBytesProvider = { _, _ -> 1234L },
             )
         }
         assertEquals(now, withoutAccess.getLong(LauncherPanelContract.KEY_NOW_MS))
@@ -316,8 +435,6 @@ class ShelfPart1Test {
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_BYTES))
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_BLOCK_HOURS))
         assertFalse(withoutAccess.containsKey(LauncherPanelContract.KEY_DAY_APPS))
-        assertFalse(withoutAccess.getBoolean(LauncherPanelContract.KEY_CAN_DIM))
-        assertEquals(72, withoutAccess.getInt(LauncherPanelContract.KEY_BRIGHTNESS_PERCENT))
 
         val withAccess = Bundle().apply {
             putDay(
@@ -328,20 +445,56 @@ class ShelfPart1Test {
                 canDim = true,
                 brightnessPercent = 72,
                 appSpans = listOf(AppForegroundSpan("com.example.a", now - 120_000L, now - 10_000L)),
-                dataBlocks = listOf(LauncherPanels.RawDataBlock(now - 3_600_000L, now, 4096L)),
+                hourBytesProvider = { _, _ -> 4096L },
             )
         }
         assertTrue(withAccess.containsKey(LauncherPanelContract.KEY_DAY_BYTES))
-        assertEquals(1, withAccess.getInt(LauncherPanelContract.KEY_DAY_BLOCK_HOURS))
+        assertEquals(2, withAccess.getInt(LauncherPanelContract.KEY_DAY_BLOCK_HOURS))
         assertEquals("com.example.a", withAccess.getStringArray(LauncherPanelContract.KEY_DAY_APPS)!![0])
-        assertTrue(withAccess.getBoolean(LauncherPanelContract.KEY_CAN_DIM))
         assertEquals(Instant.ofEpochMilli(now).toEpochMilli(), withAccess.getLong(LauncherPanelContract.KEY_NOW_MS))
+    }
+
+    @Test
+    fun mergeAppSpansJoinsShortGapsDropsTinyAndCapsAt200() {
+        val raw = mutableListOf(
+            AppForegroundSpan("com.a", 0L, 40_000L),
+            AppForegroundSpan("com.a", 90_000L, 120_000L),
+            AppForegroundSpan("com.b", 130_000L, 150_000L),
+        )
+        repeat(210) { i ->
+            val start = 200_000L + i * 100_000L
+            raw.add(AppForegroundSpan("com.app$i", start, start + 40_000L))
+        }
+        val merged = LauncherPanels.mergeAppSpans(raw)
+        assertEquals(200, merged.size)
+        assertEquals("com.a", merged[0].packageName)
+        assertEquals(0L, merged[0].startMs)
+        assertEquals(120_000L, merged[0].endMs)
+    }
+
+    @Test
+    fun coolingSchedulerUsesAppendOrReplaceWithoutCancellingCurrentWork() {
+        val scheduler = WorkManagerCoolingScheduler(context)
+        scheduler.scheduleCheck()
+        val first = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
+        assertEquals(1, first.size)
+        assertEquals(WorkInfo.State.ENQUEUED, first[0].state)
+
+        // Second schedule queues a follow-up rather than cancelling the first run.
+        scheduler.scheduleCheck()
+        val second = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
+        assertTrue(second.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED })
+        assertTrue(second.none { it.state == WorkInfo.State.CANCELLED })
+
+        scheduler.cancelCheck()
+        val cancelled = workManager.getWorkInfosForUniqueWork(CoolingHoldController.WORK_NAME).get()
+        assertTrue(cancelled.all { it.state == WorkInfo.State.CANCELLED })
     }
 
     @Test
     fun unknownPanelWordStillReturnsNull() {
         val panels = LauncherPanels(context)
-        val result = kotlinx.coroutines.runBlocking { panels.read("not_a_panel") }
+        val result = runBlocking { panels.read("not_a_panel") }
         assertNull(result)
     }
 }

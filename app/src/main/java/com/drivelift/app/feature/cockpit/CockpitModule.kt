@@ -200,14 +200,14 @@ class CockpitModule(
             scheduler = com.drivelift.app.feature.cockpit.launcher.WorkManagerCoolingScheduler(app),
             setHeatHold = { active -> graph.transfers.setHeatHold(active) },
             hasUploadRunningOrWaiting = {
-                telemetryAdapter.summary.value.queuedCount > 0 ||
-                    telemetryAdapter.summary.value.uploadPhase != com.drivelift.app.transfer.LiveProgress.Phase.IDLE
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    graph.transfers.hasPendingOrUploaded()
+                }
             },
         )
     }
 
     val telemetryAdapter: DriveLiftTelemetryAdapter by lazy {
-        graph.transfers.onResumeCooling = { coolingHold.restoreBrightnessIfUntouched() }
         DriveLiftTelemetryAdapter(
             desktopDropController = graph.desktopDrop.controller,
             transferDao = graph.db.transfers(),
@@ -215,9 +215,8 @@ class CockpitModule(
             clock = graph.clock,
             onTransferProgress = transferBroadcaster::publish,
             paused = graph.prefs.paused,
-            isWifiOnly = { graph.prefs.wifiOnly.value },
+            isWifiOnly = { graph.prefs.wifiOnly.value && !graph.prefs.mobileOnce.value },
             heatHold = graph.prefs.heatHold,
-            onQueueEmpty = { graph.transfers.clearMobileOnce() },
         )
     }
 

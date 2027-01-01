@@ -86,6 +86,7 @@ class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWork
             LiveProgress.state.value = LiveProgress.State()
         }
         graph.transfers.kickVerify()
+        if (!graph.transfers.hasPendingOrUploaded()) graph.transfers.clearMobileOnce()
         return Result.success()
     }
 

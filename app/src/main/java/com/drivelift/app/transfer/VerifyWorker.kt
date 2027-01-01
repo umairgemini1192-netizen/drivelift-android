@@ -87,6 +87,7 @@ class VerifyWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val verified = dao.count(listOf(TransferStatus.VERIFIED.name))
             if (verified > 0) Notifications.verified(applicationContext, verified)
         }
+        if (!graph.transfers.hasPendingOrUploaded()) graph.transfers.clearMobileOnce()
         return Result.success()
     }
 

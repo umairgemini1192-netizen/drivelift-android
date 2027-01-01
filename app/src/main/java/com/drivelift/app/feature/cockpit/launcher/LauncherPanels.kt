@@ -175,7 +175,9 @@ internal class LauncherPanels(private val context: Context) {
                     canDim = canDim,
                     brightnessPercent = brightnessPercent,
                     appSpans = if (hasUsage) runCatching { AppUsageReader.spans(context, nowMs - BatteryTimelineModel.DAY_MS, nowMs) }.getOrNull().orEmpty() else emptyList(),
-                    dataBlocks = if (hasUsage) runCatching { readDeviceNetworkBlocks(context, nowMs - BatteryTimelineModel.DAY_MS, nowMs) }.getOrNull() else null,
+                    hourBytesProvider = if (hasUsage) {
+                        { startMs, endMs -> queryDeviceHourBytes(context, startMs, endMs) }
+                    } else null,
                 )
             }
             else -> return null
@@ -294,13 +296,10 @@ internal class LauncherPanels(private val context: Context) {
             putLong(LauncherPanelContract.KEY_VIDEO_BYTES, media.videoBytes)
         }
 
-        internal data class RawDataBlock(val startMs: Long, val endMs: Long, val bytes: Long)
-
         private const val DAY_HOURS = 25
         private const val APP_JOIN_GAP_MS = 60_000L
         private const val APP_MIN_SPAN_MS = 30_000L
         private const val MAX_DAY_APPS = 200
-        private const val TWO_HOUR_THRESHOLD_MS = 90L * 60_000L
 
         /** Joins same-app spans separated by < 60 s, drops spans < 30 s, keeps at most 200. */
         internal fun mergeAppSpans(raw: List<AppForegroundSpan>): List<AppForegroundSpan> {
@@ -319,60 +318,61 @@ internal class LauncherPanels(private val context: Context) {
         }
 
         /**
-         * Determines whether Android returned 1-hour or 2-hour NetworkStats buckets from the
-         * actual bucket spans, and sums mobile + Wi-Fi bytes into [hourStarts] without ever
-         * splitting a block by guessing.
+         * Queries Wi-Fi + mobile totals for each of the 25 clock hours using
+         * `NetworkStatsManager.querySummaryForDevice` (last hour ends at [nowMs]).
+         * A failed hour is `-1L`, never `0L`.
+         * Android spreads a 2-hour block evenly across the hours asked: if every pair of
+         * hours with traffic has equal halves, reports `day_block_hours = 2`, else `1`.
          */
-        internal fun bucketNetworkBytes(
+        internal fun queryDayBytes(
             hourStarts: LongArray,
-            blocks: List<RawDataBlock>,
+            nowMs: Long,
+            queryHour: (startMs: Long, endMs: Long) -> Long?,
         ): Pair<LongArray, Int> {
             val out = LongArray(hourStarts.size) { -1L }
-            if (blocks.isEmpty() || hourStarts.isEmpty()) return out to 1
-            val isTwoHour = blocks.any { (it.endMs - it.startMs) >= TWO_HOUR_THRESHOLD_MS }
-            val blockHours = if (isTwoHour) 2 else 1
-            val lastIndex = hourStarts.lastIndex
-            for (block in blocks) {
-                if (block.bytes < 0L) continue
-                val start = block.startMs
-                var target = -1
-                for (i in 0..lastIndex) {
-                    val hStart = hourStarts[i]
-                    val hEnd = if (i < lastIndex) hourStarts[i + 1] else hStart + BatteryTimelineModel.HOUR_MS
-                    if (start in hStart until hEnd) {
-                        target = i
-                        break
-                    }
+            if (hourStarts.isEmpty()) return out to 1
+            for (i in hourStarts.indices) {
+                val start = hourStarts[i]
+                val end = if (i < hourStarts.lastIndex) hourStarts[i + 1] else nowMs
+                if (end <= start) {
+                    out[i] = -1L
+                    continue
                 }
-                if (target >= 0) {
-                    out[target] = if (out[target] < 0L) block.bytes else out[target] + block.bytes
-                }
+                val bytes = runCatching { queryHour(start, end) }.getOrNull()
+                out[i] = if (bytes != null && bytes >= 0L) bytes else -1L
             }
-            return out to blockHours
+            return out to inferBlockHours(out)
+        }
+
+        internal fun inferBlockHours(hourBytes: LongArray): Int {
+            var sawTrafficPair = false
+            var i = 0
+            while (i + 1 < hourBytes.size) {
+                val a = hourBytes[i]
+                val b = hourBytes[i + 1]
+                if (a > 0L || b > 0L) {
+                    sawTrafficPair = true
+                    if (a != b) return 1
+                }
+                i += 2
+            }
+            return if (sawTrafficPair) 2 else 1
         }
 
         @Suppress("DEPRECATION")
-        private fun readDeviceNetworkBlocks(context: Context, fromMs: Long, toMs: Long): List<RawDataBlock> {
-            val manager = context.getSystemService(NetworkStatsManager::class.java) ?: return emptyList()
-            val out = ArrayList<RawDataBlock>()
+        private fun queryDeviceHourBytes(context: Context, startMs: Long, endMs: Long): Long? {
+            val manager = context.getSystemService(NetworkStatsManager::class.java) ?: return null
+            var total = 0L
+            var anySuccess = false
             for (networkType in listOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
-                runCatching {
-                    val stats = manager.querySummary(networkType, null, fromMs, toMs)
-                    try {
-                        val bucket = NetworkStats.Bucket()
-                        while (stats.hasNextBucket()) {
-                            stats.getNextBucket(bucket)
-                            val bytes = bucket.rxBytes + bucket.txBytes
-                            if (bytes >= 0L) {
-                                out.add(RawDataBlock(bucket.startTimeStamp, bucket.endTimeStamp, bytes))
-                            }
-                        }
-                    } finally {
-                        stats.close()
-                    }
-                }
+                val bucket = runCatching {
+                    manager.querySummaryForDevice(networkType, null, startMs, endMs)
+                }.getOrNull() ?: continue
+                anySuccess = true
+                val bytes = bucket.rxBytes + bucket.txBytes
+                if (bytes >= 0L) total += bytes
             }
-            return out
+            return if (anySuccess) total else null
         }
 
         internal fun Bundle.putDay(
@@ -383,7 +383,7 @@ internal class LauncherPanels(private val context: Context) {
             canDim: Boolean,
             brightnessPercent: Int?,
             appSpans: List<AppForegroundSpan>,
-            dataBlocks: List<RawDataBlock>?,
+            hourBytesProvider: ((startMs: Long, endMs: Long) -> Long?)? = null,
         ) {
             putLong(LauncherPanelContract.KEY_NOW_MS, nowMs)
             putBoolean(LauncherPanelContract.KEY_HAS_USAGE_ACCESS, hasUsageAccess)
@@ -435,7 +435,11 @@ internal class LauncherPanels(private val context: Context) {
             }
 
             if (hasUsageAccess) {
-                val (dayBytes, blockHours) = bucketNetworkBytes(hourStarts, dataBlocks.orEmpty())
+                val (dayBytes, blockHours) = if (hourBytesProvider != null) {
+                    queryDayBytes(hourStarts, nowMs, hourBytesProvider)
+                } else {
+                    LongArray(hourStarts.size) { -1L } to 1
+                }
                 putLongArray(LauncherPanelContract.KEY_DAY_BYTES, dayBytes)
                 putInt(LauncherPanelContract.KEY_DAY_BLOCK_HOURS, blockHours)
 

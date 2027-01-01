@@ -72,8 +72,9 @@ class WorkManagerCoolingScheduler(private val context: Context) : CoolingSchedul
         val request = OneTimeWorkRequestBuilder<CoolingCheckWorker>()
             .setInitialDelay(CoolingHoldController.CHECK_INTERVAL_MINUTES, TimeUnit.MINUTES)
             .build()
+        // APPEND_OR_REPLACE queues the next check after a running worker finishes so it never cancels itself.
         WorkManager.getInstance(context)
-            .enqueueUniqueWork(CoolingHoldController.WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            .enqueueUniqueWork(CoolingHoldController.WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     override fun cancelCheck() {
@@ -110,16 +111,23 @@ class CoolingHoldController(
             CoolingState(cooling = paused || dimmed, dimmed = dimmed, paused = paused)
         }.distinctUntilChanged()
 
-    /** Handles the launcher's `cool_down` press. Idempotent when already in force. */
+    /**
+     * Handles the launcher's `cool_down` press.
+     * - If neither hold nor dimming is in force: sets hold if upload runs/waits, dims to 50% if above 50% and permitted.
+     * - If ONLY dimming is in force and an upload has started since: sets hold without touching brightness again.
+     * - Otherwise changes nothing more.
+     */
     @Synchronized
     fun pressCoolDown(): Boolean {
-        if (isCooling()) return false
+        val alreadyPaused = prefs.heatHold.value
+        val alreadyDimmed = prefs.coolingDimmed.value
+        if (alreadyPaused && alreadyDimmed) return false
         var changed = false
-        if (hasUploadRunningOrWaiting()) {
+        if (!alreadyPaused && hasUploadRunningOrWaiting()) {
             setHeatHold(true)
             changed = true
         }
-        if (brightness.canWrite()) {
+        if (!alreadyDimmed && brightness.canWrite()) {
             val currentRaw = brightness.rawSetting()
             if (currentRaw != null && BrightnessCurve.percentFor(currentRaw) > DIM_PERCENT) {
                 val targetRaw = BrightnessCurve.settingFor(DIM_PERCENT)
@@ -150,7 +158,7 @@ class CoolingHoldController(
         }
     }
 
-    /** Restores brightness if untouched since `cool_down` dimmed it, then clears dim state. */
+    /** Restores brightness if BOTH value AND mode match what `cool_down` left, then clears dim state. */
     @Synchronized
     fun restoreBrightnessIfUntouched() {
         if (!prefs.coolingDimmed.value) return
@@ -158,7 +166,8 @@ class CoolingHoldController(
         val oldSetting = prefs.coolingOldSetting
         val oldAuto = prefs.coolingOldAuto
         val current = brightness.rawSetting()
-        if (brightness.canWrite() && current != null && current == expected && oldSetting >= 0) {
+        val modeStillManual = !brightness.isAuto()
+        if (brightness.canWrite() && modeStillManual && current != null && current == expected && oldSetting >= 0) {
             brightness.writeSetting(oldSetting, auto = oldAuto)
         }
         prefs.clearCoolingDim()
@@ -167,11 +176,12 @@ class CoolingHoldController(
 
     @Synchronized
     private fun release() {
+        val wasDimmed = prefs.coolingDimmed.value
         if (prefs.heatHold.value) {
             setHeatHold(false)
         }
         restoreBrightnessIfUntouched()
-        scheduler.cancelCheck()
+        if (!wasDimmed) scheduler.cancelCheck()
     }
 
     companion object {

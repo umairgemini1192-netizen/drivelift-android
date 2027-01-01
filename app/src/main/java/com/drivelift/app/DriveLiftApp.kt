@@ -51,6 +51,8 @@ class Graph(app: Application) {
             remote = { id -> drive.getFile(id) },
             readLocal = { row -> com.drivelift.app.transfer.readLocalCopy(app, row.mediaUri) },
         )
+        // Wired here (not inside lazy telemetryAdapter) so Resume restores brightness even if island/widget are off.
+        it.onResumeCooling = { cockpit.coolingHold.restoreBrightnessIfUntouched() }
     }
     /** Pictures and videos saved from links and the share sheet; separate from Drive transfers. */
     val saveLinks = com.drivelift.app.feature.savelink.SaveLinkRepository(app, db)

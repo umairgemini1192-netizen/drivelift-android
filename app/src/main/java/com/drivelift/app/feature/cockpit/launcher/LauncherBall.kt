@@ -184,7 +184,7 @@ internal class LauncherBall(private val context: Context) {
         when (button) {
             LauncherBallContract.BUTTON_RESUME -> return graph.transfers.resume()
             LauncherBallContract.BUTTON_COOL_DOWN -> {
-                graph.cockpit.coolingHold.pressCoolDown()
+                presses.launch { graph.cockpit.coolingHold.pressCoolDown() }
                 return
             }
             LauncherBallContract.BUTTON_MOBILE_ONCE -> {

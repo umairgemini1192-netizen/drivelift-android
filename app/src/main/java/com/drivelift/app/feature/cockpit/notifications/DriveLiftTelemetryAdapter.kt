@@ -60,8 +60,6 @@ class DriveLiftTelemetryAdapter(
     private val isWifiOnly: () -> Boolean = { false },
     /** Whether the cooling heat hold is active. */
     private val heatHold: StateFlow<Boolean> = MutableStateFlow(false),
-    /** Called when pending and uploaded counts reach zero (clears mobile_once). */
-    private val onQueueEmpty: () -> Unit = {},
 ) {
     private val _summary = MutableStateFlow(DriveLiftTelemetrySummary())
 
@@ -107,9 +105,7 @@ class DriveLiftTelemetryAdapter(
                 val countsByStatus = counts.associateBy { it.status }
                 val queued = (countsByStatus[TransferStatus.QUEUED.name]?.count ?: 0) +
                     (countsByStatus[TransferStatus.UPLOADING.name]?.count ?: 0)
-                val uploaded = countsByStatus[TransferStatus.UPLOADED.name]?.count ?: 0
                 val verified = countsByStatus[TransferStatus.VERIFIED.name]?.count ?: 0
-                if (queued + uploaded == 0) onQueueEmpty()
                 fun bytes(status: TransferStatus) = countsByStatus[status.name]?.bytes ?: 0L
                 val queue = UploadQueueBytes(
                     settled = bytes(TransferStatus.UPLOADED) + bytes(TransferStatus.VERIFIED) +

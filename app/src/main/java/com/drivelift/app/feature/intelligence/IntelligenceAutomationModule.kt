@@ -57,7 +57,7 @@ class IntelligenceAutomationModule(app: Application, graph: Graph) {
         extractor = AndroidDocumentTextExtractor(app, router),
         bus = indexingBus,
         clock = { graph.clock() },
-        isPaused = { prefs.paused.value || prefs.heatHold.value },
+        isPaused = { prefs.paused.value },
     )
 
     val search = OfflineSearchRepository(db.dao(), NaturalLanguageQueryParser(now = { graph.clock() }))
