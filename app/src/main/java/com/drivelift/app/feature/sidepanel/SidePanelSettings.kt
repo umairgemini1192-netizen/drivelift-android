@@ -138,8 +138,12 @@ internal fun SidePanelSettingsPage(
                     ),
                     modifier = if (state.restsAsLine) {
                         // At a quarter of its size the line would be a hair; it stays slim and can be seen.
+                        // The canvas has the pill's own proportions, so the line stands at the little screen's edge.
                         Modifier
-                            .size(width = 22.dp * previewSize, height = 40.dp * previewSize)
+                            .size(
+                                width = 40.dp * previewSize * (state.pillSize.widthDp / state.pillSize.heightDp),
+                                height = 40.dp * previewSize,
+                            )
                             .graphicsLayer {
                                 scaleX = PREVIEW_LINE_WIDEN
                                 transformOrigin = TransformOrigin(if (state.onRight) 1f else 0f, 0.5f)

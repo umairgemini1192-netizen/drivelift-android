@@ -67,7 +67,8 @@ class VolumeBubbleWindow(
     private val quiet = Runnable { taps.onQuiet()?.let(::perform) }
     private val tuck = Runnable {
         // Under an open panel the pill keeps its shape, so the panel closes into it; the line follows after that.
-        if (fullScreenWoken && !panelOpen()) {
+        // Under a finger it waits as well: lifting it starts the wait again.
+        if (fullScreenWoken && !fingerDown && !panelOpen()) {
             fullScreenWoken = false
             applyVisibilityAndState()
         }
@@ -82,6 +83,7 @@ class VolumeBubbleWindow(
     private var systemBarsHidden = false
     private var fullScreenWoken = false
     private var wasPanelOpen = false
+    private var fingerDown = false
     private var suppressedForTool = false
     private val clearToolSuppression = Runnable {
         suppressedForTool = false
@@ -120,8 +122,7 @@ class VolumeBubbleWindow(
     internal fun isFullScreenWokenForTest(): Boolean = fullScreenWoken
     internal fun setSystemBarsHiddenForTest(hidden: Boolean) {
         barsHiddenForTest = hidden
-        systemBarsHidden = hidden
-        if (!hidden) fullScreenWoken = false
+        onBarsHidden(hidden)
         applyVisibilityAndState()
     }
     internal fun isThinTargetForTest(): Boolean = pillView?.isThinNow() == true
@@ -202,6 +203,7 @@ class VolumeBubbleWindow(
         }
 
         val view = PillOverlayView(context, density, prefs, onAccessibilityAction = ::perform).apply {
+            freesThePageBeside = asksDisplayForBars && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             contentDescription = PILL_DESCRIPTION
         }
 
@@ -241,7 +243,7 @@ class VolumeBubbleWindow(
                         windowHeightPx = curWinH,
                         pillTopInWindowPx = pillTop.roundToInt(),
                         screenWidthPx = sW,
-                        foldedToLine = view.isThinNow(),
+                        foldedToLine = view.takesOnlyTheLine(),
                     )
                     val insideX = event.x in tLeft.toFloat()..tRight.toFloat()
                     val insideY = event.y in (pillTop - 4f * density)..(pillTop + curPillH + 4f * density)
@@ -253,6 +255,7 @@ class VolumeBubbleWindow(
                     startWinY = lp.y
                     dragging = false
                     wokeFromThinOnThisTouch = false
+                    fingerDown = true
                     handler.removeCallbacks(tuck)
 
                     // A touch unfolds the line, and fullScreenWoken holds the pill until tuck fires 2.5 s later.
@@ -265,7 +268,6 @@ class VolumeBubbleWindow(
                             wokeFromThinOnThisTouch = true
                             if (curPrefs.vibrateOnTouch) v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             slideTo(out = true)
-                            handler.postDelayed(tuck, BubblePlacement.TUCK_DELAY_MS)
                             return@setOnTouchListener true
                         }
                     }
@@ -305,6 +307,7 @@ class VolumeBubbleWindow(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    fingerDown = false
                     view.setTouchTarget(upper = 0f, lower = 0f)
                     if (dragging) {
                         val sW = context.resources.displayMetrics.widthPixels
@@ -415,7 +418,7 @@ class VolumeBubbleWindow(
         val wm = context.getSystemService(WindowManager::class.java)
         val prefs = VolumeBubblePrefs(context)
         val excluded = lastForegroundPkg != null && lastForegroundPkg in prefs.excludedPackages
-        val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE && !fullScreenWoken
+        val hideForFullScreen = systemBarsHidden && prefs.fullScreenMode == FullScreenMode.HIDE
         val hidden = !prefs.enabled || excluded || hideForFullScreen || suppressedForTool
         val panelCovered = panelOpen()
         if (wasPanelOpen && !panelCovered && fullScreenWoken) {
@@ -587,6 +590,7 @@ class VolumeBubbleWindow(
             }
         }
         prefsListener = null
+        fingerDown = false
         val view = pillView ?: return
         view.stop()
         runCatching { context.getSystemService(WindowManager::class.java)?.removeView(view) }
@@ -721,6 +725,9 @@ private class PillOverlayView(
     private var screenOn = power?.isInteractive != false
     private var hiddenForMode = false
     private var panelCovered = false
+
+    /** Only the accessibility overlay on Android 14 and later can hand touches inside its window to the page below. */
+    var freesThePageBeside = false
 
     // Cached motion settings updated only by listeners, never polled per frame.
     private var cachedReducedMotion = readReducedMotion()
@@ -881,6 +888,9 @@ private class PillOverlayView(
 
     fun isThinNow(): Boolean = targetThin > 0.5f
 
+    /** Whether touches beside the line are left to the page. Elsewhere they would be lost, so the line keeps the pill's reach. */
+    fun takesOnlyTheLine(): Boolean = freesThePageBeside && isThinNow()
+
     fun setThinTarget(thin: Boolean) {
         targetThin = if (thin) 1f else 0f
         if (animationsOff()) {
@@ -981,7 +991,7 @@ private class PillOverlayView(
             windowHeightPx = h,
             pillTopInWindowPx = top,
             screenWidthPx = screenW,
-            foldedToLine = isThinNow(),
+            foldedToLine = takesOnlyTheLine(),
         )
         val touchRect = Rect(tLeft, top, tRight, bottom)
         lastTouchRectForTest = Rect(touchRect)

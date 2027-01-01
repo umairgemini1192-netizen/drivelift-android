@@ -315,6 +315,52 @@ class SidePillTest {
         }
     }
 
+    /** A pill just unfolded on Home doesn't stay over a game that opens next, and it isn't cut short by bars that come back. */
+    @Test
+    fun barsThatChangeWhileThePillIsUnfoldedFollowTheSettings() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = VolumeBubblePrefs(context)
+        prefs.enabled = true
+        prefs.restsAsLine = true
+        prefs.chooseFullScreenMode(FullScreenMode.HIDE)
+        prefs.setPosition(onRight = false, y = 200, yMigrated = true)
+        val density = context.resources.displayMetrics.density
+        val later = { ms: Long -> shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS) }
+        val window = VolumeBubbleWindow(context, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        try {
+            window.show()
+            window.setSystemBarsHiddenForTest(false)
+            val view = window.pillViewForTest()!!
+            val lp = view.layoutParams as WindowManager.LayoutParams
+            fun touch() {
+                view.layout(0, 0, lp.width, lp.height)
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
+                    val event = MotionEvent.obtain(now, now, action, 6f * density - lp.x, lp.height / 2f, 0)
+                    assertTrue(view.dispatchTouchEvent(event))
+                    event.recycle()
+                }
+                assertFalse("Unfolded", window.isThinTargetForTest())
+            }
+            touch()
+            window.setSystemBarsHiddenForTest(true)
+            assertTrue("Hide hides at once", lp.alpha < 0.5f)
+            later(BubblePlacement.TUCK_DELAY_MS + 100)
+            window.setSystemBarsHiddenForTest(false)
+            assertTrue("Back on a normal screen as the line", lp.alpha > 0.5f && window.isThinTargetForTest())
+
+            prefs.chooseFullScreenMode(FullScreenMode.THIN_LINE)
+            window.setSystemBarsHiddenForTest(true)
+            touch()
+            window.setSystemBarsHiddenForTest(false)
+            assertFalse("The bars coming back don't fold it", window.isThinTargetForTest())
+            later(BubblePlacement.TUCK_DELAY_MS + 100)
+            assertTrue("Left alone it folds", window.isThinTargetForTest())
+        } finally {
+            window.remove()
+        }
+    }
+
     /** The panel closes into the pill it came from, and only then the line returns. */
     @Test
     fun thePillWaitsUnderAnOpenPanelAndFoldsAfterIt() {
@@ -519,10 +565,16 @@ class SidePillTest {
             val now = SystemClock.uptimeMillis()
             val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lp.width / 2f, lp.height / 2f, 0)
             val up = MotionEvent.obtain(now, now + 20, MotionEvent.ACTION_UP, lp.width / 2f, lp.height / 2f, 0)
+            val app = shadowOf(context as android.app.Application)
+            while (app.nextStartedActivity != null) Unit
             assertTrue(view.dispatchTouchEvent(down))
+            shadowOf(Looper.getMainLooper()).idleFor(BubblePlacement.TUCK_DELAY_MS + 50, TimeUnit.MILLISECONDS)
+            assertFalse("It doesn't fold under a held finger", window.isThinTargetForTest())
             assertTrue(view.dispatchTouchEvent(up))
             down.recycle()
             up.recycle()
+            shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
+            assertNull("The first touch over a full-screen app opens nothing", app.nextStartedActivity)
 
             // Stays woken after ACTION_UP so second touch acts normally.
             assertTrue(window.isFullScreenWokenForTest())
