@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drivelift.app.feature.cockpit.data.PinnedAppInfo
 import com.drivelift.app.feature.volumebubble.FullScreenMode
+import com.drivelift.app.feature.volumebubble.NO_LINE_SPARK
 import com.drivelift.app.feature.volumebubble.PillCanvas
 import com.drivelift.app.feature.volumebubble.PillSize
 import com.drivelift.app.feature.volumebubble.PillVisualState
@@ -59,10 +62,13 @@ import com.drivelift.app.ui.Tokens
 import com.drivelift.app.ui.livingSlab
 import kotlin.math.roundToInt
 
+private const val PREVIEW_LINE_WIDEN = 3f
+
 /** Snapshot of all side panel & edge pill settings shown in Settings and More settings. */
 data class SidePanelSettingsState(
     val onRight: Boolean = true,
     val pillSize: PillSize = PillSize.MEDIUM,
+    val restsAsLine: Boolean = true,
     val fullScreenMode: FullScreenMode = FullScreenMode.THIN_LINE,
     val seeThroughPercent: Int = 0,
     val showRecentApps: Boolean = true,
@@ -76,6 +82,7 @@ data class SidePanelSettingsState(
 data class SidePanelSettingsActions(
     val onEdgeChange: (Boolean) -> Unit = {},
     val onSizeChange: (PillSize) -> Unit = {},
+    val onRestChange: (Boolean) -> Unit = {},
     val onFullScreenChange: (FullScreenMode) -> Unit = {},
     val onSeeThroughChange: (Int) -> Unit = {},
     val onShowRecentChange: (Boolean) -> Unit = {},
@@ -100,7 +107,9 @@ internal fun SidePanelSettingsPage(
             .testTag("side-panel-settings-page"),
         verticalArrangement = Arrangement.spacedBy(Tokens.GridGap),
     ) {
-        // Live preview card using the real pill (drawPill), not older beads.
+        // Live preview card using the real pill (drawPill), as it rests on normal screens.
+        val previewShape = if (state.restsAsLine) Tokens.ThumbShape else Tokens.PanelShape
+        val previewSize = state.pillSize.heightDp / PillSize.LARGE.heightDp
         Row(
             Modifier
                 .fillMaxWidth()
@@ -112,9 +121,10 @@ internal fun SidePanelSettingsPage(
             Box(
                 Modifier
                     .size(width = 32.dp, height = 52.dp)
-                    .clip(Tokens.PanelShape)
-                    .background(PillPalette.BodyBase, Tokens.PanelShape)
-                    .border(Tokens.Hairline, PillPalette.SearchBorder, Tokens.PanelShape),
+                    .clip(previewShape)
+                    .background(PillPalette.BodyBase, previewShape)
+                    .border(Tokens.Hairline, PillPalette.SearchBorder, previewShape)
+                    .testTag(if (state.restsAsLine) "settings-preview-line" else "settings-preview-pill"),
                 contentAlignment = if (state.onRight) Alignment.CenterEnd else Alignment.CenterStart,
             ) {
                 PillCanvas(
@@ -123,9 +133,24 @@ internal fun SidePanelSettingsPage(
                         onRight = state.onRight,
                         volumeFraction = 0.58f,
                         see = (1f - state.seeThroughPercent / 100f).coerceIn(0.4f, 1f),
-                        thin = 0f,
+                        thin = if (state.restsAsLine) 1f else 0f,
+                        lineSpark = NO_LINE_SPARK,
                     ),
-                    modifier = Modifier.size(width = 22.dp, height = 46.dp),
+                    modifier = if (state.restsAsLine) {
+                        // At a quarter of its size the line would be a hair; it stays slim and can be seen.
+                        // The canvas has the pill's own proportions, so the line stands at the little screen's edge.
+                        Modifier
+                            .size(
+                                width = 40.dp * previewSize * (state.pillSize.widthDp / state.pillSize.heightDp),
+                                height = 40.dp * previewSize,
+                            )
+                            .graphicsLayer {
+                                scaleX = PREVIEW_LINE_WIDEN
+                                transformOrigin = TransformOrigin(if (state.onRight) 1f else 0f, 0.5f)
+                            }
+                    } else {
+                        Modifier.size(width = 22.dp * previewSize, height = 46.dp * previewSize)
+                    },
                     fitToBounds = true,
                 )
             }
@@ -165,6 +190,14 @@ internal fun SidePanelSettingsPage(
             selected = state.pillSize,
             onSelect = actions.onSizeChange,
             optionTag = { "settings-size-${it.name.lowercase()}" },
+            isLargeText = isLargeText,
+        )
+        SettingsChoiceRow(
+            label = "Normal screens",
+            options = listOf(false to "Pill", true to "Thin line"),
+            selected = state.restsAsLine,
+            onSelect = actions.onRestChange,
+            optionTag = { if (it) "settings-normal-line" else "settings-normal-pill" },
             isLargeText = isLargeText,
         )
         SettingsChoiceRow(
@@ -276,7 +309,7 @@ internal fun SidePanelSettingsPage(
                     maxLines = 1,
                 )
                 Text(
-                    text = "Gestures, columns, names",
+                    text = "Columns, app names, apps to stay out of",
                     style = MaterialTheme.typography.labelSmall,
                     color = LivingPalette.Quiet,
                     maxLines = 2,

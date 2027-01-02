@@ -55,8 +55,8 @@ half4 main(float2 xy){ float2 u=(xy-ctr)/R; u.x*=side; float L=2.64; float2 q=fl
 """
 
 /**
- * The pill folded thin in a full-screen app: one blade of dark glass with the pill's own liquid and light inside.
- * It is its own small program, not a case of [PILL_BODY_AGSL], because it covers a tenth of the pill's area and
+ * The pill folded thin: one blade of dark glass with the pill's own liquid and light inside.
+ * It is its own small program, not a case of [PILL_BODY_AGSL], because its glass has a tenth of the pill's area and
  * shares only the liquid's height with it. Lengths are in thirds of a dp ([unit] px each), x from the screen's edge
  * inward and y from the pill's middle down, so the blade has the same look at every density and on both edges.
  */

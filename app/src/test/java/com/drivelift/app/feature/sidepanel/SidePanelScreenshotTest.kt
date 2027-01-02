@@ -454,6 +454,7 @@ class SidePanelScreenshotTest {
         settingsPage = SidePanelSettingsPageMode.MAIN,
     ) {
         compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("settings-preview-line", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("settings-more-row").assertHeightIsAtLeast(Tokens.TouchTarget)
         if (RuntimeEnvironment.getApplication().resources.configuration.fontScale < 1.3f) {
             val panel = compose.onNodeWithTag("side-panel").getUnclippedBoundsInRoot()
@@ -469,6 +470,7 @@ class SidePanelScreenshotTest {
         onWhite = false,
         settingsPage = SidePanelSettingsPageMode.MAIN,
     ) {
+        compose.onNodeWithTag("settings-preview-pill", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("side-panel-settings-page", useUnmergedTree = true).assertExists()
     }
 
@@ -1743,7 +1745,12 @@ class SidePanelScreenshotTest {
                             quickControls = syntheticQuickControls,
                             torchState = syntheticTorch,
                             accessibilityRunning = a11yRunning,
-                            settingsState = SidePanelSettingsState(onRight = onRight, seeThroughPercent = 15),
+                            settingsState = SidePanelSettingsState(
+                                onRight = onRight,
+                                seeThroughPercent = 15,
+                                // The left edge's pictures show the line, the right edge's the pill.
+                                restsAsLine = !onRight,
+                            ),
                             start = PanelStart(Rect(0f, 300f, 80f, 600f), 40f),
                             blursBehind = blursBehind,
                             initialAtApps = atApps,
